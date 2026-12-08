@@ -26,7 +26,7 @@ export interface MediaItem {
   runtime: number | null;
   poster_local_path: string | null;
   backdrop_local_path: string | null;
-  watch_status: "unwatched" | "plan_to_watch" | "watching" | "watched";
+  watch_status: "unwatched" | "plan_to_watch" | "watching" | "watched" | "rewatch";
   last_watched_at: string | null;
   added_at: string;
   resolution: string | null;

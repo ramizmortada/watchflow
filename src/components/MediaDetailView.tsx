@@ -10,6 +10,7 @@ import {
   Film,
   FolderOpen,
   Play,
+  RotateCcw,
   Sparkles,
   Star,
   Subtitles,
@@ -213,6 +214,11 @@ export function MediaDetailView({
                       <CheckCircle2 className="h-3 w-3" /> Watched
                     </Badge>
                   )}
+                  {item.watch_status === "rewatch" && (
+                    <Badge variant="info">
+                      <RotateCcw className="h-3 w-3" /> To Rewatch
+                    </Badge>
+                  )}
                 </div>
 
                 <h1 className="mt-3 text-3xl font-bold tracking-tight">
@@ -321,6 +327,21 @@ export function MediaDetailView({
                   {item.watch_status === "plan_to_watch"
                     ? "In Up Next"
                     : "Up Next"}
+                </Button>
+                <Button
+                  variant={item.watch_status === "rewatch" ? "default" : "outline"}
+                  size="lg"
+                  onClick={async () => {
+                    const next =
+                      item.watch_status === "rewatch" ? "watched" : "rewatch";
+                    await api.setWatchStatus(item.id, next);
+                    await refresh();
+                  }}
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  {item.watch_status === "rewatch"
+                    ? "In Rewatch"
+                    : "To Rewatch"}
                 </Button>
                 {playTarget && (
                   <Button

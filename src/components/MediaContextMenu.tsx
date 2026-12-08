@@ -27,7 +27,7 @@ interface MediaContextMenuProps {
   onRematchAuto: (item: MediaItem) => void;
   onSetStatus: (
     item: MediaItem,
-    status: "unwatched" | "plan_to_watch" | "watching" | "watched",
+    status: "unwatched" | "plan_to_watch" | "watching" | "watched" | "rewatch",
   ) => void;
   onOpenExplorer: (filePath: string) => void;
   onApplyFolderPoster: (item: MediaItem) => void;
@@ -175,6 +175,22 @@ export function MediaContextMenu({
       >
         <Check className="h-3.5 w-3.5 text-emerald-400" />
         {item.watch_status === "watched" ? "Mark Unwatched" : "Mark Watched"}
+      </button>
+
+      <button
+        onClick={() => {
+          onSetStatus(
+            item,
+            item.watch_status === "rewatch" ? "watched" : "rewatch",
+          );
+          onClose();
+        }}
+        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
+      >
+        <RotateCcw className="h-3.5 w-3.5 text-sky-400" />
+        {item.watch_status === "rewatch"
+          ? "Remove from Rewatch"
+          : "Add to Rewatch"}
       </button>
 
       {playTarget && (

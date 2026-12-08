@@ -1,4 +1,4 @@
-import { Bookmark, Check, Film, Play, Star, Tv } from "lucide-react";
+import { Bookmark, Check, Film, Play, RotateCcw, Star, Tv } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import type { MediaItem } from "@/types";
 import { cn } from "@/lib/utils";
@@ -117,6 +117,14 @@ export function MediaCard({
               className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-zinc-950 shadow"
             >
               <Bookmark className="h-3 w-3 fill-current" />
+            </span>
+          )}
+          {item.watch_status === "rewatch" && (
+            <span
+              title="To Rewatch"
+              className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-400 text-zinc-950 shadow"
+            >
+              <RotateCcw className="h-3 w-3 stroke-[2.5]" />
             </span>
           )}
         </div>

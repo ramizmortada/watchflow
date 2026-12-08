@@ -19,6 +19,7 @@ import {
   Loader2,
   Minus,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   Shuffle,
@@ -178,6 +179,11 @@ export function App() {
     [allItems],
   );
 
+  const rewatchItems = useMemo(
+    () => allItems.filter((i) => i.watch_status === "rewatch").slice(0, 12),
+    [allItems],
+  );
+
   const recentlyAdded = useMemo(() => allItems.slice(0, 12), [allItems]);
 
   const hasActiveFilters =
@@ -321,7 +327,7 @@ export function App() {
   }
 
   async function handleBulkWatchStatus(
-    status: "unwatched" | "plan_to_watch" | "watching" | "watched",
+    status: "unwatched" | "plan_to_watch" | "watching" | "watched" | "rewatch",
   ) {
     const ids = Array.from(selectedIds);
     for (const id of ids) {
@@ -521,6 +527,7 @@ export function App() {
                     { id: "plan_to_watch", label: "Up Next" },
                     { id: "watching", label: "Watching" },
                     { id: "watched", label: "Watched" },
+                    { id: "rewatch", label: "To Rewatch" },
                     { id: "unwatched", label: "Unwatched" },
                   ].map((sub) => (
                     <button
@@ -574,6 +581,7 @@ export function App() {
                     { id: "plan_to_watch", label: "Up Next" },
                     { id: "watching", label: "Watching" },
                     { id: "watched", label: "Watched" },
+                    { id: "rewatch", label: "To Rewatch" },
                     { id: "unwatched", label: "Unwatched" },
                   ].map((sub) => (
                     <button
@@ -760,6 +768,30 @@ export function App() {
                     </section>
                   )}
 
+                  {rewatchItems.length > 0 && (
+                    <section className="space-y-3">
+                      <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                        To Rewatch
+                      </h2>
+                      <div className={gridClass}>
+                        {rewatchItems.map((item) => (
+                          <MediaCard
+                            key={item.id}
+                            item={item}
+                            onSelect={(i) => openDetail(i.id)}
+                            onQuickPlay={handleQuickPlay}
+                            onContextMenu={(e, it) =>
+                              setContextMenu({ x: e.clientX, y: e.clientY, item: it })
+                            }
+                            selectionMode={selectionMode}
+                            selected={selectedIds.has(item.id)}
+                            onToggleSelect={toggleSelectId}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
                   <section className="space-y-3">
                     <div className="flex items-center justify-between">
                       <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
@@ -910,6 +942,7 @@ export function App() {
                     <option value="plan_to_watch">Up Next</option>
                     <option value="watching">Watching</option>
                     <option value="watched">Watched</option>
+                    <option value="rewatch">To Rewatch</option>
                   </Select>
 
                   <Select
@@ -1120,6 +1153,14 @@ export function App() {
           >
             <Bookmark className="h-3.5 w-3.5 text-amber-400" />
             Up Next
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => handleBulkWatchStatus("rewatch")}
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-sky-400" />
+            Rewatch
           </Button>
           <Button
             size="sm"
