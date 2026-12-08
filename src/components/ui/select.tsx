@@ -1,0 +1,130 @@
+import * as React from "react";
+import { cva, type VariantProps } from "class-variance-authority";
+import { Check, ChevronDown } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+const selectTriggerVariants = cva(
+  "flex w-full items-center justify-between gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] font-medium text-[hsl(var(--foreground))] shadow-sm transition-colors hover:bg-[hsl(var(--accent))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] cursor-pointer",
+  {
+    variants: {
+      size: {
+        sm: "h-8 px-2.5 text-xs",
+        default: "h-9 px-3 text-sm",
+        lg: "h-10 px-3.5 text-sm",
+      },
+    },
+    defaultVariants: {
+      size: "default",
+    },
+  },
+);
+
+interface OptionItem {
+  value: string;
+  label: string;
+}
+
+interface SelectProps extends VariantProps<typeof selectTriggerVariants> {
+  value?: string;
+  onChange?: (e: { target: { value: string } }) => void;
+  className?: string;
+  children: React.ReactNode;
+}
+
+function collectOptions(children: React.ReactNode): OptionItem[] {
+  const out: OptionItem[] = [];
+  React.Children.forEach(children, (child) => {
+    if (!child) return;
+    if (Array.isArray(child)) {
+      out.push(...collectOptions(child));
+      return;
+    }
+    if (React.isValidElement<{ value?: string; children?: React.ReactNode }>(child)) {
+      if (child.type === "option") {
+        const val = String(child.props.value ?? child.props.children ?? "");
+        const label =
+          typeof child.props.children === "string" ||
+          typeof child.props.children === "number"
+            ? String(child.props.children)
+            : val;
+        out.push({ value: val, label });
+      } else if (child.props.children) {
+        out.push(...collectOptions(child.props.children));
+      }
+    }
+  });
+  return out;
+}
+
+export function Select({ value, onChange, size, className, children }: SelectProps) {
+  const [open, setOpen] = React.useState(false);
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const options = React.useMemo(() => collectOptions(children), [children]);
+  const selected = options.find((o) => o.value === value) ?? options[0];
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node)
+      ) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className={cn("relative inline-block", className)}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className={cn(selectTriggerVariants({ size }))}
+      >
+        <span className="truncate">{selected?.label ?? "Select..."}</span>
+        <ChevronDown
+          className={cn(
+            "h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))] transition-transform duration-150",
+            open && "rotate-180",
+          )}
+        />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 top-full z-50 mt-1.5 min-w-full w-max max-w-64 max-h-72 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 p-1 shadow-2xl backdrop-blur-md">
+          {options.map((opt) => {
+            const isSelected = opt.value === selected?.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  onChange?.({ target: { value: opt.value } });
+                  setOpen(false);
+                }}
+                className={cn(
+                  "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                  isSelected
+                    ? "bg-[hsl(var(--accent))] font-semibold text-[hsl(var(--foreground))]"
+                    : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/70 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <span className="truncate">{opt.label}</span>
+                {isSelected && <Check className="h-3.5 w-3.5 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

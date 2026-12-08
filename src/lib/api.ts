@@ -1,0 +1,92 @@
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import type {
+  AppSettings,
+  FilterOptions,
+  MediaDetail,
+  MediaItem,
+  MediaQuery,
+  ScanResult,
+  TmdbPosterOption,
+  TmdbSearchCandidate,
+  WatchedFolder,
+} from "@/types";
+
+export function localImageUrl(path: string | null): string | null {
+  if (!path) return null;
+  return convertFileSrc(path);
+}
+
+export const api = {
+  getSettings: () => invoke<AppSettings>("get_settings"),
+  saveSettings: (settings: AppSettings) =>
+    invoke<void>("save_settings", { settings }),
+  listFolders: () => invoke<WatchedFolder[]>("list_folders"),
+  addFolder: (path: string, mediaHint: string) =>
+    invoke<WatchedFolder>("add_folder", { path, mediaHint }),
+  removeFolder: (folderId: number) =>
+    invoke<void>("remove_folder", { folderId }),
+  scanLibrary: (mediaType?: "movie" | "tv") =>
+    invoke<ScanResult>("scan_library", { mediaType: mediaType ?? null }),
+  cancelScan: () => invoke<void>("cancel_scan"),
+  rematchUnmatched: () => invoke<ScanResult>("rematch_unmatched"),
+  rematchItems: (mediaIds: number[]) =>
+    invoke<ScanResult>("rematch_items", { mediaIds }),
+  removeMediaItems: (mediaIds: number[], ignoreFiles = true) =>
+    invoke<void>("remove_media_items", { mediaIds, ignoreFiles }),
+  resetLibrary: () => invoke<void>("reset_library"),
+  listMedia: (query: MediaQuery) => invoke<MediaItem[]>("list_media", { query }),
+  getMediaDetail: (mediaId: number) =>
+    invoke<MediaDetail>("get_media_detail", { mediaId }),
+  getFilterOptions: (mediaType?: string) =>
+    invoke<FilterOptions>("get_filter_options", {
+      mediaType: mediaType ?? null,
+    }),
+  setWatchStatus: (mediaId: number, status: string) =>
+    invoke<void>("set_watch_status", { mediaId, status }),
+  setFileWatched: (fileId: number, watched: boolean) =>
+    invoke<void>("set_file_watched", { fileId, watched }),
+  playInPlayer: (filePath: string) =>
+    invoke<void>("play_in_player", { filePath }),
+  openInExplorer: (filePath: string) =>
+    invoke<void>("open_in_explorer", { filePath }),
+  getFileThumbnail: (fileId: number, filePath: string) =>
+    invoke<string | null>("get_file_thumbnail", { fileId, filePath }),
+  searchTmdb: (query: string, mediaType: string, year?: number | null) =>
+    invoke<TmdbSearchCandidate[]>("search_tmdb", {
+      query,
+      mediaType,
+      year: year ?? null,
+    }),
+  fixTmdbMatch: (mediaId: number, tmdbId: number, mediaType: string) =>
+    invoke<void>("fix_tmdb_match", { mediaId, tmdbId, mediaType }),
+  importFolderAsTitle: (
+    folderPath: string,
+    mediaType: "movie" | "tv",
+    titleOrTmdb: string,
+    year?: number | null,
+  ) =>
+    invoke<number>("import_folder_as_title", {
+      folderPath,
+      mediaType,
+      titleOrTmdb,
+      year: year ?? null,
+    }),
+  getTmdbPosters: (tmdbId: number, mediaType: string) =>
+    invoke<TmdbPosterOption[]>("get_tmdb_posters", { tmdbId, mediaType }),
+  setCustomPoster: (
+    itemId: number,
+    tmdbId: number,
+    mediaType: string,
+    tmdbFilePath: string,
+  ) =>
+    invoke<string>("set_custom_poster", {
+      itemId,
+      tmdbId,
+      mediaType,
+      tmdbFilePath,
+    }),
+  applyFolderPosters: (mediaIds: number[]) =>
+    invoke<number>("apply_folder_posters", { mediaIds }),
+  resetFolderPosters: (mediaIds: number[]) =>
+    invoke<number>("reset_folder_posters", { mediaIds }),
+};

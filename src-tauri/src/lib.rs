@@ -1,0 +1,475 @@
+mod db;
+mod folder_icon;
+mod models;
+mod parser;
+mod scanner;
+mod tmdb;
+
+use db::Database;
+use models::{
+    AppSettings, FilterOptions, MediaDetail, MediaItem, MediaQuery, ScanResult,
+    TmdbPosterOption, TmdbSearchCandidate, WatchedFolder,
+};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{Emitter, Manager, State};
+
+pub struct AppState {
+    pub db: Arc<Database>,
+    pub cache_dir: PathBuf,
+    pub watcher: Mutex<Option<RecommendedWatcher>>,
+    pub is_scanning: AtomicBool,
+    pub cancel_requested: Arc<AtomicBool>,
+}
+
+struct ScanGuard<'a>(&'a AtomicBool);
+
+impl Drop for ScanGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl AppState {
+    fn try_acquire_scan(&self) -> Result<ScanGuard<'_>, String> {
+        if self
+            .is_scanning
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err("A library scan is already in progress.".to_string());
+        }
+        self.cancel_requested.store(false, Ordering::SeqCst);
+        Ok(ScanGuard(&self.is_scanning))
+    }
+}
+
+#[tauri::command]
+fn get_settings(state: State<AppState>) -> Result<AppSettings, String> {
+    state.db.get_settings()
+}
+
+#[tauri::command]
+fn save_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
+    state.db.save_settings(&settings)
+}
+
+#[tauri::command]
+fn list_folders(state: State<AppState>) -> Result<Vec<WatchedFolder>, String> {
+    state.db.list_folders()
+}
+
+#[tauri::command]
+fn add_folder(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    path: String,
+    media_hint: String,
+) -> Result<WatchedFolder, String> {
+    let folder = state.db.add_folder(&path, &media_hint)?;
+    let _ = refresh_watchers(&app, &state);
+    Ok(folder)
+}
+
+#[tauri::command]
+fn remove_folder(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    folder_id: i64,
+) -> Result<(), String> {
+    state.db.remove_folder(folder_id)?;
+    let _ = refresh_watchers(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn scan_library(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    media_type: Option<String>,
+) -> Result<ScanResult, String> {
+    let _guard = state.try_acquire_scan()?;
+
+    scanner::scan_all_folders(
+        &app,
+        &state.db,
+        &state.cache_dir,
+        media_type.as_deref(),
+        &state.cancel_requested,
+    )
+    .await
+}
+
+#[tauri::command]
+fn cancel_scan(state: State<AppState>) -> Result<(), String> {
+    state.cancel_requested.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+async fn rematch_unmatched(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ScanResult, String> {
+    let _guard = state.try_acquire_scan()?;
+
+    scanner::rematch_unmatched(&app, &state.db, &state.cache_dir, &state.cancel_requested).await
+}
+
+#[tauri::command]
+fn reset_library(state: State<AppState>) -> Result<(), String> {
+    state.db.reset_library()
+}
+
+#[tauri::command]
+fn remove_media_items(
+    state: State<AppState>,
+    media_ids: Vec<i64>,
+    ignore_files: bool,
+) -> Result<(), String> {
+    state.db.remove_media_items(&media_ids, ignore_files)
+}
+
+#[tauri::command]
+async fn rematch_items(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    media_ids: Vec<i64>,
+) -> Result<ScanResult, String> {
+    let _guard = state.try_acquire_scan()?;
+
+    scanner::rematch_items(
+        &app,
+        &state.db,
+        &state.cache_dir,
+        &media_ids,
+        &state.cancel_requested,
+    )
+    .await
+}
+
+#[tauri::command]
+fn list_media(state: State<AppState>, query: MediaQuery) -> Result<Vec<MediaItem>, String> {
+    state.db.list_media(&query)
+}
+
+#[tauri::command]
+fn get_media_detail(state: State<AppState>, media_id: i64) -> Result<MediaDetail, String> {
+    state.db.get_media_detail(media_id)
+}
+
+#[tauri::command]
+fn get_filter_options(
+    state: State<AppState>,
+    media_type: Option<String>,
+) -> Result<FilterOptions, String> {
+    state.db.get_filter_options(media_type.as_deref())
+}
+
+#[tauri::command]
+fn set_watch_status(
+    state: State<AppState>,
+    media_id: i64,
+    status: String,
+) -> Result<(), String> {
+    state.db.set_watch_status(media_id, &status)
+}
+
+#[tauri::command]
+fn set_file_watched(
+    state: State<AppState>,
+    file_id: i64,
+    watched: bool,
+) -> Result<(), String> {
+    state.db.set_file_watched(file_id, watched)
+}
+
+#[tauri::command]
+fn play_in_player(state: State<AppState>, file_path: String) -> Result<(), String> {
+    let settings = state.db.get_settings()?;
+    let player = settings.player_path.trim();
+
+    if !player.is_empty() && PathBuf::from(player).exists() {
+        Command::new(player)
+            .arg(&file_path)
+            .spawn()
+            .map_err(|e| format!("Failed to launch player '{}': {}", player, e))?;
+    } else {
+        // Fallback to Windows default file association
+        #[cfg(target_os = "windows")]
+        Command::new("cmd")
+            .args(["/C", "start", "", &file_path])
+            .spawn()
+            .map_err(|e| format!("Failed to open file: {}", e))?;
+    }
+
+    state.db.mark_file_played(&file_path)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn open_in_explorer(file_path: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer")
+            .args(["/select,", &file_path])
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_file_thumbnail(
+    state: State<'_, AppState>,
+    file_id: i64,
+    file_path: String,
+) -> Result<Option<String>, String> {
+    let thumbs_dir = state.cache_dir.join("thumbs");
+    let dest = thumbs_dir.join(format!("{}.jpg", file_id));
+    if dest.exists() {
+        return Ok(Some(dest.to_string_lossy().to_string()));
+    }
+
+    tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&thumbs_dir).map_err(|e| e.to_string())?;
+        let dest_str = dest.to_string_lossy().to_string();
+
+        for seek in ["00:01:30", "00:00:03"] {
+            let mut cmd = Command::new("ffmpeg");
+            cmd.args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                seek,
+                "-i",
+                &file_path,
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=320:-1",
+                "-q:v",
+                "5",
+                "-y",
+                &dest_str,
+            ]);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+            }
+            if let Ok(status) = cmd.status() {
+                if status.success() && dest.exists() {
+                    if let Ok(meta) = std::fs::metadata(&dest) {
+                        if meta.len() > 0 {
+                            return Ok(Some(dest_str));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(None)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn search_tmdb(
+    state: State<'_, AppState>,
+    query: String,
+    media_type: String,
+    year: Option<i32>,
+) -> Result<Vec<TmdbSearchCandidate>, String> {
+    let settings = state.db.get_settings()?;
+    tmdb::search_candidates(&settings.tmdb_api_key, &query, &media_type, year).await
+}
+
+#[tauri::command]
+async fn fix_tmdb_match(
+    state: State<'_, AppState>,
+    media_id: i64,
+    tmdb_id: i64,
+    media_type: String,
+) -> Result<(), String> {
+    let settings = state.db.get_settings()?;
+    tmdb::apply_tmdb_match(
+        &state.db,
+        &state.cache_dir,
+        &settings.tmdb_api_key,
+        media_id,
+        tmdb_id,
+        &media_type,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn import_folder_as_title(
+    state: State<'_, AppState>,
+    folder_path: String,
+    media_type: String,
+    title_or_tmdb: String,
+    year: Option<i32>,
+) -> Result<i64, String> {
+    scanner::import_folder_as_title(
+        &state.db,
+        &state.cache_dir,
+        &folder_path,
+        &media_type,
+        &title_or_tmdb,
+        year,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn get_tmdb_posters(
+    state: State<'_, AppState>,
+    tmdb_id: i64,
+    media_type: String,
+) -> Result<Vec<TmdbPosterOption>, String> {
+    let settings = state.db.get_settings()?;
+    tmdb::get_tmdb_posters(&settings.tmdb_api_key, tmdb_id, &media_type).await
+}
+
+#[tauri::command]
+async fn set_custom_poster(
+    state: State<'_, AppState>,
+    item_id: i64,
+    tmdb_id: i64,
+    media_type: String,
+    tmdb_file_path: String,
+) -> Result<String, String> {
+    tmdb::set_custom_poster(
+        &state.db,
+        &state.cache_dir,
+        item_id,
+        tmdb_id,
+        &media_type,
+        &tmdb_file_path,
+    )
+    .await
+}
+
+#[tauri::command]
+fn apply_folder_posters(state: State<AppState>, media_ids: Vec<i64>) -> Result<usize, String> {
+    let mut applied = 0usize;
+    for id in media_ids {
+        let poster_path: Option<String> = {
+            let conn = state.db.conn.lock().map_err(|e| e.to_string())?;
+            conn.query_row(
+                "SELECT poster_local_path FROM media_items WHERE id = ?1",
+                rusqlite::params![id],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten()
+        };
+        if let Some(p) = poster_path {
+            if folder_icon::apply_item_folder_poster(&state.db, id, &p).is_ok() {
+                applied += 1;
+            }
+        }
+    }
+    Ok(applied)
+}
+
+#[tauri::command]
+fn reset_folder_posters(state: State<AppState>, media_ids: Vec<i64>) -> Result<usize, String> {
+    let mut reset = 0usize;
+    for id in media_ids {
+        if folder_icon::reset_item_folder_poster(&state.db, id).is_ok() {
+            reset += 1;
+        }
+    }
+    Ok(reset)
+}
+
+fn refresh_watchers(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
+    let folders = state.db.list_folders()?;
+    let handle = app.clone();
+
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(event) = res {
+            use notify::EventKind;
+            if matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_)) {
+                let _ = handle.emit("library-fs-changed", ());
+            }
+        }
+    })
+    .map_err(|e| e.to_string())?;
+
+    for f in folders {
+        let p = PathBuf::from(&f.path);
+        if p.exists() {
+            let _ = watcher.watch(&p, RecursiveMode::Recursive);
+        }
+    }
+
+    let mut guard = state.watcher.lock().map_err(|e| e.to_string())?;
+    *guard = Some(watcher);
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .expect("failed to resolve app data dir");
+            let db_path = data_dir.join("framevault.db");
+            let cache_dir = data_dir.join("cache");
+            std::fs::create_dir_all(&cache_dir).ok();
+
+            let db = Arc::new(Database::init(db_path).expect("failed to initialize sqlite db"));
+            let state = AppState {
+                db,
+                cache_dir,
+                watcher: Mutex::new(None),
+                is_scanning: AtomicBool::new(false),
+                cancel_requested: Arc::new(AtomicBool::new(false)),
+            };
+            let _ = refresh_watchers(app.handle(), &state);
+            app.manage(state);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            save_settings,
+            list_folders,
+            add_folder,
+            remove_folder,
+            scan_library,
+            cancel_scan,
+            rematch_unmatched,
+            rematch_items,
+            remove_media_items,
+            reset_library,
+            list_media,
+            get_media_detail,
+            get_filter_options,
+            set_watch_status,
+            set_file_watched,
+            play_in_player,
+            open_in_explorer,
+            get_file_thumbnail,
+            search_tmdb,
+            fix_tmdb_match,
+            import_folder_as_title,
+            get_tmdb_posters,
+            set_custom_poster,
+            apply_folder_posters,
+            reset_folder_posters,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

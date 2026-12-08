@@ -1,0 +1,1216 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  Bookmark,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  Clapperboard,
+  Film,
+  FolderCheck,
+  FolderPlus,
+  Grid2X2,
+  Grid3X3,
+  Home as HomeIcon,
+  LayoutGrid,
+  Loader2,
+  Minus,
+  RefreshCw,
+  Search,
+  Settings,
+  Shuffle,
+  Square,
+  Trash2,
+  Tv,
+  X,
+} from "lucide-react";
+import { api } from "@/lib/api";
+import type { MediaItem, MediaQuery, ScanProgress, ScanResult } from "@/types";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { MediaCard } from "@/components/MediaCard";
+import { MediaDetailView } from "@/components/MediaDetailView";
+import { SettingsView } from "@/components/SettingsView";
+import { CommandSearch } from "@/components/CommandSearch";
+import { MediaContextMenu } from "@/components/MediaContextMenu";
+import { FixMatchDialog } from "@/components/FixMatchDialog";
+import { AddTitleFolderDialog } from "@/components/AddTitleFolderDialog";
+import { ChangePosterDialog } from "@/components/ChangePosterDialog";
+import { cn } from "@/lib/utils";
+
+type NavTab = "home" | "movie" | "tv" | "settings";
+
+export function App() {
+  const queryClient = useQueryClient();
+
+  const [tab, setTab] = useState<NavTab>("home");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const scrollPositionsRef = useRef<Record<string, number>>({});
+  const [moviesExpanded, setMoviesExpanded] = useState(true);
+  const [tvExpanded, setTvExpanded] = useState(true);
+  const [cardSize, setCardSize] = useState<"small" | "medium" | "large">(() => {
+    const saved = localStorage.getItem("framevault_card_size");
+    return saved === "small" || saved === "large" ? saved : "medium";
+  });
+
+  function updateCardSize(size: "small" | "medium" | "large") {
+    setCardSize(size);
+    localStorage.setItem("framevault_card_size", size);
+  }
+
+  const gridClass =
+    cardSize === "small"
+      ? "grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8"
+      : cardSize === "large"
+        ? "grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4"
+        : "grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6";
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [scanTarget, setScanTarget] = useState<"movie" | "tv" | "all" | null>(null);
+  const scanning = scanTarget !== null;
+  const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    item: MediaItem;
+  } | null>(null);
+  const [fixMatchItem, setFixMatchItem] = useState<MediaItem | null>(null);
+  const [changePosterItem, setChangePosterItem] = useState<MediaItem | null>(null);
+  const [addFolderOpen, setAddFolderOpen] = useState(false);
+
+  // Filters
+  const [search, setSearch] = useState("");
+  const [genre, setGenre] = useState("all");
+  const [director, setDirector] = useState("all");
+  const [year, setYear] = useState<string>("all");
+  const [watchStatus, setWatchStatus] = useState("all");
+  const [resolution, setResolution] = useState("all");
+  const [sortBy, setSortBy] = useState("added_desc");
+
+  const activeQuery: MediaQuery = useMemo(
+    () => ({
+      media_type: tab === "movie" || tab === "tv" ? tab : "all",
+      search: search.trim() || undefined,
+      genre: genre !== "all" ? genre : undefined,
+      director: director !== "all" ? director : undefined,
+      year: year !== "all" ? Number(year) : undefined,
+      watch_status: watchStatus !== "all" ? watchStatus : undefined,
+      resolution: resolution !== "all" ? resolution : undefined,
+      sort_by: sortBy,
+    }),
+    [tab, search, genre, director, year, watchStatus, resolution, sortBy],
+  );
+
+  const { data: allItems = [] } = useQuery({
+    queryKey: ["media-list", "all-unfiltered"],
+    queryFn: () => api.listMedia({ sort_by: "added_desc" }),
+  });
+
+  const { data: filteredItems = [], isLoading } = useQuery({
+    queryKey: ["media-list", activeQuery],
+    queryFn: () => api.listMedia(activeQuery),
+  });
+
+  const activeMediaFilter = tab === "movie" || tab === "tv" ? tab : undefined;
+
+  const { data: filterOptions } = useQuery({
+    queryKey: ["filter-options", activeMediaFilter ?? "all"],
+    queryFn: () => api.getFilterOptions(activeMediaFilter),
+  });
+
+  // Listen for live scan progress events across all tabs
+  useEffect(() => {
+    let dismissTimer: ReturnType<typeof setTimeout> | null = null;
+    const unlistenPromise = listen<ScanProgress>("scan-progress", (event) => {
+      const p = event.payload;
+      setScanProgress(p);
+      if (p.stage === "matching" && (p.current === 0 || p.current % 4 === 0)) {
+        queryClient.invalidateQueries({ queryKey: ["media-list"] });
+        queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+      }
+      if (p.stage === "done") {
+        queryClient.invalidateQueries({ queryKey: ["media-list"] });
+        queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+        if (dismissTimer) clearTimeout(dismissTimer);
+        dismissTimer = setTimeout(() => {
+          setScanProgress(null);
+        }, 6000);
+      }
+    });
+    return () => {
+      if (dismissTimer) clearTimeout(dismissTimer);
+      unlistenPromise.then((u) => u());
+    };
+  }, [queryClient]);
+
+  // Listen for filesystem changes in watched folders
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unlistenPromise = listen("library-fs-changed", () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        handleScan();
+      }, 2000);
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      unlistenPromise.then((u) => u());
+    };
+  }, [queryClient]);
+
+  const continueWatching = useMemo(
+    () =>
+      allItems
+        .filter((i) => i.watch_status === "watching" || (i.last_watched_at && i.watch_status !== "watched"))
+        .sort((a, b) => (b.last_watched_at ?? "").localeCompare(a.last_watched_at ?? ""))
+        .slice(0, 10),
+    [allItems],
+  );
+
+  const upNextItems = useMemo(
+    () => allItems.filter((i) => i.watch_status === "plan_to_watch").slice(0, 12),
+    [allItems],
+  );
+
+  const recentlyAdded = useMemo(() => allItems.slice(0, 12), [allItems]);
+
+  const hasActiveFilters =
+    search !== "" ||
+    genre !== "all" ||
+    director !== "all" ||
+    year !== "all" ||
+    watchStatus !== "all" ||
+    resolution !== "all";
+
+  function clearFilters() {
+    setSearch("");
+    setGenre("all");
+    setDirector("all");
+    setYear("all");
+    setWatchStatus("all");
+    setResolution("all");
+  }
+
+  async function handleScan(mediaType?: "movie" | "tv"): Promise<ScanResult | null> {
+    if (scanning) return null;
+    setScanTarget(mediaType ?? "all");
+    setScanProgress({
+      stage: "scanning",
+      message:
+        mediaType === "movie"
+          ? "Scanning movie folders..."
+          : mediaType === "tv"
+            ? "Scanning TV show folders..."
+            : "Starting library scan...",
+      current: 0,
+      total: 0,
+    });
+    try {
+      const res = await api.scanLibrary(mediaType);
+      await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+      await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+      return res;
+    } catch (err) {
+      setScanProgress({
+        stage: "error",
+        message: String(err),
+        current: 0,
+        total: 0,
+      });
+      return null;
+    } finally {
+      setScanTarget(null);
+    }
+  }
+
+  async function handleRematchUnmatched(): Promise<ScanResult | null> {
+    if (scanning) return null;
+    setScanTarget("all");
+    setScanProgress({
+      stage: "matching",
+      message: "Re-matching unmatched items...",
+      current: 0,
+      total: 0,
+    });
+    try {
+      const res = await api.rematchUnmatched();
+      await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+      await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+      return res;
+    } catch (err) {
+      setScanProgress({
+        stage: "error",
+        message: String(err),
+        current: 0,
+        total: 0,
+      });
+      return null;
+    } finally {
+      setScanTarget(null);
+    }
+  }
+
+  async function handleQuickPlay(filePath: string) {
+    await api.playInPlayer(filePath);
+    await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+  }
+
+  function toggleSelectId(id: number) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      if (next.size > 0) setSelectionMode(true);
+      return next;
+    });
+  }
+
+  function clearSelection() {
+    setSelectedIds(new Set());
+    setSelectionMode(false);
+  }
+
+  async function refreshAllLists() {
+    await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+    await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+  }
+
+  async function handleRematchItems(ids: number[]) {
+    if (scanning || ids.length === 0) return;
+    setScanTarget("all");
+    setScanProgress({
+      stage: "matching",
+      message: `Re-matching ${ids.length} item(s)...`,
+      current: 0,
+      total: ids.length,
+    });
+    try {
+      await api.rematchItems(ids);
+      await refreshAllLists();
+    } catch (err) {
+      setScanProgress({
+        stage: "error",
+        message: String(err),
+        current: 0,
+        total: 0,
+      });
+    } finally {
+      setScanTarget(null);
+    }
+  }
+
+  async function handleRemoveFromLibrary(ids: number[]) {
+    if (ids.length === 0) return;
+    await api.removeMediaItems(ids, true);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.delete(id);
+      if (next.size === 0) setSelectionMode(false);
+      return next;
+    });
+    await refreshAllLists();
+  }
+
+  async function handleBulkWatchStatus(
+    status: "unwatched" | "plan_to_watch" | "watching" | "watched",
+  ) {
+    const ids = Array.from(selectedIds);
+    for (const id of ids) {
+      await api.setWatchStatus(id, status);
+    }
+    await refreshAllLists();
+  }
+
+  function handleRandomPick() {
+    const pool = filteredItems.filter((i) => i.watch_status !== "watched");
+    const source = pool.length > 0 ? pool : filteredItems;
+    if (source.length === 0) return;
+    const pick = source[Math.floor(Math.random() * source.length)];
+    openDetail(pick.id);
+  }
+
+  function openDetail(id: number) {
+    if (mainRef.current) {
+      const key = `${tab}:${watchStatus}`;
+      scrollPositionsRef.current[key] = mainRef.current.scrollTop;
+    }
+    window.history.pushState({ mediaId: id }, "");
+    setSelectedId(id);
+    requestAnimationFrame(() => {
+      if (mainRef.current) mainRef.current.scrollTop = 0;
+    });
+  }
+
+  function closeDetail(fromPopState = false) {
+    if (!fromPopState && window.history.state?.mediaId !== undefined) {
+      window.history.back();
+      return;
+    }
+    setSelectedId(null);
+    const key = `${tab}:${watchStatus}`;
+    const saved = scrollPositionsRef.current[key] ?? 0;
+    requestAnimationFrame(() => {
+      if (mainRef.current) mainRef.current.scrollTop = saved;
+    });
+  }
+
+  function switchTab(nextTab: NavTab, nextStatus?: string) {
+    if (mainRef.current && selectedId === null) {
+      const prevKey = `${tab}:${watchStatus}`;
+      scrollPositionsRef.current[prevKey] = mainRef.current.scrollTop;
+    }
+    if (nextTab !== tab && (nextTab === "movie" || nextTab === "tv")) {
+      setDirector("all");
+      setGenre("all");
+      setYear("all");
+      setResolution("all");
+    }
+    setSelectedId(null);
+    setTab(nextTab);
+    if (nextStatus !== undefined) {
+      setWatchStatus(nextStatus);
+    }
+    const targetStatus = nextStatus ?? watchStatus;
+    const nextKey = `${nextTab}:${targetStatus}`;
+    const saved = scrollPositionsRef.current[nextKey] ?? 0;
+    requestAnimationFrame(() => {
+      if (mainRef.current) mainRef.current.scrollTop = saved;
+    });
+  }
+
+  // Support Windows Mouse Back button (button 3), Alt+Left, and browser popstate
+  useEffect(() => {
+    const onPopState = () => {
+      if (selectedId !== null) {
+        closeDetail(true);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && e.key === "ArrowLeft" && selectedId !== null) {
+        e.preventDefault();
+        closeDetail();
+      }
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3 && selectedId !== null) {
+        e.preventDefault();
+        closeDetail();
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [selectedId, tab, watchStatus]);
+
+  function openDirectorFilter(dir: string) {
+    setSelectedId(null);
+    setTab("movie");
+    setDirector(dir);
+  }
+
+  function openGenreFilter(g: string) {
+    setSelectedId(null);
+    setTab("movie");
+    setGenre(g);
+  }
+
+  const appWindow = getCurrentWindow();
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-[hsl(var(--background))] text-[hsl(var(--foreground))]">
+      {/* Custom Frameless Window Titlebar */}
+      <div
+        data-tauri-drag-region
+        className="flex h-9 shrink-0 select-none items-center justify-between border-b border-[hsl(var(--border))] bg-[hsl(var(--card))]/80 px-3"
+      >
+        <div
+          data-tauri-drag-region
+          className="flex items-center gap-2 text-xs font-semibold tracking-tight text-[hsl(var(--muted-foreground))]"
+        >
+          <Clapperboard className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
+          <span data-tauri-drag-region>FrameVault</span>
+        </div>
+
+        <div className="flex items-center gap-0.5">
+          <button
+            onClick={() => appWindow.minimize()}
+            title="Minimize"
+            className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={() => appWindow.toggleMaximize()}
+            title="Maximize / Restore"
+            className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+          >
+            <Square className="h-3 w-3" />
+          </button>
+          <button
+            onClick={() => appWindow.close()}
+            title="Close"
+            className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-red-500/80 hover:text-white cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-1 overflow-hidden">
+        {/* Sidebar */}
+        <aside className="flex w-56 shrink-0 flex-col border-r border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 p-3 pt-4">
+          <nav className="flex-1 space-y-1 overflow-y-auto pr-1">
+            <button
+              onClick={() => switchTab("home")}
+              className={cn(
+                "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer",
+                tab === "home" && selectedId === null
+                  ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                  : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
+              )}
+            >
+              <HomeIcon className="h-4 w-4" />
+              Home
+            </button>
+
+            {/* Collapsible Movies Menu */}
+            <div>
+              <div className="flex items-center">
+                <button
+                  onClick={() => switchTab("movie", "all")}
+                  className={cn(
+                    "flex flex-1 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer",
+                    tab === "movie" && watchStatus === "all" && selectedId === null
+                      ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                      : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
+                  )}
+                >
+                  <Film className="h-4 w-4" />
+                  Movies
+                </button>
+                <button
+                  onClick={() => setMoviesExpanded((v) => !v)}
+                  className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                  title={moviesExpanded ? "Collapse" : "Expand"}
+                >
+                  {moviesExpanded ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+              {moviesExpanded && (
+                <div className="ml-6 mt-0.5 space-y-0.5 border-l border-[hsl(var(--border))] pl-2">
+                  {[
+                    { id: "all", label: "All Movies" },
+                    { id: "plan_to_watch", label: "Up Next" },
+                    { id: "watching", label: "Watching" },
+                    { id: "watched", label: "Watched" },
+                    { id: "unwatched", label: "Unwatched" },
+                  ].map((sub) => (
+                    <button
+                      key={sub.id}
+                      onClick={() => switchTab("movie", sub.id)}
+                      className={cn(
+                        "flex w-full items-center rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                        tab === "movie" && watchStatus === sub.id && selectedId === null
+                          ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                          : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
+                      )}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Collapsible TV Shows Menu */}
+            <div>
+              <div className="flex items-center">
+                <button
+                  onClick={() => switchTab("tv", "all")}
+                  className={cn(
+                    "flex flex-1 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer",
+                    tab === "tv" && watchStatus === "all" && selectedId === null
+                      ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                      : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
+                  )}
+                >
+                  <Tv className="h-4 w-4" />
+                  TV Shows
+                </button>
+                <button
+                  onClick={() => setTvExpanded((v) => !v)}
+                  className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                  title={tvExpanded ? "Collapse" : "Expand"}
+                >
+                  {tvExpanded ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+              {tvExpanded && (
+                <div className="ml-6 mt-0.5 space-y-0.5 border-l border-[hsl(var(--border))] pl-2">
+                  {[
+                    { id: "all", label: "All Shows" },
+                    { id: "plan_to_watch", label: "Up Next" },
+                    { id: "watching", label: "Watching" },
+                    { id: "watched", label: "Watched" },
+                    { id: "unwatched", label: "Unwatched" },
+                  ].map((sub) => (
+                    <button
+                      key={sub.id}
+                      onClick={() => switchTab("tv", sub.id)}
+                      className={cn(
+                        "flex w-full items-center rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                        tab === "tv" && watchStatus === sub.id && selectedId === null
+                          ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                          : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
+                      )}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              onClick={() => switchTab("settings")}
+              className={cn(
+                "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer",
+                tab === "settings" && selectedId === null
+                  ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                  : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
+              )}
+            >
+              <Settings className="h-4 w-4" />
+              Settings
+            </button>
+        </nav>
+
+        <div className="mt-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 p-3 text-xs text-[hsl(var(--muted-foreground))]">
+          <div className="font-medium text-[hsl(var(--foreground))]">
+            {allItems.length} Titles Indexed
+          </div>
+          <div className="mt-0.5">
+            {allItems.filter((i) => i.media_type === "movie").length} Movies •{" "}
+            {allItems.filter((i) => i.media_type === "tv").length} Shows
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex flex-1 flex-col overflow-hidden">
+        {/* Top Bar */}
+        <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-[hsl(var(--border))] px-6">
+          <div className="flex flex-1 items-center gap-3 max-w-xl">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+              <Input
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  if (tab === "settings" || tab === "home") {
+                    setTab("movie");
+                    setSelectedId(null);
+                  }
+                }}
+                placeholder="Filter by title, director, actor..."
+                className="pl-9"
+              />
+            </div>
+            <Button
+              variant="outline"
+              onClick={() => setCmdOpen(true)}
+              className="hidden sm:inline-flex text-xs text-[hsl(var(--muted-foreground))]"
+            >
+              Quick Search
+              <kbd className="ml-1 rounded border border-[hsl(var(--border))] px-1.5 py-0.5 text-[10px]">
+                Ctrl+K
+              </kbd>
+            </Button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setAddFolderOpen(true)}
+              title="Scan a specific folder as one Movie or TV Show"
+            >
+              <FolderPlus className="h-4 w-4" />
+              Import Title Folder
+            </Button>
+            {filteredItems.length > 0 && tab !== "settings" && (
+              <Button variant="outline" onClick={handleRandomPick}>
+                <Shuffle className="h-4 w-4" />
+                Pick Something
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              onClick={() => handleScan()}
+              disabled={scanning}
+            >
+              {scanning ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+              {scanning ? "Scanning..." : "Scan"}
+            </Button>
+          </div>
+        </header>
+
+        {/* Scrollable Body */}
+        <main ref={mainRef} className="flex-1 overflow-y-auto p-6">
+          {selectedId !== null ? (
+            <MediaDetailView
+              mediaId={selectedId}
+              onBack={() => closeDetail()}
+              onFilterByDirector={openDirectorFilter}
+              onFilterByGenre={openGenreFilter}
+            />
+          ) : tab === "settings" ? (
+            <SettingsView
+              scanTarget={scanTarget}
+              onStartScan={handleScan}
+              onRematchUnmatched={handleRematchUnmatched}
+            />
+          ) : tab === "home" ? (
+            <div className="space-y-8 pb-12">
+              {allItems.length === 0 ? (
+                <div className="mx-auto mt-16 max-w-md rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-8 text-center space-y-4">
+                  <Clapperboard className="mx-auto h-10 w-10 text-[hsl(var(--primary))]" />
+                  <h2 className="text-lg font-semibold">
+                    Welcome to FrameVault
+                  </h2>
+                  <p className="text-sm text-[hsl(var(--muted-foreground))]">
+                    Add your movie and TV show folders in Settings and paste your TMDB API key to automatically build your local cinema library.
+                  </p>
+                  <Button onClick={() => setTab("settings")}>
+                    Open Settings & Add Folders
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  {continueWatching.length > 0 && (
+                    <section className="space-y-3">
+                      <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                        Continue Watching
+                      </h2>
+                      <div className={gridClass}>
+                        {continueWatching.map((item) => (
+                          <MediaCard
+                            key={item.id}
+                            item={item}
+                            onSelect={(i) => openDetail(i.id)}
+                            onQuickPlay={handleQuickPlay}
+                            onContextMenu={(e, it) =>
+                              setContextMenu({ x: e.clientX, y: e.clientY, item: it })
+                            }
+                            selectionMode={selectionMode}
+                            selected={selectedIds.has(item.id)}
+                            onToggleSelect={toggleSelectId}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {upNextItems.length > 0 && (
+                    <section className="space-y-3">
+                      <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                        Up Next
+                      </h2>
+                      <div className={gridClass}>
+                        {upNextItems.map((item) => (
+                          <MediaCard
+                            key={item.id}
+                            item={item}
+                            onSelect={(i) => openDetail(i.id)}
+                            onQuickPlay={handleQuickPlay}
+                            onContextMenu={(e, it) =>
+                              setContextMenu({ x: e.clientX, y: e.clientY, item: it })
+                            }
+                            selectionMode={selectionMode}
+                            selected={selectedIds.has(item.id)}
+                            onToggleSelect={toggleSelectId}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  <section className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                        Recently Added
+                      </h2>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => switchTab("movie", "all")}
+                      >
+                        Browse All
+                      </Button>
+                    </div>
+                    <div className={gridClass}>
+                      {recentlyAdded.map((item) => (
+                        <MediaCard
+                          key={item.id}
+                          item={item}
+                          onSelect={(i) => openDetail(i.id)}
+                          onQuickPlay={handleQuickPlay}
+                          onContextMenu={(e, it) =>
+                            setContextMenu({ x: e.clientX, y: e.clientY, item: it })
+                          }
+                          selectionMode={selectionMode}
+                          selected={selectedIds.has(item.id)}
+                          onToggleSelect={toggleSelectId}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                </>
+              )}
+            </div>
+          ) : (
+            /* Movies / TV Shows Library View */
+            <div className="space-y-5 pb-12">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h1 className="text-sm font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                  {tab === "movie" ? "Movies" : "TV Shows"}
+                  <span className="ml-2 font-normal opacity-75">
+                    ({filteredItems.length})
+                  </span>
+                </h1>
+
+                {/* Filter Bar */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Card Size Toggle */}
+                  <div className="inline-flex h-8 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
+                    {(
+                      [
+                        { id: "small", label: "Small Posters", Icon: Grid3X3 },
+                        { id: "medium", label: "Medium Posters", Icon: LayoutGrid },
+                        { id: "large", label: "Large Posters", Icon: Grid2X2 },
+                      ] as const
+                    ).map(({ id, label, Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => updateCardSize(id)}
+                        title={label}
+                        className={cn(
+                          "flex h-6.5 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
+                          cardSize === id
+                            ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                            : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                      </button>
+                    ))}
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setAddFolderOpen(true)}
+                  >
+                    <FolderPlus className="h-3.5 w-3.5" />
+                    Add Title Folder
+                  </Button>
+                  <Button
+                    variant={selectionMode ? "secondary" : "outline"}
+                    size="sm"
+                    onClick={() => {
+                      if (selectionMode) clearSelection();
+                      else setSelectionMode(true);
+                    }}
+                  >
+                    <CheckSquare className="h-3.5 w-3.5" />
+                    {selectionMode ? "Done Selecting" : "Select"}
+                  </Button>
+                  {selectionMode && filteredItems.length > 0 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        setSelectedIds(new Set(filteredItems.map((i) => i.id)))
+                      }
+                    >
+                      Select All
+                    </Button>
+                  )}
+                  <Select
+                    size="sm"
+                    value={genre}
+                    onChange={(e) => setGenre(e.target.value)}
+                  >
+                    <option value="all">All Genres</option>
+                    {filterOptions?.genres.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </Select>
+
+                  <Select
+                    size="sm"
+                    value={year}
+                    onChange={(e) => setYear(e.target.value)}
+                  >
+                    <option value="all">All Years</option>
+                    {filterOptions?.years.map((y) => (
+                      <option key={y} value={String(y)}>
+                        {y}
+                      </option>
+                    ))}
+                  </Select>
+
+                  <Select
+                    size="sm"
+                    value={director}
+                    onChange={(e) => setDirector(e.target.value)}
+                  >
+                    <option value="all">All Directors</option>
+                    {filterOptions?.directors.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </Select>
+
+                  <Select
+                    size="sm"
+                    value={watchStatus}
+                    onChange={(e) => setWatchStatus(e.target.value)}
+                  >
+                    <option value="all">Any Status</option>
+                    <option value="unwatched">Unwatched</option>
+                    <option value="plan_to_watch">Up Next</option>
+                    <option value="watching">Watching</option>
+                    <option value="watched">Watched</option>
+                  </Select>
+
+                  <Select
+                    size="sm"
+                    value={resolution}
+                    onChange={(e) => setResolution(e.target.value)}
+                  >
+                    <option value="all">Any Quality</option>
+                    {filterOptions?.resolutions.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </Select>
+
+                  <Select
+                    size="sm"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value)}
+                  >
+                    <option value="added_desc">Recently Added</option>
+                    <option value="year_desc">Release Year</option>
+                    <option value="rating_desc">TMDB Rating</option>
+                    <option value="title_asc">Title (A–Z)</option>
+                    <option value="last_watched_desc">Last Watched</option>
+                  </Select>
+
+                  {hasActiveFilters && (
+                    <Button variant="ghost" size="sm" onClick={clearFilters}>
+                      <X className="h-3.5 w-3.5" />
+                      Clear
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {isLoading ? (
+                <div className="py-16 text-center text-sm text-[hsl(var(--muted-foreground))]">
+                  Loading library...
+                </div>
+              ) : filteredItems.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] py-16 text-center text-sm text-[hsl(var(--muted-foreground))]">
+                  No items match your current filters.
+                </div>
+              ) : (
+                <div className={gridClass}>
+                  {filteredItems.map((item: MediaItem) => (
+                    <MediaCard
+                      key={item.id}
+                      item={item}
+                      onSelect={(i) => openDetail(i.id)}
+                      onQuickPlay={handleQuickPlay}
+                      onContextMenu={(e, it) =>
+                        setContextMenu({ x: e.clientX, y: e.clientY, item: it })
+                      }
+                      selectionMode={selectionMode}
+                      selected={selectedIds.has(item.id)}
+                      onToggleSelect={toggleSelectId}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+      </div>
+
+      <CommandSearch
+        open={cmdOpen}
+        onOpenChange={setCmdOpen}
+        items={allItems}
+        onSelect={(item) => openDetail(item.id)}
+      />
+
+      {/* Right-click Context Menu */}
+      {contextMenu && (
+        <MediaContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          item={contextMenu.item}
+          selected={selectedIds.has(contextMenu.item.id)}
+          onClose={() => setContextMenu(null)}
+          onPlay={handleQuickPlay}
+          onFixMatch={(it) => setFixMatchItem(it)}
+          onChangePoster={(it) => setChangePosterItem(it)}
+          onRematchAuto={(it) => handleRematchItems([it.id])}
+          onSetStatus={async (it, status) => {
+            await api.setWatchStatus(it.id, status);
+            await refreshAllLists();
+          }}
+          onOpenExplorer={(path) => api.openInExplorer(path)}
+          onApplyFolderPoster={async (it) => {
+            const count = await api.applyFolderPosters([it.id]);
+            setScanProgress({
+              stage: "done",
+              message:
+                count > 0
+                  ? `Applied folder poster for ${it.title}`
+                  : `Skipped ${it.title} (no dedicated folder)`,
+              current: 1,
+              total: 1,
+            });
+          }}
+          onResetFolderPoster={async (it) => {
+            await api.resetFolderPosters([it.id]);
+            setScanProgress({
+              stage: "done",
+              message: `Reset folder icon for ${it.title}`,
+              current: 1,
+              total: 1,
+            });
+          }}
+          onToggleSelect={toggleSelectId}
+          onRemoveFromLibrary={(it) => handleRemoveFromLibrary([it.id])}
+        />
+      )}
+
+      {/* Fix Match Modal (opened from Context Menu) */}
+      {fixMatchItem && (
+        <FixMatchDialog
+          open={true}
+          onOpenChange={(open) => {
+            if (!open) setFixMatchItem(null);
+          }}
+          mediaId={fixMatchItem.id}
+          initialTitle={fixMatchItem.title}
+          initialType={fixMatchItem.media_type}
+          initialYear={fixMatchItem.year}
+          onMatched={refreshAllLists}
+        />
+      )}
+
+      {/* Import Specific Folder as Movie / TV Show */}
+      <AddTitleFolderDialog
+        open={addFolderOpen}
+        onOpenChange={setAddFolderOpen}
+        defaultType={tab === "tv" ? "tv" : "movie"}
+        onImported={async (newId) => {
+          await refreshAllLists();
+          openDetail(newId);
+        }}
+      />
+
+      {/* Change Poster Modal (opened from Context Menu) */}
+      {changePosterItem && (
+        <ChangePosterDialog
+          item={changePosterItem}
+          open={true}
+          onOpenChange={(open) => {
+            if (!open) setChangePosterItem(null);
+          }}
+          onUpdated={async () => {
+            await refreshAllLists();
+            await queryClient.invalidateQueries({
+              queryKey: ["media-detail", changePosterItem.id],
+            });
+          }}
+        />
+      )}
+
+      {/* Floating Multi-Action Bar */}
+      {selectedIds.size > 0 && (
+        <div className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 px-4 py-2.5 shadow-2xl backdrop-blur-md">
+          <span className="mr-1 text-xs font-semibold text-[hsl(var(--primary))]">
+            {selectedIds.size} selected
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              const source = tab === "movie" || tab === "tv" ? filteredItems : allItems;
+              setSelectedIds(new Set(source.map((i) => i.id)));
+            }}
+          >
+            Select All
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={scanning}
+            onClick={() => handleRematchItems(Array.from(selectedIds))}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Re-match
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={async () => {
+              const ids = Array.from(selectedIds);
+              const count = await api.applyFolderPosters(ids);
+              setScanProgress({
+                stage: "done",
+                message: `Applied folder posters to ${count} of ${ids.length} item(s)`,
+                current: count,
+                total: ids.length,
+              });
+            }}
+          >
+            <FolderCheck className="h-3.5 w-3.5 text-emerald-400" />
+            Folder Posters
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => handleBulkWatchStatus("plan_to_watch")}
+          >
+            <Bookmark className="h-3.5 w-3.5 text-amber-400" />
+            Up Next
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => handleBulkWatchStatus("watched")}
+          >
+            <Check className="h-3.5 w-3.5" />
+            Watched
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => handleBulkWatchStatus("unwatched")}
+          >
+            Unwatched
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            onClick={() => handleRemoveFromLibrary(Array.from(selectedIds))}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Remove
+          </Button>
+          <Button size="sm" variant="ghost" onClick={clearSelection}>
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
+
+      {/* Persistent Scan Progress Toast */}
+      {scanProgress && (
+        <div className="fixed bottom-5 right-5 z-50 w-80 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 p-4 shadow-2xl backdrop-blur-md">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              {scanProgress.stage === "done" ? (
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+              ) : scanProgress.stage === "error" ? (
+                <span className="h-2 w-2 rounded-full bg-red-400" />
+              ) : (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[hsl(var(--primary))]" />
+              )}
+              <span>
+                {scanProgress.stage === "scanning"
+                  ? "Scanning Folders"
+                  : scanProgress.stage === "matching"
+                    ? "Matching TMDB Metadata"
+                    : scanProgress.stage === "done"
+                      ? "Scan Complete"
+                      : "Scan Notice"}
+              </span>
+            </div>
+            {scanProgress.stage === "scanning" ||
+            scanProgress.stage === "matching" ? (
+              <button
+                onClick={() => api.cancelScan()}
+                className="shrink-0 rounded border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-medium text-red-400 hover:bg-red-500/20 cursor-pointer"
+              >
+                Cancel
+              </button>
+            ) : (
+              <button
+                onClick={() => setScanProgress(null)}
+                className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <p className="mt-1.5 truncate text-xs text-[hsl(var(--muted-foreground))]">
+            {scanProgress.message}
+          </p>
+
+          {scanProgress.stage === "matching" && scanProgress.total > 0 && (
+            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[hsl(var(--secondary))]">
+              <div
+                className="h-full rounded-full bg-[hsl(var(--primary))] transition-all duration-300"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round((scanProgress.current / scanProgress.total) * 100),
+                  )}%`,
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

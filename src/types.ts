@@ -1,0 +1,111 @@
+export interface AppSettings {
+  tmdb_api_key: string;
+  player_path: string;
+  auto_apply_folder_posters: boolean;
+}
+
+export interface WatchedFolder {
+  id: number;
+  path: string;
+  media_hint: "auto" | "movie" | "tv";
+  created_at: string;
+}
+
+export interface MediaItem {
+  id: number;
+  tmdb_id: number | null;
+  media_type: "movie" | "tv";
+  title: string;
+  original_title: string | null;
+  year: number | null;
+  overview: string | null;
+  director: string | null;
+  genres: string[];
+  cast_members: string[];
+  rating: number | null;
+  runtime: number | null;
+  poster_local_path: string | null;
+  backdrop_local_path: string | null;
+  watch_status: "unwatched" | "plan_to_watch" | "watching" | "watched";
+  last_watched_at: string | null;
+  added_at: string;
+  resolution: string | null;
+  has_subtitles: boolean;
+  file_count: number;
+  watched_episodes: number;
+  total_episodes: number;
+  next_episode_label: string | null;
+  next_episode_file_path: string | null;
+  next_episode_id: number | null;
+  primary_file_path: string | null;
+}
+
+export interface MediaFile {
+  id: number;
+  media_item_id: number;
+  folder_id: number | null;
+  file_path: string;
+  file_name: string;
+  file_size: number;
+  season: number | null;
+  episode: number | null;
+  episode_title: string | null;
+  resolution: string | null;
+  has_subtitles: boolean;
+  watched: boolean;
+  last_watched_at: string | null;
+  added_at: string;
+}
+
+export interface MediaDetail {
+  item: MediaItem;
+  files: MediaFile[];
+}
+
+export interface FilterOptions {
+  genres: string[];
+  directors: string[];
+  years: number[];
+  resolutions: string[];
+}
+
+export interface MediaQuery {
+  media_type?: string;
+  search?: string;
+  genre?: string;
+  director?: string;
+  year?: number;
+  watch_status?: string;
+  resolution?: string;
+  folder_id?: number;
+  sort_by?: string;
+}
+
+export interface ScanResult {
+  files_found: number;
+  new_files: number;
+  removed_files: number;
+  tmdb_matched: number;
+}
+
+export interface ScanProgress {
+  stage: "scanning" | "matching" | "done" | "error";
+  message: string;
+  current: number;
+  total: number;
+}
+
+export interface TmdbSearchCandidate {
+  tmdb_id: number;
+  media_type: "movie" | "tv";
+  title: string;
+  year: number | null;
+  overview: string | null;
+  poster_url: string | null;
+}
+
+export interface TmdbPosterOption {
+  file_path: string;
+  preview_url: string;
+  language: string | null;
+}

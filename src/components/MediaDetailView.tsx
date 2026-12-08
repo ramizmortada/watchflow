@@ -1,0 +1,431 @@
+import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowLeft,
+  Bookmark,
+  Check,
+  CheckCheck,
+  CheckCircle2,
+  Clock,
+  Film,
+  FolderOpen,
+  Play,
+  Sparkles,
+  Star,
+  Subtitles,
+  Wrench,
+} from "lucide-react";
+import { api, localImageUrl } from "@/lib/api";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { FixMatchDialog } from "@/components/FixMatchDialog";
+import { cn } from "@/lib/utils";
+
+function FileThumbnail({
+  fileId,
+  filePath,
+  fallbackUrl,
+}: {
+  fileId: number;
+  filePath: string;
+  fallbackUrl: string | null;
+}) {
+  const { data: thumbPath } = useQuery({
+    queryKey: ["file-thumb", fileId],
+    queryFn: () => api.getFileThumbnail(fileId, filePath),
+    staleTime: Infinity,
+  });
+
+  const src = localImageUrl(thumbPath ?? null) ?? fallbackUrl;
+
+  return (
+    <div className="relative h-20 w-36 shrink-0 overflow-hidden rounded-lg border border-[hsl(var(--border))] bg-zinc-900 flex items-center justify-center">
+      {src ? (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <Film className="h-5 w-5 text-[hsl(var(--muted-foreground))] opacity-40" />
+      )}
+    </div>
+  );
+}
+
+interface MediaDetailViewProps {
+  mediaId: number;
+  onBack: () => void;
+  onFilterByDirector: (director: string) => void;
+  onFilterByGenre: (genre: string) => void;
+}
+
+export function MediaDetailView({
+  mediaId,
+  onBack,
+  onFilterByDirector,
+  onFilterByGenre,
+}: MediaDetailViewProps) {
+  const queryClient = useQueryClient();
+  const [fixMatchOpen, setFixMatchOpen] = useState(false);
+  const [activeSeason, setActiveSeason] = useState<number | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const { data, isLoading } = useQuery({
+    queryKey: ["media-detail", mediaId],
+    queryFn: () => api.getMediaDetail(mediaId),
+  });
+
+  const seasons = useMemo(() => {
+    if (!data) return [];
+    const set = new Set<number>();
+    for (const f of data.files) {
+      set.add(f.season ?? 1);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [data]);
+
+  const currentSeason = activeSeason ?? seasons[0] ?? 1;
+
+  if (isLoading || !data) {
+    return (
+      <div className="flex h-64 items-center justify-center text-sm text-[hsl(var(--muted-foreground))]">
+        Loading details...
+      </div>
+    );
+  }
+
+  const { item, files } = data;
+  const backdropUrl = localImageUrl(item.backdrop_local_path);
+  const posterUrl = localImageUrl(item.poster_local_path);
+  const playTarget =
+    item.media_type === "tv"
+      ? item.next_episode_file_path || item.primary_file_path
+      : item.primary_file_path;
+
+  async function refresh() {
+    await queryClient.invalidateQueries({ queryKey: ["media-detail", mediaId] });
+    await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+    await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+  }
+
+  async function handlePlay(path: string) {
+    setActionError(null);
+    try {
+      await api.playInPlayer(path);
+      await refresh();
+    } catch (err) {
+      setActionError(String(err));
+    }
+  }
+
+  async function handleToggleWatchStatus() {
+    const next = item.watch_status === "watched" ? "unwatched" : "watched";
+    await api.setWatchStatus(item.id, next);
+    await refresh();
+  }
+
+  async function handleToggleEpisode(fileId: number, watched: boolean) {
+    await api.setFileWatched(fileId, !watched);
+    await refresh();
+  }
+
+  const seasonFiles =
+    item.media_type === "tv"
+      ? files.filter((f) => (f.season ?? 1) === currentSeason)
+      : files;
+
+  return (
+    <div className="space-y-6 pb-12">
+      {/* Hero with backdrop */}
+      <div className="relative overflow-hidden rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
+        {backdropUrl && (
+          <img
+            src={backdropUrl}
+            alt=""
+            className="absolute inset-0 h-full w-full object-cover opacity-25 blur-[2px]"
+          />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-[hsl(var(--card))] via-[hsl(var(--card))]/80 to-transparent" />
+
+        <div className="relative z-10 p-6 md:p-8">
+          <div className="mb-6 flex items-center justify-between">
+            <Button variant="secondary" size="sm" onClick={onBack}>
+              <ArrowLeft className="h-4 w-4" />
+              Back to Library
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setFixMatchOpen(true)}
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              Fix Match
+            </Button>
+          </div>
+
+          <div className="flex flex-col gap-6 md:flex-row">
+            {/* Poster */}
+            <div className="aspect-[2/3] w-44 shrink-0 self-start overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-zinc-900 shadow-2xl">
+              {posterUrl ? (
+                <img
+                  src={posterUrl}
+                  alt={item.title}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-xs text-[hsl(var(--muted-foreground))]">
+                  No Poster
+                </div>
+              )}
+            </div>
+
+            {/* Metadata */}
+            <div className="flex-1 space-y-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="secondary">
+                    {item.media_type === "tv" ? "TV Series" : "Movie"}
+                  </Badge>
+                  {item.resolution && (
+                    <Badge variant="secondary">{item.resolution}</Badge>
+                  )}
+                  {item.has_subtitles && (
+                    <Badge variant="success">
+                      <Subtitles className="h-3 w-3" /> Subtitles
+                    </Badge>
+                  )}
+                  {item.watch_status === "watched" && (
+                    <Badge variant="success">
+                      <CheckCircle2 className="h-3 w-3" /> Watched
+                    </Badge>
+                  )}
+                </div>
+
+                <h1 className="mt-3 text-3xl font-bold tracking-tight">
+                  {item.title}{" "}
+                  {item.year && (
+                    <span className="font-normal text-[hsl(var(--muted-foreground))]">
+                      ({item.year})
+                    </span>
+                  )}
+                </h1>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-sm text-[hsl(var(--muted-foreground))]">
+                {item.rating && (
+                  <span className="inline-flex items-center gap-1.5 font-medium text-amber-400">
+                    <Star className="h-4 w-4 fill-amber-400" />
+                    {item.rating.toFixed(1)}
+                  </span>
+                )}
+                {item.runtime && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock className="h-4 w-4" />
+                    {item.runtime} min
+                  </span>
+                )}
+                {item.director && (
+                  <span>
+                    Director:{" "}
+                    <button
+                      onClick={() => onFilterByDirector(item.director!)}
+                      className="font-medium text-[hsl(var(--foreground))] hover:text-[hsl(var(--primary))] underline-offset-4 hover:underline cursor-pointer"
+                    >
+                      {item.director}
+                    </button>
+                  </span>
+                )}
+              </div>
+
+              {item.genres.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {item.genres.map((g) => (
+                    <button
+                      key={g}
+                      onClick={() => onFilterByGenre(g)}
+                      className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-2.5 py-1 text-xs hover:border-[hsl(var(--primary))]/50 hover:text-[hsl(var(--primary))] cursor-pointer"
+                    >
+                      {g}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {item.overview && (
+                <p className="max-w-3xl text-sm leading-relaxed text-zinc-300">
+                  {item.overview}
+                </p>
+              )}
+
+              {item.cast_members.length > 0 && (
+                <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                  <span className="font-medium text-zinc-300">Cast:</span>{" "}
+                  {item.cast_members.join(", ")}
+                </p>
+              )}
+
+              {/* Actions */}
+              <div className="flex flex-wrap items-center gap-3 pt-2">
+                {playTarget && (
+                  <Button size="lg" onClick={() => handlePlay(playTarget)}>
+                    <Play className="h-4 w-4 fill-current" />
+                    {item.next_episode_label
+                      ? `Continue (${item.next_episode_label})`
+                      : "Play in PotPlayer"}
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  className="w-40 justify-center"
+                  onClick={handleToggleWatchStatus}
+                >
+                  {item.watch_status === "watched" ? (
+                    <CheckCheck className="h-4 w-4 text-emerald-400" />
+                  ) : (
+                    <Check className="h-4 w-4" />
+                  )}
+                  {item.watch_status === "watched" ? "Watched" : "Mark Watched"}
+                </Button>
+                <Button
+                  variant={
+                    item.watch_status === "plan_to_watch" ? "default" : "outline"
+                  }
+                  size="lg"
+                  onClick={async () => {
+                    const next =
+                      item.watch_status === "plan_to_watch"
+                        ? "unwatched"
+                        : "plan_to_watch";
+                    await api.setWatchStatus(item.id, next);
+                    await refresh();
+                  }}
+                >
+                  <Bookmark className="h-4 w-4" />
+                  {item.watch_status === "plan_to_watch"
+                    ? "In Up Next"
+                    : "Up Next"}
+                </Button>
+                {playTarget && (
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    onClick={() => api.openInExplorer(playTarget)}
+                  >
+                    <FolderOpen className="h-4 w-4" />
+                    Show in Explorer
+                  </Button>
+                )}
+              </div>
+
+              {actionError && (
+                <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+                  {actionError}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Episodes or Local Files */}
+      <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+            {item.media_type === "tv" ? "Episodes on Disk" : "Local Video Files"}
+          </h2>
+
+          {item.media_type === "tv" && seasons.length > 1 && (
+            <div className="flex flex-wrap gap-1.5">
+              {seasons.map((s) => (
+                <Button
+                  key={s}
+                  size="sm"
+                  variant={currentSeason === s ? "default" : "secondary"}
+                  onClick={() => setActiveSeason(s)}
+                >
+                  Season {s}
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2.5">
+          {seasonFiles.map((file) => (
+            <div
+              key={file.id}
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3 transition-opacity",
+                file.watched && "opacity-50 hover:opacity-90",
+              )}
+            >
+              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                <FileThumbnail
+                  fileId={file.id}
+                  filePath={file.file_path}
+                  fallbackUrl={backdropUrl}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    {file.season !== null && file.episode !== null && (
+                      <Badge variant="outline">
+                        S{String(file.season).padStart(2, "0")}E
+                        {String(file.episode).padStart(2, "0")}
+                      </Badge>
+                    )}
+                    <span className="truncate text-sm font-medium">
+                      {file.episode_title || file.file_name}
+                    </span>
+                    {file.resolution && (
+                      <Badge variant="secondary">{file.resolution}</Badge>
+                    )}
+                    {file.has_subtitles && (
+                      <Badge variant="success">SRT</Badge>
+                    )}
+                  </div>
+                  <p className="mt-1 truncate text-xs text-[hsl(var(--muted-foreground))]">
+                    {file.file_path}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  className="w-32 justify-center"
+                  variant={file.watched ? "secondary" : "outline"}
+                  onClick={() => handleToggleEpisode(file.id, file.watched)}
+                >
+                  {file.watched ? (
+                    <CheckCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5" />
+                  )}
+                  {file.watched ? "Watched" : "Mark Watched"}
+                </Button>
+                <Button size="sm" onClick={() => handlePlay(file.file_path)}>
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  Play
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <FixMatchDialog
+        open={fixMatchOpen}
+        onOpenChange={setFixMatchOpen}
+        mediaId={item.id}
+        initialTitle={item.title}
+        initialType={item.media_type}
+        initialYear={item.year}
+        onMatched={refresh}
+      />
+    </div>
+  );
+}

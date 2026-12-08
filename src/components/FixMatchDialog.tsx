@@ -1,0 +1,166 @@
+import { useState } from "react";
+import { Loader2, Search } from "lucide-react";
+import { api } from "@/lib/api";
+import type { TmdbSearchCandidate } from "@/types";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+
+interface FixMatchDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  mediaId: number;
+  initialTitle: string;
+  initialType: "movie" | "tv";
+  initialYear: number | null;
+  onMatched: () => void;
+}
+
+export function FixMatchDialog({
+  open,
+  onOpenChange,
+  mediaId,
+  initialTitle,
+  initialType,
+  initialYear,
+  onMatched,
+}: FixMatchDialogProps) {
+  const [query, setQuery] = useState(initialTitle);
+  const [mediaType, setMediaType] = useState<"movie" | "tv">(initialType);
+  const [year, setYear] = useState(initialYear ? String(initialYear) : "");
+  const [results, setResults] = useState<TmdbSearchCandidate[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [applyingId, setApplyingId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSearch(e: React.FormEvent) {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    try {
+      const parsedYear = year.trim() ? Number(year.trim()) : null;
+      const list = await api.searchTmdb(query, mediaType, parsedYear);
+      setResults(list);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleApply(candidate: TmdbSearchCandidate) {
+    setApplyingId(candidate.tmdb_id);
+    setError(null);
+    try {
+      await api.fixTmdbMatch(mediaId, candidate.tmdb_id, candidate.media_type);
+      onMatched();
+      onOpenChange(false);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setApplyingId(null);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent onClose={() => onOpenChange(false)} className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Fix TMDB Match</DialogTitle>
+          <DialogDescription>
+            Search by title, or paste a TMDB ID / URL (e.g. for generic titles like &quot;Days&quot;).
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleSearch} className="flex flex-wrap gap-2">
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Title, TMDB ID, or TMDB URL..."
+            className="flex-1 min-w-44"
+          />
+          <Select
+            value={mediaType}
+            onChange={(e) => setMediaType(e.target.value as "movie" | "tv")}
+          >
+            <option value="movie">Movie</option>
+            <option value="tv">TV Show</option>
+          </Select>
+          <Input
+            value={year}
+            onChange={(e) => setYear(e.target.value)}
+            placeholder="Year"
+            className="w-24"
+          />
+          <Button type="submit" disabled={loading}>
+            {loading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Search className="h-4 w-4" />
+            )}
+            Search
+          </Button>
+        </form>
+
+        {error && (
+          <p className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+            {error}
+          </p>
+        )}
+
+        <div className="mt-4 max-h-80 space-y-2 overflow-y-auto pr-1">
+          {results.map((c) => (
+            <div
+              key={`${c.media_type}-${c.tmdb_id}`}
+              className="flex items-center justify-between gap-3 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-2.5"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                {c.poster_url ? (
+                  <img
+                    src={c.poster_url}
+                    alt={c.title}
+                    className="h-14 w-10 rounded object-cover shrink-0"
+                  />
+                ) : (
+                  <div className="h-14 w-10 rounded bg-zinc-800 shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <div className="font-medium text-sm truncate">
+                    {c.title}{" "}
+                    {c.year && (
+                      <span className="text-[hsl(var(--muted-foreground))]">
+                        ({c.year})
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[hsl(var(--muted-foreground))] line-clamp-2">
+                    {c.overview || "No overview available."}
+                  </p>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={applyingId !== null}
+                onClick={() => handleApply(c)}
+              >
+                {applyingId === c.tmdb_id ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  "Select"
+                )}
+              </Button>
+            </div>
+          ))}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

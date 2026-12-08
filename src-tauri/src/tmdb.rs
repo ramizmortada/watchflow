@@ -1,0 +1,491 @@
+use crate::db::Database;
+use crate::folder_icon;
+use crate::models::{TmdbPosterOption, TmdbSearchCandidate};
+use rusqlite::{params, OptionalExtension};
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+
+const TMDB_BASE: &str = "https://api.themoviedb.org/3";
+const TMDB_IMG_POSTER: &str = "https://image.tmdb.org/t/p/w780";
+const TMDB_IMG_BACKDROP: &str = "https://image.tmdb.org/t/p/w1280";
+
+#[derive(Deserialize)]
+struct SearchResponse {
+    results: Vec<SearchResultItem>,
+}
+
+#[derive(Deserialize)]
+struct SearchResultItem {
+    id: i64,
+    title: Option<String>,
+    name: Option<String>,
+    release_date: Option<String>,
+    first_air_date: Option<String>,
+    overview: Option<String>,
+    poster_path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DetailResponse {
+    id: i64,
+    title: Option<String>,
+    name: Option<String>,
+    original_title: Option<String>,
+    original_name: Option<String>,
+    release_date: Option<String>,
+    first_air_date: Option<String>,
+    overview: Option<String>,
+    vote_average: Option<f64>,
+    runtime: Option<i32>,
+    episode_run_time: Option<Vec<i32>>,
+    poster_path: Option<String>,
+    backdrop_path: Option<String>,
+    genres: Option<Vec<GenreItem>>,
+    created_by: Option<Vec<CreatorItem>>,
+    credits: Option<Credits>,
+}
+
+#[derive(Deserialize)]
+struct GenreItem {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct CreatorItem {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Credits {
+    cast: Option<Vec<CastItem>>,
+    crew: Option<Vec<CrewItem>>,
+}
+
+#[derive(Deserialize)]
+struct CastItem {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct CrewItem {
+    name: String,
+    job: String,
+}
+
+fn parse_year(date_str: Option<&str>) -> Option<i32> {
+    date_str
+        .and_then(|d| d.split('-').next())
+        .and_then(|y| y.parse::<i32>().ok())
+}
+
+fn http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+pub async fn search_candidates(
+    api_key: &str,
+    query: &str,
+    media_type: &str,
+    year: Option<i32>,
+) -> Result<Vec<TmdbSearchCandidate>, String> {
+    if api_key.trim().is_empty() {
+        return Err("TMDB API key is not configured".to_string());
+    }
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" };
+    let client = http_client()?;
+
+    // Support direct TMDB ID or TMDB URL lookup (e.g. "664180" or "https://www.themoviedb.org/movie/664180-days")
+    let trimmed = query.trim();
+    let direct_id: Option<i64> = if let Ok(id) = trimmed.parse::<i64>() {
+        Some(id)
+    } else if trimmed.contains("themoviedb.org/") {
+        trimmed
+            .split('/')
+            .find_map(|seg| seg.split('-').next()?.parse::<i64>().ok())
+    } else {
+        None
+    };
+
+    if let Some(tid) = direct_id {
+        let resp = client
+            .get(format!("{}/{}/{}", TMDB_BASE, endpoint, tid))
+            .query(&[("api_key", api_key)])
+            .send()
+            .await
+            .map_err(|e| format!("TMDB request failed: {}", e))?;
+        if resp.status().is_success() {
+            let d: DetailResponse = resp.json().await.map_err(|e| e.to_string())?;
+            let title = d.title.or(d.name).unwrap_or_else(|| "Unknown".to_string());
+            let yr = parse_year(d.release_date.as_deref().or(d.first_air_date.as_deref()));
+            let poster_url = d
+                .poster_path
+                .map(|p| format!("https://image.tmdb.org/t/p/w185{}", p));
+            return Ok(vec![TmdbSearchCandidate {
+                tmdb_id: d.id,
+                media_type: endpoint.to_string(),
+                title,
+                year: yr,
+                overview: d.overview,
+                poster_url,
+            }]);
+        }
+    }
+
+    let mut req = client
+        .get(format!("{}/search/{}", TMDB_BASE, endpoint))
+        .query(&[("api_key", api_key), ("query", trimmed)]);
+
+    if let Some(y) = year {
+        let y_str = y.to_string();
+        let param_name = if endpoint == "tv" {
+            "first_air_date_year"
+        } else {
+            "year"
+        };
+        req = req.query(&[(param_name, y_str.as_str())]);
+    }
+
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("TMDB request failed: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("TMDB returned status {}", resp.status()));
+    }
+
+    let parsed: SearchResponse = resp.json().await.map_err(|e| e.to_string())?;
+    let query_lc = trimmed.to_lowercase();
+    let mut candidates: Vec<TmdbSearchCandidate> = parsed
+        .results
+        .into_iter()
+        .map(|r| {
+            let title = r.title.or(r.name).unwrap_or_else(|| "Unknown".to_string());
+            let yr = parse_year(r.release_date.as_deref().or(r.first_air_date.as_deref()));
+            let poster_url = r
+                .poster_path
+                .map(|p| format!("https://image.tmdb.org/t/p/w185{}", p));
+            TmdbSearchCandidate {
+                tmdb_id: r.id,
+                media_type: endpoint.to_string(),
+                title,
+                year: yr,
+                overview: r.overview,
+                poster_url,
+            }
+        })
+        .collect();
+
+    // Prioritize exact title matches first so generic titles like "Days" aren't buried
+    candidates.sort_by_key(|c| if c.title.to_lowercase() == query_lc { 0 } else { 1 });
+
+    Ok(candidates)
+}
+
+pub async fn enrich_media_item(
+    db: &Database,
+    cache_dir: &Path,
+    api_key: &str,
+    item_id: i64,
+    title: &str,
+    year: Option<i32>,
+    media_type: &str,
+) -> Result<(), String> {
+    let mut candidates = search_candidates(api_key, title, media_type, year).await?;
+    // Fallback without year if year-constrained search returned empty
+    if candidates.is_empty() && year.is_some() {
+        candidates = search_candidates(api_key, title, media_type, None).await?;
+    }
+    let Some(best) = candidates.into_iter().next() else {
+        return Err("No TMDB match found".to_string());
+    };
+
+    apply_tmdb_match(db, cache_dir, api_key, item_id, best.tmdb_id, &best.media_type).await
+}
+
+pub async fn apply_tmdb_match(
+    db: &Database,
+    cache_dir: &Path,
+    api_key: &str,
+    item_id: i64,
+    tmdb_id: i64,
+    media_type: &str,
+) -> Result<(), String> {
+    if api_key.trim().is_empty() {
+        return Err("TMDB API key is not configured".to_string());
+    }
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" };
+    let client = http_client()?;
+    let resp = client
+        .get(format!("{}/{}/{}", TMDB_BASE, endpoint, tmdb_id))
+        .query(&[("api_key", api_key), ("append_to_response", "credits")])
+        .send()
+        .await
+        .map_err(|e| format!("TMDB detail failed: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("TMDB returned status {}", resp.status()));
+    }
+
+    let detail: DetailResponse = resp.json().await.map_err(|e| e.to_string())?;
+
+    let title = detail
+        .title
+        .or(detail.name)
+        .unwrap_or_else(|| "Unknown".to_string());
+    let original_title = detail.original_title.or(detail.original_name);
+    let year = parse_year(
+        detail
+            .release_date
+            .as_deref()
+            .or(detail.first_air_date.as_deref()),
+    );
+    let genres: Vec<String> = detail
+        .genres
+        .unwrap_or_default()
+        .into_iter()
+        .map(|g| g.name)
+        .collect();
+
+    let mut director: Option<String> = None;
+    let mut cast_members: Vec<String> = Vec::new();
+
+    if let Some(credits) = detail.credits {
+        if let Some(crew) = credits.crew {
+            let dirs: Vec<String> = crew
+                .into_iter()
+                .filter(|c| c.job == "Director")
+                .map(|c| c.name)
+                .take(2)
+                .collect();
+            if !dirs.is_empty() {
+                director = Some(dirs.join(", "));
+            }
+        }
+        if let Some(cast) = credits.cast {
+            cast_members = cast.into_iter().take(8).map(|c| c.name).collect();
+        }
+    }
+
+    if director.is_none() {
+        if let Some(creators) = detail.created_by {
+            let names: Vec<String> = creators.into_iter().map(|c| c.name).take(2).collect();
+            if !names.is_empty() {
+                director = Some(names.join(", "));
+            }
+        }
+    }
+
+    let runtime = detail
+        .runtime
+        .or_else(|| detail.episode_run_time.and_then(|v| v.into_iter().next()));
+
+    let images_dir = cache_dir.join("images");
+    std::fs::create_dir_all(&images_dir).map_err(|e| e.to_string())?;
+
+    let poster_local = match detail.poster_path {
+        Some(p) => {
+            let dest = images_dir.join(format!("{}_{}_poster.jpg", endpoint, detail.id));
+            download_image(&client, &format!("{}{}", TMDB_IMG_POSTER, p), &dest)
+                .await
+                .ok()
+                .map(|p| p.to_string_lossy().to_string())
+        }
+        None => None,
+    };
+
+    let backdrop_local = match detail.backdrop_path {
+        Some(b) => {
+            let dest = images_dir.join(format!("{}_{}_backdrop.jpg", endpoint, detail.id));
+            download_image(&client, &format!("{}{}", TMDB_IMG_BACKDROP, b), &dest)
+                .await
+                .ok()
+                .map(|p| p.to_string_lossy().to_string())
+        }
+        None => None,
+    };
+
+    let genres_json = serde_json::to_string(&genres).unwrap_or_else(|_| "[]".to_string());
+    let cast_json = serde_json::to_string(&cast_members).unwrap_or_else(|_| "[]".to_string());
+
+    let final_item_id = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+
+        // If another media_item already owns this (tmdb_id, media_type), merge files into it
+        let existing_owner: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM media_items WHERE tmdb_id = ?1 AND media_type = ?2 AND id != ?3",
+                params![detail.id, endpoint, item_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+
+        if let Some(target_id) = existing_owner {
+            conn.execute(
+                "UPDATE media_files SET media_item_id = ?1 WHERE media_item_id = ?2",
+                params![target_id, item_id],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.execute("DELETE FROM media_items WHERE id = ?1", params![item_id])
+                .map_err(|e| e.to_string())?;
+            target_id
+        } else {
+            conn.execute(
+                "UPDATE media_items SET
+                    tmdb_id = ?1,
+                    media_type = ?2,
+                    title = ?3,
+                    original_title = ?4,
+                    year = ?5,
+                    overview = ?6,
+                    director = ?7,
+                    genres_json = ?8,
+                    cast_json = ?9,
+                    rating = ?10,
+                    runtime = ?11,
+                    poster_local_path = COALESCE(?12, poster_local_path),
+                    backdrop_local_path = COALESCE(?13, backdrop_local_path)
+                 WHERE id = ?14",
+                params![
+                    detail.id,
+                    endpoint,
+                    title,
+                    original_title,
+                    year,
+                    detail.overview,
+                    director,
+                    genres_json,
+                    cast_json,
+                    detail.vote_average,
+                    runtime,
+                    poster_local,
+                    backdrop_local,
+                    item_id
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            item_id
+        }
+    };
+
+    if let Some(ref p_path) = poster_local {
+        if let Ok(settings) = db.get_settings() {
+            if settings.auto_apply_folder_posters {
+                let _ = folder_icon::apply_item_folder_poster(db, final_item_id, p_path);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct ImagesResponse {
+    posters: Vec<ImageItem>,
+}
+
+#[derive(Deserialize)]
+struct ImageItem {
+    file_path: String,
+    iso_639_1: Option<String>,
+}
+
+async fn download_image(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &PathBuf,
+) -> Result<PathBuf, String> {
+    if dest.exists() {
+        return Ok(dest.clone());
+    }
+    let bytes = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .bytes()
+        .await
+        .map_err(|e| e.to_string())?;
+    std::fs::write(dest, &bytes).map_err(|e| e.to_string())?;
+    Ok(dest.clone())
+}
+
+pub async fn get_tmdb_posters(
+    api_key: &str,
+    tmdb_id: i64,
+    media_type: &str,
+) -> Result<Vec<TmdbPosterOption>, String> {
+    if api_key.trim().is_empty() {
+        return Err("TMDB API key is not configured".to_string());
+    }
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" };
+    let client = http_client()?;
+    let resp = client
+        .get(format!("{}/{}/{}/images", TMDB_BASE, endpoint, tmdb_id))
+        .query(&[("api_key", api_key)])
+        .send()
+        .await
+        .map_err(|e| format!("TMDB images request failed: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("TMDB returned status {}", resp.status()));
+    }
+
+    let parsed: ImagesResponse = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(parsed
+        .posters
+        .into_iter()
+        .take(24)
+        .map(|p| TmdbPosterOption {
+            preview_url: format!("https://image.tmdb.org/t/p/w342{}", p.file_path),
+            file_path: p.file_path,
+            language: p.iso_639_1,
+        })
+        .collect())
+}
+
+pub async fn set_custom_poster(
+    db: &Database,
+    cache_dir: &Path,
+    item_id: i64,
+    tmdb_id: i64,
+    media_type: &str,
+    tmdb_file_path: &str,
+) -> Result<String, String> {
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" };
+    let images_dir = cache_dir.join("images");
+    std::fs::create_dir_all(&images_dir).map_err(|e| e.to_string())?;
+
+    let clean_slug: String = tmdb_file_path
+        .trim_start_matches('/')
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let dest = images_dir.join(format!("{}_{}_poster_{}.jpg", endpoint, tmdb_id, clean_slug));
+
+    let client = http_client()?;
+    let url = format!("{}{}", TMDB_IMG_POSTER, tmdb_file_path);
+    download_image(&client, &url, &dest).await?;
+
+    let dest_str = dest.to_string_lossy().to_string();
+    {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE media_items SET poster_local_path = ?1 WHERE id = ?2",
+            params![dest_str, item_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    if let Ok(settings) = db.get_settings() {
+        if settings.auto_apply_folder_posters {
+            let _ = folder_icon::apply_item_folder_poster(db, item_id, &dest_str);
+        }
+    }
+
+    Ok(dest_str)
+}
