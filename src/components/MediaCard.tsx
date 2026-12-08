@@ -29,6 +29,7 @@ export function MediaCard({
       : item.primary_file_path;
 
   function handleClick(e: React.MouseEvent) {
+    e.stopPropagation();
     if ((e.ctrlKey || e.metaKey || selectionMode) && onToggleSelect) {
       e.preventDefault();
       onToggleSelect(item.id);

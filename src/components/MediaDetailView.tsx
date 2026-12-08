@@ -298,13 +298,13 @@ export function MediaDetailView({
                   variant="outline"
                   size="lg"
                   className={cn(
-                    "w-40 justify-center",
+                    "w-44 justify-center",
                     item.watch_status === "watched" &&
                       "border-emerald-400/40 bg-emerald-400/15 text-emerald-300 hover:bg-emerald-400/20",
                   )}
                   onClick={handleToggleWatchStatus}
                 >
-                  <Eye className="h-5 w-5" />
+                  <Eye className="h-4 w-4 shrink-0" />
                   {item.watch_status === "watched" ? "Watched" : "Mark Watched"}
                 </Button>
                 <Button

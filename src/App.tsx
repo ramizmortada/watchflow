@@ -489,6 +489,9 @@ export function App() {
         e.preventDefault();
         closeDetail();
       }
+      if (e.key === "Escape" && selectionMode) {
+        clearSelection();
+      }
     };
     const onMouseUp = (e: MouseEvent) => {
       if (e.button === 3 && selectedId !== null) {
@@ -504,7 +507,7 @@ export function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("mouseup", onMouseUp);
     };
-  }, [selectedId, tab, watchStatus]);
+  }, [selectedId, tab, watchStatus, selectionMode]);
 
   function openDirectorFilter(dir: string) {
     setSelectedId(null);
@@ -775,7 +778,13 @@ export function App() {
         </header>
 
         {/* Scrollable Body */}
-        <main ref={mainRef} className="flex-1 overflow-y-auto p-6">
+        <main
+          ref={mainRef}
+          onClick={() => {
+            if (selectionMode) clearSelection();
+          }}
+          className="flex-1 overflow-y-auto p-6"
+        >
           {selectedId !== null ? (
             <MediaDetailView
               mediaId={selectedId}
@@ -960,7 +969,8 @@ export function App() {
                   <Button
                     variant={selectionMode ? "secondary" : "outline"}
                     size="sm"
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       if (selectionMode) clearSelection();
                       else setSelectionMode(true);
                     }}
@@ -972,9 +982,10 @@ export function App() {
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() =>
-                        setSelectedIds(new Set(filteredItems.map((i) => i.id)))
-                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedIds(new Set(filteredItems.map((i) => i.id)));
+                      }}
                     >
                       Select All
                     </Button>
@@ -1187,7 +1198,10 @@ export function App() {
 
       {/* Floating Multi-Action Bar */}
       {selectedIds.size > 0 && (
-        <div className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 px-4 py-2.5 shadow-2xl backdrop-blur-md">
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 px-4 py-2.5 shadow-2xl backdrop-blur-md"
+        >
           <span className="mr-1 text-xs font-semibold text-[hsl(var(--primary))]">
             {selectedIds.size} selected
           </span>
