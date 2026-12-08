@@ -25,10 +25,12 @@ function FileThumbnail({
   fileId,
   filePath,
   fallbackUrl,
+  onPlay,
 }: {
   fileId: number;
   filePath: string;
   fallbackUrl: string | null;
+  onPlay: () => void;
 }) {
   const { data: thumbPath } = useQuery({
     queryKey: ["file-thumb", fileId],
@@ -39,18 +41,28 @@ function FileThumbnail({
   const src = localImageUrl(thumbPath ?? null) ?? fallbackUrl;
 
   return (
-    <div className="relative h-20 w-36 shrink-0 overflow-hidden rounded-lg border border-[hsl(var(--border))] bg-zinc-900 flex items-center justify-center">
+    <button
+      type="button"
+      onClick={onPlay}
+      title="Play in PotPlayer"
+      className="group/thumb relative h-20 w-36 shrink-0 overflow-hidden rounded-lg border border-[hsl(var(--border))] bg-zinc-900 flex items-center justify-center cursor-pointer"
+    >
       {src ? (
         <img
           src={src}
           alt=""
           loading="lazy"
-          className="h-full w-full object-cover"
+          className="h-full w-full object-cover transition-transform duration-200 group-hover/thumb:scale-105"
         />
       ) : (
         <Film className="h-5 w-5 text-[hsl(var(--muted-foreground))] opacity-40" />
       )}
-    </div>
+      <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-85 transition-opacity group-hover/thumb:bg-black/55 group-hover/thumb:opacity-100">
+        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-lg transition-transform group-hover/thumb:scale-110">
+          <Play className="h-4 w-4 fill-current ml-0.5" />
+        </div>
+      </div>
+    </button>
   );
 }
 
@@ -271,9 +283,11 @@ export function MediaDetailView({
                 {playTarget && (
                   <Button size="lg" onClick={() => handlePlay(playTarget)}>
                     <Play className="h-4 w-4 fill-current" />
-                    {item.next_episode_label
+                    {item.watched_episodes > 0 && item.next_episode_label
                       ? `Continue (${item.next_episode_label})`
-                      : "Play in PotPlayer"}
+                      : item.next_episode_label
+                        ? `Play (${item.next_episode_label})`
+                        : "Play in PotPlayer"}
                   </Button>
                 )}
                 <Button
@@ -359,58 +373,54 @@ export function MediaDetailView({
             <div
               key={file.id}
               className={cn(
-                "flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3 transition-opacity",
+                "flex items-center gap-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3 transition-opacity",
                 file.watched && "opacity-50 hover:opacity-90",
               )}
             >
-              <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                <FileThumbnail
-                  fileId={file.id}
-                  filePath={file.file_path}
-                  fallbackUrl={backdropUrl}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    {file.season !== null && file.episode !== null && (
-                      <Badge variant="outline">
-                        S{String(file.season).padStart(2, "0")}E
-                        {String(file.episode).padStart(2, "0")}
-                      </Badge>
-                    )}
-                    <span className="truncate text-sm font-medium">
-                      {file.episode_title || file.file_name}
-                    </span>
-                    {file.resolution && (
-                      <Badge variant="secondary">{file.resolution}</Badge>
-                    )}
-                    {file.has_subtitles && (
-                      <Badge variant="success">SRT</Badge>
-                    )}
-                  </div>
-                  <p className="mt-1 truncate text-xs text-[hsl(var(--muted-foreground))]">
-                    {file.file_path}
-                  </p>
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => handleToggleEpisode(file.id, file.watched)}
+                title={file.watched ? "Mark Unwatched" : "Mark Watched"}
+                className={cn(
+                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer",
+                  file.watched
+                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
+                    : "border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--muted-foreground))] hover:border-[hsl(var(--foreground))]/40 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                {file.watched ? (
+                  <CheckCheck className="h-4 w-4" />
+                ) : (
+                  <Check className="h-4 w-4" />
+                )}
+              </button>
 
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  className="w-32 justify-center"
-                  variant={file.watched ? "secondary" : "outline"}
-                  onClick={() => handleToggleEpisode(file.id, file.watched)}
-                >
-                  {file.watched ? (
-                    <CheckCheck className="h-3.5 w-3.5 text-emerald-400" />
-                  ) : (
-                    <Check className="h-3.5 w-3.5" />
+              <FileThumbnail
+                fileId={file.id}
+                filePath={file.file_path}
+                fallbackUrl={backdropUrl}
+                onPlay={() => handlePlay(file.file_path)}
+              />
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  {file.season !== null && file.episode !== null && (
+                    <Badge variant="outline">
+                      S{String(file.season).padStart(2, "0")}E
+                      {String(file.episode).padStart(2, "0")}
+                    </Badge>
                   )}
-                  {file.watched ? "Watched" : "Mark Watched"}
-                </Button>
-                <Button size="sm" onClick={() => handlePlay(file.file_path)}>
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  Play
-                </Button>
+                  <span className="truncate text-sm font-medium">
+                    {file.episode_title || file.file_name}
+                  </span>
+                  {file.resolution && (
+                    <Badge variant="secondary">{file.resolution}</Badge>
+                  )}
+                  {file.has_subtitles && <Badge variant="success">SRT</Badge>}
+                </div>
+                <p className="mt-1 truncate text-xs text-[hsl(var(--muted-foreground))]">
+                  {file.file_path}
+                </p>
               </div>
             </div>
           ))}
