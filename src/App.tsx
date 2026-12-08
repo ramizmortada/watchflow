@@ -115,12 +115,84 @@ export function App() {
     queryFn: () => api.listMedia(activeQuery),
   });
 
-  const activeMediaFilter = tab === "movie" || tab === "tv" ? tab : undefined;
+  // Faceted filter options: only show values available in the current view & active filters
+  const filterOptions = useMemo(() => {
+    const searchLc = search.trim().toLowerCase();
+    const basePool = allItems.filter((item) => {
+      if ((tab === "movie" || tab === "tv") && item.media_type !== tab) {
+        return false;
+      }
+      if (watchStatus !== "all" && item.watch_status !== watchStatus) {
+        return false;
+      }
+      if (searchLc) {
+        const inTitle = item.title.toLowerCase().includes(searchLc);
+        const inDir = item.director?.toLowerCase().includes(searchLc) ?? false;
+        const inCast = item.cast_members.some((c) =>
+          c.toLowerCase().includes(searchLc),
+        );
+        const inGenre = item.genres.some((g) =>
+          g.toLowerCase().includes(searchLc),
+        );
+        if (!inTitle && !inDir && !inCast && !inGenre) return false;
+      }
+      return true;
+    });
 
-  const { data: filterOptions } = useQuery({
-    queryKey: ["filter-options", activeMediaFilter ?? "all"],
-    queryFn: () => api.getFilterOptions(activeMediaFilter),
-  });
+    const matchesOthers = (
+      item: MediaItem,
+      exclude: "genre" | "year" | "director" | "resolution",
+    ) => {
+      if (exclude !== "genre" && genre !== "all" && !item.genres.includes(genre)) {
+        return false;
+      }
+      if (exclude !== "year" && year !== "all" && item.year !== Number(year)) {
+        return false;
+      }
+      if (
+        exclude !== "director" &&
+        director !== "all" &&
+        item.director !== director
+      ) {
+        return false;
+      }
+      if (
+        exclude !== "resolution" &&
+        resolution !== "all" &&
+        item.resolution !== resolution
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const genreSet = new Set<string>();
+    const yearSet = new Set<number>();
+    const directorSet = new Set<string>();
+    const resolutionSet = new Set<string>();
+
+    for (const item of basePool) {
+      if (matchesOthers(item, "genre")) {
+        for (const g of item.genres) genreSet.add(g);
+      }
+      if (matchesOthers(item, "year") && item.year !== null) {
+        yearSet.add(item.year);
+      }
+      if (matchesOthers(item, "director") && item.director) {
+        directorSet.add(item.director);
+      }
+      if (matchesOthers(item, "resolution") && item.resolution) {
+        resolutionSet.add(item.resolution);
+      }
+    }
+
+    return {
+      genres: Array.from(genreSet).sort((a, b) => a.localeCompare(b)),
+      years: Array.from(yearSet).sort((a, b) => b - a),
+      directors: Array.from(directorSet).sort((a, b) => a.localeCompare(b)),
+      resolutions: Array.from(resolutionSet).sort((a, b) => a.localeCompare(b)),
+    };
+  }, [allItems, tab, watchStatus, search, genre, year, director, resolution]);
 
   // Listen for live scan progress events across all tabs
   useEffect(() => {
