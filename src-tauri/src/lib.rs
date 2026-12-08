@@ -405,7 +405,11 @@ fn refresh_watchers(app: &tauri::AppHandle, state: &AppState) -> Result<(), Stri
         if let Ok(event) = res {
             use notify::EventKind;
             if matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_)) {
-                let _ = handle.emit("library-fs-changed", ());
+                // Ignore non-video files (e.g. poster.ico, poster.jpg, desktop.ini, .srt)
+                let has_video = event.paths.iter().any(|p| parser::is_video_file(p));
+                if has_video {
+                    let _ = handle.emit("library-fs-changed", ());
+                }
             }
         }
     })

@@ -3,8 +3,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  Bookmark,
-  Check,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -19,7 +17,6 @@ import {
   Loader2,
   Minus,
   RefreshCw,
-  RotateCcw,
   Search,
   Settings,
   Shuffle,
@@ -1041,11 +1038,12 @@ export function App() {
               stage: "done",
               message:
                 count > 0
-                  ? `Applied folder poster for ${it.title}`
+                  ? `Folder icon updated for ${it.title}`
                   : `Skipped ${it.title} (no dedicated folder)`,
               current: 1,
               total: 1,
             });
+            setTimeout(() => setScanProgress(null), 3500);
           }}
           onResetFolderPoster={async (it) => {
             await api.resetFolderPosters([it.id]);
@@ -1055,6 +1053,7 @@ export function App() {
               current: 1,
               total: 1,
             });
+            setTimeout(() => setScanProgress(null), 3500);
           }}
           onToggleSelect={toggleSelectId}
           onRemoveFromLibrary={(it) => handleRemoveFromLibrary([it.id])}
@@ -1137,46 +1136,41 @@ export function App() {
               const count = await api.applyFolderPosters(ids);
               setScanProgress({
                 stage: "done",
-                message: `Applied folder posters to ${count} of ${ids.length} item(s)`,
+                message: `Updated folder icons for ${count} of ${ids.length} item(s)`,
                 current: count,
                 total: ids.length,
               });
+              setTimeout(() => setScanProgress(null), 3500);
             }}
           >
             <FolderCheck className="h-3.5 w-3.5 text-emerald-400" />
             Folder Posters
           </Button>
-          <Button
+          <Select
             size="sm"
-            variant="outline"
-            onClick={() => handleBulkWatchStatus("plan_to_watch")}
+            direction="up"
+            value="placeholder"
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val !== "placeholder") {
+                handleBulkWatchStatus(
+                  val as
+                    | "unwatched"
+                    | "plan_to_watch"
+                    | "watching"
+                    | "watched"
+                    | "rewatch",
+                );
+              }
+            }}
           >
-            <Bookmark className="h-3.5 w-3.5 text-amber-400" />
-            Up Next
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => handleBulkWatchStatus("rewatch")}
-          >
-            <RotateCcw className="h-3.5 w-3.5 text-sky-400" />
-            Rewatch
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => handleBulkWatchStatus("watched")}
-          >
-            <Check className="h-3.5 w-3.5" />
-            Watched
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => handleBulkWatchStatus("unwatched")}
-          >
-            Unwatched
-          </Button>
+            <option value="placeholder">Set Status...</option>
+            <option value="plan_to_watch">Up Next</option>
+            <option value="watching">Watching</option>
+            <option value="watched">Watched</option>
+            <option value="rewatch">To Rewatch</option>
+            <option value="unwatched">Unwatched</option>
+          </Select>
           <Button
             size="sm"
             variant="destructive"

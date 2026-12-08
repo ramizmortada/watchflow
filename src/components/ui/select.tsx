@@ -27,6 +27,7 @@ interface OptionItem {
 interface SelectProps extends VariantProps<typeof selectTriggerVariants> {
   value?: string;
   onChange?: (e: { target: { value: string } }) => void;
+  direction?: "down" | "up";
   className?: string;
   children: React.ReactNode;
 }
@@ -56,7 +57,14 @@ function collectOptions(children: React.ReactNode): OptionItem[] {
   return out;
 }
 
-export function Select({ value, onChange, size, className, children }: SelectProps) {
+export function Select({
+  value,
+  onChange,
+  size,
+  direction = "down",
+  className,
+  children,
+}: SelectProps) {
   const [open, setOpen] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const options = React.useMemo(() => collectOptions(children), [children]);
@@ -100,7 +108,12 @@ export function Select({ value, onChange, size, className, children }: SelectPro
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-1.5 min-w-full w-max max-w-64 max-h-72 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 p-1 shadow-2xl backdrop-blur-md">
+        <div
+          className={cn(
+            "absolute left-0 z-50 min-w-full w-max max-w-64 max-h-72 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 p-1 shadow-2xl backdrop-blur-md",
+            direction === "up" ? "bottom-full mb-1.5" : "top-full mt-1.5",
+          )}
+        >
           {options.map((opt) => {
             const isSelected = opt.value === selected?.value;
             return (
