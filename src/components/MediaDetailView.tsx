@@ -209,7 +209,7 @@ export function MediaDetailView({
                   )}
                   {item.watch_status === "watched" && (
                     <Badge variant="success">
-                      <Eye className="h-3 w-3" /> Watched
+                      <Eye className="h-3.5 w-3.5" /> Watched
                     </Badge>
                   )}
                   {item.watch_status === "rewatch" && (
@@ -304,7 +304,7 @@ export function MediaDetailView({
                   )}
                   onClick={handleToggleWatchStatus}
                 >
-                  <Eye className="h-4 w-4" />
+                  <Eye className="h-5 w-5" />
                   {item.watch_status === "watched" ? "Watched" : "Mark Watched"}
                 </Button>
                 <Button
