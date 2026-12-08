@@ -248,15 +248,22 @@ async fn get_file_thumbnail(
                 seek,
                 "-i",
                 &file_path,
+                "-an",
+                "-sn",
+                "-dn",
                 "-frames:v",
                 "1",
                 "-vf",
-                "scale=320:-1",
+                "scale=320:-1,format=yuvj420p",
+                "-strict",
+                "unofficial",
                 "-q:v",
                 "5",
                 "-y",
                 &dest_str,
             ]);
+            cmd.stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
             #[cfg(target_os = "windows")]
             {
                 use std::os::windows::process::CommandExt;
