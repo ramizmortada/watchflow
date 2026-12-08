@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import {
   Bookmark,
   CheckSquare,
+  CircleDashed,
   Eye,
   FolderCheck,
   FolderOpen,
@@ -13,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { MediaItem } from "@/types";
+import { cn } from "@/lib/utils";
 
 interface MediaContextMenuProps {
   x: number;
@@ -34,6 +36,39 @@ interface MediaContextMenuProps {
   onToggleSelect: (id: number) => void;
   onRemoveFromLibrary: (item: MediaItem) => void;
 }
+
+const STATUS_TABS = [
+  {
+    id: "unwatched" as const,
+    label: "Unwatched",
+    Icon: CircleDashed,
+    activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]",
+  },
+  {
+    id: "plan_to_watch" as const,
+    label: "Up Next",
+    Icon: Bookmark,
+    activeClass: "bg-amber-400/20 text-amber-300",
+  },
+  {
+    id: "watching" as const,
+    label: "Watching",
+    Icon: Play,
+    activeClass: "bg-sky-400/20 text-sky-300",
+  },
+  {
+    id: "watched" as const,
+    label: "Watched",
+    Icon: Eye,
+    activeClass: "bg-emerald-400/20 text-emerald-300",
+  },
+  {
+    id: "rewatch" as const,
+    label: "To Rewatch",
+    Icon: RotateCcw,
+    activeClass: "bg-violet-400/20 text-violet-300",
+  },
+];
 
 export function MediaContextMenu({
   x,
@@ -70,9 +105,8 @@ export function MediaContextMenu({
       ? item.next_episode_file_path || item.primary_file_path
       : item.primary_file_path;
 
-  // Clamp menu inside viewport
-  const left = Math.min(x, window.innerWidth - 230);
-  const top = Math.min(y, window.innerHeight - 300);
+  const left = Math.min(x, window.innerWidth - 240);
+  const top = Math.min(y, window.innerHeight - 360);
 
   return (
     <div
@@ -80,8 +114,34 @@ export function MediaContextMenu({
       onClick={(e) => e.stopPropagation()}
       className="fixed z-50 w-56 overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 p-1.5 shadow-2xl backdrop-blur-md"
     >
-      <div className="px-2.5 py-1.5 text-[11px] font-semibold text-[hsl(var(--muted-foreground))] truncate border-b border-[hsl(var(--border))] mb-1">
+      <div className="mb-1.5 truncate border-b border-[hsl(var(--border))] px-2 py-1 text-[11px] font-semibold text-[hsl(var(--muted-foreground))]">
         {item.title}
+      </div>
+
+      {/* Compact Icon-Only Status Tabs */}
+      <div className="mb-1.5 grid grid-cols-5 gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-1">
+        {STATUS_TABS.map(({ id, label, Icon, activeClass }) => {
+          const isActive = item.watch_status === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              title={label}
+              onClick={() => {
+                onSetStatus(item, id);
+                onClose();
+              }}
+              className={cn(
+                "flex h-7 items-center justify-center rounded-md transition-colors cursor-pointer",
+                isActive
+                  ? activeClass
+                  : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/70 hover:text-[hsl(var(--foreground))]",
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" />
+            </button>
+          );
+        })}
       </div>
 
       {playTarget && (
@@ -105,7 +165,7 @@ export function MediaContextMenu({
         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
       >
         <Search className="h-3.5 w-3.5 text-sky-400" />
-        Fix Match (Search TMDB)...
+        Fix Match...
       </button>
 
       <button
@@ -127,70 +187,10 @@ export function MediaContextMenu({
         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
       >
         <RefreshCw className="h-3.5 w-3.5" />
-        Re-scan & Auto-Match
+        Re-scan & Match
       </button>
 
-      <button
-        onClick={() => {
-          onSetStatus(
-            item,
-            item.watch_status === "plan_to_watch" ? "unwatched" : "plan_to_watch",
-          );
-          onClose();
-        }}
-        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
-      >
-        <Bookmark className="h-3.5 w-3.5 text-amber-400" />
-        {item.watch_status === "plan_to_watch"
-          ? "Remove from Up Next"
-          : "Add to Up Next"}
-      </button>
-
-      <button
-        onClick={() => {
-          onSetStatus(
-            item,
-            item.watch_status === "watching" ? "unwatched" : "watching",
-          );
-          onClose();
-        }}
-        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
-      >
-        <Eye className="h-3.5 w-3.5 text-sky-400" />
-        {item.watch_status === "watching"
-          ? "Unmark Watching"
-          : "Mark Watching"}
-      </button>
-
-      <button
-        onClick={() => {
-          onSetStatus(
-            item,
-            item.watch_status === "watched" ? "unwatched" : "watched",
-          );
-          onClose();
-        }}
-        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
-      >
-        <Eye className="h-3.5 w-3.5 text-emerald-400" />
-        {item.watch_status === "watched" ? "Mark Unwatched" : "Mark Watched"}
-      </button>
-
-      <button
-        onClick={() => {
-          onSetStatus(
-            item,
-            item.watch_status === "rewatch" ? "watched" : "rewatch",
-          );
-          onClose();
-        }}
-        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
-      >
-        <RotateCcw className="h-3.5 w-3.5 text-violet-400" />
-        {item.watch_status === "rewatch"
-          ? "Remove from Rewatch"
-          : "Add to Rewatch"}
-      </button>
+      <div className="my-1 border-t border-[hsl(var(--border))]" />
 
       {playTarget && (
         <button
@@ -214,7 +214,7 @@ export function MediaContextMenu({
           className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
         >
           <FolderCheck className="h-3.5 w-3.5 text-emerald-400" />
-          Apply Poster to Folder
+          Apply Folder Poster
         </button>
       )}
 
