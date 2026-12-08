@@ -1,5 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type {
+  AiChatMessage,
+  AiChatResponse,
   AppSettings,
   FilterOptions,
   MediaDetail,
@@ -89,4 +91,14 @@ export const api = {
     invoke<number>("apply_folder_posters", { mediaIds }),
   resetFolderPosters: (mediaIds: number[]) =>
     invoke<number>("reset_folder_posters", { mediaIds }),
+  chatWithAi: (
+    messages: AiChatMessage[],
+    scope: string,
+    mediaFilter: string,
+  ) =>
+    invoke<AiChatResponse>("chat_with_ai", {
+      messages,
+      scope,
+      mediaFilter,
+    }),
 };

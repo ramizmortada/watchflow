@@ -6,6 +6,26 @@ pub struct AppSettings {
     pub player_path: String,
     #[serde(default)]
     pub auto_apply_folder_posters: bool,
+    #[serde(default)]
+    pub gemini_api_key: String,
+    #[serde(default = "default_gemini_model")]
+    pub gemini_model: String,
+}
+
+fn default_gemini_model() -> String {
+    "gemini-3.1-flash-lite".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiChatMessage {
+    pub role: String, // "user" | "model"
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiChatResponse {
+    pub reply: String,
+    pub recommended_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

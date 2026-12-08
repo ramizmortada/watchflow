@@ -10,12 +10,14 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Sparkles,
   Trash2,
   Tv,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import type { ScanResult } from "@/types";
 
 interface SettingsViewProps {
@@ -45,6 +47,8 @@ export function SettingsView({
   const [tmdbKey, setTmdbKey] = useState("");
   const [playerPath, setPlayerPath] = useState("");
   const [autoApplyFolderPosters, setAutoApplyFolderPosters] = useState(false);
+  const [geminiKey, setGeminiKey] = useState("");
+  const [geminiModel, setGeminiModel] = useState("gemini-3.1-flash-lite");
   const [saving, setSaving] = useState(false);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -54,6 +58,8 @@ export function SettingsView({
       setTmdbKey(settings.tmdb_api_key);
       setPlayerPath(settings.player_path);
       setAutoApplyFolderPosters(settings.auto_apply_folder_posters);
+      setGeminiKey(settings.gemini_api_key);
+      setGeminiModel(settings.gemini_model || "gemini-3.1-flash-lite");
     }
   }, [settings]);
 
@@ -70,6 +76,8 @@ export function SettingsView({
         tmdb_api_key: tmdbKey,
         player_path: playerPath,
         auto_apply_folder_posters: autoApplyFolderPosters,
+        gemini_api_key: geminiKey,
+        gemini_model: geminiModel,
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       setMessage("Settings saved.");
@@ -411,6 +419,39 @@ export function SettingsView({
             </p>
           </div>
         </label>
+
+        <div className="space-y-3 border-t border-[hsl(var(--border))] pt-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2 space-y-2">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <Sparkles className="h-4 w-4 text-sky-400" />
+                Gemini API Key (AI Watch Advisor)
+              </label>
+              <Input
+                type="password"
+                value={geminiKey}
+                onChange={(e) => setGeminiKey(e.target.value)}
+                placeholder="Paste your Gemini API key..."
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-sm font-medium">Gemini Model</label>
+              <Select
+                value={geminiModel}
+                onChange={(e) => setGeminiModel(e.target.value)}
+                className="w-full"
+              >
+                <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite</option>
+                <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
+                <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
+              </Select>
+            </div>
+          </div>
+          <p className="text-xs text-[hsl(var(--muted-foreground))]">
+            Used by the AI Watch Advisor sidebar to recommend movies &amp; TV shows from your local library based on your mood.
+          </p>
+        </div>
 
         <div className="flex items-center gap-3">
           <Button type="submit" variant="secondary" disabled={saving}>

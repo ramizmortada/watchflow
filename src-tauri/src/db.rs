@@ -170,10 +170,32 @@ impl Database {
             .map(|v| v == "true")
             .unwrap_or(false);
 
+        let gemini_api_key = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'gemini_api_key'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+
+        let gemini_model = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'gemini_model'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|| "gemini-3.1-flash-lite".to_string());
+
         Ok(AppSettings {
             tmdb_api_key,
             player_path,
             auto_apply_folder_posters,
+            gemini_api_key,
+            gemini_model,
         })
     }
 
@@ -195,6 +217,18 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('auto_apply_folder_posters', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![if settings.auto_apply_folder_posters { "true" } else { "false" }],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('gemini_api_key', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.gemini_api_key.trim()],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('gemini_model', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.gemini_model.trim()],
         )
         .map_err(|e| e.to_string())?;
         Ok(())

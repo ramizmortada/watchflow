@@ -1,5 +1,6 @@
 mod db;
 mod folder_icon;
+mod gemini;
 mod models;
 mod parser;
 mod scanner;
@@ -7,8 +8,8 @@ mod tmdb;
 
 use db::Database;
 use models::{
-    AppSettings, FilterOptions, MediaDetail, MediaItem, MediaQuery, ScanResult,
-    TmdbPosterOption, TmdbSearchCandidate, WatchedFolder,
+    AiChatMessage, AiChatResponse, AppSettings, FilterOptions, MediaDetail, MediaItem, MediaQuery,
+    ScanResult, TmdbPosterOption, TmdbSearchCandidate, WatchedFolder,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::PathBuf;
@@ -397,6 +398,16 @@ fn reset_folder_posters(state: State<AppState>, media_ids: Vec<i64>) -> Result<u
     Ok(reset)
 }
 
+#[tauri::command]
+async fn chat_with_ai(
+    state: State<'_, AppState>,
+    messages: Vec<AiChatMessage>,
+    scope: String,
+    media_filter: String,
+) -> Result<AiChatResponse, String> {
+    gemini::chat_with_library(&state.db, messages, &scope, &media_filter).await
+}
+
 fn refresh_watchers(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
     let folders = state.db.list_folders()?;
     let handle = app.clone();
@@ -480,6 +491,7 @@ pub fn run() {
             set_custom_poster,
             apply_folder_posters,
             reset_folder_posters,
+            chat_with_ai,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

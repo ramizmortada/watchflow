@@ -2,6 +2,18 @@ export interface AppSettings {
   tmdb_api_key: string;
   player_path: string;
   auto_apply_folder_posters: boolean;
+  gemini_api_key: string;
+  gemini_model: string;
+}
+
+export interface AiChatMessage {
+  role: "user" | "model";
+  text: string;
+}
+
+export interface AiChatResponse {
+  reply: string;
+  recommended_ids: number[];
 }
 
 export interface WatchedFolder {

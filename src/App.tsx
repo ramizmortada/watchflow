@@ -25,6 +25,7 @@ import {
   Search,
   Settings,
   Shuffle,
+  Sparkles,
   Square,
   Trash2,
   Tv,
@@ -44,6 +45,7 @@ import { MediaContextMenu } from "@/components/MediaContextMenu";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { AddTitleFolderDialog } from "@/components/AddTitleFolderDialog";
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
+import { AiAdvisorSidebar } from "@/components/AiAdvisorSidebar";
 import { cn } from "@/lib/utils";
 
 type NavTab = "home" | "movie" | "tv" | "settings";
@@ -87,6 +89,7 @@ export function App() {
   const [fixMatchItem, setFixMatchItem] = useState<MediaItem | null>(null);
   const [changePosterItem, setChangePosterItem] = useState<MediaItem | null>(null);
   const [addFolderOpen, setAddFolderOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
 
   // Filters
   const [search, setSearch] = useState("");
@@ -774,6 +777,14 @@ export function App() {
               )}
               {scanning ? "Scanning..." : "Scan"}
             </Button>
+            <Button
+              variant={aiOpen ? "secondary" : "outline"}
+              onClick={() => setAiOpen((v) => !v)}
+              title="Toggle AI Watch Advisor"
+            >
+              <Sparkles className="h-4 w-4 text-sky-400" />
+              AI Advisor
+            </Button>
           </div>
         </header>
 
@@ -1099,6 +1110,15 @@ export function App() {
           )}
         </main>
       </div>
+
+      <AiAdvisorSidebar
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        allItems={allItems}
+        onSelectMedia={(id) => openDetail(id)}
+        onPlayFile={handleQuickPlay}
+        onOpenSettings={() => switchTab("settings")}
+      />
       </div>
 
       <CommandSearch
