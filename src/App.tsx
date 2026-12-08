@@ -3,10 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  Bookmark,
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  CircleDashed,
   Clapperboard,
+  Eye,
   Film,
   FolderCheck,
   FolderPlus,
@@ -16,7 +19,9 @@ import {
   LayoutGrid,
   Loader2,
   Minus,
+  Play,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   Shuffle,
@@ -602,24 +607,25 @@ export function App() {
               {moviesExpanded && (
                 <div className="ml-6 mt-0.5 space-y-0.5 border-l border-[hsl(var(--border))] pl-2">
                   {[
-                    { id: "all", label: "All Movies" },
-                    { id: "plan_to_watch", label: "Up Next" },
-                    { id: "watching", label: "Watching" },
-                    { id: "watched", label: "Watched" },
-                    { id: "rewatch", label: "To Rewatch" },
-                    { id: "unwatched", label: "Unwatched" },
-                  ].map((sub) => (
+                    { id: "all", label: "All Movies", Icon: Film, color: "text-[hsl(var(--muted-foreground))]" },
+                    { id: "plan_to_watch", label: "Up Next", Icon: Bookmark, color: "text-amber-400" },
+                    { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
+                    { id: "watched", label: "Watched", Icon: Eye, color: "text-emerald-400" },
+                    { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
+                    { id: "unwatched", label: "Unwatched", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
+                  ].map(({ id, label, Icon, color }) => (
                     <button
-                      key={sub.id}
-                      onClick={() => switchTab("movie", sub.id)}
+                      key={id}
+                      onClick={() => switchTab("movie", id)}
                       className={cn(
-                        "flex w-full items-center rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                        tab === "movie" && watchStatus === sub.id && selectedId === null
+                        "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                        tab === "movie" && watchStatus === id && selectedId === null
                           ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
                           : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
                       )}
                     >
-                      {sub.label}
+                      <Icon className={cn("h-3 w-3 shrink-0", color)} />
+                      {label}
                     </button>
                   ))}
                 </div>
@@ -656,24 +662,25 @@ export function App() {
               {tvExpanded && (
                 <div className="ml-6 mt-0.5 space-y-0.5 border-l border-[hsl(var(--border))] pl-2">
                   {[
-                    { id: "all", label: "All Shows" },
-                    { id: "plan_to_watch", label: "Up Next" },
-                    { id: "watching", label: "Watching" },
-                    { id: "watched", label: "Watched" },
-                    { id: "rewatch", label: "To Rewatch" },
-                    { id: "unwatched", label: "Unwatched" },
-                  ].map((sub) => (
+                    { id: "all", label: "All Shows", Icon: Tv, color: "text-[hsl(var(--muted-foreground))]" },
+                    { id: "plan_to_watch", label: "Up Next", Icon: Bookmark, color: "text-amber-400" },
+                    { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
+                    { id: "watched", label: "Watched", Icon: Eye, color: "text-emerald-400" },
+                    { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
+                    { id: "unwatched", label: "Unwatched", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
+                  ].map(({ id, label, Icon, color }) => (
                     <button
-                      key={sub.id}
-                      onClick={() => switchTab("tv", sub.id)}
+                      key={id}
+                      onClick={() => switchTab("tv", id)}
                       className={cn(
-                        "flex w-full items-center rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                        tab === "tv" && watchStatus === sub.id && selectedId === null
+                        "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                        tab === "tv" && watchStatus === id && selectedId === null
                           ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
                           : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
                       )}
                     >
-                      {sub.label}
+                      <Icon className={cn("h-3 w-3 shrink-0", color)} />
+                      {label}
                     </button>
                   ))}
                 </div>
