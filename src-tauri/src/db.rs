@@ -180,7 +180,7 @@ impl Database {
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
 
-        let gemini_model = conn
+        let raw_gemini_model = conn
             .query_row(
                 "SELECT value FROM settings WHERE key = 'gemini_model'",
                 [],
@@ -188,7 +188,14 @@ impl Database {
             )
             .optional()
             .map_err(|e| e.to_string())?
-            .unwrap_or_else(|| "gemini-3.1-flash-lite".to_string());
+            .unwrap_or_else(|| "gemini-3.5-flash-lite".to_string());
+
+        let gemini_model = match raw_gemini_model.as_str() {
+            "" | "gemini-2.0-flash" | "gemini-2.5-flash" | "gemini-2.5-pro" | "gemini-3.1-flash-lite" | "gemini-3.1-flash-lite-preview" => {
+                "gemini-3.5-flash-lite".to_string()
+            }
+            _ => raw_gemini_model,
+        };
 
         Ok(AppSettings {
             tmdb_api_key,

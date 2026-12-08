@@ -7,6 +7,7 @@ import {
   Play,
   Send,
   Sparkles,
+  Square,
   Star,
   Trash2,
   Tv,
@@ -59,6 +60,7 @@ export function AiAdvisorSidebar({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const requestGenRef = useRef(0);
 
   useEffect(() => {
     if (listRef.current) {
@@ -126,10 +128,17 @@ export function AiAdvisorSidebar({
     setTimeout(() => setCopied(false), 2000);
   }
 
+  async function handleStop() {
+    requestGenRef.current += 1;
+    setLoading(false);
+    await api.cancelAiChat();
+  }
+
   async function sendMessage(textToSend?: string) {
     const trimmed = (textToSend ?? input).trim();
     if (!trimmed || loading) return;
 
+    const gen = ++requestGenRef.current;
     const nextHistory: ChatEntry[] = [
       ...messages,
       { role: "user", text: trimmed },
@@ -145,6 +154,7 @@ export function AiAdvisorSidebar({
         text: m.text,
       }));
       const res = await api.chatWithAi(apiMessages, scope, mediaFilter);
+      if (requestGenRef.current !== gen) return;
       setMessages([
         ...nextHistory,
         {
@@ -154,9 +164,15 @@ export function AiAdvisorSidebar({
         },
       ]);
     } catch (err) {
-      setError(String(err));
+      if (requestGenRef.current !== gen) return;
+      const msg = String(err);
+      if (msg !== "Cancelled") {
+        setError(msg);
+      }
     } finally {
-      setLoading(false);
+      if (requestGenRef.current === gen) {
+        setLoading(false);
+      }
     }
   }
 
@@ -405,16 +421,29 @@ export function AiAdvisorSidebar({
             placeholder="Describe your mood or what you feel like watching..."
             className="flex-1 resize-none rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 py-2 text-xs text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
           />
-          <Button
-            type="submit"
-            variant="secondary"
-            size="icon"
-            disabled={loading || !input.trim()}
-            title="Send"
-            className="h-9 w-9 shrink-0"
-          >
-            <Send className="h-4 w-4" />
-          </Button>
+          {loading ? (
+            <Button
+              type="button"
+              variant="destructive"
+              size="icon"
+              onClick={handleStop}
+              title="Stop generating"
+              className="h-9 w-9 shrink-0"
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              variant="secondary"
+              size="icon"
+              disabled={!input.trim()}
+              title="Send"
+              className="h-9 w-9 shrink-0"
+            >
+              <Send className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </form>
     </aside>

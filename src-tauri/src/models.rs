@@ -13,7 +13,7 @@ pub struct AppSettings {
 }
 
 fn default_gemini_model() -> String {
-    "gemini-3.1-flash-lite".to_string()
+    "gemini-3.5-flash-lite".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

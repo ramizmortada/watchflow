@@ -24,6 +24,7 @@ pub struct AppState {
     pub watcher: Mutex<Option<RecommendedWatcher>>,
     pub is_scanning: AtomicBool,
     pub cancel_requested: Arc<AtomicBool>,
+    pub ai_cancel: Arc<tokio::sync::Notify>,
 }
 
 struct ScanGuard<'a>(&'a AtomicBool);
@@ -405,7 +406,16 @@ async fn chat_with_ai(
     scope: String,
     media_filter: String,
 ) -> Result<AiChatResponse, String> {
-    gemini::chat_with_library(&state.db, messages, &scope, &media_filter).await
+    tokio::select! {
+        _ = state.ai_cancel.notified() => Err("Cancelled".to_string()),
+        res = gemini::chat_with_library(&state.db, messages, &scope, &media_filter) => res,
+    }
+}
+
+#[tauri::command]
+fn cancel_ai_chat(state: State<AppState>) -> Result<(), String> {
+    state.ai_cancel.notify_waiters();
+    Ok(())
 }
 
 fn refresh_watchers(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
@@ -459,6 +469,7 @@ pub fn run() {
                 watcher: Mutex::new(None),
                 is_scanning: AtomicBool::new(false),
                 cancel_requested: Arc::new(AtomicBool::new(false)),
+                ai_cancel: Arc::new(tokio::sync::Notify::new()),
             };
             let _ = refresh_watchers(app.handle(), &state);
             app.manage(state);
@@ -492,6 +503,7 @@ pub fn run() {
             apply_folder_posters,
             reset_folder_posters,
             chat_with_ai,
+            cancel_ai_chat,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

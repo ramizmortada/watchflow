@@ -101,4 +101,5 @@ export const api = {
       scope,
       mediaFilter,
     }),
+  cancelAiChat: () => invoke<void>("cancel_ai_chat"),
 };

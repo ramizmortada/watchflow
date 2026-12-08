@@ -14,7 +14,7 @@ pub async fn chat_with_library(
         return Err("Gemini API key is not configured. Add it in Settings first.".to_string());
     }
     let model = if settings.gemini_model.trim().is_empty() {
-        "gemini-3.1-flash-lite".to_string()
+        "gemini-3.5-flash-lite".to_string()
     } else {
         settings.gemini_model.trim().to_string()
     };
@@ -79,29 +79,67 @@ pub async fn chat_with_library(
         .build()
         .map_err(|e| e.to_string())?;
 
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
-        model
-    );
+    let url_for_model = |m: &str| {
+        format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
+            m
+        )
+    };
 
-    let resp = client
-        .post(&url)
-        .query(&[("key", api_key.as_str())])
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Gemini request failed: {}", e))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let err_text = resp.text().await.unwrap_or_default();
-        return Err(format!("Gemini API error ({}): {}", status, err_text));
+    // Build fallback chain so 503/429 demand spikes or 404 model retirements recover automatically
+    let mut models_to_try = vec![model.clone()];
+    for fallback in ["gemini-3.5-flash-lite", "gemini-3.5-flash"] {
+        if !models_to_try.iter().any(|m| m == fallback) {
+            models_to_try.push(fallback.to_string());
+        }
     }
 
-    let raw_json: Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("Failed to parse Gemini response: {}", e))?;
+    let mut last_err = String::new();
+    let mut raw_json_opt: Option<Value> = None;
+
+    'outer: for m in &models_to_try {
+        for attempt in 0..2 {
+            let resp = client
+                .post(url_for_model(m))
+                .query(&[("key", api_key.as_str())])
+                .json(&body)
+                .send()
+                .await;
+
+            match resp {
+                Ok(r) if r.status().is_success() => {
+                    let parsed: Value = r
+                        .json()
+                        .await
+                        .map_err(|e| format!("Failed to parse Gemini response: {}", e))?;
+                    raw_json_opt = Some(parsed);
+                    break 'outer;
+                }
+                Ok(r) => {
+                    let status = r.status();
+                    let err_text = r.text().await.unwrap_or_default();
+                    last_err = format!("Gemini API error ({}): {}", status, err_text);
+                    if status.as_u16() == 503 || status.as_u16() == 429 {
+                        if attempt == 0 {
+                            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                            continue;
+                        }
+                        break; // try next fallback model
+                    } else if status.as_u16() == 404 {
+                        break; // model retired/unavailable; try next fallback model
+                    } else {
+                        return Err(last_err);
+                    }
+                }
+                Err(e) => {
+                    last_err = format!("Gemini request failed: {}", e);
+                    break;
+                }
+            }
+        }
+    }
+
+    let raw_json = raw_json_opt.ok_or(last_err)?;
 
     let text = raw_json
         .get("candidates")

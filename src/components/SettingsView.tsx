@@ -48,7 +48,7 @@ export function SettingsView({
   const [playerPath, setPlayerPath] = useState("");
   const [autoApplyFolderPosters, setAutoApplyFolderPosters] = useState(false);
   const [geminiKey, setGeminiKey] = useState("");
-  const [geminiModel, setGeminiModel] = useState("gemini-3.1-flash-lite");
+  const [geminiModel, setGeminiModel] = useState("gemini-3.5-flash-lite");
   const [saving, setSaving] = useState(false);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -59,7 +59,11 @@ export function SettingsView({
       setPlayerPath(settings.player_path);
       setAutoApplyFolderPosters(settings.auto_apply_folder_posters);
       setGeminiKey(settings.gemini_api_key);
-      setGeminiModel(settings.gemini_model || "gemini-3.1-flash-lite");
+      setGeminiModel(
+        settings.gemini_model === "gemini-3.5-flash"
+          ? "gemini-3.5-flash"
+          : "gemini-3.5-flash-lite"
+      );
     }
   }, [settings]);
 
@@ -442,9 +446,8 @@ export function SettingsView({
                 onChange={(e) => setGeminiModel(e.target.value)}
                 className="w-full"
               >
-                <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite</option>
-                <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
-                <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Cheapest)</option>
+                <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
               </Select>
             </div>
           </div>
