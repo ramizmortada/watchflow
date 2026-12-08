@@ -785,11 +785,15 @@ impl Database {
 
         if let Some((fid, mid)) = row {
             conn.execute(
-                "UPDATE media_files SET watched = 1, last_watched_at = ?1 WHERE id = ?2",
+                "UPDATE media_files SET last_watched_at = ?1 WHERE id = ?2",
                 params![now, fid],
             )
             .map_err(|e| e.to_string())?;
-            self.recompute_media_watch_status(&conn, mid, Some(&now))?;
+            conn.execute(
+                "UPDATE media_items SET watch_status = 'watching', last_watched_at = ?1 WHERE id = ?2",
+                params![now, mid],
+            )
+            .map_err(|e| e.to_string())?;
         }
         Ok(())
     }
