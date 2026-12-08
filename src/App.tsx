@@ -30,6 +30,7 @@ import type { MediaItem, MediaQuery, ScanProgress, ScanResult } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { MediaCard } from "@/components/MediaCard";
 import { MediaDetailView } from "@/components/MediaDetailView";
 import { SettingsView } from "@/components/SettingsView";
@@ -91,19 +92,21 @@ export function App() {
   const [resolution, setResolution] = useState("all");
   const [sortBy, setSortBy] = useState("added_desc");
 
-  const activeQuery: MediaQuery = useMemo(
-    () => ({
+  const activeQuery: MediaQuery = useMemo(() => {
+    const isDecade = /^\d{4}s$/.test(year);
+    const isSingleYear = /^\d{4}$/.test(year);
+    return {
       media_type: tab === "movie" || tab === "tv" ? tab : "all",
       search: search.trim() || undefined,
       genre: genre !== "all" ? genre : undefined,
       director: director !== "all" ? director : undefined,
-      year: year !== "all" ? Number(year) : undefined,
+      year: isSingleYear ? Number(year) : undefined,
+      decade: isDecade ? Number(year.slice(0, 4)) : undefined,
       watch_status: watchStatus !== "all" ? watchStatus : undefined,
       resolution: resolution !== "all" ? resolution : undefined,
       sort_by: sortBy,
-    }),
-    [tab, search, genre, director, year, watchStatus, resolution, sortBy],
-  );
+    };
+  }, [tab, search, genre, director, year, watchStatus, resolution, sortBy]);
 
   const { data: allItems = [] } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
@@ -146,8 +149,15 @@ export function App() {
       if (exclude !== "genre" && genre !== "all" && !item.genres.includes(genre)) {
         return false;
       }
-      if (exclude !== "year" && year !== "all" && item.year !== Number(year)) {
-        return false;
+      if (exclude !== "year" && year !== "all") {
+        if (/^\d{4}s$/.test(year)) {
+          const dec = Number(year.slice(0, 4));
+          if (item.year === null || item.year < dec || item.year > dec + 9) {
+            return false;
+          }
+        } else if (item.year !== Number(year)) {
+          return false;
+        }
       }
       if (
         exclude !== "director" &&
@@ -975,18 +985,11 @@ export function App() {
                     ))}
                   </Select>
 
-                  <Select
-                    size="sm"
+                  <YearDecadePicker
                     value={year}
-                    onChange={(e) => setYear(e.target.value)}
-                  >
-                    <option value="all">All Years</option>
-                    {filterOptions?.years.map((y) => (
-                      <option key={y} value={String(y)}>
-                        {y}
-                      </option>
-                    ))}
-                  </Select>
+                    onChange={setYear}
+                    availableYears={filterOptions.years}
+                  />
 
                   <Select
                     size="sm"

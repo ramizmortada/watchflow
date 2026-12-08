@@ -85,6 +85,7 @@ pub struct MediaQuery {
     pub genre: Option<String>,
     pub director: Option<String>,
     pub year: Option<i32>,
+    pub decade: Option<i32>,
     pub watch_status: Option<String>,
     pub resolution: Option<String>,
     pub folder_id: Option<i64>,

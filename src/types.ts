@@ -75,6 +75,7 @@ export interface MediaQuery {
   genre?: string;
   director?: string;
   year?: number;
+  decade?: number;
   watch_status?: string;
   resolution?: string;
   folder_id?: number;

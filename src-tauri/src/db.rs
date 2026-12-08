@@ -387,6 +387,12 @@ impl Database {
                     return false;
                 }
             }
+            if let Some(dec) = query.decade {
+                match item.year {
+                    Some(y) if y >= dec && y <= dec + 9 => {}
+                    _ => return false,
+                }
+            }
             if let Some(dir) = &query.director {
                 if !dir.is_empty() && dir != "all" {
                     if item.director.as_deref() != Some(dir.as_str()) {
