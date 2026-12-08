@@ -1,4 +1,4 @@
-import { Bookmark, Check, Film, Play, RotateCcw, Star, Tv } from "lucide-react";
+import { Bookmark, Check, Eye, Film, Play, RotateCcw, Star, Tv } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import type { MediaItem } from "@/types";
 import { cn } from "@/lib/utils";
@@ -49,8 +49,8 @@ export function MediaCard({
       className={cn(
         "group relative flex flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))] transition-all duration-200 hover:-translate-y-1 hover:shadow-xl hover:shadow-black/50 cursor-pointer",
         selected
-          ? "border-[hsl(var(--primary))] ring-2 ring-[hsl(var(--primary))]/60"
-          : "border-[hsl(var(--border))] hover:border-[hsl(var(--primary))]/50",
+          ? "border-sky-400/80 ring-2 ring-sky-400/50"
+          : "border-[hsl(var(--border))] hover:border-white/25",
       )}
     >
       <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-900">
@@ -84,7 +84,7 @@ export function MediaCard({
                 className={cn(
                   "flex h-5 w-5 items-center justify-center rounded border shadow cursor-pointer",
                   selected
-                    ? "border-[hsl(var(--primary))] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
+                    ? "border-sky-400 bg-sky-400 text-zinc-950"
                     : "border-white/60 bg-black/60 text-transparent hover:border-white",
                 )}
               >
@@ -106,9 +106,9 @@ export function MediaCard({
           {item.watch_status === "watched" && (
             <span
               title="Watched"
-              className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-zinc-950 shadow"
+              className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-400 text-zinc-950 shadow"
             >
-              <Check className="h-3 w-3 stroke-[3]" />
+              <Eye className="h-3 w-3 stroke-[2.5]" />
             </span>
           )}
           {item.watch_status === "plan_to_watch" && (
@@ -122,7 +122,7 @@ export function MediaCard({
           {item.watch_status === "rewatch" && (
             <span
               title="To Rewatch"
-              className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-400 text-zinc-950 shadow"
+              className="flex h-5 w-5 items-center justify-center rounded-full bg-violet-400 text-zinc-950 shadow"
             >
               <RotateCcw className="h-3 w-3 stroke-[2.5]" />
             </span>
@@ -163,7 +163,7 @@ export function MediaCard({
               <span />
             )}
             {item.media_type === "tv" && item.next_episode_label && (
-              <span className="rounded bg-[hsl(var(--primary))]/90 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-950">
+              <span className="rounded bg-sky-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                 {item.next_episode_label}
               </span>
             )}

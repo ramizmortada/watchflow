@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import {
   Bookmark,
-  Check,
   CheckSquare,
   Eye,
   FolderCheck,
@@ -173,7 +172,7 @@ export function MediaContextMenu({
         }}
         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
       >
-        <Check className="h-3.5 w-3.5 text-emerald-400" />
+        <Eye className="h-3.5 w-3.5 text-emerald-400" />
         {item.watch_status === "watched" ? "Mark Unwatched" : "Mark Watched"}
       </button>
 
@@ -187,7 +186,7 @@ export function MediaContextMenu({
         }}
         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
       >
-        <RotateCcw className="h-3.5 w-3.5 text-sky-400" />
+        <RotateCcw className="h-3.5 w-3.5 text-violet-400" />
         {item.watch_status === "rewatch"
           ? "Remove from Rewatch"
           : "Add to Rewatch"}

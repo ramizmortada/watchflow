@@ -215,7 +215,7 @@ export function AddTitleFolderDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={loading || !folderPath}>
+            <Button type="submit" variant="secondary" disabled={loading || !folderPath}>
               {loading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (

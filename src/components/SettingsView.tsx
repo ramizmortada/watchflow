@@ -178,7 +178,7 @@ export function SettingsView({
               )}
               Scan Movies
             </Button>
-            <Button size="sm" onClick={() => handleAddFolder("movie")}>
+            <Button variant="secondary" size="sm" onClick={() => handleAddFolder("movie")}>
               <FolderPlus className="h-4 w-4" />
               Add Movie Folder
             </Button>
@@ -237,7 +237,7 @@ export function SettingsView({
               )}
               Scan TV Shows
             </Button>
-            <Button size="sm" onClick={() => handleAddFolder("tv")}>
+            <Button variant="secondary" size="sm" onClick={() => handleAddFolder("tv")}>
               <FolderPlus className="h-4 w-4" />
               Add TV Folder
             </Button>
@@ -413,7 +413,7 @@ export function SettingsView({
         </label>
 
         <div className="flex items-center gap-3">
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" variant="secondary" disabled={saving}>
             <Save className="h-4 w-4" />
             Save Settings
           </Button>

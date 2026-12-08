@@ -3,10 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Bookmark,
-  Check,
-  CheckCheck,
-  CheckCircle2,
   Clock,
+  Eye,
   Film,
   FolderOpen,
   Play,
@@ -211,11 +209,11 @@ export function MediaDetailView({
                   )}
                   {item.watch_status === "watched" && (
                     <Badge variant="success">
-                      <CheckCircle2 className="h-3 w-3" /> Watched
+                      <Eye className="h-3 w-3" /> Watched
                     </Badge>
                   )}
                   {item.watch_status === "rewatch" && (
-                    <Badge variant="info">
+                    <Badge className="border-violet-400/30 bg-violet-400/15 text-violet-300">
                       <RotateCcw className="h-3 w-3" /> To Rewatch
                     </Badge>
                   )}
@@ -297,23 +295,25 @@ export function MediaDetailView({
                   </Button>
                 )}
                 <Button
-                  variant="secondary"
+                  variant="outline"
                   size="lg"
-                  className="w-40 justify-center"
+                  className={cn(
+                    "w-40 justify-center",
+                    item.watch_status === "watched" &&
+                      "border-emerald-400/40 bg-emerald-400/15 text-emerald-300 hover:bg-emerald-400/20",
+                  )}
                   onClick={handleToggleWatchStatus}
                 >
-                  {item.watch_status === "watched" ? (
-                    <CheckCheck className="h-4 w-4 text-emerald-400" />
-                  ) : (
-                    <Check className="h-4 w-4" />
-                  )}
+                  <Eye className="h-4 w-4" />
                   {item.watch_status === "watched" ? "Watched" : "Mark Watched"}
                 </Button>
                 <Button
-                  variant={
-                    item.watch_status === "plan_to_watch" ? "default" : "outline"
-                  }
+                  variant="outline"
                   size="lg"
+                  className={cn(
+                    item.watch_status === "plan_to_watch" &&
+                      "border-amber-400/40 bg-amber-400/15 text-amber-300 hover:bg-amber-400/20",
+                  )}
                   onClick={async () => {
                     const next =
                       item.watch_status === "plan_to_watch"
@@ -329,8 +329,12 @@ export function MediaDetailView({
                     : "Up Next"}
                 </Button>
                 <Button
-                  variant={item.watch_status === "rewatch" ? "default" : "outline"}
+                  variant="outline"
                   size="lg"
+                  className={cn(
+                    item.watch_status === "rewatch" &&
+                      "border-violet-400/40 bg-violet-400/15 text-violet-300 hover:bg-violet-400/20",
+                  )}
                   onClick={async () => {
                     const next =
                       item.watch_status === "rewatch" ? "watched" : "rewatch";
@@ -405,15 +409,11 @@ export function MediaDetailView({
                 className={cn(
                   "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer",
                   file.watched
-                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
+                    ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300"
                     : "border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--muted-foreground))] hover:border-[hsl(var(--foreground))]/40 hover:text-[hsl(var(--foreground))]",
                 )}
               >
-                {file.watched ? (
-                  <CheckCheck className="h-4 w-4" />
-                ) : (
-                  <Check className="h-4 w-4" />
-                )}
+                <Eye className="h-4 w-4" />
               </button>
 
               <FileThumbnail
