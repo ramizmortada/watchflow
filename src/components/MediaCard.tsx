@@ -48,19 +48,19 @@ export function MediaCard({
         }
       }}
       className={cn(
-        "group relative flex flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))] transition-all duration-200 hover:-translate-y-1 hover:shadow-xl hover:shadow-black/50 cursor-pointer",
+        "group relative flex flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))] transition-colors duration-200 hover:shadow-xl hover:shadow-black/50 cursor-pointer",
         selected
           ? "border-sky-400/80 ring-2 ring-sky-400/50"
           : "border-[hsl(var(--border))] hover:border-white/25",
       )}
     >
-      <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-900">
+      <div className="relative aspect-[2/3] w-full overflow-hidden isolate bg-[hsl(var(--card))]">
         {posterUrl ? (
           <img
             src={posterUrl}
             alt={item.title}
             loading="lazy"
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+            className="block h-full w-full object-cover transform-gpu transition-transform duration-300 group-hover:scale-105"
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-[hsl(var(--muted-foreground))]">
@@ -132,7 +132,7 @@ export function MediaCard({
 
         {/* Hover play overlay */}
         {!selectionMode && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+          <div className="absolute -inset-px flex items-center justify-center bg-black/50 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
             {playTarget && onQuickPlay && (
               <button
                 onClick={(e) => {
@@ -153,7 +153,7 @@ export function MediaCard({
         )}
 
         {/* Bottom TV progress / rating */}
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent p-2.5 pt-8">
+        <div className="absolute inset-x-0 -bottom-px bg-gradient-to-t from-black/90 via-black/40 to-transparent p-2.5 pt-8">
           <div className="flex items-center justify-between text-[11px] text-zinc-200">
             {item.rating ? (
               <span className="inline-flex items-center gap-1 font-medium">

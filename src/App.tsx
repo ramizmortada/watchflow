@@ -10,7 +10,6 @@ import {
   ChevronDown,
   ChevronRight,
   CircleDashed,
-  Clapperboard,
   Eye,
   Film,
   FolderCheck,
@@ -547,10 +546,15 @@ export function App() {
       >
         <div
           data-tauri-drag-region
-          className="flex items-center gap-2 text-xs font-semibold tracking-tight text-[hsl(var(--muted-foreground))]"
+          className="flex items-center gap-2"
         >
-          <Clapperboard className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
-          <span data-tauri-drag-region>Watchflow</span>
+          <img
+            src="/full-logo.svg"
+            alt="Watchflow"
+            draggable={false}
+            data-tauri-drag-region
+            className="h-4 w-auto select-none"
+          />
         </div>
 
         <div className="flex items-center gap-0.5">
@@ -827,7 +831,12 @@ export function App() {
               {allItems.length === 0 ? (
                 <div className="mx-auto mt-12 max-w-xl rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-8 space-y-6">
                   <div className="text-center space-y-2">
-                    <Clapperboard className="mx-auto h-10 w-10 text-[hsl(var(--primary))]" />
+                    <img
+                      src="/icon.svg"
+                      alt="Watchflow"
+                      draggable={false}
+                      className="mx-auto h-9 w-auto"
+                    />
                     <h2 className="text-xl font-semibold">
                       Welcome to Watchflow
                     </h2>
