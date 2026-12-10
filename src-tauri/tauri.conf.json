@@ -42,8 +42,10 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUyMkFGQzVBM0U1NzYzQTMKUldTalkxYytXdndxNGcrdnNsNkhYcytkYjVnV2JZb2pQRndnb0ZoVUJUQUd6T3BPcFNHY3hTQXAK",
-      "endpoints": []
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJCMzQ5NzcyNDRCQjhFMUQKUldRZGpydEVjcGMwSzgxNUp6NjFIWnp4MHFVNU1XUGlkVWsyZ2JzTk9FQW1Uc0hPZkpWQ0ZWai8K",
+      "endpoints": [
+        "https://github.com/ramizmortada/watchflow/releases/latest/download/latest.json"
+      ]
     },
     "single-instance": {}
   }

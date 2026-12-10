@@ -424,11 +424,19 @@ fn refresh_watchers(app: &tauri::AppHandle, state: &AppState) -> Result<(), Stri
 
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(event) = res {
-            use notify::EventKind;
-            if matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_)) {
-                // Ignore non-video files (e.g. poster.ico, poster.jpg, desktop.ini, .srt)
-                let has_video = event.paths.iter().any(|p| parser::is_video_file(p));
-                if has_video {
+            use notify::{event::ModifyKind, EventKind};
+            if matches!(
+                event.kind,
+                EventKind::Create(_)
+                    | EventKind::Remove(_)
+                    | EventKind::Modify(ModifyKind::Name(_))
+            ) {
+                // Ignore non-video files (e.g. poster.ico, poster.jpg, desktop.ini, .srt),
+                // but include directory moves/renames so newly moved folders are scanned.
+                let relevant = event.paths.iter().any(|p| {
+                    parser::is_video_file(p) || p.is_dir() || p.extension().is_none()
+                });
+                if relevant {
                     let _ = handle.emit("library-fs-changed", ());
                 }
             }

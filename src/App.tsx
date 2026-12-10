@@ -248,6 +248,16 @@ export function App() {
     };
   }, [queryClient]);
 
+  const hasAutoScannedRef = useRef(false);
+
+  // Auto-scan once on startup when watched folders are loaded
+  useEffect(() => {
+    if (!hasAutoScannedRef.current && folders.length > 0) {
+      hasAutoScannedRef.current = true;
+      handleScan();
+    }
+  }, [folders.length]);
+
   // Listen for filesystem changes in watched folders
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
