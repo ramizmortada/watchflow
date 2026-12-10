@@ -101,6 +101,11 @@ export interface ScanResult {
   tmdb_matched: number;
 }
 
+export interface DetectedPlayer {
+  name: string;
+  path: string;
+}
+
 export interface ScanProgress {
   stage: "scanning" | "matching" | "done" | "error";
   message: string;

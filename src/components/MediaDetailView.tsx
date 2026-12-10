@@ -18,7 +18,7 @@ import { api, localImageUrl } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
-import { cn } from "@/lib/utils";
+import { cn, formatDuration } from "@/lib/utils";
 
 function FileThumbnail({
   fileId,
@@ -43,8 +43,8 @@ function FileThumbnail({
     <button
       type="button"
       onClick={onPlay}
-      title="Play in PotPlayer"
-      className="group/thumb relative h-20 w-36 shrink-0 overflow-hidden rounded-lg border border-[hsl(var(--border))] bg-zinc-900 flex items-center justify-center cursor-pointer"
+      title="Play Video"
+      className="group/thumb relative aspect-video w-full overflow-hidden bg-zinc-900 flex items-center justify-center cursor-pointer"
     >
       {src ? (
         <img
@@ -54,10 +54,10 @@ function FileThumbnail({
           className="h-full w-full object-cover transition-transform duration-200 group-hover/thumb:scale-105"
         />
       ) : (
-        <Film className="h-5 w-5 text-[hsl(var(--muted-foreground))] opacity-40" />
+        <Film className="h-6 w-6 text-[hsl(var(--muted-foreground))] opacity-40" />
       )}
-      <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-85 transition-opacity group-hover/thumb:bg-black/55 group-hover/thumb:opacity-100">
-        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-lg transition-transform group-hover/thumb:scale-110">
+      <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-80 transition-opacity group-hover/thumb:bg-black/50 group-hover/thumb:opacity-100">
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-lg transition-transform group-hover/thumb:scale-110">
           <Play className="h-4 w-4 fill-current ml-0.5" />
         </div>
       </div>
@@ -239,7 +239,7 @@ export function MediaDetailView({
                 {item.runtime && (
                   <span className="inline-flex items-center gap-1.5">
                     <Clock className="h-4 w-4" />
-                    {item.runtime} min
+                    {formatDuration(item.runtime)}
                   </span>
                 )}
                 {item.director && (
@@ -291,7 +291,7 @@ export function MediaDetailView({
                       ? `Continue (${item.next_episode_label})`
                       : item.next_episode_label
                         ? `Play (${item.next_episode_label})`
-                        : "Play in PotPlayer"}
+                        : "Play"}
                   </Button>
                 )}
                 <Button
@@ -393,58 +393,82 @@ export function MediaDetailView({
           )}
         </div>
 
-        <div className="space-y-2.5">
-          {seasonFiles.map((file) => (
-            <div
-              key={file.id}
-              className={cn(
-                "flex items-center gap-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3 transition-opacity",
-                file.watched && "opacity-50 hover:opacity-90",
-              )}
-            >
-              <button
-                type="button"
-                onClick={() => handleToggleEpisode(file.id, file.watched)}
-                title={file.watched ? "Mark Unwatched" : "Mark Watched"}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {seasonFiles.map((file) => {
+            const title = file.episode_title || file.file_name;
+            return (
+              <div
+                key={file.id}
                 className={cn(
-                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer",
-                  file.watched
-                    ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300"
-                    : "border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--muted-foreground))] hover:border-[hsl(var(--foreground))]/40 hover:text-[hsl(var(--foreground))]",
+                  "group flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] transition-all hover:border-[hsl(var(--primary))]/40",
+                  file.watched && "opacity-55 hover:opacity-95",
                 )}
               >
-                <Eye className="h-4 w-4" />
-              </button>
-
-              <FileThumbnail
-                fileId={file.id}
-                filePath={file.file_path}
-                fallbackUrl={backdropUrl}
-                onPlay={() => handlePlay(file.file_path)}
-              />
-
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
+                <div className="relative">
+                  <FileThumbnail
+                    fileId={file.id}
+                    filePath={file.file_path}
+                    fallbackUrl={backdropUrl}
+                    onPlay={() => handlePlay(file.file_path)}
+                  />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleEpisode(file.id, file.watched);
+                    }}
+                    title={file.watched ? "Mark Unwatched" : "Mark Watched"}
+                    className={cn(
+                      "absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-sm transition-colors cursor-pointer",
+                      file.watched
+                        ? "border-emerald-400/50 bg-emerald-500/25 text-emerald-300"
+                        : "border-white/15 bg-black/60 text-zinc-300 hover:bg-black/80 hover:text-white",
+                    )}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                  </button>
                   {file.season !== null && file.episode !== null && (
-                    <Badge variant="outline">
+                    <Badge
+                      variant="outline"
+                      className="absolute right-2 top-2 z-10 border-white/15 bg-black/70 text-white backdrop-blur-sm"
+                    >
                       S{String(file.season).padStart(2, "0")}E
                       {String(file.episode).padStart(2, "0")}
                     </Badge>
                   )}
-                  <span className="truncate text-sm font-medium">
-                    {file.episode_title || file.file_name}
-                  </span>
-                  {file.resolution && (
-                    <Badge variant="secondary">{file.resolution}</Badge>
-                  )}
-                  {file.has_subtitles && <Badge variant="success">SRT</Badge>}
                 </div>
-                <p className="mt-1 truncate text-xs text-[hsl(var(--muted-foreground))]">
-                  {file.file_path}
-                </p>
+
+                <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5 p-3">
+                  <p
+                    className="truncate text-sm font-medium"
+                    title={title}
+                  >
+                    {title}
+                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="truncate text-[11px] text-[hsl(var(--muted-foreground))]"
+                      title={file.file_name}
+                    >
+                      {file.file_name}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {file.resolution && (
+                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+                          {file.resolution}
+                        </Badge>
+                      )}
+                      {file.has_subtitles && (
+                        <Badge variant="success" className="text-[10px] px-1.5 py-0">
+                          SRT
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

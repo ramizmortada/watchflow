@@ -17,7 +17,7 @@ import { api, localImageUrl } from "@/lib/api";
 import type { AiChatMessage, MediaItem } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
-import { cn } from "@/lib/utils";
+import { cn, formatDuration } from "@/lib/utils";
 
 interface ChatEntry {
   role: "user" | "model";
@@ -106,7 +106,7 @@ export function AiAdvisorSidebar({
       const yr = i.year ? ` (${i.year})` : "";
       const dir = i.director ? ` | Dir: ${i.director}` : "";
       const gen = i.genres.length > 0 ? ` | ${i.genres.join(", ")}` : "";
-      const rt = i.runtime ? ` | ${i.runtime}m` : "";
+      const rt = i.runtime ? ` | ${formatDuration(i.runtime)}` : "";
       const rat = i.rating ? ` | ★${i.rating.toFixed(1)}` : "";
       return `- ${i.title}${yr} | ${i.media_type}${dir}${gen}${rt}${rat} | status:${i.watch_status}`;
     });
@@ -179,10 +179,10 @@ export function AiAdvisorSidebar({
   return (
     <aside className="flex w-96 shrink-0 flex-col border-l border-[hsl(var(--border))] bg-[hsl(var(--card))]/60">
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-[hsl(var(--border))] px-4 py-3">
+      <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-[hsl(var(--border))] px-4">
         <div className="flex items-center gap-2">
           <Sparkles className="h-4 w-4 text-sky-400" />
-          <span className="text-sm font-semibold">AI Watch Advisor</span>
+          <span className="text-sm font-semibold">AI Companion</span>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -362,7 +362,7 @@ export function AiAdvisorSidebar({
                             <Button
                               size="icon"
                               className="h-8 w-8 shrink-0"
-                              title="Play in PotPlayer"
+                              title="Play Video"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onPlayFile(playTarget);

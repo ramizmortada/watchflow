@@ -448,17 +448,58 @@ fn refresh_watchers(app: &tauri::AppHandle, state: &AppState) -> Result<(), Stri
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+struct DetectedPlayer {
+    name: String,
+    path: String,
+}
+
+#[tauri::command]
+fn detect_video_players() -> Vec<DetectedPlayer> {
+    let mut found = Vec::new();
+    let mut candidates: Vec<(&str, PathBuf)> = vec![
+        ("PotPlayer (64-bit)", PathBuf::from(r"C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe")),
+        ("PotPlayer (32-bit)", PathBuf::from(r"C:\Program Files (x86)\DAUM\PotPlayer\PotPlayerMini.exe")),
+        ("VLC Media Player", PathBuf::from(r"C:\Program Files\VideoLAN\VLC\vlc.exe")),
+        ("VLC Media Player (32-bit)", PathBuf::from(r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe")),
+        ("mpv", PathBuf::from(r"C:\Program Files\mpv\mpv.exe")),
+        ("MPC-HC", PathBuf::from(r"C:\Program Files\MPC-HC\mpc-hc64.exe")),
+        ("MPC-HC (K-Lite)", PathBuf::from(r"C:\Program Files\K-Lite Codec Pack\MPC-HC64\mpc-hc64.exe")),
+        ("MPC-BE", PathBuf::from(r"C:\Program Files\MPC-BE x64\mpc-be64.exe")),
+    ];
+
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        let base = PathBuf::from(local_app_data);
+        candidates.push(("mpv", base.join(r"Programs\mpv\mpv.exe")));
+        candidates.push(("PotPlayer", base.join(r"Programs\PotPlayer\PotPlayerMini64.exe")));
+    }
+
+    for (name, path) in candidates {
+        if path.exists() {
+            found.push(DetectedPlayer {
+                name: name.to_string(),
+                path: path.to_string_lossy().to_string(),
+            });
+        }
+    }
+    found
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let data_dir = app
                 .path()
                 .app_data_dir()
                 .expect("failed to resolve app data dir");
-            let db_path = data_dir.join("framevault.db");
+            std::fs::create_dir_all(&data_dir).ok();
+
+            let db_path = data_dir.join("watchflow.db");
             let cache_dir = data_dir.join("cache");
             std::fs::create_dir_all(&cache_dir).ok();
 
@@ -493,6 +534,7 @@ pub fn run() {
             set_watch_status,
             set_file_watched,
             play_in_player,
+            detect_video_players,
             open_in_explorer,
             get_file_thumbnail,
             search_tmdb,

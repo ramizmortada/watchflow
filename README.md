@@ -1,7 +1,38 @@
-# Tauri + React + Typescript
+# Watchflow
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+A fast, local-first desktop media library explorer for Windows built with **Tauri v2**, **React**, **TypeScript**, and **Rust**.
 
-## Recommended IDE Setup
+Watchflow indexes your local movie and TV show folders, enriches them with posters, metadata, and ratings from TMDB, tracks watch progress, and includes **AI Companion** — an optional mood-based recommendation sidebar powered by Gemini.
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+## Features
+
+- **Local Library Indexing**: Recursively scans Movie and TV Show folders, parses titles/years/seasons/episodes, and watches folders for new files.
+- **TMDB Metadata & Posters**: Automatically fetches posters, backdrops, cast, directors, genres, ratings, and runtimes (with manual **Fix Match** and **Change Poster** support).
+- **Windows Folder Icons**: Optionally applies downloaded posters as Windows folder icons (`poster.ico` + `desktop.ini`).
+- **Device-Agnostic Playback**: Automatically detects installed players (VLC, PotPlayer, mpv, MPC-HC, MPC-BE) or opens files with your system default video player.
+- **Watch Tracking**: Track *Watched*, *Up Next*, and *To Rewatch* across movies and individual TV episodes.
+- **AI Companion Sidebar**: Optional Gemini-powered assistant that recommends what to watch from your local library based on your mood (plus one-click *Copy Prompt* for any external AI).
+- **In-App Updates**: Checks GitHub Releases via Tauri's updater plugin.
+
+## Setup
+
+1. **Add Media Folders**: Open **Settings** and add your Movies and/or TV Shows folders.
+2. **TMDB API Key** *(recommended)*: Paste a free [TMDB v3 API key](https://www.themoviedb.org/settings/api) in Settings to fetch posters and metadata.
+3. **Video Player**: Leave as **System Default** or pick any detected player in Settings.
+4. **AI Companion** *(optional)*: Paste a Gemini API key in Settings to enable in-app AI recommendations.
+5. **Video Thumbnails** *(optional)*: Having `ffmpeg` available on your `PATH` enables automatic frame thumbnails for local video files.
+
+## Development
+
+```bash
+npm install
+npm run tauri dev
+```
+
+## Building & Releases
+
+Push a `v*` tag (e.g. `v0.1.0`) to trigger the GitHub Actions release workflow in `.github/workflows/release.yml` (requires `TAURI_SIGNING_PRIVATE_KEY` configured in repository secrets).
+
+## License
+
+MIT — see [LICENSE](./LICENSE).

@@ -137,6 +137,22 @@ impl Database {
         })
     }
 
+    pub fn migrate_cache_prefix(&self, old_prefix: &str, new_prefix: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let pattern = format!("{old_prefix}%");
+        conn.execute(
+            "UPDATE media_items SET poster_local_path = REPLACE(poster_local_path, ?1, ?2) WHERE poster_local_path LIKE ?3",
+            params![old_prefix, new_prefix, pattern],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE media_items SET backdrop_local_path = REPLACE(backdrop_local_path, ?1, ?2) WHERE backdrop_local_path LIKE ?3",
+            params![old_prefix, new_prefix, pattern],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn get_settings(&self) -> Result<AppSettings, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let tmdb_api_key = conn
@@ -157,7 +173,7 @@ impl Database {
             )
             .optional()
             .map_err(|e| e.to_string())?
-            .unwrap_or_else(|| r"C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe".to_string());
+            .unwrap_or_default();
 
         let auto_apply_folder_posters = conn
             .query_row(

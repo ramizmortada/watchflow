@@ -3,6 +3,7 @@ import type {
   AiChatMessage,
   AiChatResponse,
   AppSettings,
+  DetectedPlayer,
   FilterOptions,
   MediaDetail,
   MediaItem,
@@ -49,6 +50,8 @@ export const api = {
     invoke<void>("set_file_watched", { fileId, watched }),
   playInPlayer: (filePath: string) =>
     invoke<void>("play_in_player", { filePath }),
+  detectVideoPlayers: () =>
+    invoke<DetectedPlayer[]>("detect_video_players"),
   openInExplorer: (filePath: string) =>
     invoke<void>("open_in_explorer", { filePath }),
   getFileThumbnail: (fileId: number, filePath: string) =>

@@ -153,7 +153,7 @@ export function MediaContextMenu({
           className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
         >
           <Play className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
-          Play in PotPlayer
+          Play Video
         </button>
       )}
 

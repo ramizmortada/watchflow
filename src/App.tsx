@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Bookmark,
+  CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -60,13 +62,13 @@ export function App() {
   const [moviesExpanded, setMoviesExpanded] = useState(true);
   const [tvExpanded, setTvExpanded] = useState(true);
   const [cardSize, setCardSize] = useState<"small" | "medium" | "large">(() => {
-    const saved = localStorage.getItem("framevault_card_size");
+    const saved = localStorage.getItem("watchflow_card_size");
     return saved === "small" || saved === "large" ? saved : "medium";
   });
 
   function updateCardSize(size: "small" | "medium" | "large") {
     setCardSize(size);
-    localStorage.setItem("framevault_card_size", size);
+    localStorage.setItem("watchflow_card_size", size);
   }
 
   const gridClass =
@@ -119,6 +121,16 @@ export function App() {
   const { data: allItems = [] } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
     queryFn: () => api.listMedia({ sort_by: "added_desc" }),
+  });
+
+  const { data: folders = [] } = useQuery({
+    queryKey: ["folders"],
+    queryFn: api.listFolders,
+  });
+
+  const { data: settings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.getSettings,
   });
 
   const { data: filteredItems = [], isLoading } = useQuery({
@@ -538,7 +550,7 @@ export function App() {
           className="flex items-center gap-2 text-xs font-semibold tracking-tight text-[hsl(var(--muted-foreground))]"
         >
           <Clapperboard className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
-          <span data-tauri-drag-region>FrameVault</span>
+          <span data-tauri-drag-region>Watchflow</span>
         </div>
 
         <div className="flex items-center gap-0.5">
@@ -779,11 +791,12 @@ export function App() {
             </Button>
             <Button
               variant={aiOpen ? "secondary" : "outline"}
+              size="icon"
               onClick={() => setAiOpen((v) => !v)}
-              title="Toggle AI Watch Advisor"
+              title="AI Companion"
+              aria-label="Toggle AI Companion"
             >
               <Sparkles className="h-4 w-4 text-sky-400" />
-              AI Advisor
             </Button>
           </div>
         </header>
@@ -812,17 +825,113 @@ export function App() {
           ) : tab === "home" ? (
             <div className="space-y-8 pb-12">
               {allItems.length === 0 ? (
-                <div className="mx-auto mt-16 max-w-md rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-8 text-center space-y-4">
-                  <Clapperboard className="mx-auto h-10 w-10 text-[hsl(var(--primary))]" />
-                  <h2 className="text-lg font-semibold">
-                    Welcome to FrameVault
-                  </h2>
-                  <p className="text-sm text-[hsl(var(--muted-foreground))]">
-                    Add your movie and TV show folders in Settings and paste your TMDB API key to automatically build your local cinema library.
-                  </p>
-                  <Button onClick={() => setTab("settings")}>
-                    Open Settings & Add Folders
-                  </Button>
+                <div className="mx-auto mt-12 max-w-xl rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-8 space-y-6">
+                  <div className="text-center space-y-2">
+                    <Clapperboard className="mx-auto h-10 w-10 text-[hsl(var(--primary))]" />
+                    <h2 className="text-xl font-semibold">
+                      Welcome to Watchflow
+                    </h2>
+                    <p className="text-sm text-[hsl(var(--muted-foreground))]">
+                      Set up your local cinema library in a couple of steps. Works out of the box with your system video player.
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 text-left">
+                    <div className="flex items-start justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
+                      <div className="flex items-start gap-3">
+                        {folders.length > 0 ? (
+                          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                        ) : (
+                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--muted-foreground))]">
+                            1
+                          </span>
+                        )}
+                        <div>
+                          <div className="text-sm font-medium">
+                            Add Movie or TV Show folders
+                          </div>
+                          <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                            {folders.length > 0
+                              ? `${folders.length} folder${folders.length === 1 ? "" : "s"} configured.`
+                              : "Point Watchflow to the folders where your local videos live."}
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant={folders.length > 0 ? "outline" : "default"}
+                        onClick={() => setTab("settings")}
+                      >
+                        {folders.length > 0 ? "Manage" : "Add Folders"}
+                      </Button>
+                    </div>
+
+                    <div className="flex items-start justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
+                      <div className="flex items-start gap-3">
+                        {settings?.tmdb_api_key ? (
+                          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                        ) : (
+                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--muted-foreground))]">
+                            2
+                          </span>
+                        )}
+                        <div>
+                          <div className="text-sm font-medium">
+                            Add a TMDB API key{" "}
+                            <span className="text-xs font-normal text-[hsl(var(--muted-foreground))]">
+                              (Recommended)
+                            </span>
+                          </div>
+                          <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                            Fetches posters, ratings, cast, and summaries.{" "}
+                            <button
+                              type="button"
+                              onClick={() => openUrl("https://www.themoviedb.org/settings/api")}
+                              className="text-sky-400 hover:text-sky-300 hover:underline cursor-pointer"
+                            >
+                              Get a free key at TMDB
+                            </button>
+                            {" "}(Settings → API → v3 auth).
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setTab("settings")}
+                      >
+                        {settings?.tmdb_api_key ? "Configured" : "Set Key"}
+                      </Button>
+                    </div>
+
+                    <div className="flex items-start justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
+                      <div className="flex items-start gap-3">
+                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--muted-foreground))]">
+                          3
+                        </span>
+                        <div>
+                          <div className="text-sm font-medium">
+                            Scan your library
+                          </div>
+                          <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                            Index your video files and build your Watchflow library.
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        disabled={folders.length === 0 || scanning}
+                        onClick={() => handleScan()}
+                      >
+                        {scanning ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-4 w-4" />
+                        )}
+                        {scanning ? "Scanning..." : "Scan Now"}
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               ) : (
                 <>

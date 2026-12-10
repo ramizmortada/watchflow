@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "FrameVault",
+  "productName": "Watchflow",
   "version": "0.1.0",
-  "identifier": "com.ramiz.framevault",
+  "identifier": "com.ramiz.watchflow",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:5173",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "FrameVault — Local Media Explorer",
+        "title": "Watchflow — Local Media Explorer",
         "width": 1340,
         "height": 860,
         "minWidth": 960,
@@ -30,7 +30,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -38,5 +39,12 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUyMkFGQzVBM0U1NzYzQTMKUldTalkxYytXdndxNGcrdnNsNkhYcytkYjVnV2JZb2pQRndnb0ZoVUJUQUd6T3BPcFNHY3hTQXAK",
+      "endpoints": []
+    },
+    "single-instance": {}
   }
 }

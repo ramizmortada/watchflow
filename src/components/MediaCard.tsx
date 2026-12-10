@@ -142,7 +142,7 @@ export function MediaCard({
                 title={
                   item.next_episode_label
                     ? `Play ${item.next_episode_label}`
-                    : "Play in PotPlayer"
+                    : "Play"
                 }
                 className="flex h-12 w-12 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-lg transition-transform hover:scale-110 cursor-pointer"
               >

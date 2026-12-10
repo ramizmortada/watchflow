@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { getVersion } from "@tauri-apps/api/app";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
+  Download,
+  ExternalLink,
   Film,
   FolderPlus,
   KeyRound,
@@ -17,7 +23,6 @@ import {
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import type { ScanResult } from "@/types";
 
 interface SettingsViewProps {
@@ -44,14 +49,29 @@ export function SettingsView({
     queryFn: api.listFolders,
   });
 
+  const { data: detectedPlayers = [] } = useQuery({
+    queryKey: ["detected-players"],
+    queryFn: api.detectVideoPlayers,
+  });
+
   const [tmdbKey, setTmdbKey] = useState("");
   const [playerPath, setPlayerPath] = useState("");
   const [autoApplyFolderPosters, setAutoApplyFolderPosters] = useState(false);
   const [geminiKey, setGeminiKey] = useState("");
-  const [geminiModel, setGeminiModel] = useState("gemini-3.5-flash-lite");
   const [saving, setSaving] = useState(false);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [appVersion, setAppVersion] = useState<string>("0.1.0");
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    getVersion()
+      .then((v) => setAppVersion(v))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (settings) {
@@ -59,11 +79,6 @@ export function SettingsView({
       setPlayerPath(settings.player_path);
       setAutoApplyFolderPosters(settings.auto_apply_folder_posters);
       setGeminiKey(settings.gemini_api_key);
-      setGeminiModel(
-        settings.gemini_model === "gemini-3.5-flash"
-          ? "gemini-3.5-flash"
-          : "gemini-3.5-flash-lite"
-      );
     }
   }, [settings]);
 
@@ -81,7 +96,7 @@ export function SettingsView({
         player_path: playerPath,
         auto_apply_folder_posters: autoApplyFolderPosters,
         gemini_api_key: geminiKey,
-        gemini_model: geminiModel,
+        gemini_model: "gemini-3.5-flash-lite",
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       setMessage("Settings saved.");
@@ -109,7 +124,7 @@ export function SettingsView({
     const selected = await openDialog({
       directory: false,
       multiple: false,
-      title: "Select Video Player Executable (e.g. PotPlayerMini64.exe)",
+      title: "Select Video Player Executable",
       filters: [{ name: "Executable", extensions: ["exe"] }],
     });
     if (typeof selected === "string" && selected.trim()) {
@@ -366,16 +381,26 @@ export function SettingsView({
         )}
       </div>
 
-      {/* TMDB & PotPlayer */}
+      {/* TMDB & Video Player */}
       <form
         onSubmit={handleSaveSettings}
         className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-5"
       >
         <div className="space-y-2">
-          <label className="flex items-center gap-2 text-sm font-medium">
-            <KeyRound className="h-4 w-4 text-[hsl(var(--primary))]" />
-            TMDB API Key (v3 auth)
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <KeyRound className="h-4 w-4 text-[hsl(var(--primary))]" />
+              TMDB API Key (v3 auth)
+            </label>
+            <button
+              type="button"
+              onClick={() => openUrl("https://www.themoviedb.org/settings/api")}
+              className="inline-flex items-center gap-1 text-xs font-medium text-sky-400 hover:text-sky-300 hover:underline cursor-pointer"
+            >
+              Get a free TMDB API key
+              <ExternalLink className="h-3 w-3" />
+            </button>
+          </div>
           <Input
             type="password"
             value={tmdbKey}
@@ -383,27 +408,50 @@ export function SettingsView({
             placeholder="Paste your TMDB API key..."
           />
           <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            Used to fetch posters, backdrops, directors, cast, genres, and release years.
+            Used to fetch posters, backdrops, directors, cast, genres, and release years. Sign in to themoviedb.org, open Settings → API, and copy your API Key (v3 auth).
           </p>
         </div>
 
         <div className="space-y-2">
           <label className="flex items-center gap-2 text-sm font-medium">
             <PlaySquare className="h-4 w-4 text-[hsl(var(--primary))]" />
-            External Video Player (PotPlayer)
+            Video Player
           </label>
+          {detectedPlayers.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant={playerPath === "" ? "default" : "outline"}
+                onClick={() => setPlayerPath("")}
+              >
+                System Default
+              </Button>
+              {detectedPlayers.map((p) => (
+                <Button
+                  key={p.path}
+                  type="button"
+                  size="sm"
+                  variant={playerPath === p.path ? "default" : "outline"}
+                  onClick={() => setPlayerPath(p.path)}
+                >
+                  {p.name}
+                </Button>
+              ))}
+            </div>
+          )}
           <div className="flex gap-2">
             <Input
               value={playerPath}
               onChange={(e) => setPlayerPath(e.target.value)}
-              placeholder="C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe"
+              placeholder="Leave empty for Windows default player, or browse for an .exe..."
             />
             <Button type="button" variant="outline" onClick={handlePickPlayer}>
               Browse...
             </Button>
           </div>
           <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            If the path isn&apos;t found, Windows will open the file with your default media player.
+            Leave empty to open videos with your system default player, or pick an installed player above.
           </p>
         </div>
 
@@ -424,35 +472,29 @@ export function SettingsView({
           </div>
         </label>
 
-        <div className="space-y-3 border-t border-[hsl(var(--border))] pt-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="sm:col-span-2 space-y-2">
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <Sparkles className="h-4 w-4 text-sky-400" />
-                Gemini API Key (AI Watch Advisor)
-              </label>
-              <Input
-                type="password"
-                value={geminiKey}
-                onChange={(e) => setGeminiKey(e.target.value)}
-                placeholder="Paste your Gemini API key..."
-              />
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-sm font-medium">Gemini Model</label>
-              <Select
-                value={geminiModel}
-                onChange={(e) => setGeminiModel(e.target.value)}
-                className="w-full"
-              >
-                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Cheapest)</option>
-                <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
-              </Select>
-            </div>
+        <div className="space-y-2 border-t border-[hsl(var(--border))] pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <Sparkles className="h-4 w-4 text-sky-400" />
+              Gemini API Key (AI Companion)
+            </label>
+            <button
+              type="button"
+              onClick={() => openUrl("https://aistudio.google.com/apikey")}
+              className="inline-flex items-center gap-1 text-xs font-medium text-sky-400 hover:text-sky-300 hover:underline cursor-pointer"
+            >
+              Get a free Gemini API key
+              <ExternalLink className="h-3 w-3" />
+            </button>
           </div>
+          <Input
+            type="password"
+            value={geminiKey}
+            onChange={(e) => setGeminiKey(e.target.value)}
+            placeholder="Paste your Gemini API key..."
+          />
           <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            Used by the AI Watch Advisor sidebar to recommend movies &amp; TV shows from your local library based on your mood.
+            Used by the AI Companion sidebar to recommend movies &amp; TV shows from your local library based on your mood. Sign in to Google AI Studio and click Create API key.
           </p>
         </div>
 
@@ -464,6 +506,82 @@ export function SettingsView({
           {message && <span className="text-xs text-emerald-400">{message}</span>}
         </div>
       </form>
+
+      {/* App Updates */}
+      <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold">Updates</h2>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Current version: <span className="font-mono text-[hsl(var(--foreground))]">v{appVersion}</span>
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {availableUpdate ? (
+              <Button
+                type="button"
+                disabled={installingUpdate}
+                onClick={async () => {
+                  setInstallingUpdate(true);
+                  setUpdateStatus("Downloading & installing update...");
+                  try {
+                    await availableUpdate.downloadAndInstall();
+                    await relaunch();
+                  } catch (err) {
+                    setUpdateStatus(`Update failed: ${String(err)}`);
+                    setInstallingUpdate(false);
+                  }
+                }}
+              >
+                {installingUpdate ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )}
+                {installingUpdate
+                  ? "Installing..."
+                  : `Install v${availableUpdate.version}`}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={checkingUpdate}
+                onClick={async () => {
+                  setCheckingUpdate(true);
+                  setUpdateStatus(null);
+                  try {
+                    const upd = await check();
+                    if (upd) {
+                      setAvailableUpdate(upd);
+                      setUpdateStatus(`Update v${upd.version} is available.`);
+                    } else {
+                      setUpdateStatus("You are on the latest version.");
+                    }
+                  } catch (err) {
+                    setUpdateStatus(`Could not check for updates: ${String(err)}`);
+                  } finally {
+                    setCheckingUpdate(false);
+                  }
+                }}
+              >
+                {checkingUpdate ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-4 w-4" />
+                )}
+                {checkingUpdate ? "Checking..." : "Check for Updates"}
+              </Button>
+            )}
+          </div>
+        </div>
+        {updateStatus && (
+          <p className="text-xs text-[hsl(var(--muted-foreground))]">
+            {updateStatus}
+          </p>
+        )}
+      </div>
     </div>
   );
 }
