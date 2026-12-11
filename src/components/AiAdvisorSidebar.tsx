@@ -4,9 +4,9 @@ import {
   Copy,
   Film,
   Loader2,
+  MessageSquare,
   Play,
   Send,
-  Sparkles,
   Square,
   Star,
   Trash2,
@@ -177,12 +177,12 @@ export function AiAdvisorSidebar({
   }
 
   return (
-    <aside className="flex w-96 shrink-0 flex-col border-l border-[hsl(var(--border))] bg-[hsl(var(--card))]/60">
+    <aside className="flex w-96 shrink-0 flex-col border-l border-[hsl(var(--border))] bg-[hsl(var(--sidebar))]">
       {/* Header */}
       <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-[hsl(var(--border))] px-4">
         <div className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-sky-400" />
-          <span className="text-sm font-semibold">AI Companion</span>
+          <MessageSquare className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+          <span className="text-sm font-medium">AI Companion</span>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -242,7 +242,7 @@ export function AiAdvisorSidebar({
               type="button"
               onClick={() => setMediaFilter(t.id)}
               className={cn(
-                "h-6.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+                "h-7 rounded-md text-xs font-medium transition-colors duration-150 cursor-pointer",
                 mediaFilter === t.id
                   ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
                   : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
@@ -278,8 +278,8 @@ export function AiAdvisorSidebar({
             <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 p-4 text-xs leading-relaxed text-[hsl(var(--muted-foreground))]">
               Tell me your mood, time limit, or favorite directors—I&apos;ll pick titles straight from your local library.
             </div>
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-[hsl(var(--muted-foreground))]">
                 Quick Moods
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -337,20 +337,20 @@ export function AiAdvisorSidebar({
                                   className="h-full w-full object-cover"
                                 />
                               ) : item.media_type === "tv" ? (
-                                <Tv className="h-3.5 w-3.5 text-sky-400" />
+                                <Tv className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
                               ) : (
-                                <Film className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
+                                <Film className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
                               )}
                             </div>
                             <div className="min-w-0">
-                              <div className="truncate text-xs font-semibold">
+                              <div className="truncate text-xs font-medium">
                                 {item.title}
                               </div>
-                              <div className="flex items-center gap-1.5 text-[11px] text-[hsl(var(--muted-foreground))]">
+                              <div className="flex items-center gap-1.5 text-[11px] text-[hsl(var(--muted-foreground))] tabular-nums">
                                 {item.year && <span>{item.year}</span>}
                                 {item.rating && (
-                                  <span className="inline-flex items-center gap-0.5 text-amber-400">
-                                    <Star className="h-2.5 w-2.5 fill-amber-400" />
+                                  <span className="inline-flex items-center gap-0.5 text-[hsl(var(--foreground))]">
+                                    <Star className="h-2.5 w-2.5 fill-[hsl(var(--primary))] text-[hsl(var(--primary))]" />
                                     {item.rating.toFixed(1)}
                                   </span>
                                 )}
@@ -382,8 +382,8 @@ export function AiAdvisorSidebar({
 
         {loading && (
           <div className="flex items-center gap-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/80 px-3.5 py-2.5 text-xs text-[hsl(var(--muted-foreground))]">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
-            Thinking about your library...
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[hsl(var(--primary))]" />
+            Thinking about your library
           </div>
         )}
 
@@ -418,7 +418,7 @@ export function AiAdvisorSidebar({
                 sendMessage();
               }
             }}
-            placeholder="Describe your mood or what you feel like watching..."
+            placeholder="Ask for a recommendation"
             className="flex-1 resize-none rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 py-2 text-xs text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
           />
           {loading ? (

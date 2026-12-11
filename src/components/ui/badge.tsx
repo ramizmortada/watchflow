@@ -3,19 +3,19 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium transition-colors",
+  "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium transition-colors duration-150",
   {
     variants: {
       variant: {
         default:
-          "bg-[hsl(var(--primary))]/15 text-[hsl(var(--primary))] border border-[hsl(var(--primary))]/30",
+          "bg-[hsl(var(--primary))]/12 text-[hsl(var(--primary))] border border-[hsl(var(--primary))]/25",
         secondary:
           "bg-[hsl(var(--secondary))] text-[hsl(var(--secondary-foreground))] border border-[hsl(var(--border))]",
         outline:
           "border border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))]",
         success:
-          "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30",
-        info: "bg-sky-500/15 text-sky-400 border border-sky-500/30",
+          "bg-[#4cc38a]/12 text-[#4cc38a] border border-[#4cc38a]/25",
+        info: "bg-[hsl(var(--secondary))] text-[hsl(var(--foreground))] border border-[hsl(var(--border))]",
       },
     },
     defaultVariants: {

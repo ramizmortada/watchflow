@@ -84,7 +84,7 @@ export function YearDecadePicker({
         type="button"
         onClick={() => setIsOpen((v) => !v)}
         className={cn(
-          "flex h-8 items-center justify-between gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 text-xs font-medium text-[hsl(var(--foreground))] shadow-sm transition-colors hover:bg-[hsl(var(--accent))] cursor-pointer",
+          "flex h-8 items-center justify-between gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 text-xs font-medium text-[hsl(var(--foreground))] transition-colors duration-150 hover:bg-[hsl(var(--accent))] cursor-pointer tabular-nums",
         )}
       >
         <span className="flex items-center gap-1.5 truncate">
@@ -100,7 +100,7 @@ export function YearDecadePicker({
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 top-full z-50 mt-1.5 w-72 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 p-3 shadow-2xl backdrop-blur-md">
+        <div className="absolute right-0 top-full z-50 mt-1.5 w-72 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.45)] tabular-nums">
           {/* Decade Header Navigation */}
           <div className="mb-2.5 flex items-center justify-between border-b border-[hsl(var(--border))] pb-2">
             <button
@@ -112,7 +112,7 @@ export function YearDecadePicker({
               <ChevronLeft className="h-4 w-4" />
             </button>
 
-            <span className="text-xs font-semibold tracking-wide text-[hsl(var(--foreground))]">
+            <span className="text-xs font-medium text-[hsl(var(--foreground))]">
               {viewDecade}s ({viewDecade}–{viewDecade + 9})
             </span>
 

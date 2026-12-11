@@ -23,7 +23,7 @@ export function Dialog({ open, onOpenChange, children }: DialogProps) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div
-        className="fixed inset-0 bg-black/75 backdrop-blur-sm"
+        className="fixed inset-0 bg-black/70"
         onClick={() => onOpenChange(false)}
       />
       <div className="relative z-10 w-full max-w-xl">{children}</div>
@@ -43,7 +43,7 @@ export function DialogContent({
   return (
     <div
       className={cn(
-        "relative rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 shadow-2xl",
+        "relative rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 shadow-[0_16px_48px_rgba(0,0,0,0.55)]",
         className,
       )}
     >
@@ -73,7 +73,7 @@ export function DialogTitle({
 }: React.HTMLAttributes<HTMLHeadingElement>) {
   return (
     <h2
-      className={cn("text-lg font-semibold tracking-tight", className)}
+      className={cn("text-lg font-medium tracking-tight", className)}
       {...props}
     />
   );

@@ -12,11 +12,11 @@ import {
   FolderPlus,
   KeyRound,
   Loader2,
+  MessageSquare,
   PlaySquare,
   RefreshCw,
   RotateCcw,
   Save,
-  Sparkles,
   Trash2,
   Tv,
 } from "lucide-react";
@@ -173,7 +173,7 @@ export function SettingsView({
   return (
     <div className="mx-auto max-w-3xl space-y-6 pb-12">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Settings & Folders</h1>
+        <h1 className="text-2xl font-medium tracking-tight">Settings & Folders</h1>
         <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">
           Keep Movie and TV Show folders separate for accurate TMDB matching and episode grouping.
         </p>
@@ -183,9 +183,9 @@ export function SettingsView({
       <section className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Film className="h-5 w-5 text-[hsl(var(--primary))]" />
+            <Film className="h-5 w-5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
             <div>
-              <h2 className="text-base font-semibold">Movie Folders</h2>
+              <h2 className="text-base font-medium">Movie Folders</h2>
               <p className="text-xs text-[hsl(var(--muted-foreground))]">
                 All videos inside these folders are scanned strictly as Movies.
               </p>
@@ -242,9 +242,9 @@ export function SettingsView({
       <section className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Tv className="h-5 w-5 text-sky-400" />
+            <Tv className="h-5 w-5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
             <div>
-              <h2 className="text-base font-semibold">TV Show Folders</h2>
+              <h2 className="text-base font-medium">TV Show Folders</h2>
               <p className="text-xs text-[hsl(var(--muted-foreground))]">
                 Episodes inside subfolders are grouped by show name and matched as TV Series.
               </p>
@@ -389,13 +389,13 @@ export function SettingsView({
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label className="flex items-center gap-2 text-sm font-medium">
-              <KeyRound className="h-4 w-4 text-[hsl(var(--primary))]" />
+              <KeyRound className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
               TMDB API Key (v3 auth)
             </label>
             <button
               type="button"
               onClick={() => openUrl("https://www.themoviedb.org/settings/api")}
-              className="inline-flex items-center gap-1 text-xs font-medium text-sky-400 hover:text-sky-300 hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-[hsl(var(--primary))] hover:underline cursor-pointer"
             >
               Get a free TMDB API key
               <ExternalLink className="h-3 w-3" />
@@ -414,7 +414,7 @@ export function SettingsView({
 
         <div className="space-y-2">
           <label className="flex items-center gap-2 text-sm font-medium">
-            <PlaySquare className="h-4 w-4 text-[hsl(var(--primary))]" />
+            <PlaySquare className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
             Video Player
           </label>
           {detectedPlayers.length > 0 && (
@@ -475,13 +475,13 @@ export function SettingsView({
         <div className="space-y-2 border-t border-[hsl(var(--border))] pt-4">
           <div className="flex items-center justify-between gap-2">
             <label className="flex items-center gap-2 text-sm font-medium">
-              <Sparkles className="h-4 w-4 text-sky-400" />
+              <MessageSquare className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
               Gemini API Key (AI Companion)
             </label>
             <button
               type="button"
               onClick={() => openUrl("https://aistudio.google.com/apikey")}
-              className="inline-flex items-center gap-1 text-xs font-medium text-sky-400 hover:text-sky-300 hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-[hsl(var(--primary))] hover:underline cursor-pointer"
             >
               Get a free Gemini API key
               <ExternalLink className="h-3 w-3" />

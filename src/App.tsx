@@ -7,8 +7,6 @@ import {
   Bookmark,
   CheckCircle2,
   CheckSquare,
-  ChevronDown,
-  ChevronRight,
   CircleDashed,
   Eye,
   Film,
@@ -19,6 +17,7 @@ import {
   Home as HomeIcon,
   LayoutGrid,
   Loader2,
+  MessageSquare,
   Minus,
   Play,
   RefreshCw,
@@ -26,7 +25,6 @@ import {
   Search,
   Settings,
   Shuffle,
-  Sparkles,
   Square,
   Trash2,
   Tv,
@@ -58,8 +56,6 @@ export function App() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
-  const [moviesExpanded, setMoviesExpanded] = useState(true);
-  const [tvExpanded, setTvExpanded] = useState(true);
   const [cardSize, setCardSize] = useState<"small" | "medium" | "large">(() => {
     const saved = localStorage.getItem("watchflow_card_size");
     return saved === "small" || saved === "large" ? saved : "medium";
@@ -293,6 +289,24 @@ export function App() {
   );
 
   const recentlyAdded = useMemo(() => allItems.slice(0, 12), [allItems]);
+
+  const sidebarCounts = useMemo(() => {
+    const movie = { all: 0, plan_to_watch: 0, watching: 0, watched: 0, rewatch: 0, unwatched: 0 };
+    const tv = { all: 0, plan_to_watch: 0, watching: 0, watched: 0, rewatch: 0, unwatched: 0 };
+    const total = { plan_to_watch: 0, watching: 0, watched: 0, rewatch: 0, unwatched: 0 };
+    for (const item of allItems) {
+      const bucket = item.media_type === "tv" ? tv : movie;
+      bucket.all += 1;
+      const st = item.watch_status as keyof typeof total;
+      if (st in bucket) {
+        bucket[st] += 1;
+      }
+      if (st in total) {
+        total[st] += 1;
+      }
+    }
+    return { movie, tv, total };
+  }, [allItems]);
 
   const hasActiveFilters =
     search !== "" ||
@@ -552,7 +566,7 @@ export function App() {
       {/* Custom Frameless Window Titlebar */}
       <div
         data-tauri-drag-region
-        className="flex h-9 shrink-0 select-none items-center justify-between border-b border-[hsl(var(--border))] bg-[hsl(var(--card))]/80 px-3"
+        className="flex h-9 shrink-0 select-none items-center justify-between border-b border-[hsl(var(--border))] bg-[hsl(var(--sidebar))] px-4"
       >
         <div
           data-tauri-drag-region
@@ -594,155 +608,196 @@ export function App() {
 
       <div className="flex flex-1 overflow-hidden">
         {/* Sidebar */}
-        <aside className="flex w-56 shrink-0 flex-col border-r border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 p-3 pt-4">
-          <nav className="flex-1 space-y-1 overflow-y-auto pr-1">
+        <aside className="flex w-64 shrink-0 flex-col border-r border-[hsl(var(--border))] bg-[hsl(var(--sidebar))]">
+          {/* Sidebar Quick Search */}
+          <div className="border-b border-[hsl(var(--border))] p-3">
             <button
-              onClick={() => switchTab("home")}
-              className={cn(
-                "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer",
-                tab === "home" && selectedId === null
-                  ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                  : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
-              )}
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              className="flex h-9 w-full items-center justify-between rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 text-sm text-[hsl(var(--muted-foreground))] transition-colors duration-150 hover:border-white/15 hover:text-[hsl(var(--foreground))] cursor-pointer"
             >
-              <HomeIcon className="h-4 w-4" />
-              Home
+              <span className="flex items-center gap-2.5">
+                <Search className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                <span>Search</span>
+              </span>
+              <span className="flex items-center gap-1">
+                <kbd className="flex h-5 items-center justify-center rounded border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 font-mono text-[10px] text-[hsl(var(--muted-foreground))]">
+                  Ctrl
+                </kbd>
+                <kbd className="flex h-5 min-w-5 items-center justify-center rounded border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1 font-mono text-[10px] text-[hsl(var(--muted-foreground))]">
+                  K
+                </kbd>
+              </span>
             </button>
+          </div>
 
-            {/* Collapsible Movies Menu */}
-            <div>
-              <div className="flex items-center">
+          <nav className="flex-1 overflow-y-auto px-3 py-4">
+            <div className="px-3 pb-2 text-xs text-[hsl(var(--muted-foreground))]">
+              Navigation
+            </div>
+            <div className="space-y-0.5">
+              <button
+                onClick={() => switchTab("home")}
+                className={cn(
+                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "home" && selectedId === null
+                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <HomeIcon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                <span>Home</span>
+              </button>
+
+              {/* Movies & Statuses */}
+              <div className="space-y-0.5">
                 <button
                   onClick={() => switchTab("movie", "all")}
                   className={cn(
-                    "flex flex-1 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer",
+                    "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
                     tab === "movie" && watchStatus === "all" && selectedId === null
-                      ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                      : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
+                      ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                      : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                   )}
                 >
-                  <Film className="h-4 w-4" />
-                  Movies
+                  <span className="flex items-center gap-2.5">
+                    <Film className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                    <span>Movies</span>
+                  </span>
+                  <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                    {sidebarCounts.movie.all}
+                  </span>
                 </button>
-                <button
-                  onClick={() => setMoviesExpanded((v) => !v)}
-                  className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                  title={moviesExpanded ? "Collapse" : "Expand"}
-                >
-                  {moviesExpanded ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              </div>
-              {moviesExpanded && (
-                <div className="ml-6 mt-0.5 space-y-0.5 border-l border-[hsl(var(--border))] pl-2">
-                  {[
-                    { id: "all", label: "All Movies", Icon: Film, color: "text-[hsl(var(--muted-foreground))]" },
+                {(
+                  [
                     { id: "plan_to_watch", label: "Up Next", Icon: Bookmark, color: "text-amber-400" },
                     { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
-                    { id: "watched", label: "Watched", Icon: Eye, color: "text-emerald-400" },
+                    { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
                     { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
                     { id: "unwatched", label: "Unwatched", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
-                  ].map(({ id, label, Icon, color }) => (
-                    <button
-                      key={id}
-                      onClick={() => switchTab("movie", id)}
-                      className={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                        tab === "movie" && watchStatus === id && selectedId === null
-                          ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                          : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
-                      )}
-                    >
-                      <Icon className={cn("h-3 w-3 shrink-0", color)} />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+                  ] as const
+                ).map(({ id, label, Icon, color }) => (
+                  <button
+                    key={id}
+                    onClick={() => switchTab("movie", id)}
+                    className={cn(
+                      "flex h-8 w-full items-center justify-between rounded-lg border px-3 text-[13px] font-medium transition-colors duration-150 cursor-pointer",
+                      tab === "movie" && watchStatus === id && selectedId === null
+                        ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                    )}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon className={cn("h-4 w-4 shrink-0", color)} strokeWidth={1.5} />
+                      <span>{label}</span>
+                    </span>
+                    <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                      {sidebarCounts.movie[id]}
+                    </span>
+                  </button>
+                ))}
+              </div>
 
-            {/* Collapsible TV Shows Menu */}
-            <div>
-              <div className="flex items-center">
+              {/* TV Shows & Statuses */}
+              <div className="space-y-0.5 pt-2">
                 <button
                   onClick={() => switchTab("tv", "all")}
                   className={cn(
-                    "flex flex-1 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer",
+                    "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
                     tab === "tv" && watchStatus === "all" && selectedId === null
-                      ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                      : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
+                      ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                      : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                   )}
                 >
-                  <Tv className="h-4 w-4" />
-                  TV Shows
+                  <span className="flex items-center gap-2.5">
+                    <Tv className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                    <span>TV Shows</span>
+                  </span>
+                  <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                    {sidebarCounts.tv.all}
+                  </span>
                 </button>
-                <button
-                  onClick={() => setTvExpanded((v) => !v)}
-                  className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                  title={tvExpanded ? "Collapse" : "Expand"}
-                >
-                  {tvExpanded ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              </div>
-              {tvExpanded && (
-                <div className="ml-6 mt-0.5 space-y-0.5 border-l border-[hsl(var(--border))] pl-2">
-                  {[
-                    { id: "all", label: "All Shows", Icon: Tv, color: "text-[hsl(var(--muted-foreground))]" },
+                {(
+                  [
                     { id: "plan_to_watch", label: "Up Next", Icon: Bookmark, color: "text-amber-400" },
                     { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
-                    { id: "watched", label: "Watched", Icon: Eye, color: "text-emerald-400" },
+                    { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
                     { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
                     { id: "unwatched", label: "Unwatched", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
-                  ].map(({ id, label, Icon, color }) => (
-                    <button
-                      key={id}
-                      onClick={() => switchTab("tv", id)}
-                      className={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                        tab === "tv" && watchStatus === id && selectedId === null
-                          ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                          : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
-                      )}
-                    >
-                      <Icon className={cn("h-3 w-3 shrink-0", color)} />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              )}
+                  ] as const
+                ).map(({ id, label, Icon, color }) => (
+                  <button
+                    key={id}
+                    onClick={() => switchTab("tv", id)}
+                    className={cn(
+                      "flex h-8 w-full items-center justify-between rounded-lg border px-3 text-[13px] font-medium transition-colors duration-150 cursor-pointer",
+                      tab === "tv" && watchStatus === id && selectedId === null
+                        ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                    )}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon className={cn("h-4 w-4 shrink-0", color)} strokeWidth={1.5} />
+                      <span>{label}</span>
+                    </span>
+                    <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                      {sidebarCounts.tv[id]}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="pt-2">
+                <button
+                  onClick={() => switchTab("settings")}
+                  className={cn(
+                    "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                    tab === "settings" && selectedId === null
+                      ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                      : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                  )}
+                >
+                  <Settings className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                  <span>Settings</span>
+                </button>
+              </div>
             </div>
+          </nav>
 
-            <button
-              onClick={() => switchTab("settings")}
-              className={cn(
-                "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer",
-                tab === "settings" && selectedId === null
-                  ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                  : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]",
-              )}
-            >
-              <Settings className="h-4 w-4" />
-              Settings
-            </button>
-        </nav>
-
-        <div className="mt-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 p-3 text-xs text-[hsl(var(--muted-foreground))]">
-          <div className="font-medium text-[hsl(var(--foreground))]">
-            {allItems.length} Titles Indexed
+          {/* Bottom Collection Breakdown */}
+          <div className="border-t border-[hsl(var(--border))] px-3 py-4">
+            <div className="flex items-center justify-between px-3 pb-2 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+              <span>Library</span>
+              <span className="font-mono">{allItems.length}</span>
+            </div>
+            <div className="space-y-0.5">
+              {(
+                [
+                  { id: "plan_to_watch", label: "Up Next", Icon: Bookmark, color: "text-amber-400" },
+                  { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
+                  { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
+                  { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
+                  { id: "unwatched", label: "Unwatched", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
+                ] as const
+              ).map(({ id, label, Icon, color }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => switchTab(tab === "tv" ? "tv" : "movie", id)}
+                  className="flex h-8 w-full items-center justify-between rounded-lg px-3 text-[13px] font-medium text-[hsl(var(--muted-foreground))] transition-colors duration-150 hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon className={cn("h-4 w-4 shrink-0", color)} strokeWidth={1.5} />
+                    <span>{label}</span>
+                  </span>
+                  <span className="font-mono text-xs tabular-nums">
+                    {sidebarCounts.total[id]}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="mt-0.5">
-            {allItems.filter((i) => i.media_type === "movie").length} Movies •{" "}
-            {allItems.filter((i) => i.media_type === "tv").length} Shows
-          </div>
-        </div>
-      </aside>
+        </aside>
 
       {/* Main Content */}
       <div className="flex flex-1 flex-col overflow-hidden">
@@ -760,20 +815,10 @@ export function App() {
                     setSelectedId(null);
                   }
                 }}
-                placeholder="Filter by title, director, actor..."
+                placeholder="Filter library"
                 className="pl-9"
               />
             </div>
-            <Button
-              variant="outline"
-              onClick={() => setCmdOpen(true)}
-              className="hidden sm:inline-flex text-xs text-[hsl(var(--muted-foreground))]"
-            >
-              Quick Search
-              <kbd className="ml-1 rounded border border-[hsl(var(--border))] px-1.5 py-0.5 text-[10px]">
-                Ctrl+K
-              </kbd>
-            </Button>
           </div>
 
           <div className="flex items-center gap-2">
@@ -782,12 +827,12 @@ export function App() {
               onClick={() => setAddFolderOpen(true)}
               title="Scan a specific folder as one Movie or TV Show"
             >
-              <FolderPlus className="h-4 w-4" />
+              <FolderPlus className="h-4 w-4" strokeWidth={1.5} />
               Import Title Folder
             </Button>
             {filteredItems.length > 0 && tab !== "settings" && (
               <Button variant="outline" onClick={handleRandomPick}>
-                <Shuffle className="h-4 w-4" />
+                <Shuffle className="h-4 w-4" strokeWidth={1.5} />
                 Pick Something
               </Button>
             )}
@@ -797,11 +842,11 @@ export function App() {
               disabled={scanning}
             >
               {scanning ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
               ) : (
-                <RefreshCw className="h-4 w-4" />
+                <RefreshCw className="h-4 w-4" strokeWidth={1.5} />
               )}
-              {scanning ? "Scanning..." : "Scan"}
+              {scanning ? "Scanning" : "Scan"}
             </Button>
             <Button
               variant={aiOpen ? "secondary" : "outline"}
@@ -810,7 +855,7 @@ export function App() {
               title="AI Companion"
               aria-label="Toggle AI Companion"
             >
-              <Sparkles className="h-4 w-4 text-sky-400" />
+              <MessageSquare className="h-4 w-4" strokeWidth={1.5} />
             </Button>
           </div>
         </header>
@@ -847,11 +892,11 @@ export function App() {
                       draggable={false}
                       className="mx-auto h-9 w-auto"
                     />
-                    <h2 className="text-xl font-semibold">
-                      Welcome to Watchflow
+                    <h2 className="text-xl font-medium">
+                      Set up your library
                     </h2>
                     <p className="text-sm text-[hsl(var(--muted-foreground))]">
-                      Set up your local cinema library in a couple of steps. Works out of the box with your system video player.
+                      Index your local movies and shows in three steps. Playback opens directly in your system video player.
                     </p>
                   </div>
 
@@ -859,9 +904,9 @@ export function App() {
                     <div className="flex items-start justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
                       <div className="flex items-start gap-3">
                         {folders.length > 0 ? (
-                          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#4cc38a]" strokeWidth={1.5} />
                         ) : (
-                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--muted-foreground))]">
+                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--border))] font-mono text-xs font-medium text-[hsl(var(--muted-foreground))]">
                             1
                           </span>
                         )}
@@ -888,9 +933,9 @@ export function App() {
                     <div className="flex items-start justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
                       <div className="flex items-start gap-3">
                         {settings?.tmdb_api_key ? (
-                          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#4cc38a]" strokeWidth={1.5} />
                         ) : (
-                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--muted-foreground))]">
+                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--border))] font-mono text-xs font-medium text-[hsl(var(--muted-foreground))]">
                             2
                           </span>
                         )}
@@ -906,7 +951,7 @@ export function App() {
                             <button
                               type="button"
                               onClick={() => openUrl("https://www.themoviedb.org/settings/api")}
-                              className="text-sky-400 hover:text-sky-300 hover:underline cursor-pointer"
+                              className="text-[hsl(var(--primary))] hover:underline cursor-pointer"
                             >
                               Get a free key at TMDB
                             </button>
@@ -925,7 +970,7 @@ export function App() {
 
                     <div className="flex items-start justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
                       <div className="flex items-start gap-3">
-                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--muted-foreground))]">
+                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--border))] font-mono text-xs font-medium text-[hsl(var(--muted-foreground))]">
                           3
                         </span>
                         <div>
@@ -943,11 +988,11 @@ export function App() {
                         onClick={() => handleScan()}
                       >
                         {scanning ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
                         ) : (
-                          <RefreshCw className="h-4 w-4" />
+                          <RefreshCw className="h-4 w-4" strokeWidth={1.5} />
                         )}
-                        {scanning ? "Scanning..." : "Scan Now"}
+                        {scanning ? "Scanning" : "Scan Now"}
                       </Button>
                     </div>
                   </div>
@@ -956,7 +1001,7 @@ export function App() {
                 <>
                   {continueWatching.length > 0 && (
                     <section className="space-y-3">
-                      <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                      <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
                         Continue Watching
                       </h2>
                       <div className={gridClass}>
@@ -980,7 +1025,7 @@ export function App() {
 
                   {upNextItems.length > 0 && (
                     <section className="space-y-3">
-                      <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                      <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
                         Up Next
                       </h2>
                       <div className={gridClass}>
@@ -1004,7 +1049,7 @@ export function App() {
 
                   {rewatchItems.length > 0 && (
                     <section className="space-y-3">
-                      <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                      <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
                         To Rewatch
                       </h2>
                       <div className={gridClass}>
@@ -1028,7 +1073,7 @@ export function App() {
 
                   <section className="space-y-3">
                     <div className="flex items-center justify-between">
-                      <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                      <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
                         Recently Added
                       </h2>
                       <Button
@@ -1063,10 +1108,10 @@ export function App() {
             /* Movies / TV Shows Library View */
             <div className="space-y-5 pb-12">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h1 className="text-sm font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                <h1 className="text-lg font-medium text-[hsl(var(--foreground))]">
                   {tab === "movie" ? "Movies" : "TV Shows"}
-                  <span className="ml-2 font-normal opacity-75">
-                    ({filteredItems.length})
+                  <span className="ml-2 font-mono text-sm font-normal text-[hsl(var(--muted-foreground))] tabular-nums">
+                    {filteredItems.length}
                   </span>
                 </h1>
 
@@ -1087,7 +1132,7 @@ export function App() {
                         onClick={() => updateCardSize(id)}
                         title={label}
                         className={cn(
-                          "flex h-6.5 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
+                          "flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 cursor-pointer",
                           cardSize === id
                             ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
                             : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
@@ -1210,11 +1255,11 @@ export function App() {
 
               {isLoading ? (
                 <div className="py-16 text-center text-sm text-[hsl(var(--muted-foreground))]">
-                  Loading library...
+                  Loading library
                 </div>
               ) : filteredItems.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] py-16 text-center text-sm text-[hsl(var(--muted-foreground))]">
-                  No items match your current filters.
+                  No items match your current filters
                 </div>
               ) : (
                 <div className={gridClass}>
@@ -1348,9 +1393,9 @@ export function App() {
       {selectedIds.size > 0 && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 px-4 py-2.5 shadow-2xl backdrop-blur-md"
+          className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
         >
-          <span className="mr-1 text-xs font-semibold text-[hsl(var(--primary))]">
+          <span className="mr-1 font-mono text-xs font-medium text-[hsl(var(--primary))] tabular-nums">
             {selectedIds.size} selected
           </span>
           <Button
@@ -1387,7 +1432,7 @@ export function App() {
               setTimeout(() => setScanProgress(null), 3500);
             }}
           >
-            <FolderCheck className="h-3.5 w-3.5 text-emerald-400" />
+            <FolderCheck className="h-3.5 w-3.5 text-[hsl(var(--primary))]" strokeWidth={1.5} />
             Folder Posters
           </Button>
           <Select
@@ -1408,7 +1453,7 @@ export function App() {
               }
             }}
           >
-            <option value="placeholder">Set Status...</option>
+            <option value="placeholder">Set Status</option>
             <option value="plan_to_watch">Up Next</option>
             <option value="watching">Watching</option>
             <option value="watched">Watched</option>
@@ -1431,13 +1476,13 @@ export function App() {
 
       {/* Persistent Scan Progress Toast */}
       {scanProgress && (
-        <div className="fixed bottom-5 right-5 z-50 w-80 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 p-4 shadow-2xl backdrop-blur-md">
+        <div className="fixed bottom-5 right-5 z-50 w-80 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-4 shadow-[0_12px_32px_rgba(0,0,0,0.5)]">
           <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold">
+            <div className="flex items-center gap-2 text-xs font-medium">
               {scanProgress.stage === "done" ? (
-                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                <span className="h-2 w-2 rounded-full bg-[#4cc38a]" />
               ) : scanProgress.stage === "error" ? (
-                <span className="h-2 w-2 rounded-full bg-red-400" />
+                <span className="h-2 w-2 rounded-full bg-[#e5484d]" />
               ) : (
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[hsl(var(--primary))]" />
               )}
@@ -1476,7 +1521,7 @@ export function App() {
           {scanProgress.stage === "matching" && scanProgress.total > 0 && (
             <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[hsl(var(--secondary))]">
               <div
-                className="h-full rounded-full bg-[hsl(var(--primary))] transition-all duration-300"
+                className="h-full rounded-full bg-[hsl(var(--primary))] transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 style={{
                   width: `${Math.min(
                     100,

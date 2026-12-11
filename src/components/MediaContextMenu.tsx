@@ -48,25 +48,25 @@ const STATUS_TABS = [
     id: "plan_to_watch" as const,
     label: "Up Next",
     Icon: Bookmark,
-    activeClass: "bg-amber-400/20 text-amber-300",
+    activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]",
   },
   {
     id: "watching" as const,
     label: "Watching",
     Icon: Play,
-    activeClass: "bg-sky-400/20 text-sky-300",
+    activeClass: "bg-[hsl(var(--primary))]/20 text-[hsl(var(--primary))]",
   },
   {
     id: "watched" as const,
     label: "Watched",
     Icon: Eye,
-    activeClass: "bg-emerald-400/20 text-emerald-300",
+    activeClass: "bg-[#4cc38a]/20 text-[#4cc38a]",
   },
   {
     id: "rewatch" as const,
     label: "To Rewatch",
     Icon: RotateCcw,
-    activeClass: "bg-violet-400/20 text-violet-300",
+    activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]",
   },
 ];
 
@@ -112,9 +112,9 @@ export function MediaContextMenu({
     <div
       style={{ left, top }}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-50 w-56 overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 p-1.5 shadow-2xl backdrop-blur-md"
+      className="fixed z-50 w-56 overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
     >
-      <div className="mb-1.5 truncate border-b border-[hsl(var(--border))] px-2 py-1 text-[11px] font-semibold text-[hsl(var(--muted-foreground))]">
+      <div className="mb-1.5 truncate border-b border-[hsl(var(--border))] px-2 py-1 text-[11px] font-medium text-[hsl(var(--muted-foreground))]">
         {item.title}
       </div>
 
@@ -164,8 +164,8 @@ export function MediaContextMenu({
         }}
         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
       >
-        <Search className="h-3.5 w-3.5 text-sky-400" />
-        Fix Match...
+        <Search className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+        Fix Match
       </button>
 
       <button

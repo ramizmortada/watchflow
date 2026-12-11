@@ -9,7 +9,6 @@ import {
   FolderOpen,
   Play,
   RotateCcw,
-  Sparkles,
   Star,
   Subtitles,
   Wrench,
@@ -51,13 +50,13 @@ function FileThumbnail({
           src={src}
           alt=""
           loading="lazy"
-          className="h-full w-full object-cover transition-transform duration-200 group-hover/thumb:scale-105"
+          className="h-full w-full object-cover"
         />
       ) : (
-        <Film className="h-6 w-6 text-[hsl(var(--muted-foreground))] opacity-40" />
+        <Film className="h-6 w-6 text-[hsl(var(--muted-foreground))] opacity-40" strokeWidth={1.5} />
       )}
-      <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-80 transition-opacity group-hover/thumb:bg-black/50 group-hover/thumb:opacity-100">
-        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-lg transition-transform group-hover/thumb:scale-110">
+      <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-80 transition-opacity duration-150 group-hover/thumb:bg-black/50 group-hover/thumb:opacity-100">
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-transform duration-150 group-active/thumb:scale-[0.96]">
           <Play className="h-4 w-4 fill-current ml-0.5" />
         </div>
       </div>
@@ -213,13 +212,13 @@ export function MediaDetailView({
                     </Badge>
                   )}
                   {item.watch_status === "rewatch" && (
-                    <Badge className="border-violet-400/30 bg-violet-400/15 text-violet-300">
+                    <Badge variant="secondary">
                       <RotateCcw className="h-3 w-3" /> To Rewatch
                     </Badge>
                   )}
                 </div>
 
-                <h1 className="mt-3 text-3xl font-bold tracking-tight">
+                <h1 className="mt-3 text-3xl font-medium tracking-tight tabular-nums">
                   {item.title}{" "}
                   {item.year && (
                     <span className="font-normal text-[hsl(var(--muted-foreground))]">
@@ -229,10 +228,10 @@ export function MediaDetailView({
                 </h1>
               </div>
 
-              <div className="flex flex-wrap items-center gap-4 text-sm text-[hsl(var(--muted-foreground))]">
+              <div className="flex flex-wrap items-center gap-4 text-sm text-[hsl(var(--muted-foreground))] tabular-nums">
                 {item.rating && (
-                  <span className="inline-flex items-center gap-1.5 font-medium text-amber-400">
-                    <Star className="h-4 w-4 fill-amber-400" />
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[hsl(var(--foreground))]">
+                    <Star className="h-4 w-4 fill-[hsl(var(--primary))] text-[hsl(var(--primary))]" />
                     {item.rating.toFixed(1)}
                   </span>
                 )}
@@ -300,11 +299,11 @@ export function MediaDetailView({
                   className={cn(
                     "w-44 justify-center",
                     item.watch_status === "watched" &&
-                      "border-emerald-400/40 bg-emerald-400/15 text-emerald-300 hover:bg-emerald-400/20",
+                      "border-[#4cc38a]/40 bg-[#4cc38a]/12 text-[#4cc38a] hover:bg-[#4cc38a]/20",
                   )}
                   onClick={handleToggleWatchStatus}
                 >
-                  <Eye className="h-4 w-4 shrink-0" />
+                  <Eye className="h-4 w-4 shrink-0" strokeWidth={1.5} />
                   {item.watch_status === "watched" ? "Watched" : "Mark Watched"}
                 </Button>
                 <Button
@@ -312,7 +311,7 @@ export function MediaDetailView({
                   size="lg"
                   className={cn(
                     item.watch_status === "plan_to_watch" &&
-                      "border-amber-400/40 bg-amber-400/15 text-amber-300 hover:bg-amber-400/20",
+                      "border-[hsl(var(--primary))]/40 bg-[hsl(var(--primary))]/12 text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary))]/20",
                   )}
                   onClick={async () => {
                     const next =
@@ -323,7 +322,7 @@ export function MediaDetailView({
                     await refresh();
                   }}
                 >
-                  <Bookmark className="h-4 w-4" />
+                  <Bookmark className="h-4 w-4" strokeWidth={1.5} />
                   {item.watch_status === "plan_to_watch"
                     ? "In Up Next"
                     : "Up Next"}
@@ -333,7 +332,7 @@ export function MediaDetailView({
                   size="lg"
                   className={cn(
                     item.watch_status === "rewatch" &&
-                      "border-violet-400/40 bg-violet-400/15 text-violet-300 hover:bg-violet-400/20",
+                      "border-white/30 bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]",
                   )}
                   onClick={async () => {
                     const next =
@@ -342,7 +341,7 @@ export function MediaDetailView({
                     await refresh();
                   }}
                 >
-                  <RotateCcw className="h-4 w-4" />
+                  <RotateCcw className="h-4 w-4" strokeWidth={1.5} />
                   {item.watch_status === "rewatch"
                     ? "In Rewatch"
                     : "To Rewatch"}
@@ -372,8 +371,7 @@ export function MediaDetailView({
       {/* Episodes or Local Files */}
       <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+          <h2 className="text-base font-medium">
             {item.media_type === "tv" ? "Episodes on Disk" : "Local Video Files"}
           </h2>
 
@@ -400,7 +398,7 @@ export function MediaDetailView({
               <div
                 key={file.id}
                 className={cn(
-                  "group flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] transition-all hover:border-[hsl(var(--primary))]/40",
+                  "group flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] transition-[border-color,opacity] duration-150 hover:border-white/20",
                   file.watched && "opacity-55 hover:opacity-95",
                 )}
               >

@@ -4,7 +4,7 @@ import { Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const selectTriggerVariants = cva(
-  "flex w-full items-center justify-between gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] font-medium text-[hsl(var(--foreground))] shadow-sm transition-colors hover:bg-[hsl(var(--accent))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] cursor-pointer",
+  "flex w-full items-center justify-between gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] font-medium text-[hsl(var(--foreground))] transition-colors duration-150 hover:bg-[hsl(var(--accent))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] cursor-pointer",
   {
     variants: {
       size: {
@@ -98,7 +98,7 @@ export function Select({
         onClick={() => setOpen((v) => !v)}
         className={cn(selectTriggerVariants({ size }))}
       >
-        <span className="truncate">{selected?.label ?? "Select..."}</span>
+        <span className="truncate">{selected?.label ?? "Select"}</span>
         <ChevronDown
           className={cn(
             "h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))] transition-transform duration-150",
@@ -110,7 +110,7 @@ export function Select({
       {open && (
         <div
           className={cn(
-            "absolute left-0 z-50 min-w-full w-max max-w-64 max-h-72 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 p-1 shadow-2xl backdrop-blur-md",
+            "absolute left-0 z-50 min-w-full w-max max-w-64 max-h-72 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.45)]",
             direction === "up" ? "bottom-full mb-1.5" : "top-full mt-1.5",
           )}
         >
