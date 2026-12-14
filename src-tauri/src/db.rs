@@ -132,6 +132,15 @@ impl Database {
             .map_err(|e| e.to_string())?;
         }
 
+        // Migrate legacy watch_status values to updated terminology
+        conn.execute_batch(
+            "
+            UPDATE media_items SET watch_status = 'up_next' WHERE watch_status = 'plan_to_watch';
+            UPDATE media_items SET watch_status = 'to_watch' WHERE watch_status = 'unwatched';
+            ",
+        )
+        .map_err(|e| e.to_string())?;
+
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -747,7 +756,7 @@ impl Database {
 
     pub fn set_watch_status(&self, media_id: i64, status: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        if status == "unwatched" || status == "untracked" {
+        if status == "to_watch" || status == "untracked" {
             conn.execute(
                 "UPDATE media_items SET watch_status = ?1, last_watched_at = NULL WHERE id = ?2",
                 params![status, media_id],
@@ -761,7 +770,7 @@ impl Database {
             )
             .map_err(|e| e.to_string())?;
         } else {
-            // For plan_to_watch and rewatch, preserve existing last_watched_at (do not fabricate a watch date)
+            // For up_next and rewatch, preserve existing last_watched_at (do not fabricate a watch date)
             conn.execute(
                 "UPDATE media_items SET watch_status = ?1 WHERE id = ?2",
                 params![status, media_id],
@@ -775,7 +784,7 @@ impl Database {
                 params![media_id],
             )
             .map_err(|e| e.to_string())?;
-        } else if status == "unwatched" || status == "untracked" {
+        } else if status == "to_watch" || status == "untracked" {
             conn.execute(
                 "UPDATE media_files SET watched = 0, last_watched_at = NULL WHERE media_item_id = ?1",
                 params![media_id],
@@ -847,14 +856,14 @@ impl Database {
             .map_err(|e| e.to_string())?;
 
         let status = if watched_count == 0 {
-            "unwatched"
+            "to_watch"
         } else if watched_count >= total {
             "watched"
         } else {
             "watching"
         };
 
-        if status == "unwatched" || status == "untracked" {
+        if status == "to_watch" || status == "untracked" {
             conn.execute(
                 "UPDATE media_items SET watch_status = ?1, last_watched_at = NULL WHERE id = ?2",
                 params![status, media_item_id],

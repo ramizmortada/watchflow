@@ -52,7 +52,7 @@ pub struct MediaItem {
     pub runtime: Option<i32>,
     pub poster_local_path: Option<String>,
     pub backdrop_local_path: Option<String>,
-    pub watch_status: String, // "untracked" | "unwatched" | "plan_to_watch" | "watching" | "watched" | "rewatch"
+    pub watch_status: String, // "untracked" | "to_watch" | "up_next" | "watching" | "watched" | "rewatch"
     pub last_watched_at: Option<String>,
     pub added_at: String,
     pub resolution: Option<String>,

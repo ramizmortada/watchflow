@@ -403,12 +403,13 @@ fn reset_folder_posters(state: State<AppState>, media_ids: Vec<i64>) -> Result<u
 async fn chat_with_ai(
     state: State<'_, AppState>,
     messages: Vec<AiChatMessage>,
-    scope: String,
+    statuses: Vec<String>,
+    allow_outside: bool,
     media_filter: String,
 ) -> Result<AiChatResponse, String> {
     tokio::select! {
         _ = state.ai_cancel.notified() => Err("Cancelled".to_string()),
-        res = gemini::chat_with_library(&state.db, messages, &scope, &media_filter) => res,
+        res = gemini::chat_with_library(&state.db, messages, &statuses, allow_outside, &media_filter) => res,
     }
 }
 

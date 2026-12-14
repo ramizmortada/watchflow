@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
+import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
   Bookmark,
   CheckCircle2,
   CheckSquare,
   ChevronsUp,
   CircleDashed,
+  Download,
   Eye,
   Film,
   FolderCheck,
@@ -34,6 +37,13 @@ import {
 import { api } from "@/lib/api";
 import type { MediaItem, MediaQuery, ScanProgress, ScanResult } from "@/types";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
@@ -93,6 +103,11 @@ export function App() {
   const [changePosterItem, setChangePosterItem] = useState<MediaItem | null>(null);
   const [addFolderOpen, setAddFolderOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState("");
+  const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
 
   // Filters
   const [search, setSearch] = useState("");
@@ -245,6 +260,19 @@ export function App() {
 
   const hasAutoScannedRef = useRef(false);
 
+  // Fetch app version and silently check for updates once on startup
+  useEffect(() => {
+    getVersion().then(setAppVersion).catch(() => {});
+    check()
+      .then((upd) => {
+        if (upd) {
+          setAvailableUpdate(upd);
+          setUpdateDialogOpen(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   // Auto-scan once on startup when watched folders are loaded
   useEffect(() => {
     if (!hasAutoScannedRef.current && folders.length > 0) {
@@ -278,7 +306,7 @@ export function App() {
   );
 
   const upNextItems = useMemo(
-    () => allItems.filter((i) => i.watch_status === "plan_to_watch").slice(0, 12),
+    () => allItems.filter((i) => i.watch_status === "up_next").slice(0, 12),
     [allItems],
   );
 
@@ -292,8 +320,8 @@ export function App() {
   const sidebarCounts = useMemo(() => {
     const counts = {
       all: allItems.length,
-      plan_to_watch: 0,
-      unwatched: 0,
+      up_next: 0,
+      to_watch: 0,
       rewatch: 0,
       watching: 0,
       watched: 0,
@@ -458,7 +486,7 @@ export function App() {
   }
 
   async function handleBulkWatchStatus(
-    status: "untracked" | "unwatched" | "plan_to_watch" | "watching" | "watched" | "rewatch",
+    status: "untracked" | "to_watch" | "up_next" | "watching" | "watched" | "rewatch",
   ) {
     const ids = Array.from(selectedIds);
     for (const id of ids) {
@@ -549,6 +577,26 @@ export function App() {
       window.removeEventListener("mouseup", onMouseUp);
     };
   }, [selectedId, tab, watchStatus, selectionMode]);
+
+  function filterByYear(y: number) {
+    setSelectedId(null);
+    if (tab !== "library") {
+      setTab("library");
+      setMediaTypeFilter("all");
+      setWatchStatus("all");
+    }
+    setYear(String(y));
+  }
+
+  function filterByDirector(dir: string) {
+    setSelectedId(null);
+    if (tab !== "library") {
+      setTab("library");
+      setMediaTypeFilter("all");
+      setWatchStatus("all");
+    }
+    setDirector(dir);
+  }
 
   function openDirectorFilter(dir: string) {
     setSelectedId(null);
@@ -677,8 +725,8 @@ export function App() {
                 </button>
                 {(
                   [
-                    { id: "plan_to_watch", label: "Up Next", Icon: ChevronsUp, color: "text-amber-400" },
-                    { id: "unwatched", label: "To Watch", Icon: Bookmark, color: "text-zinc-300" },
+                    { id: "up_next", label: "Up Next", Icon: ChevronsUp, color: "text-amber-400" },
+                    { id: "to_watch", label: "To Watch", Icon: Bookmark, color: "text-zinc-300" },
                     { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
                     { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
                     { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
@@ -705,23 +753,45 @@ export function App() {
                   </button>
                 ))}
               </div>
-
-              <div className="pt-2">
-                <button
-                  onClick={() => switchTab("settings")}
-                  className={cn(
-                    "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                    tab === "settings" && selectedId === null
-                      ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-                      : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                  )}
-                >
-                  <Settings className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  <span>Settings</span>
-                </button>
-              </div>
             </div>
           </nav>
+
+          {/* Sidebar Footer: Settings & Version */}
+          <div className="border-t border-[hsl(var(--border))] p-3 space-y-2">
+            <button
+              onClick={() => switchTab("settings")}
+              className={cn(
+                "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                tab === "settings" && selectedId === null
+                  ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                  : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+              )}
+            >
+              <Settings className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+              <span>Settings</span>
+            </button>
+
+            <div className="flex items-center justify-between px-3 text-[11px] text-[hsl(var(--muted-foreground))]">
+              <span className="font-mono tabular-nums">
+                {appVersion ? `v${appVersion}` : "Watchflow"}
+              </span>
+              {availableUpdate ? (
+                <button
+                  type="button"
+                  onClick={() => setUpdateDialogOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-full bg-[hsl(var(--primary))]/15 px-2 py-0.5 font-medium text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary))]/25 cursor-pointer"
+                >
+                  <Download className="h-3 w-3" />
+                  v{availableUpdate.version}
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#4cc38a]" />
+                  Up to date
+                </span>
+              )}
+            </div>
+          </div>
         </aside>
 
       {/* Main Content */}
@@ -946,6 +1016,8 @@ export function App() {
                             onContextMenu={(e, it) =>
                               setContextMenu({ x: e.clientX, y: e.clientY, item: it })
                             }
+                            onFilterByYear={filterByYear}
+                            onFilterByDirector={filterByDirector}
                             selectionMode={selectionMode}
                             selected={selectedIds.has(item.id)}
                             onToggleSelect={toggleSelectId}
@@ -970,6 +1042,8 @@ export function App() {
                             onContextMenu={(e, it) =>
                               setContextMenu({ x: e.clientX, y: e.clientY, item: it })
                             }
+                            onFilterByYear={filterByYear}
+                            onFilterByDirector={filterByDirector}
                             selectionMode={selectionMode}
                             selected={selectedIds.has(item.id)}
                             onToggleSelect={toggleSelectId}
@@ -994,6 +1068,8 @@ export function App() {
                             onContextMenu={(e, it) =>
                               setContextMenu({ x: e.clientX, y: e.clientY, item: it })
                             }
+                            onFilterByYear={filterByYear}
+                            onFilterByDirector={filterByDirector}
                             selectionMode={selectionMode}
                             selected={selectedIds.has(item.id)}
                             onToggleSelect={toggleSelectId}
@@ -1026,6 +1102,8 @@ export function App() {
                           onContextMenu={(e, it) =>
                             setContextMenu({ x: e.clientX, y: e.clientY, item: it })
                           }
+                          onFilterByYear={filterByYear}
+                          onFilterByDirector={filterByDirector}
                           selectionMode={selectionMode}
                           selected={selectedIds.has(item.id)}
                           onToggleSelect={toggleSelectId}
@@ -1175,8 +1253,8 @@ export function App() {
                     <option value="title:desc">Title (Z–A)</option>
                     <option value="director:asc">Director (A–Z)</option>
                     <option value="director:desc">Director (Z–A)</option>
-                    {watchStatus !== "plan_to_watch" &&
-                      watchStatus !== "unwatched" &&
+                    {watchStatus !== "up_next" &&
+                      watchStatus !== "to_watch" &&
                       watchStatus !== "untracked" && (
                         <>
                           <option value="last_watched_at:desc">Last Watched (Newest)</option>
@@ -1224,13 +1302,14 @@ export function App() {
                   hideTypeColumn={mediaTypeFilter !== "all"}
                   hideStatusColumn={watchStatus !== "all"}
                   hideLastWatchedColumn={
-                    watchStatus === "plan_to_watch" ||
-                    watchStatus === "unwatched" ||
+                    watchStatus === "up_next" ||
+                    watchStatus === "to_watch" ||
                     watchStatus === "untracked"
                   }
                   onSelectMediaType={(type) => setMediaTypeFilter(type)}
                   onSelectStatus={(status) => switchTab("library", status)}
-                  onSelectDirector={(dir) => setDirector(dir)}
+                  onSelectYear={filterByYear}
+                  onSelectDirector={filterByDirector}
                 />
               ) : (
                 <div className={gridClass}>
@@ -1243,6 +1322,8 @@ export function App() {
                       onContextMenu={(e, it) =>
                         setContextMenu({ x: e.clientX, y: e.clientY, item: it })
                       }
+                      onFilterByYear={filterByYear}
+                      onFilterByDirector={filterByDirector}
                       selectionMode={selectionMode}
                       selected={selectedIds.has(item.id)}
                       onToggleSelect={toggleSelectId}
@@ -1259,6 +1340,7 @@ export function App() {
         open={aiOpen}
         onClose={() => setAiOpen(false)}
         allItems={allItems}
+        hasApiKey={Boolean(settings?.gemini_api_key?.trim())}
         onSelectMedia={(id) => openDetail(id)}
         onPlayFile={handleQuickPlay}
         onOpenSettings={() => switchTab("settings")}
@@ -1413,8 +1495,8 @@ export function App() {
             disabled={selectedIds.size === 0}
             value="placeholder"
             icons={{
-              plan_to_watch: <ChevronsUp className="h-3.5 w-3.5 text-amber-400" strokeWidth={2} />,
-              unwatched: <Bookmark className="h-3.5 w-3.5 text-zinc-300" strokeWidth={1.75} />,
+              up_next: <ChevronsUp className="h-3.5 w-3.5 text-amber-400" strokeWidth={2} />,
+              to_watch: <Bookmark className="h-3.5 w-3.5 text-zinc-300" strokeWidth={1.75} />,
               rewatch: <RotateCcw className="h-3.5 w-3.5 text-violet-400" strokeWidth={1.75} />,
               watching: <Play className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.75} />,
               watched: <Eye className="h-3.5 w-3.5 text-[#4cc38a]" strokeWidth={1.75} />,
@@ -1426,8 +1508,8 @@ export function App() {
                 handleBulkWatchStatus(
                   val as
                     | "untracked"
-                    | "unwatched"
-                    | "plan_to_watch"
+                    | "to_watch"
+                    | "up_next"
                     | "watching"
                     | "watched"
                     | "rewatch",
@@ -1436,8 +1518,8 @@ export function App() {
             }}
           >
             <option value="placeholder">Set Status</option>
-            <option value="plan_to_watch">Up Next</option>
-            <option value="unwatched">To Watch</option>
+            <option value="up_next">Up Next</option>
+            <option value="to_watch">To Watch</option>
             <option value="rewatch">To Rewatch</option>
             <option value="watching">Watching</option>
             <option value="watched">Watched</option>
@@ -1516,6 +1598,56 @@ export function App() {
             </div>
           )}
         </div>
+      )}
+      {/* Update Available Dialog */}
+      {availableUpdate && (
+        <Dialog open={updateDialogOpen} onOpenChange={setUpdateDialogOpen}>
+          <DialogContent onClose={() => setUpdateDialogOpen(false)}>
+            <DialogHeader>
+              <DialogTitle>Update Available (v{availableUpdate.version})</DialogTitle>
+              <DialogDescription>
+                A new version of Watchflow is ready to download and install.
+              </DialogDescription>
+            </DialogHeader>
+            {availableUpdate.body && (
+              <div className="mb-4 max-h-40 overflow-y-auto rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3 text-xs text-[hsl(var(--muted-foreground))] whitespace-pre-wrap">
+                {availableUpdate.body}
+              </div>
+            )}
+            {updateError && (
+              <p className="mb-4 text-xs text-red-400">{updateError}</p>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                variant="outline"
+                disabled={installingUpdate}
+                onClick={() => setUpdateDialogOpen(false)}
+              >
+                Later
+              </Button>
+              <Button
+                disabled={installingUpdate}
+                onClick={async () => {
+                  setInstallingUpdate(true);
+                  setUpdateError(null);
+                  try {
+                    await availableUpdate.downloadAndInstall();
+                  } catch (err) {
+                    setUpdateError(`Update failed: ${String(err)}`);
+                    setInstallingUpdate(false);
+                  }
+                }}
+              >
+                {installingUpdate ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )}
+                {installingUpdate ? "Installing..." : "Update Now"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );

@@ -40,13 +40,13 @@ interface MediaContextMenuProps {
 
 const STATUS_TABS = [
   {
-    id: "plan_to_watch" as const,
+    id: "up_next" as const,
     label: "Up Next",
     Icon: ChevronsUp,
     activeClass: "bg-amber-500/20 text-amber-400",
   },
   {
-    id: "unwatched" as const,
+    id: "to_watch" as const,
     label: "To Watch",
     Icon: Bookmark,
     activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]",

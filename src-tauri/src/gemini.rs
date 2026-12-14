@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 pub async fn chat_with_library(
     db: &Database,
     messages: Vec<AiChatMessage>,
-    scope: &str,        // "library" | "unwatched" | "open"
+    statuses: &[String],
+    allow_outside: bool,
     media_filter: &str, // "all" | "movie" | "tv"
 ) -> Result<AiChatResponse, String> {
     let settings = db.get_settings()?;
@@ -19,18 +20,12 @@ pub async fn chat_with_library(
         settings.gemini_model.trim().to_string()
     };
 
-    let catalog = build_compact_catalog(db, scope, media_filter)?;
+    let catalog = build_compact_catalog(db, statuses, media_filter)?;
 
-    let scope_instruction = match scope {
-        "unwatched" => {
-            "Only recommend titles from the user's library list below (which is already filtered to unwatched and Up Next titles). Never invent titles not in the list."
-        }
-        "open" => {
-            "Prioritize titles from the user's library list below, and mention their [id] when recommending owned titles. If nothing in the library fits their mood well, you may also suggest outside titles (clearly noting they are not in the local library)."
-        }
-        _ => {
-            "Only recommend titles from the user's library list below. Never invent titles not in the list."
-        }
+    let scope_instruction = if allow_outside {
+        "Prioritize titles from the user's library list below, and mention their [id] when recommending owned titles. If nothing in the library fits their mood well, you may also suggest outside titles (clearly noting they are not in the local library)."
+    } else {
+        "Only recommend titles from the user's library list below (which is already filtered to the user's selected statuses). Never invent titles not in the list."
     };
 
     let system_prompt = format!(
@@ -161,7 +156,11 @@ pub async fn chat_with_library(
     })
 }
 
-fn build_compact_catalog(db: &Database, scope: &str, media_filter: &str) -> Result<String, String> {
+fn build_compact_catalog(
+    db: &Database,
+    statuses: &[String],
+    media_filter: &str,
+) -> Result<String, String> {
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
     let mut stmt = conn
         .prepare(
@@ -196,11 +195,10 @@ fn build_compact_catalog(db: &Database, scope: &str, media_filter: &str) -> Resu
         if (media_filter == "movie" || media_filter == "tv") && media_type != media_filter {
             continue;
         }
-        if scope == "unwatched"
-            && status != "unwatched"
-            && status != "plan_to_watch"
-            && status != "untracked"
-        {
+        if !statuses.is_empty() && !statuses.iter().any(|s| s == &status) {
+            continue;
+        }
+        if statuses.is_empty() {
             continue;
         }
 

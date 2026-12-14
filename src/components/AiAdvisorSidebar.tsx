@@ -1,12 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
+  Bookmark,
   Check,
+  ChevronDown,
+  ChevronsUp,
+  CircleDashed,
   Copy,
+  Eye,
   Film,
+  Library,
   Loader2,
   MessageSquare,
   Play,
+  RotateCcw,
   Send,
+  Sparkles,
   Square,
   Star,
   Trash2,
@@ -29,6 +38,7 @@ interface AiAdvisorSidebarProps {
   open: boolean;
   onClose: () => void;
   allItems: MediaItem[];
+  hasApiKey?: boolean;
   onSelectMedia: (id: number) => void;
   onPlayFile: (filePath: string) => void;
   onOpenSettings: () => void;
@@ -42,17 +52,41 @@ const MOOD_PRESETS = [
   "A great rewatch favorite",
 ];
 
+const STATUS_OPTIONS: {
+  id: MediaItem["watch_status"];
+  label: string;
+  Icon: typeof Eye;
+  color: string;
+}[] = [
+  { id: "up_next", label: "Up Next", Icon: ChevronsUp, color: "text-amber-400" },
+  { id: "to_watch", label: "To Watch", Icon: Bookmark, color: "text-zinc-300" },
+  { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
+  { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
+  { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
+  {
+    id: "untracked",
+    label: "Untracked",
+    Icon: CircleDashed,
+    color: "text-[hsl(var(--muted-foreground))]",
+  },
+];
+
 export function AiAdvisorSidebar({
   open,
   onClose,
   allItems,
+  hasApiKey = true,
   onSelectMedia,
   onPlayFile,
   onOpenSettings,
 }: AiAdvisorSidebarProps) {
-  const [scope, setScope] = useState<"library" | "unwatched" | "open">(
-    "unwatched",
-  );
+  const [selectedStatuses, setSelectedStatuses] = useState<MediaItem["watch_status"][]>([
+    "up_next",
+    "to_watch",
+  ]);
+  const [allowOutside, setAllowOutside] = useState(false);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const scopeRef = useRef<HTMLDivElement>(null);
   const [mediaFilter, setMediaFilter] = useState<"all" | "movie" | "tv">("all");
   const [copied, setCopied] = useState(false);
   const [messages, setMessages] = useState<ChatEntry[]>([]);
@@ -63,38 +97,75 @@ export function AiAdvisorSidebar({
   const requestGenRef = useRef(0);
 
   useEffect(() => {
+    if (!scopeOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (scopeRef.current && !scopeRef.current.contains(e.target as Node)) {
+        setScopeOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setScopeOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [scopeOpen]);
+
+  useEffect(() => {
     if (listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
   }, [messages, loading]);
 
   const scopedItems = useMemo(() => {
+    const allowed = new Set(selectedStatuses);
     return allItems.filter((item) => {
       if (mediaFilter !== "all" && item.media_type !== mediaFilter) {
         return false;
       }
-      if (
-        scope === "unwatched" &&
-        item.watch_status !== "unwatched" &&
-        item.watch_status !== "plan_to_watch"
-      ) {
-        return false;
-      }
-      return true;
+      return allowed.has(item.watch_status);
     });
-  }, [allItems, mediaFilter, scope]);
+  }, [allItems, mediaFilter, selectedStatuses]);
 
   if (!open) return null;
 
   const itemMap = new Map(allItems.map((i) => [i.id, i]));
 
+  function toggleStatus(st: MediaItem["watch_status"]) {
+    setSelectedStatuses((prev) =>
+      prev.includes(st) ? prev.filter((s) => s !== st) : [...prev, st],
+    );
+  }
+
+  const scopeSummary = (() => {
+    if (selectedStatuses.length === STATUS_OPTIONS.length) {
+      return allowOutside ? "All + Ideas" : "All Library";
+    }
+    if (
+      selectedStatuses.length === 2 &&
+      selectedStatuses.includes("up_next") &&
+      selectedStatuses.includes("to_watch")
+    ) {
+      return allowOutside ? "Up Next, To Watch + Ideas" : "Up Next & To Watch";
+    }
+    if (selectedStatuses.length === 1) {
+      const label =
+        STATUS_OPTIONS.find((s) => s.id === selectedStatuses[0])?.label ?? "1 status";
+      return allowOutside ? `${label} + Ideas` : label;
+    }
+    if (selectedStatuses.length === 0) {
+      return allowOutside ? "New Ideas Only" : "None selected";
+    }
+    return allowOutside
+      ? `${selectedStatuses.length} statuses + Ideas`
+      : `${selectedStatuses.length} statuses`;
+  })();
+
   async function handleCopyPrompt() {
-    const scopeLabel =
-      scope === "unwatched"
-        ? "To Watch & Up Next"
-        : scope === "library"
-          ? "Entire Library"
-          : "Library + Outside Suggestions";
+    const scopeLabel = scopeSummary;
     const typeLabel =
       mediaFilter === "movie"
         ? "Movies"
@@ -113,7 +184,7 @@ export function AiAdvisorSidebar({
 
     const prompt = [
       `Here is my local media library (Scope: ${scopeLabel}, Type: ${typeLabel}, ${scopedItems.length} titles).`,
-      scope === "open"
+      allowOutside
         ? "Please recommend what to watch based on my mood. Prioritize titles from my library, and feel free to suggest outside titles if needed."
         : "Please recommend what to watch based on my mood using only the titles in this list, and explain why each pick fits.",
       "",
@@ -153,7 +224,12 @@ export function AiAdvisorSidebar({
         role: m.role,
         text: m.text,
       }));
-      const res = await api.chatWithAi(apiMessages, scope, mediaFilter);
+      const res = await api.chatWithAi(
+        apiMessages,
+        selectedStatuses,
+        allowOutside,
+        mediaFilter,
+      );
       if (requestGenRef.current !== gen) return;
       setMessages([
         ...nextHistory,
@@ -180,9 +256,20 @@ export function AiAdvisorSidebar({
     <aside className="flex w-96 shrink-0 flex-col border-l border-[hsl(var(--border))] bg-[hsl(var(--sidebar))]">
       {/* Header */}
       <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-[hsl(var(--border))] px-4">
-        <div className="flex items-center gap-2">
-          <MessageSquare className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
-          <span className="text-sm font-medium">AI Companion</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <MessageSquare className="h-4 w-4 shrink-0 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+          <span className="text-sm font-medium truncate">AI Companion</span>
+          {!hasApiKey && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title="Set your Gemini API key in Settings"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-400 transition-colors hover:bg-amber-500/20 cursor-pointer"
+            >
+              <AlertCircle className="h-3 w-3" />
+              Setup API
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -224,50 +311,6 @@ export function AiAdvisorSidebar({
           >
             <X className="h-4 w-4" />
           </button>
-        </div>
-      </div>
-
-      {/* Scope & Media Type Controls */}
-      <div className="space-y-2 border-b border-[hsl(var(--border))] px-4 py-2.5">
-        <div className="grid grid-cols-3 gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-0.5">
-          {(
-            [
-              { id: "all", label: "Both" },
-              { id: "movie", label: "Movies" },
-              { id: "tv", label: "TV Shows" },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setMediaFilter(t.id)}
-              className={cn(
-                "h-7 rounded-md text-xs font-medium transition-colors duration-150 cursor-pointer",
-                mediaFilter === t.id
-                  ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                  : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">
-            Scope ({scopedItems.length})
-          </span>
-          <Select
-            size="sm"
-            value={scope}
-            onChange={(e) =>
-              setScope(e.target.value as "library" | "unwatched" | "open")
-            }
-          >
-            <option value="unwatched">To Watch &amp; Up Next</option>
-            <option value="library">Entire Library</option>
-            <option value="open">Library + New Ideas</option>
-          </Select>
         </div>
       </div>
 
@@ -405,22 +448,157 @@ export function AiAdvisorSidebar({
           e.preventDefault();
           sendMessage();
         }}
-        className="border-t border-[hsl(var(--border))] p-3"
+        className="border-t border-[hsl(var(--border))] p-3 space-y-2"
       >
-        <div className="flex items-end gap-2">
-          <textarea
-            rows={2}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                sendMessage();
+        <textarea
+          rows={2}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              sendMessage();
+            }
+          }}
+          placeholder="Ask for a recommendation"
+          className="w-full resize-none rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 py-2 text-xs text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+        />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Select
+              size="sm"
+              direction="up"
+              value={mediaFilter}
+              icons={{
+                all: <Library className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.75} />,
+                movie: <Film className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.75} />,
+                tv: <Tv className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.75} />,
+              }}
+              onChange={(e) =>
+                setMediaFilter(e.target.value as "all" | "movie" | "tv")
               }
-            }}
-            placeholder="Ask for a recommendation"
-            className="flex-1 resize-none rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 py-2 text-xs text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
-          />
+            >
+              <option value="all">All</option>
+              <option value="movie">Movies</option>
+              <option value="tv">TV</option>
+            </Select>
+
+            <div ref={scopeRef} className="relative min-w-0">
+              <button
+                type="button"
+                onClick={() => setScopeOpen((v) => !v)}
+                className="flex h-8 max-w-[190px] items-center justify-between gap-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 text-xs font-medium text-[hsl(var(--foreground))] transition-colors duration-150 hover:bg-[hsl(var(--accent))] cursor-pointer"
+                title={`Scope (${scopedItems.length} titles)`}
+              >
+                <span className="truncate">{scopeSummary}</span>
+                <ChevronDown
+                  className={cn(
+                    "h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))] transition-transform duration-150",
+                    scopeOpen && "rotate-180",
+                  )}
+                />
+              </button>
+
+              {scopeOpen && (
+                <div className="absolute bottom-full left-0 z-50 mb-1.5 w-56 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
+                  <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-[hsl(var(--muted-foreground))]">
+                    <span>Statuses ({scopedItems.length})</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedStatuses.length === STATUS_OPTIONS.length) {
+                          setSelectedStatuses(["up_next", "to_watch"]);
+                        } else {
+                          setSelectedStatuses(STATUS_OPTIONS.map((s) => s.id));
+                        }
+                      }}
+                      className="text-[hsl(var(--primary))] hover:underline cursor-pointer"
+                    >
+                      {selectedStatuses.length === STATUS_OPTIONS.length
+                        ? "Reset"
+                        : "Select All"}
+                    </button>
+                  </div>
+
+                  <div className="space-y-0.5">
+                    {STATUS_OPTIONS.map(({ id, label, Icon, color }) => {
+                      const checked = selectedStatuses.includes(id);
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => toggleStatus(id)}
+                          className={cn(
+                            "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors cursor-pointer",
+                            checked
+                              ? "bg-[hsl(var(--accent))]/60 text-[hsl(var(--foreground))]"
+                              : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/40 hover:text-[hsl(var(--foreground))]",
+                          )}
+                        >
+                          <span className="flex items-center gap-2">
+                            <Icon className={cn("h-3.5 w-3.5 shrink-0", color)} strokeWidth={1.75} />
+                            <span>{label}</span>
+                          </span>
+                          <span
+                            className={cn(
+                              "flex h-4 w-4 items-center justify-center rounded border",
+                              checked
+                                ? "border-[hsl(var(--primary))] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
+                                : "border-white/30 bg-transparent text-transparent",
+                            )}
+                          >
+                            <Check className="h-3 w-3 stroke-[3]" />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="my-1.5 border-t border-[hsl(var(--border))]" />
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={allowOutside}
+                    onClick={() => setAllowOutside((v) => !v)}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors cursor-pointer",
+                      allowOutside
+                        ? "bg-[hsl(var(--primary))]/10 text-[hsl(var(--foreground))]"
+                        : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/40 hover:text-[hsl(var(--foreground))]",
+                    )}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Sparkles
+                        className={cn(
+                          "h-3.5 w-3.5 shrink-0",
+                          allowOutside && "text-[hsl(var(--primary))]",
+                        )}
+                        strokeWidth={1.75}
+                      />
+                      <span>Allow new ideas</span>
+                    </span>
+                    <span
+                      className={cn(
+                        "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors duration-150",
+                        allowOutside
+                          ? "bg-[hsl(var(--primary))]"
+                          : "bg-white/20",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "inline-block h-3 w-3 rounded-full bg-white shadow-sm transition-transform duration-150",
+                          allowOutside ? "translate-x-3.5" : "translate-x-0.5",
+                        )}
+                      />
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
           {loading ? (
             <Button
               type="button"
@@ -428,7 +606,7 @@ export function AiAdvisorSidebar({
               size="icon"
               onClick={handleStop}
               title="Stop generating"
-              className="h-9 w-9 shrink-0"
+              className="h-8 w-8 shrink-0"
             >
               <Square className="h-3.5 w-3.5 fill-current" />
             </Button>
@@ -439,9 +617,9 @@ export function AiAdvisorSidebar({
               size="icon"
               disabled={!input.trim()}
               title="Send"
-              className="h-9 w-9 shrink-0"
+              className="h-8 w-8 shrink-0"
             >
-              <Send className="h-4 w-4" />
+              <Send className="h-3.5 w-3.5" />
             </Button>
           )}
         </div>

@@ -43,6 +43,7 @@ interface MediaTableProps {
   hideLastWatchedColumn?: boolean;
   onSelectMediaType?: (type: "movie" | "tv") => void;
   onSelectStatus?: (status: MediaItem["watch_status"]) => void;
+  onSelectYear?: (year: number) => void;
   onSelectDirector?: (director: string) => void;
 }
 
@@ -50,13 +51,13 @@ const STATUS_META: Record<
   MediaItem["watch_status"],
   { label: string; order: number; Icon: typeof Eye; className: string }
 > = {
-  plan_to_watch: {
+  up_next: {
     label: "Up Next",
     order: 0,
     Icon: ChevronsUp,
     className: "text-amber-400 bg-amber-500/10 border-amber-500/20",
   },
-  unwatched: {
+  to_watch: {
     label: "To Watch",
     order: 1,
     Icon: Bookmark,
@@ -133,14 +134,14 @@ export function sortMediaItems(
       }
       case "last_watched_at": {
         const al =
-          a.watch_status === "unwatched" ||
-          a.watch_status === "plan_to_watch" ||
+          a.watch_status === "to_watch" ||
+          a.watch_status === "up_next" ||
           a.watch_status === "untracked"
             ? ""
             : (a.last_watched_at ?? "");
         const bl =
-          b.watch_status === "unwatched" ||
-          b.watch_status === "plan_to_watch" ||
+          b.watch_status === "to_watch" ||
+          b.watch_status === "up_next" ||
           b.watch_status === "untracked"
             ? ""
             : (b.last_watched_at ?? "");
@@ -174,6 +175,7 @@ export function MediaTable({
   hideLastWatchedColumn = false,
   onSelectMediaType,
   onSelectStatus,
+  onSelectYear,
   onSelectDirector,
 }: MediaTableProps) {
   function handleSort(field: SortField) {
@@ -374,7 +376,21 @@ export function MediaTable({
 
                 {/* Year */}
                 <td className="px-3 py-2.5 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                  {item.year ?? "—"}
+                  {item.year !== null ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectYear?.(item.year!);
+                      }}
+                      title={`Filter by ${item.year}`}
+                      className="hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                    >
+                      {item.year}
+                    </button>
+                  ) : (
+                    "—"
+                  )}
                 </td>
 
                 {/* Director */}
@@ -425,8 +441,8 @@ export function MediaTable({
                 {/* Last Watched */}
                 {!hideLastWatchedColumn && (
                   <td className="px-3 py-2.5 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                    {item.watch_status === "unwatched" ||
-                    item.watch_status === "plan_to_watch" ||
+                    {item.watch_status === "to_watch" ||
+                    item.watch_status === "up_next" ||
                     item.watch_status === "untracked"
                       ? "—"
                       : formatShortDate(item.last_watched_at)}

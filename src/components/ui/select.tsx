@@ -105,7 +105,12 @@ export function Select({
         }}
         className={cn(selectTriggerVariants({ size }))}
       >
-        <span className="truncate">{selected?.label ?? "Select"}</span>
+        <span className="flex items-center gap-1.5 truncate">
+          {selected && icons?.[selected.value] && (
+            <span className="shrink-0">{icons[selected.value]}</span>
+          )}
+          <span className="truncate">{selected?.label ?? "Select"}</span>
+        </span>
         <ChevronDown
           className={cn(
             "h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))] transition-transform duration-150",

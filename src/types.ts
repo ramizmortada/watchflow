@@ -38,7 +38,7 @@ export interface MediaItem {
   runtime: number | null;
   poster_local_path: string | null;
   backdrop_local_path: string | null;
-  watch_status: "untracked" | "unwatched" | "plan_to_watch" | "watching" | "watched" | "rewatch";
+  watch_status: "untracked" | "to_watch" | "up_next" | "watching" | "watched" | "rewatch";
   last_watched_at: string | null;
   added_at: string;
   resolution: string | null;

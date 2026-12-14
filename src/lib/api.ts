@@ -96,12 +96,14 @@ export const api = {
     invoke<number>("reset_folder_posters", { mediaIds }),
   chatWithAi: (
     messages: AiChatMessage[],
-    scope: string,
+    statuses: string[],
+    allowOutside: boolean,
     mediaFilter: string,
   ) =>
     invoke<AiChatResponse>("chat_with_ai", {
       messages,
-      scope,
+      statuses,
+      allowOutside,
       mediaFilter,
     }),
   cancelAiChat: () => invoke<void>("cancel_ai_chat"),

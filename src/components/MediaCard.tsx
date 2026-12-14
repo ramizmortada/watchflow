@@ -8,6 +8,8 @@ interface MediaCardProps {
   onSelect: (item: MediaItem) => void;
   onQuickPlay?: (filePath: string) => void;
   onContextMenu?: (e: React.MouseEvent, item: MediaItem) => void;
+  onFilterByYear?: (year: number) => void;
+  onFilterByDirector?: (director: string) => void;
   selectionMode?: boolean;
   selected?: boolean;
   onToggleSelect?: (id: number) => void;
@@ -18,6 +20,8 @@ export function MediaCard({
   onSelect,
   onQuickPlay,
   onContextMenu,
+  onFilterByYear,
+  onFilterByDirector,
   selectionMode = false,
   selected = false,
   onToggleSelect,
@@ -112,7 +116,7 @@ export function MediaCard({
               <Eye className="h-3 w-3" strokeWidth={2} />
             </span>
           )}
-          {item.watch_status === "plan_to_watch" && (
+          {item.watch_status === "up_next" && (
             <span
               title="Up Next"
               className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-200 text-zinc-950"
@@ -169,11 +173,54 @@ export function MediaCard({
           <h3 className="text-sm font-medium leading-tight text-[hsl(var(--foreground))] line-clamp-1">
             {item.title}
           </h3>
-          <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))] line-clamp-1 tabular-nums">
-            {[item.year, item.director].filter(Boolean).join(" · ") ||
-              (item.media_type === "tv"
-                ? `${item.watched_episodes}/${item.total_episodes} episodes`
-                : "Local Video")}
+          <p className="mt-1 flex items-center gap-1 text-xs text-[hsl(var(--muted-foreground))] truncate tabular-nums">
+            {item.year !== null || item.director ? (
+              <>
+                {item.year !== null &&
+                  (!selectionMode && onFilterByYear ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        if (e.ctrlKey || e.metaKey) return;
+                        e.stopPropagation();
+                        onFilterByYear(item.year!);
+                      }}
+                      title={`Filter by ${item.year}`}
+                      className="shrink-0 hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                    >
+                      {item.year}
+                    </button>
+                  ) : (
+                    <span className="shrink-0">{item.year}</span>
+                  ))}
+                {item.year !== null && item.director && (
+                  <span className="shrink-0">·</span>
+                )}
+                {item.director &&
+                  (!selectionMode && onFilterByDirector ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        if (e.ctrlKey || e.metaKey) return;
+                        e.stopPropagation();
+                        onFilterByDirector(item.director!);
+                      }}
+                      title={`Filter by ${item.director}`}
+                      className="min-w-0 truncate text-left hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                    >
+                      {item.director}
+                    </button>
+                  ) : (
+                    <span className="min-w-0 truncate">{item.director}</span>
+                  ))}
+              </>
+            ) : (
+              <span className="truncate">
+                {item.media_type === "tv"
+                  ? `${item.watched_episodes}/${item.total_episodes} episodes`
+                  : "Local Video"}
+              </span>
+            )}
           </p>
         </div>
       </div>

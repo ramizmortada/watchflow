@@ -131,7 +131,7 @@ export function MediaDetailView({
   }
 
   async function handleToggleWatchStatus() {
-    const next = item.watch_status === "watched" ? "unwatched" : "watched";
+    const next = item.watch_status === "watched" ? "to_watch" : "watched";
     await api.setWatchStatus(item.id, next);
     await refresh();
   }
@@ -310,20 +310,20 @@ export function MediaDetailView({
                   variant="outline"
                   size="lg"
                   className={cn(
-                    item.watch_status === "plan_to_watch" &&
+                    item.watch_status === "up_next" &&
                       "border-[hsl(var(--primary))]/40 bg-[hsl(var(--primary))]/12 text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary))]/20",
                   )}
                   onClick={async () => {
                     const next =
-                      item.watch_status === "plan_to_watch"
-                        ? "unwatched"
-                        : "plan_to_watch";
+                      item.watch_status === "up_next"
+                        ? "to_watch"
+                        : "up_next";
                     await api.setWatchStatus(item.id, next);
                     await refresh();
                   }}
                 >
                   <ChevronsUp className="h-4 w-4" strokeWidth={1.75} />
-                  {item.watch_status === "plan_to_watch"
+                  {item.watch_status === "up_next"
                     ? "In Up Next"
                     : "Up Next"}
                 </Button>
