@@ -196,7 +196,11 @@ fn build_compact_catalog(db: &Database, scope: &str, media_filter: &str) -> Resu
         if (media_filter == "movie" || media_filter == "tv") && media_type != media_filter {
             continue;
         }
-        if scope == "unwatched" && status != "unwatched" && status != "plan_to_watch" {
+        if scope == "unwatched"
+            && status != "unwatched"
+            && status != "plan_to_watch"
+            && status != "untracked"
+        {
             continue;
         }
 

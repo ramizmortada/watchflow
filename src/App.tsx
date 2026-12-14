@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CheckSquare,
   ChevronsUp,
+  CircleDashed,
   Eye,
   Film,
   FolderCheck,
@@ -292,10 +293,11 @@ export function App() {
     const counts = {
       all: allItems.length,
       plan_to_watch: 0,
+      unwatched: 0,
+      rewatch: 0,
       watching: 0,
       watched: 0,
-      rewatch: 0,
-      unwatched: 0,
+      untracked: 0,
     };
     for (const item of allItems) {
       const st = item.watch_status as keyof typeof counts;
@@ -456,7 +458,7 @@ export function App() {
   }
 
   async function handleBulkWatchStatus(
-    status: "unwatched" | "plan_to_watch" | "watching" | "watched" | "rewatch",
+    status: "untracked" | "unwatched" | "plan_to_watch" | "watching" | "watched" | "rewatch",
   ) {
     const ids = Array.from(selectedIds);
     for (const id of ids) {
@@ -676,10 +678,11 @@ export function App() {
                 {(
                   [
                     { id: "plan_to_watch", label: "Up Next", Icon: ChevronsUp, color: "text-amber-400" },
+                    { id: "unwatched", label: "To Watch", Icon: Bookmark, color: "text-zinc-300" },
+                    { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
                     { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
                     { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
-                    { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
-                    { id: "unwatched", label: "To Watch", Icon: Bookmark, color: "text-[hsl(var(--muted-foreground))]" },
+                    { id: "untracked", label: "Untracked", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
                   ] as const
                 ).map(({ id, label, Icon, color }) => (
                   <button
@@ -1172,8 +1175,14 @@ export function App() {
                     <option value="title:desc">Title (Z–A)</option>
                     <option value="director:asc">Director (A–Z)</option>
                     <option value="director:desc">Director (Z–A)</option>
-                    <option value="last_watched_at:desc">Last Watched (Newest)</option>
-                    <option value="last_watched_at:asc">Last Watched (Oldest)</option>
+                    {watchStatus !== "plan_to_watch" &&
+                      watchStatus !== "unwatched" &&
+                      watchStatus !== "untracked" && (
+                        <>
+                          <option value="last_watched_at:desc">Last Watched (Newest)</option>
+                          <option value="last_watched_at:asc">Last Watched (Oldest)</option>
+                        </>
+                      )}
                     {watchStatus === "all" && (
                       <>
                         <option value="watch_status:asc">Status (Watching → Watched)</option>
@@ -1214,6 +1223,11 @@ export function App() {
                   onToggleSelect={toggleSelectId}
                   hideTypeColumn={mediaTypeFilter !== "all"}
                   hideStatusColumn={watchStatus !== "all"}
+                  hideLastWatchedColumn={
+                    watchStatus === "plan_to_watch" ||
+                    watchStatus === "unwatched" ||
+                    watchStatus === "untracked"
+                  }
                   onSelectMediaType={(type) => setMediaTypeFilter(type)}
                   onSelectStatus={(status) => switchTab("library", status)}
                   onSelectDirector={(dir) => setDirector(dir)}
@@ -1398,11 +1412,20 @@ export function App() {
             direction="up"
             disabled={selectedIds.size === 0}
             value="placeholder"
+            icons={{
+              plan_to_watch: <ChevronsUp className="h-3.5 w-3.5 text-amber-400" strokeWidth={2} />,
+              unwatched: <Bookmark className="h-3.5 w-3.5 text-zinc-300" strokeWidth={1.75} />,
+              rewatch: <RotateCcw className="h-3.5 w-3.5 text-violet-400" strokeWidth={1.75} />,
+              watching: <Play className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.75} />,
+              watched: <Eye className="h-3.5 w-3.5 text-[#4cc38a]" strokeWidth={1.75} />,
+              untracked: <CircleDashed className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.75} />,
+            }}
             onChange={(e) => {
               const val = e.target.value;
               if (val !== "placeholder") {
                 handleBulkWatchStatus(
                   val as
+                    | "untracked"
                     | "unwatched"
                     | "plan_to_watch"
                     | "watching"
@@ -1414,10 +1437,11 @@ export function App() {
           >
             <option value="placeholder">Set Status</option>
             <option value="plan_to_watch">Up Next</option>
+            <option value="unwatched">To Watch</option>
+            <option value="rewatch">To Rewatch</option>
             <option value="watching">Watching</option>
             <option value="watched">Watched</option>
-            <option value="rewatch">To Rewatch</option>
-            <option value="unwatched">To Watch</option>
+            <option value="untracked">Untracked</option>
           </Select>
           <Button
             size="sm"

@@ -48,7 +48,7 @@ impl Database {
                 runtime INTEGER,
                 poster_local_path TEXT,
                 backdrop_local_path TEXT,
-                watch_status TEXT NOT NULL DEFAULT 'unwatched',
+                watch_status TEXT NOT NULL DEFAULT 'untracked',
                 last_watched_at TEXT,
                 added_at TEXT NOT NULL
             );
@@ -747,7 +747,7 @@ impl Database {
 
     pub fn set_watch_status(&self, media_id: i64, status: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        if status == "unwatched" {
+        if status == "unwatched" || status == "untracked" {
             conn.execute(
                 "UPDATE media_items SET watch_status = ?1, last_watched_at = NULL WHERE id = ?2",
                 params![status, media_id],
@@ -775,7 +775,7 @@ impl Database {
                 params![media_id],
             )
             .map_err(|e| e.to_string())?;
-        } else if status == "unwatched" {
+        } else if status == "unwatched" || status == "untracked" {
             conn.execute(
                 "UPDATE media_files SET watched = 0, last_watched_at = NULL WHERE media_item_id = ?1",
                 params![media_id],
@@ -854,7 +854,7 @@ impl Database {
             "watching"
         };
 
-        if status == "unwatched" {
+        if status == "unwatched" || status == "untracked" {
             conn.execute(
                 "UPDATE media_items SET watch_status = ?1, last_watched_at = NULL WHERE id = ?2",
                 params![status, media_item_id],

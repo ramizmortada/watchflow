@@ -29,6 +29,7 @@ interface SelectProps extends VariantProps<typeof selectTriggerVariants> {
   onChange?: (e: { target: { value: string } }) => void;
   direction?: "down" | "up";
   disabled?: boolean;
+  icons?: Record<string, React.ReactNode>;
   className?: string;
   children: React.ReactNode;
 }
@@ -64,6 +65,7 @@ export function Select({
   size,
   direction = "down",
   disabled = false,
+  icons,
   className,
   children,
 }: SelectProps) {
@@ -136,7 +138,12 @@ export function Select({
                     : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/70 hover:text-[hsl(var(--foreground))]",
                 )}
               >
-                <span className="truncate">{opt.label}</span>
+                <span className="flex items-center gap-2 truncate">
+                  {icons?.[opt.value] && (
+                    <span className="shrink-0">{icons[opt.value]}</span>
+                  )}
+                  <span className="truncate">{opt.label}</span>
+                </span>
                 {isSelected && <Check className="h-3.5 w-3.5 shrink-0" />}
               </button>
             );

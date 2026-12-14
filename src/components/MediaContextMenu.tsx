@@ -3,6 +3,7 @@ import {
   Bookmark,
   CheckSquare,
   ChevronsUp,
+  CircleDashed,
   Eye,
   FolderCheck,
   FolderOpen,
@@ -28,7 +29,7 @@ interface MediaContextMenuProps {
   onRematchAuto: (item: MediaItem) => void;
   onSetStatus: (
     item: MediaItem,
-    status: "unwatched" | "plan_to_watch" | "watching" | "watched" | "rewatch",
+    status: MediaItem["watch_status"],
   ) => void;
   onOpenExplorer: (filePath: string) => void;
   onApplyFolderPoster: (item: MediaItem) => void;
@@ -39,16 +40,22 @@ interface MediaContextMenuProps {
 
 const STATUS_TABS = [
   {
+    id: "plan_to_watch" as const,
+    label: "Up Next",
+    Icon: ChevronsUp,
+    activeClass: "bg-amber-500/20 text-amber-400",
+  },
+  {
     id: "unwatched" as const,
     label: "To Watch",
     Icon: Bookmark,
     activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]",
   },
   {
-    id: "plan_to_watch" as const,
-    label: "Up Next",
-    Icon: ChevronsUp,
-    activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]",
+    id: "rewatch" as const,
+    label: "To Rewatch",
+    Icon: RotateCcw,
+    activeClass: "bg-violet-500/20 text-violet-400",
   },
   {
     id: "watching" as const,
@@ -63,10 +70,10 @@ const STATUS_TABS = [
     activeClass: "bg-[#4cc38a]/20 text-[#4cc38a]",
   },
   {
-    id: "rewatch" as const,
-    label: "To Rewatch",
-    Icon: RotateCcw,
-    activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]",
+    id: "untracked" as const,
+    label: "Untracked",
+    Icon: CircleDashed,
+    activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--muted-foreground))]",
   },
 ];
 

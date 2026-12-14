@@ -5,6 +5,7 @@ import {
   Bookmark,
   Check,
   ChevronsUp,
+  CircleDashed,
   Eye,
   Film,
   Play,
@@ -39,6 +40,7 @@ interface MediaTableProps {
   onToggleSelect?: (id: number) => void;
   hideTypeColumn?: boolean;
   hideStatusColumn?: boolean;
+  hideLastWatchedColumn?: boolean;
   onSelectMediaType?: (type: "movie" | "tv") => void;
   onSelectStatus?: (status: MediaItem["watch_status"]) => void;
   onSelectDirector?: (director: string) => void;
@@ -48,17 +50,17 @@ const STATUS_META: Record<
   MediaItem["watch_status"],
   { label: string; order: number; Icon: typeof Eye; className: string }
 > = {
-  watching: {
-    label: "Watching",
-    order: 0,
-    Icon: Play,
-    className: "text-sky-400 bg-sky-500/10 border-sky-500/20",
-  },
   plan_to_watch: {
     label: "Up Next",
-    order: 1,
+    order: 0,
     Icon: ChevronsUp,
     className: "text-amber-400 bg-amber-500/10 border-amber-500/20",
+  },
+  unwatched: {
+    label: "To Watch",
+    order: 1,
+    Icon: Bookmark,
+    className: "text-zinc-300 bg-white/5 border-white/15",
   },
   rewatch: {
     label: "To Rewatch",
@@ -66,17 +68,23 @@ const STATUS_META: Record<
     Icon: RotateCcw,
     className: "text-violet-400 bg-violet-500/10 border-violet-500/20",
   },
-  unwatched: {
-    label: "To Watch",
+  watching: {
+    label: "Watching",
     order: 3,
-    Icon: Bookmark,
-    className: "text-[hsl(var(--muted-foreground))] bg-white/5 border-white/10",
+    Icon: Play,
+    className: "text-sky-400 bg-sky-500/10 border-sky-500/20",
   },
   watched: {
     label: "Watched",
     order: 4,
     Icon: Eye,
     className: "text-[#4cc38a] bg-[#4cc38a]/10 border-[#4cc38a]/25",
+  },
+  untracked: {
+    label: "Untracked",
+    order: 5,
+    Icon: CircleDashed,
+    className: "text-[hsl(var(--muted-foreground))] bg-white/5 border-white/10",
   },
 };
 
@@ -125,11 +133,15 @@ export function sortMediaItems(
       }
       case "last_watched_at": {
         const al =
-          a.watch_status === "unwatched" || a.watch_status === "plan_to_watch"
+          a.watch_status === "unwatched" ||
+          a.watch_status === "plan_to_watch" ||
+          a.watch_status === "untracked"
             ? ""
             : (a.last_watched_at ?? "");
         const bl =
-          b.watch_status === "unwatched" || b.watch_status === "plan_to_watch"
+          b.watch_status === "unwatched" ||
+          b.watch_status === "plan_to_watch" ||
+          b.watch_status === "untracked"
             ? ""
             : (b.last_watched_at ?? "");
         if (!al && !bl) return 0;
@@ -159,6 +171,7 @@ export function MediaTable({
   onToggleSelect,
   hideTypeColumn = false,
   hideStatusColumn = false,
+  hideLastWatchedColumn = false,
   onSelectMediaType,
   onSelectStatus,
   onSelectDirector,
@@ -192,7 +205,9 @@ export function MediaTable({
       ? [{ field: "watch_status" as const, label: "Status", className: "w-36" }]
       : []),
     { field: "added_at", label: "Date Added", className: "w-32" },
-    { field: "last_watched_at", label: "Last Watched", className: "w-32" },
+    ...(!hideLastWatchedColumn
+      ? [{ field: "last_watched_at" as const, label: "Last Watched", className: "w-32" }]
+      : []),
   ];
 
   return (
@@ -408,11 +423,15 @@ export function MediaTable({
                 </td>
 
                 {/* Last Watched */}
-                <td className="px-3 py-2.5 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                  {item.watch_status === "unwatched" || item.watch_status === "plan_to_watch"
-                    ? "—"
-                    : formatShortDate(item.last_watched_at)}
-                </td>
+                {!hideLastWatchedColumn && (
+                  <td className="px-3 py-2.5 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                    {item.watch_status === "unwatched" ||
+                    item.watch_status === "plan_to_watch" ||
+                    item.watch_status === "untracked"
+                      ? "—"
+                      : formatShortDate(item.last_watched_at)}
+                  </td>
+                )}
 
                 {/* Quick Play */}
                 <td className="px-3 py-2.5 text-right">
