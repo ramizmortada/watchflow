@@ -1,0 +1,444 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Bookmark,
+  Check,
+  ChevronsUp,
+  Eye,
+  Film,
+  Play,
+  RotateCcw,
+  Tv,
+} from "lucide-react";
+import { localImageUrl } from "@/lib/api";
+import type { MediaItem } from "@/types";
+import { cn } from "@/lib/utils";
+
+export type SortField =
+  | "title"
+  | "media_type"
+  | "year"
+  | "director"
+  | "watch_status"
+  | "added_at"
+  | "last_watched_at";
+
+export type SortDirection = "asc" | "desc";
+
+interface MediaTableProps {
+  items: MediaItem[];
+  sortField: SortField;
+  sortDir: SortDirection;
+  onSortChange: (field: SortField, dir: SortDirection) => void;
+  onSelect: (item: MediaItem) => void;
+  onQuickPlay?: (filePath: string) => void;
+  onContextMenu?: (e: React.MouseEvent, item: MediaItem) => void;
+  selectionMode?: boolean;
+  selectedIds: Set<number>;
+  onToggleSelect?: (id: number) => void;
+  hideTypeColumn?: boolean;
+  hideStatusColumn?: boolean;
+  onSelectMediaType?: (type: "movie" | "tv") => void;
+  onSelectStatus?: (status: MediaItem["watch_status"]) => void;
+  onSelectDirector?: (director: string) => void;
+}
+
+const STATUS_META: Record<
+  MediaItem["watch_status"],
+  { label: string; order: number; Icon: typeof Eye; className: string }
+> = {
+  watching: {
+    label: "Watching",
+    order: 0,
+    Icon: Play,
+    className: "text-sky-400 bg-sky-500/10 border-sky-500/20",
+  },
+  plan_to_watch: {
+    label: "Up Next",
+    order: 1,
+    Icon: ChevronsUp,
+    className: "text-amber-400 bg-amber-500/10 border-amber-500/20",
+  },
+  rewatch: {
+    label: "To Rewatch",
+    order: 2,
+    Icon: RotateCcw,
+    className: "text-violet-400 bg-violet-500/10 border-violet-500/20",
+  },
+  unwatched: {
+    label: "To Watch",
+    order: 3,
+    Icon: Bookmark,
+    className: "text-[hsl(var(--muted-foreground))] bg-white/5 border-white/10",
+  },
+  watched: {
+    label: "Watched",
+    order: 4,
+    Icon: Eye,
+    className: "text-[#4cc38a] bg-[#4cc38a]/10 border-[#4cc38a]/25",
+  },
+};
+
+function formatShortDate(value: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export function sortMediaItems(
+  items: MediaItem[],
+  sortField: SortField,
+  sortDir: SortDirection,
+): MediaItem[] {
+  const copy = [...items];
+  const dir = sortDir === "asc" ? 1 : -1;
+
+  copy.sort((a, b) => {
+    switch (sortField) {
+      case "title":
+        return a.title.localeCompare(b.title) * dir;
+      case "media_type":
+        return a.media_type.localeCompare(b.media_type) * dir;
+      case "year": {
+        const ay = a.year ?? -Infinity;
+        const by = b.year ?? -Infinity;
+        return (ay - by) * dir;
+      }
+      case "director": {
+        const ad = a.director ?? "";
+        const bd = b.director ?? "";
+        if (!ad && !bd) return 0;
+        if (!ad) return 1;
+        if (!bd) return -1;
+        return ad.localeCompare(bd) * dir;
+      }
+      case "watch_status": {
+        const ao = STATUS_META[a.watch_status]?.order ?? 99;
+        const bo = STATUS_META[b.watch_status]?.order ?? 99;
+        return (ao - bo) * dir;
+      }
+      case "last_watched_at": {
+        const al =
+          a.watch_status === "unwatched" || a.watch_status === "plan_to_watch"
+            ? ""
+            : (a.last_watched_at ?? "");
+        const bl =
+          b.watch_status === "unwatched" || b.watch_status === "plan_to_watch"
+            ? ""
+            : (b.last_watched_at ?? "");
+        if (!al && !bl) return 0;
+        if (!al) return 1;
+        if (!bl) return -1;
+        return al.localeCompare(bl) * dir;
+      }
+      case "added_at":
+      default:
+        return a.added_at.localeCompare(b.added_at) * dir;
+    }
+  });
+
+  return copy;
+}
+
+export function MediaTable({
+  items,
+  sortField,
+  sortDir,
+  onSortChange,
+  onSelect,
+  onQuickPlay,
+  onContextMenu,
+  selectionMode = false,
+  selectedIds,
+  onToggleSelect,
+  hideTypeColumn = false,
+  hideStatusColumn = false,
+  onSelectMediaType,
+  onSelectStatus,
+  onSelectDirector,
+}: MediaTableProps) {
+  function handleSort(field: SortField) {
+    if (sortField === field) {
+      onSortChange(field, sortDir === "asc" ? "desc" : "asc");
+      return;
+    }
+    const defaultDir: SortDirection =
+      field === "year" || field === "added_at" || field === "last_watched_at"
+        ? "desc"
+        : "asc";
+    onSortChange(field, defaultDir);
+  }
+
+  const showCheckboxes = selectionMode || selectedIds.size > 0;
+
+  const columns: {
+    field: SortField;
+    label: string;
+    className?: string;
+  }[] = [
+    { field: "title", label: "Title" },
+    ...(!hideTypeColumn
+      ? [{ field: "media_type" as const, label: "Type", className: "w-24" }]
+      : []),
+    { field: "year", label: "Year", className: "w-20" },
+    { field: "director", label: "Director" },
+    ...(!hideStatusColumn
+      ? [{ field: "watch_status" as const, label: "Status", className: "w-36" }]
+      : []),
+    { field: "added_at", label: "Date Added", className: "w-32" },
+    { field: "last_watched_at", label: "Last Watched", className: "w-32" },
+  ];
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto scroll-gutter-stable rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
+      <table className="w-full border-collapse text-left text-sm">
+        <thead className="sticky top-0 z-10 bg-[hsl(var(--card))] shadow-[0_1px_0_0_hsl(var(--border))]">
+          <tr className="text-xs font-medium text-[hsl(var(--muted-foreground))]">
+            {showCheckboxes && <th className="w-10 px-3 py-3" />}
+            {columns.map(({ field, label, className }) => {
+              const active = sortField === field;
+              return (
+                <th key={field} className={cn("px-3 py-3", className)}>
+                  <button
+                    type="button"
+                    onClick={() => handleSort(field)}
+                    className={cn(
+                      "group inline-flex items-center gap-1.5 rounded px-1 -ml-1 py-0.5 transition-colors cursor-pointer",
+                      active
+                        ? "text-[hsl(var(--foreground))]"
+                        : "hover:text-[hsl(var(--foreground))]",
+                    )}
+                  >
+                    <span>{label}</span>
+                    {active ? (
+                      sortDir === "asc" ? (
+                        <ArrowUp className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
+                      ) : (
+                        <ArrowDown className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
+                      )
+                    ) : (
+                      <ArrowUpDown className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-60" />
+                    )}
+                  </button>
+                </th>
+              );
+            })}
+            <th className="w-12 px-3 py-3" />
+          </tr>
+        </thead>
+
+        <tbody className="divide-y divide-[hsl(var(--border))]">
+          {items.map((item) => {
+            const posterUrl = localImageUrl(item.poster_local_path);
+            const selected = selectedIds.has(item.id);
+            const statusMeta = STATUS_META[item.watch_status];
+            const StatusIcon = statusMeta.Icon;
+            const playTarget =
+              item.media_type === "tv"
+                ? item.next_episode_file_path || item.primary_file_path
+                : item.primary_file_path;
+
+            return (
+              <tr
+                key={item.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if ((e.ctrlKey || e.metaKey || selectionMode) && onToggleSelect) {
+                    e.preventDefault();
+                    onToggleSelect(item.id);
+                    return;
+                  }
+                  onSelect(item);
+                }}
+                onContextMenu={(e) => {
+                  if (onContextMenu) {
+                    e.preventDefault();
+                    onContextMenu(e, item);
+                  }
+                }}
+                className={cn(
+                  "group transition-colors duration-100 cursor-pointer",
+                  selected
+                    ? "bg-[hsl(var(--primary))]/10 hover:bg-[hsl(var(--primary))]/15"
+                    : "hover:bg-[hsl(var(--accent))]/40",
+                )}
+              >
+                {showCheckboxes && (
+                  <td className="px-3 py-2.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleSelect?.(item.id);
+                      }}
+                      className={cn(
+                        "flex h-4 w-4 items-center justify-center rounded border cursor-pointer",
+                        selected
+                          ? "border-[hsl(var(--primary))] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
+                          : "border-white/40 bg-black/40 text-transparent hover:border-white",
+                      )}
+                    >
+                      <Check className="h-3 w-3 stroke-[3]" />
+                    </button>
+                  </td>
+                )}
+
+                {/* Title + Thumbnail */}
+                <td className="px-3 py-2.5">
+                  <div className="flex items-center gap-3">
+                    <div className="h-11 w-7 shrink-0 overflow-hidden rounded bg-[hsl(var(--background))] border border-[hsl(var(--border))]">
+                      {posterUrl ? (
+                        <img
+                          src={posterUrl}
+                          alt={item.title}
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-[hsl(var(--muted-foreground))]">
+                          {item.media_type === "tv" ? (
+                            <Tv className="h-3.5 w-3.5 opacity-50" />
+                          ) : (
+                            <Film className="h-3.5 w-3.5 opacity-50" />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-[hsl(var(--foreground))]">
+                        {item.title}
+                      </div>
+                      {item.media_type === "tv" && (
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                          <span>
+                            {item.watched_episodes}/{item.total_episodes} episodes
+                          </span>
+                          {item.next_episode_label && (
+                            <span className="rounded bg-[hsl(var(--primary))]/15 px-1.5 py-0.2 font-mono text-[10px] font-medium text-[hsl(var(--primary))]">
+                              {item.next_episode_label}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </td>
+
+                {/* Type */}
+                {!hideTypeColumn && (
+                  <td className="px-3 py-2.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectMediaType?.(item.media_type);
+                      }}
+                      title={`Filter by ${item.media_type === "tv" ? "TV Shows" : "Movies"}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2 py-0.5 text-xs text-[hsl(var(--muted-foreground))] transition-colors hover:border-white/25 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                    >
+                      {item.media_type === "tv" ? (
+                        <>
+                          <Tv className="h-3 w-3" />
+                          TV
+                        </>
+                      ) : (
+                        <>
+                          <Film className="h-3 w-3" />
+                          Movie
+                        </>
+                      )}
+                    </button>
+                  </td>
+                )}
+
+                {/* Year */}
+                <td className="px-3 py-2.5 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                  {item.year ?? "—"}
+                </td>
+
+                {/* Director */}
+                <td className="max-w-[200px] truncate px-3 py-2.5 text-xs text-[hsl(var(--muted-foreground))]">
+                  {item.director ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectDirector?.(item.director!);
+                      }}
+                      title={`Filter by ${item.director}`}
+                      className="max-w-full truncate text-left transition-colors hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                    >
+                      {item.director}
+                    </button>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+
+                {/* Status */}
+                {!hideStatusColumn && (
+                  <td className="px-3 py-2.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectStatus?.(item.watch_status);
+                      }}
+                      title={`Filter by ${statusMeta.label}`}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium transition-all hover:brightness-125 cursor-pointer",
+                        statusMeta.className,
+                      )}
+                    >
+                      <StatusIcon className="h-3 w-3 shrink-0" strokeWidth={2} />
+                      {statusMeta.label}
+                    </button>
+                  </td>
+                )}
+
+                {/* Date Added */}
+                <td className="px-3 py-2.5 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                  {formatShortDate(item.added_at)}
+                </td>
+
+                {/* Last Watched */}
+                <td className="px-3 py-2.5 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                  {item.watch_status === "unwatched" || item.watch_status === "plan_to_watch"
+                    ? "—"
+                    : formatShortDate(item.last_watched_at)}
+                </td>
+
+                {/* Quick Play */}
+                <td className="px-3 py-2.5 text-right">
+                  {!selectionMode && playTarget && onQuickPlay && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onQuickPlay(playTarget);
+                      }}
+                      title={
+                        item.next_episode_label
+                          ? `Play ${item.next_episode_label}`
+                          : "Play"
+                      }
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] opacity-0 transition-opacity duration-150 group-hover:opacity-100 cursor-pointer"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                    </button>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

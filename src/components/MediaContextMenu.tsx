@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import {
   Bookmark,
   CheckSquare,
-  CircleDashed,
+  ChevronsUp,
   Eye,
   FolderCheck,
   FolderOpen,
@@ -40,14 +40,14 @@ interface MediaContextMenuProps {
 const STATUS_TABS = [
   {
     id: "unwatched" as const,
-    label: "Unwatched",
-    Icon: CircleDashed,
+    label: "To Watch",
+    Icon: Bookmark,
     activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]",
   },
   {
     id: "plan_to_watch" as const,
     label: "Up Next",
-    Icon: Bookmark,
+    Icon: ChevronsUp,
     activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]",
   },
   {

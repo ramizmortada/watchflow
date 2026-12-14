@@ -7,15 +7,14 @@ import {
   Bookmark,
   CheckCircle2,
   CheckSquare,
-  CircleDashed,
+  ChevronsUp,
   Eye,
   Film,
   FolderCheck,
   FolderPlus,
-  Grid2X2,
-  Grid3X3,
   Home as HomeIcon,
   LayoutGrid,
+  Library,
   Loader2,
   MessageSquare,
   Minus,
@@ -26,6 +25,7 @@ import {
   Settings,
   Shuffle,
   Square,
+  Table2,
   Trash2,
   Tv,
   X,
@@ -37,6 +37,12 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { MediaCard } from "@/components/MediaCard";
+import {
+  MediaTable,
+  sortMediaItems,
+  type SortDirection,
+  type SortField,
+} from "@/components/MediaTable";
 import { MediaDetailView } from "@/components/MediaDetailView";
 import { SettingsView } from "@/components/SettingsView";
 import { CommandSearch } from "@/components/CommandSearch";
@@ -47,31 +53,30 @@ import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 import { AiAdvisorSidebar } from "@/components/AiAdvisorSidebar";
 import { cn } from "@/lib/utils";
 
-type NavTab = "home" | "movie" | "tv" | "settings";
+type NavTab = "home" | "library" | "settings";
+type MediaTypeFilter = "all" | "movie" | "tv";
+type ViewMode = "table" | "medium";
 
 export function App() {
   const queryClient = useQueryClient();
 
   const [tab, setTab] = useState<NavTab>("home");
+  const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>("all");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
-  const [cardSize, setCardSize] = useState<"small" | "medium" | "large">(() => {
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem("watchflow_card_size");
-    return saved === "small" || saved === "large" ? saved : "medium";
+    return saved === "table" ? "table" : "medium";
   });
 
-  function updateCardSize(size: "small" | "medium" | "large") {
-    setCardSize(size);
-    localStorage.setItem("watchflow_card_size", size);
+  function updateViewMode(mode: ViewMode) {
+    setViewMode(mode);
+    localStorage.setItem("watchflow_card_size", mode);
   }
 
   const gridClass =
-    cardSize === "small"
-      ? "grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8"
-      : cardSize === "large"
-        ? "grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4"
-        : "grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6";
+    "grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6";
   const [cmdOpen, setCmdOpen] = useState(false);
   const [scanTarget, setScanTarget] = useState<"movie" | "tv" | "all" | null>(null);
   const scanning = scanTarget !== null;
@@ -94,24 +99,24 @@ export function App() {
   const [director, setDirector] = useState("all");
   const [year, setYear] = useState<string>("all");
   const [watchStatus, setWatchStatus] = useState("all");
-  const [resolution, setResolution] = useState("all");
-  const [sortBy, setSortBy] = useState("added_desc");
+  const [sortBy, setSortBy] = useState<`${SortField}:${SortDirection}`>("added_at:desc");
+
+  const [sortField, sortDir] = sortBy.split(":") as [SortField, SortDirection];
 
   const activeQuery: MediaQuery = useMemo(() => {
     const isDecade = /^\d{4}s$/.test(year);
     const isSingleYear = /^\d{4}$/.test(year);
     return {
-      media_type: tab === "movie" || tab === "tv" ? tab : "all",
+      media_type: tab === "library" ? mediaTypeFilter : "all",
       search: search.trim() || undefined,
       genre: genre !== "all" ? genre : undefined,
       director: director !== "all" ? director : undefined,
       year: isSingleYear ? Number(year) : undefined,
       decade: isDecade ? Number(year.slice(0, 4)) : undefined,
       watch_status: watchStatus !== "all" ? watchStatus : undefined,
-      resolution: resolution !== "all" ? resolution : undefined,
-      sort_by: sortBy,
+      sort_by: "added_desc",
     };
-  }, [tab, search, genre, director, year, watchStatus, resolution, sortBy]);
+  }, [tab, mediaTypeFilter, search, genre, director, year, watchStatus]);
 
   const { data: allItems = [] } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
@@ -133,11 +138,16 @@ export function App() {
     queryFn: () => api.listMedia(activeQuery),
   });
 
+  const sortedItems = useMemo(
+    () => sortMediaItems(filteredItems, sortField, sortDir),
+    [filteredItems, sortField, sortDir],
+  );
+
   // Faceted filter options: only show values available in the current view & active filters
   const filterOptions = useMemo(() => {
     const searchLc = search.trim().toLowerCase();
     const basePool = allItems.filter((item) => {
-      if ((tab === "movie" || tab === "tv") && item.media_type !== tab) {
+      if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
         return false;
       }
       if (watchStatus !== "all" && item.watch_status !== watchStatus) {
@@ -159,7 +169,7 @@ export function App() {
 
     const matchesOthers = (
       item: MediaItem,
-      exclude: "genre" | "year" | "director" | "resolution",
+      exclude: "genre" | "year" | "director",
     ) => {
       if (exclude !== "genre" && genre !== "all" && !item.genres.includes(genre)) {
         return false;
@@ -181,20 +191,12 @@ export function App() {
       ) {
         return false;
       }
-      if (
-        exclude !== "resolution" &&
-        resolution !== "all" &&
-        item.resolution !== resolution
-      ) {
-        return false;
-      }
       return true;
     };
 
     const genreSet = new Set<string>();
     const yearSet = new Set<number>();
     const directorSet = new Set<string>();
-    const resolutionSet = new Set<string>();
 
     for (const item of basePool) {
       if (matchesOthers(item, "genre")) {
@@ -206,18 +208,14 @@ export function App() {
       if (matchesOthers(item, "director") && item.director) {
         directorSet.add(item.director);
       }
-      if (matchesOthers(item, "resolution") && item.resolution) {
-        resolutionSet.add(item.resolution);
-      }
     }
 
     return {
       genres: Array.from(genreSet).sort((a, b) => a.localeCompare(b)),
       years: Array.from(yearSet).sort((a, b) => b - a),
       directors: Array.from(directorSet).sort((a, b) => a.localeCompare(b)),
-      resolutions: Array.from(resolutionSet).sort((a, b) => a.localeCompare(b)),
     };
-  }, [allItems, tab, watchStatus, search, genre, year, director, resolution]);
+  }, [allItems, tab, mediaTypeFilter, watchStatus, search, genre, year, director]);
 
   // Listen for live scan progress events across all tabs
   useEffect(() => {
@@ -291,38 +289,47 @@ export function App() {
   const recentlyAdded = useMemo(() => allItems.slice(0, 12), [allItems]);
 
   const sidebarCounts = useMemo(() => {
-    const movie = { all: 0, plan_to_watch: 0, watching: 0, watched: 0, rewatch: 0, unwatched: 0 };
-    const tv = { all: 0, plan_to_watch: 0, watching: 0, watched: 0, rewatch: 0, unwatched: 0 };
-    const total = { plan_to_watch: 0, watching: 0, watched: 0, rewatch: 0, unwatched: 0 };
+    const counts = {
+      all: allItems.length,
+      plan_to_watch: 0,
+      watching: 0,
+      watched: 0,
+      rewatch: 0,
+      unwatched: 0,
+    };
     for (const item of allItems) {
-      const bucket = item.media_type === "tv" ? tv : movie;
-      bucket.all += 1;
-      const st = item.watch_status as keyof typeof total;
-      if (st in bucket) {
-        bucket[st] += 1;
-      }
-      if (st in total) {
-        total[st] += 1;
+      const st = item.watch_status as keyof typeof counts;
+      if (st in counts && st !== "all") {
+        counts[st] += 1;
       }
     }
-    return { movie, tv, total };
+    return counts;
   }, [allItems]);
+
+  const mediaTypeCounts = useMemo(() => {
+    let all = 0;
+    let movie = 0;
+    let tv = 0;
+    for (const item of allItems) {
+      if (watchStatus !== "all" && item.watch_status !== watchStatus) continue;
+      all += 1;
+      if (item.media_type === "tv") tv += 1;
+      else movie += 1;
+    }
+    return { all, movie, tv };
+  }, [allItems, watchStatus]);
 
   const hasActiveFilters =
     search !== "" ||
     genre !== "all" ||
     director !== "all" ||
-    year !== "all" ||
-    watchStatus !== "all" ||
-    resolution !== "all";
+    year !== "all";
 
   function clearFilters() {
     setSearch("");
     setGenre("all");
     setDirector("all");
     setYear("all");
-    setWatchStatus("all");
-    setResolution("all");
   }
 
   async function handleScan(mediaType?: "movie" | "tv"): Promise<ScanResult | null> {
@@ -468,7 +475,7 @@ export function App() {
 
   function openDetail(id: number) {
     if (mainRef.current) {
-      const key = `${tab}:${watchStatus}`;
+      const key = `${tab}:${mediaTypeFilter}:${watchStatus}`;
       scrollPositionsRef.current[key] = mainRef.current.scrollTop;
     }
     window.history.pushState({ mediaId: id }, "");
@@ -484,7 +491,7 @@ export function App() {
       return;
     }
     setSelectedId(null);
-    const key = `${tab}:${watchStatus}`;
+    const key = `${tab}:${mediaTypeFilter}:${watchStatus}`;
     const saved = scrollPositionsRef.current[key] ?? 0;
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = saved;
@@ -493,14 +500,8 @@ export function App() {
 
   function switchTab(nextTab: NavTab, nextStatus?: string) {
     if (mainRef.current && selectedId === null) {
-      const prevKey = `${tab}:${watchStatus}`;
+      const prevKey = `${tab}:${mediaTypeFilter}:${watchStatus}`;
       scrollPositionsRef.current[prevKey] = mainRef.current.scrollTop;
-    }
-    if (nextTab !== tab && (nextTab === "movie" || nextTab === "tv")) {
-      setDirector("all");
-      setGenre("all");
-      setYear("all");
-      setResolution("all");
     }
     setSelectedId(null);
     setTab(nextTab);
@@ -508,7 +509,7 @@ export function App() {
       setWatchStatus(nextStatus);
     }
     const targetStatus = nextStatus ?? watchStatus;
-    const nextKey = `${nextTab}:${targetStatus}`;
+    const nextKey = `${nextTab}:${mediaTypeFilter}:${targetStatus}`;
     const saved = scrollPositionsRef.current[nextKey] ?? 0;
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = saved;
@@ -549,13 +550,17 @@ export function App() {
 
   function openDirectorFilter(dir: string) {
     setSelectedId(null);
-    setTab("movie");
+    setTab("library");
+    setMediaTypeFilter("all");
+    setWatchStatus("all");
     setDirector(dir);
   }
 
   function openGenreFilter(g: string) {
     setSelectedId(null);
-    setTab("movie");
+    setTab("library");
+    setMediaTypeFilter("all");
+    setWatchStatus("all");
     setGenre(g);
   }
 
@@ -649,40 +654,40 @@ export function App() {
                 <span>Home</span>
               </button>
 
-              {/* Movies & Statuses */}
-              <div className="space-y-0.5">
+              {/* All Titles & Statuses */}
+              <div className="space-y-0.5 pt-1">
                 <button
-                  onClick={() => switchTab("movie", "all")}
+                  onClick={() => switchTab("library", "all")}
                   className={cn(
                     "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                    tab === "movie" && watchStatus === "all" && selectedId === null
+                    tab === "library" && watchStatus === "all" && selectedId === null
                       ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
                       : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                   )}
                 >
                   <span className="flex items-center gap-2.5">
-                    <Film className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                    <span>Movies</span>
+                    <Library className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                    <span>All Titles</span>
                   </span>
                   <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                    {sidebarCounts.movie.all}
+                    {sidebarCounts.all}
                   </span>
                 </button>
                 {(
                   [
-                    { id: "plan_to_watch", label: "Up Next", Icon: Bookmark, color: "text-amber-400" },
+                    { id: "plan_to_watch", label: "Up Next", Icon: ChevronsUp, color: "text-amber-400" },
                     { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
                     { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
                     { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
-                    { id: "unwatched", label: "Unwatched", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
+                    { id: "unwatched", label: "To Watch", Icon: Bookmark, color: "text-[hsl(var(--muted-foreground))]" },
                   ] as const
                 ).map(({ id, label, Icon, color }) => (
                   <button
                     key={id}
-                    onClick={() => switchTab("movie", id)}
+                    onClick={() => switchTab("library", id)}
                     className={cn(
-                      "flex h-8 w-full items-center justify-between rounded-lg border px-3 text-[13px] font-medium transition-colors duration-150 cursor-pointer",
-                      tab === "movie" && watchStatus === id && selectedId === null
+                      "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                      tab === "library" && watchStatus === id && selectedId === null
                         ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
                         : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                     )}
@@ -692,56 +697,7 @@ export function App() {
                       <span>{label}</span>
                     </span>
                     <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                      {sidebarCounts.movie[id]}
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              {/* TV Shows & Statuses */}
-              <div className="space-y-0.5 pt-2">
-                <button
-                  onClick={() => switchTab("tv", "all")}
-                  className={cn(
-                    "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                    tab === "tv" && watchStatus === "all" && selectedId === null
-                      ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-                      : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                  )}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Tv className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                    <span>TV Shows</span>
-                  </span>
-                  <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                    {sidebarCounts.tv.all}
-                  </span>
-                </button>
-                {(
-                  [
-                    { id: "plan_to_watch", label: "Up Next", Icon: Bookmark, color: "text-amber-400" },
-                    { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
-                    { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
-                    { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
-                    { id: "unwatched", label: "Unwatched", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
-                  ] as const
-                ).map(({ id, label, Icon, color }) => (
-                  <button
-                    key={id}
-                    onClick={() => switchTab("tv", id)}
-                    className={cn(
-                      "flex h-8 w-full items-center justify-between rounded-lg border px-3 text-[13px] font-medium transition-colors duration-150 cursor-pointer",
-                      tab === "tv" && watchStatus === id && selectedId === null
-                        ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                    )}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Icon className={cn("h-4 w-4 shrink-0", color)} strokeWidth={1.5} />
-                      <span>{label}</span>
-                    </span>
-                    <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                      {sidebarCounts.tv[id]}
+                      {sidebarCounts[id]}
                     </span>
                   </button>
                 ))}
@@ -763,40 +719,6 @@ export function App() {
               </div>
             </div>
           </nav>
-
-          {/* Bottom Collection Breakdown */}
-          <div className="border-t border-[hsl(var(--border))] px-3 py-4">
-            <div className="flex items-center justify-between px-3 pb-2 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-              <span>Library</span>
-              <span className="font-mono">{allItems.length}</span>
-            </div>
-            <div className="space-y-0.5">
-              {(
-                [
-                  { id: "plan_to_watch", label: "Up Next", Icon: Bookmark, color: "text-amber-400" },
-                  { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
-                  { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
-                  { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
-                  { id: "unwatched", label: "Unwatched", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
-                ] as const
-              ).map(({ id, label, Icon, color }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => switchTab(tab === "tv" ? "tv" : "movie", id)}
-                  className="flex h-8 w-full items-center justify-between rounded-lg px-3 text-[13px] font-medium text-[hsl(var(--muted-foreground))] transition-colors duration-150 hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))] cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className={cn("h-4 w-4 shrink-0", color)} strokeWidth={1.5} />
-                    <span>{label}</span>
-                  </span>
-                  <span className="font-mono text-xs tabular-nums">
-                    {sidebarCounts.total[id]}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
         </aside>
 
       {/* Main Content */}
@@ -811,7 +733,9 @@ export function App() {
                 onChange={(e) => {
                   setSearch(e.target.value);
                   if (tab === "settings" || tab === "home") {
-                    setTab("movie");
+                    setTab("library");
+                    setMediaTypeFilter("all");
+                    setWatchStatus("all");
                     setSelectedId(null);
                   }
                 }}
@@ -866,7 +790,12 @@ export function App() {
           onClick={() => {
             if (selectionMode) clearSelection();
           }}
-          className="flex-1 overflow-y-auto p-6"
+          className={cn(
+            "flex-1 p-6",
+            selectedId === null && tab === "library" && viewMode === "table"
+              ? "flex flex-col overflow-hidden"
+              : "overflow-y-auto scroll-gutter-stable",
+          )}
         >
           {selectedId !== null ? (
             <MediaDetailView
@@ -1079,7 +1008,7 @@ export function App() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => switchTab("movie", "all")}
+                        onClick={() => switchTab("library", "all")}
                       >
                         Browse All
                       </Button>
@@ -1105,35 +1034,69 @@ export function App() {
               )}
             </div>
           ) : (
-            /* Movies / TV Shows Library View */
-            <div className="space-y-5 pb-12">
+            /* Unified Library View */
+            <div
+              className={cn(
+                viewMode === "table"
+                  ? "flex min-h-0 flex-1 flex-col gap-5"
+                  : "space-y-5 pb-12",
+              )}
+            >
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h1 className="text-lg font-medium text-[hsl(var(--foreground))]">
-                  {tab === "movie" ? "Movies" : "TV Shows"}
-                  <span className="ml-2 font-mono text-sm font-normal text-[hsl(var(--muted-foreground))] tabular-nums">
-                    {filteredItems.length}
-                  </span>
-                </h1>
+                {/* Media Type Tabs */}
+                <div className="inline-flex h-9 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
+                  {(
+                    [
+                      { id: "all", label: "All", Icon: Library, count: mediaTypeCounts.all },
+                      { id: "movie", label: "Movies", Icon: Film, count: mediaTypeCounts.movie },
+                      { id: "tv", label: "TV Shows", Icon: Tv, count: mediaTypeCounts.tv },
+                    ] as const
+                  ).map(({ id, label, Icon, count }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setMediaTypeFilter(id)}
+                      className={cn(
+                        "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors duration-150 cursor-pointer",
+                        mediaTypeFilter === id
+                          ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] shadow-sm"
+                          : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>{label}</span>
+                      <span className="ml-0.5 font-mono text-[11px] opacity-70 tabular-nums">
+                        {count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
 
                 {/* Filter Bar */}
                 <div className="flex flex-wrap items-center gap-2">
-                  {/* Card Size Toggle */}
+                  {hasActiveFilters && (
+                    <Button variant="ghost" size="sm" onClick={clearFilters}>
+                      <X className="h-3.5 w-3.5" />
+                      Clear
+                    </Button>
+                  )}
+
+                  {/* View Mode Toggle */}
                   <div className="inline-flex h-8 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
                     {(
                       [
-                        { id: "small", label: "Small Posters", Icon: Grid3X3 },
-                        { id: "medium", label: "Medium Posters", Icon: LayoutGrid },
-                        { id: "large", label: "Large Posters", Icon: Grid2X2 },
+                        { id: "table", label: "Table View", Icon: Table2 },
+                        { id: "medium", label: "Posters", Icon: LayoutGrid },
                       ] as const
                     ).map(({ id, label, Icon }) => (
                       <button
                         key={id}
                         type="button"
-                        onClick={() => updateCardSize(id)}
+                        onClick={() => updateViewMode(id)}
                         title={label}
                         className={cn(
                           "flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 cursor-pointer",
-                          cardSize === id
+                          viewMode === id
                             ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
                             : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
                         )}
@@ -1162,18 +1125,6 @@ export function App() {
                     <CheckSquare className="h-3.5 w-3.5" />
                     {selectionMode ? "Done Selecting" : "Select"}
                   </Button>
-                  {selectionMode && filteredItems.length > 0 && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedIds(new Set(filteredItems.map((i) => i.id)));
-                      }}
-                    >
-                      Select All
-                    </Button>
-                  )}
                   <Select
                     size="sm"
                     value={genre}
@@ -1208,48 +1159,34 @@ export function App() {
 
                   <Select
                     size="sm"
-                    value={watchStatus}
-                    onChange={(e) => setWatchStatus(e.target.value)}
-                  >
-                    <option value="all">Any Status</option>
-                    <option value="unwatched">Unwatched</option>
-                    <option value="plan_to_watch">Up Next</option>
-                    <option value="watching">Watching</option>
-                    <option value="watched">Watched</option>
-                    <option value="rewatch">To Rewatch</option>
-                  </Select>
-
-                  <Select
-                    size="sm"
-                    value={resolution}
-                    onChange={(e) => setResolution(e.target.value)}
-                  >
-                    <option value="all">Any Quality</option>
-                    {filterOptions?.resolutions.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </Select>
-
-                  <Select
-                    size="sm"
                     value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value)}
+                    onChange={(e) =>
+                      setSortBy(e.target.value as `${SortField}:${SortDirection}`)
+                    }
                   >
-                    <option value="added_desc">Recently Added</option>
-                    <option value="year_desc">Release Year</option>
-                    <option value="rating_desc">TMDB Rating</option>
-                    <option value="title_asc">Title (A–Z)</option>
-                    <option value="last_watched_desc">Last Watched</option>
+                    <option value="added_at:desc">Recently Added</option>
+                    <option value="added_at:asc">Oldest Added</option>
+                    <option value="year:desc">Release Year (Newest)</option>
+                    <option value="year:asc">Release Year (Oldest)</option>
+                    <option value="title:asc">Title (A–Z)</option>
+                    <option value="title:desc">Title (Z–A)</option>
+                    <option value="director:asc">Director (A–Z)</option>
+                    <option value="director:desc">Director (Z–A)</option>
+                    <option value="last_watched_at:desc">Last Watched (Newest)</option>
+                    <option value="last_watched_at:asc">Last Watched (Oldest)</option>
+                    {watchStatus === "all" && (
+                      <>
+                        <option value="watch_status:asc">Status (Watching → Watched)</option>
+                        <option value="watch_status:desc">Status (Watched → Watching)</option>
+                      </>
+                    )}
+                    {mediaTypeFilter === "all" && (
+                      <>
+                        <option value="media_type:asc">Type (Movies → TV)</option>
+                        <option value="media_type:desc">Type (TV → Movies)</option>
+                      </>
+                    )}
                   </Select>
-
-                  {hasActiveFilters && (
-                    <Button variant="ghost" size="sm" onClick={clearFilters}>
-                      <X className="h-3.5 w-3.5" />
-                      Clear
-                    </Button>
-                  )}
                 </div>
               </div>
 
@@ -1257,13 +1194,33 @@ export function App() {
                 <div className="py-16 text-center text-sm text-[hsl(var(--muted-foreground))]">
                   Loading library
                 </div>
-              ) : filteredItems.length === 0 ? (
+              ) : sortedItems.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] py-16 text-center text-sm text-[hsl(var(--muted-foreground))]">
                   No items match your current filters
                 </div>
+              ) : viewMode === "table" ? (
+                <MediaTable
+                  items={sortedItems}
+                  sortField={sortField}
+                  sortDir={sortDir}
+                  onSortChange={(f, d) => setSortBy(`${f}:${d}`)}
+                  onSelect={(i) => openDetail(i.id)}
+                  onQuickPlay={handleQuickPlay}
+                  onContextMenu={(e, it) =>
+                    setContextMenu({ x: e.clientX, y: e.clientY, item: it })
+                  }
+                  selectionMode={selectionMode}
+                  selectedIds={selectedIds}
+                  onToggleSelect={toggleSelectId}
+                  hideTypeColumn={mediaTypeFilter !== "all"}
+                  hideStatusColumn={watchStatus !== "all"}
+                  onSelectMediaType={(type) => setMediaTypeFilter(type)}
+                  onSelectStatus={(status) => switchTab("library", status)}
+                  onSelectDirector={(dir) => setDirector(dir)}
+                />
               ) : (
                 <div className={gridClass}>
-                  {filteredItems.map((item: MediaItem) => (
+                  {sortedItems.map((item: MediaItem) => (
                     <MediaCard
                       key={item.id}
                       item={item}
@@ -1365,7 +1322,7 @@ export function App() {
       <AddTitleFolderDialog
         open={addFolderOpen}
         onOpenChange={setAddFolderOpen}
-        defaultType={tab === "tv" ? "tv" : "movie"}
+        defaultType={mediaTypeFilter === "tv" ? "tv" : "movie"}
         onImported={async (newId) => {
           await refreshAllLists();
           openDetail(newId);
@@ -1390,7 +1347,7 @@ export function App() {
       )}
 
       {/* Floating Multi-Action Bar */}
-      {selectedIds.size > 0 && (
+      {selectionMode && (
         <div
           onClick={(e) => e.stopPropagation()}
           className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
@@ -1402,7 +1359,7 @@ export function App() {
             size="sm"
             variant="ghost"
             onClick={() => {
-              const source = tab === "movie" || tab === "tv" ? filteredItems : allItems;
+              const source = tab === "library" ? filteredItems : allItems;
               setSelectedIds(new Set(source.map((i) => i.id)));
             }}
           >
@@ -1411,7 +1368,7 @@ export function App() {
           <Button
             size="sm"
             variant="secondary"
-            disabled={scanning}
+            disabled={selectedIds.size === 0 || scanning}
             onClick={() => handleRematchItems(Array.from(selectedIds))}
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -1420,6 +1377,7 @@ export function App() {
           <Button
             size="sm"
             variant="outline"
+            disabled={selectedIds.size === 0}
             onClick={async () => {
               const ids = Array.from(selectedIds);
               const count = await api.applyFolderPosters(ids);
@@ -1438,6 +1396,7 @@ export function App() {
           <Select
             size="sm"
             direction="up"
+            disabled={selectedIds.size === 0}
             value="placeholder"
             onChange={(e) => {
               const val = e.target.value;
@@ -1458,11 +1417,12 @@ export function App() {
             <option value="watching">Watching</option>
             <option value="watched">Watched</option>
             <option value="rewatch">To Rewatch</option>
-            <option value="unwatched">Unwatched</option>
+            <option value="unwatched">To Watch</option>
           </Select>
           <Button
             size="sm"
             variant="destructive"
+            disabled={selectedIds.size === 0}
             onClick={() => handleRemoveFromLibrary(Array.from(selectedIds))}
           >
             <Trash2 className="h-3.5 w-3.5" />

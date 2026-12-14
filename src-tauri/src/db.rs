@@ -747,16 +747,27 @@ impl Database {
 
     pub fn set_watch_status(&self, media_id: i64, status: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let now = if status == "unwatched" {
-            None
+        if status == "unwatched" {
+            conn.execute(
+                "UPDATE media_items SET watch_status = ?1, last_watched_at = NULL WHERE id = ?2",
+                params![status, media_id],
+            )
+            .map_err(|e| e.to_string())?;
+        } else if status == "watching" || status == "watched" {
+            let now = Utc::now().to_rfc3339();
+            conn.execute(
+                "UPDATE media_items SET watch_status = ?1, last_watched_at = ?2 WHERE id = ?3",
+                params![status, now, media_id],
+            )
+            .map_err(|e| e.to_string())?;
         } else {
-            Some(Utc::now().to_rfc3339())
-        };
-        conn.execute(
-            "UPDATE media_items SET watch_status = ?1, last_watched_at = COALESCE(?2, last_watched_at) WHERE id = ?3",
-            params![status, now, media_id],
-        )
-        .map_err(|e| e.to_string())?;
+            // For plan_to_watch and rewatch, preserve existing last_watched_at (do not fabricate a watch date)
+            conn.execute(
+                "UPDATE media_items SET watch_status = ?1 WHERE id = ?2",
+                params![status, media_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
 
         if status == "watched" {
             conn.execute(
@@ -766,7 +777,7 @@ impl Database {
             .map_err(|e| e.to_string())?;
         } else if status == "unwatched" {
             conn.execute(
-                "UPDATE media_files SET watched = 0 WHERE media_item_id = ?1",
+                "UPDATE media_files SET watched = 0, last_watched_at = NULL WHERE media_item_id = ?1",
                 params![media_id],
             )
             .map_err(|e| e.to_string())?;
@@ -843,11 +854,19 @@ impl Database {
             "watching"
         };
 
-        conn.execute(
-            "UPDATE media_items SET watch_status = ?1, last_watched_at = COALESCE(?2, last_watched_at) WHERE id = ?3",
-            params![status, watched_at, media_item_id],
-        )
-        .map_err(|e| e.to_string())?;
+        if status == "unwatched" {
+            conn.execute(
+                "UPDATE media_items SET watch_status = ?1, last_watched_at = NULL WHERE id = ?2",
+                params![status, media_item_id],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute(
+                "UPDATE media_items SET watch_status = ?1, last_watched_at = COALESCE(?2, last_watched_at) WHERE id = ?3",
+                params![status, watched_at, media_item_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 }

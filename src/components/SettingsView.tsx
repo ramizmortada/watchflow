@@ -582,6 +582,19 @@ export function SettingsView({
           </p>
         )}
       </div>
+
+      {/* Footer Credit */}
+      <div className="pt-2 text-center text-xs text-[hsl(var(--muted-foreground))]">
+        Made by{" "}
+        <button
+          type="button"
+          onClick={() => openUrl("https://ramizdesign.com")}
+          className="inline-flex items-center gap-1 font-medium text-[hsl(var(--foreground))] hover:text-[hsl(var(--primary))] hover:underline cursor-pointer"
+        >
+          Ramiz
+          <ExternalLink className="h-3 w-3 opacity-70" />
+        </button>
+      </div>
     </div>
   );
 }

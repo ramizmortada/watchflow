@@ -91,7 +91,7 @@ export function AiAdvisorSidebar({
   async function handleCopyPrompt() {
     const scopeLabel =
       scope === "unwatched"
-        ? "Unwatched & Up Next"
+        ? "To Watch & Up Next"
         : scope === "library"
           ? "Entire Library"
           : "Library + Outside Suggestions";
@@ -264,7 +264,7 @@ export function AiAdvisorSidebar({
               setScope(e.target.value as "library" | "unwatched" | "open")
             }
           >
-            <option value="unwatched">Unwatched &amp; Up Next</option>
+            <option value="unwatched">To Watch &amp; Up Next</option>
             <option value="library">Entire Library</option>
             <option value="open">Library + New Ideas</option>
           </Select>

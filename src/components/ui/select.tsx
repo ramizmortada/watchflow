@@ -4,7 +4,7 @@ import { Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const selectTriggerVariants = cva(
-  "flex w-full items-center justify-between gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] font-medium text-[hsl(var(--foreground))] transition-colors duration-150 hover:bg-[hsl(var(--accent))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] cursor-pointer",
+  "flex w-full items-center justify-between gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] font-medium text-[hsl(var(--foreground))] transition-colors duration-150 hover:bg-[hsl(var(--accent))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
   {
     variants: {
       size: {
@@ -28,6 +28,7 @@ interface SelectProps extends VariantProps<typeof selectTriggerVariants> {
   value?: string;
   onChange?: (e: { target: { value: string } }) => void;
   direction?: "down" | "up";
+  disabled?: boolean;
   className?: string;
   children: React.ReactNode;
 }
@@ -62,6 +63,7 @@ export function Select({
   onChange,
   size,
   direction = "down",
+  disabled = false,
   className,
   children,
 }: SelectProps) {
@@ -95,7 +97,10 @@ export function Select({
     <div ref={containerRef} className={cn("relative inline-block", className)}>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) setOpen((v) => !v);
+        }}
         className={cn(selectTriggerVariants({ size }))}
       >
         <span className="truncate">{selected?.label ?? "Select"}</span>

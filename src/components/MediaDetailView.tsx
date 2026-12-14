@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
-  Bookmark,
+  ChevronsUp,
   Clock,
   Eye,
   Film,
@@ -322,7 +322,7 @@ export function MediaDetailView({
                     await refresh();
                   }}
                 >
-                  <Bookmark className="h-4 w-4" strokeWidth={1.5} />
+                  <ChevronsUp className="h-4 w-4" strokeWidth={1.75} />
                   {item.watch_status === "plan_to_watch"
                     ? "In Up Next"
                     : "Up Next"}

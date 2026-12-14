@@ -1,4 +1,4 @@
-import { Bookmark, Check, Eye, Film, Play, RotateCcw, Star, Tv } from "lucide-react";
+import { Check, ChevronsUp, Eye, Film, Play, RotateCcw, Tv } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import type { MediaItem } from "@/types";
 import { cn } from "@/lib/utils";
@@ -117,7 +117,7 @@ export function MediaCard({
               title="Up Next"
               className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-200 text-zinc-950"
             >
-              <Bookmark className="h-3 w-3 fill-current" />
+              <ChevronsUp className="h-3 w-3" strokeWidth={2.5} />
             </span>
           )}
           {item.watch_status === "rewatch" && (
@@ -152,24 +152,16 @@ export function MediaCard({
           </div>
         )}
 
-        {/* Bottom TV progress / rating */}
-        <div className="absolute inset-x-0 -bottom-px bg-gradient-to-t from-black/90 via-black/40 to-transparent p-2.5 pt-8">
-          <div className="flex items-center justify-between text-[11px] text-zinc-200 tabular-nums">
-            {item.rating ? (
-              <span className="inline-flex items-center gap-1 font-medium">
-                <Star className="h-3 w-3 fill-zinc-200 text-zinc-200" />
-                {item.rating.toFixed(1)}
-              </span>
-            ) : (
-              <span />
-            )}
-            {item.media_type === "tv" && item.next_episode_label && (
+        {/* Bottom TV progress */}
+        {item.media_type === "tv" && item.next_episode_label && (
+          <div className="absolute inset-x-0 -bottom-px bg-gradient-to-t from-black/90 via-black/40 to-transparent p-2.5 pt-8">
+            <div className="flex items-center justify-end text-[11px] text-zinc-200 tabular-nums">
               <span className="rounded bg-[hsl(var(--primary))] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[hsl(var(--primary-foreground))]">
                 {item.next_episode_label}
               </span>
-            )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       <div className="flex flex-1 flex-col justify-between p-3">
