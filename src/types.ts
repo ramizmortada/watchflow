@@ -107,7 +107,7 @@ export interface DetectedPlayer {
 }
 
 export interface ScanProgress {
-  stage: "scanning" | "matching" | "done" | "error";
+  stage: "scanning" | "matching" | "applying_posters" | "done" | "error";
   message: string;
   current: number;
   total: number;

@@ -52,7 +52,7 @@ export function MediaCard({
         }
       }}
       className={cn(
-        "group relative flex flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer",
+        "group relative flex select-none flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer",
         selected
           ? "border-[hsl(var(--primary))] ring-2 ring-[hsl(var(--primary))]/40"
           : "border-[hsl(var(--border))] hover:border-white/20",

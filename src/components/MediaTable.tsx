@@ -280,7 +280,7 @@ export function MediaTable({
                   }
                 }}
                 className={cn(
-                  "group transition-colors duration-100 cursor-pointer",
+                  "group select-none transition-colors duration-100 cursor-pointer",
                   selected
                     ? "bg-[hsl(var(--primary))]/10 hover:bg-[hsl(var(--primary))]/15"
                     : "hover:bg-[hsl(var(--accent))]/40",

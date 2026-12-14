@@ -467,7 +467,7 @@ export function SettingsView({
               Automatically apply TMDB posters to Windows folders
             </div>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              During scanning, matching, or changing a poster, writes a 256×256 lossless poster.ico, HD poster.jpg, and desktop.ini to each movie/show folder (like WinFlow).
+              During scanning, matching, or changing a poster, saves an HD poster.jpg and renders up to 1024px folder thumbnails in Windows Explorer (falling back to a 256×256 poster.ico if needed).
             </p>
           </div>
         </label>

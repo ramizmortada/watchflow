@@ -11,6 +11,7 @@ import {
   CheckSquare,
   ChevronsUp,
   CircleDashed,
+  Copy,
   Download,
   Eye,
   Film,
@@ -68,11 +69,69 @@ type NavTab = "home" | "library" | "settings";
 type MediaTypeFilter = "all" | "movie" | "tv";
 type ViewMode = "table" | "medium";
 
+const FILTERS_STORAGE_KEY = "watchflow_filters";
+
+interface SavedFilters {
+  tab: NavTab;
+  mediaTypeFilter: MediaTypeFilter;
+  search: string;
+  genre: string;
+  director: string;
+  year: string;
+  watchStatus: string;
+  sortBy: `${SortField}:${SortDirection}`;
+}
+
+function loadSavedFilters(): SavedFilters {
+  const defaults: SavedFilters = {
+    tab: "home",
+    mediaTypeFilter: "all",
+    search: "",
+    genre: "all",
+    director: "all",
+    year: "all",
+    watchStatus: "all",
+    sortBy: "added_at:desc",
+  };
+  try {
+    const raw = localStorage.getItem(FILTERS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<SavedFilters>;
+    const tab: NavTab = parsed.tab === "library" ? "library" : "home";
+    const mediaTypeFilter: MediaTypeFilter =
+      parsed.mediaTypeFilter === "movie" || parsed.mediaTypeFilter === "tv"
+        ? parsed.mediaTypeFilter
+        : "all";
+    const watchStatus = typeof parsed.watchStatus === "string" ? parsed.watchStatus : "all";
+    const sortBy =
+      typeof parsed.sortBy === "string" && parsed.sortBy.includes(":")
+        ? (parsed.sortBy as `${SortField}:${SortDirection}`)
+        : watchStatus === "watched"
+          ? "last_watched_at:desc"
+          : "added_at:desc";
+    return {
+      tab,
+      mediaTypeFilter,
+      search: typeof parsed.search === "string" ? parsed.search : "",
+      genre: typeof parsed.genre === "string" ? parsed.genre : "all",
+      director: typeof parsed.director === "string" ? parsed.director : "all",
+      year: typeof parsed.year === "string" ? parsed.year : "all",
+      watchStatus,
+      sortBy,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
 export function App() {
   const queryClient = useQueryClient();
+  const initialFilters = useMemo(() => loadSavedFilters(), []);
 
-  const [tab, setTab] = useState<NavTab>("home");
-  const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>("all");
+  const [tab, setTab] = useState<NavTab>(initialFilters.tab);
+  const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>(
+    initialFilters.mediaTypeFilter,
+  );
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
@@ -104,18 +163,37 @@ export function App() {
   const [addFolderOpen, setAddFolderOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [appVersion, setAppVersion] = useState("");
+  const [isMaximized, setIsMaximized] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
 
   // Filters
-  const [search, setSearch] = useState("");
-  const [genre, setGenre] = useState("all");
-  const [director, setDirector] = useState("all");
-  const [year, setYear] = useState<string>("all");
-  const [watchStatus, setWatchStatus] = useState("all");
-  const [sortBy, setSortBy] = useState<`${SortField}:${SortDirection}`>("added_at:desc");
+  const [search, setSearch] = useState(initialFilters.search);
+  const [genre, setGenre] = useState(initialFilters.genre);
+  const [director, setDirector] = useState(initialFilters.director);
+  const [year, setYear] = useState<string>(initialFilters.year);
+  const [watchStatus, setWatchStatus] = useState(initialFilters.watchStatus);
+  const [sortBy, setSortBy] = useState<`${SortField}:${SortDirection}`>(initialFilters.sortBy);
+
+  useEffect(() => {
+    const payload: SavedFilters = {
+      tab: tab === "settings" ? "home" : tab,
+      mediaTypeFilter,
+      search,
+      genre,
+      director,
+      year,
+      watchStatus,
+      sortBy,
+    };
+    try {
+      localStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [tab, mediaTypeFilter, search, genre, director, year, watchStatus, sortBy]);
 
   const [sortField, sortDir] = sortBy.split(":") as [SortField, SortDirection];
 
@@ -260,8 +338,14 @@ export function App() {
 
   const hasAutoScannedRef = useRef(false);
 
-  // Fetch app version and silently check for updates once on startup
+  // Fetch app version, track window maximize state, and silently check for updates once on startup
   useEffect(() => {
+    const win = getCurrentWindow();
+    win.isMaximized().then(setIsMaximized).catch(() => {});
+    const unlistenResize = win.onResized(() => {
+      win.isMaximized().then(setIsMaximized).catch(() => {});
+    });
+
     getVersion().then(setAppVersion).catch(() => {});
     check()
       .then((upd) => {
@@ -271,6 +355,10 @@ export function App() {
         }
       })
       .catch(() => {});
+
+    return () => {
+      unlistenResize.then((u) => u()).catch(() => {});
+    };
   }, []);
 
   // Auto-scan once on startup when watched folders are loaded
@@ -533,10 +621,21 @@ export function App() {
       const prevKey = `${tab}:${mediaTypeFilter}:${watchStatus}`;
       scrollPositionsRef.current[prevKey] = mainRef.current.scrollTop;
     }
+    if (selectionMode || selectedIds.size > 0) {
+      clearSelection();
+    }
     setSelectedId(null);
     setTab(nextTab);
     if (nextStatus !== undefined) {
       setWatchStatus(nextStatus);
+      if (nextStatus === "watched" && watchStatus !== "watched") {
+        setSortBy("last_watched_at:desc");
+      } else if (
+        (nextStatus === "up_next" || nextStatus === "to_watch" || nextStatus === "untracked") &&
+        sortBy.startsWith("last_watched_at:")
+      ) {
+        setSortBy("added_at:desc");
+      }
     }
     const targetStatus = nextStatus ?? watchStatus;
     const nextKey = `${nextTab}:${mediaTypeFilter}:${targetStatus}`;
@@ -561,6 +660,28 @@ export function App() {
       if (e.key === "Escape" && selectionMode) {
         clearSelection();
       }
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        (e.key.toLowerCase() === "a" || e.code === "KeyA") &&
+        tab === "library" &&
+        selectedId === null
+      ) {
+        const active = document.activeElement;
+        const isTyping =
+          active instanceof HTMLInputElement ||
+          active instanceof HTMLTextAreaElement ||
+          active instanceof HTMLSelectElement ||
+          (active instanceof HTMLElement && active.isContentEditable);
+        if (!isTyping) {
+          e.preventDefault();
+          e.stopPropagation();
+          window.getSelection()?.removeAllRanges();
+          if (filteredItems.length > 0) {
+            setSelectionMode(true);
+            setSelectedIds(new Set(filteredItems.map((i) => i.id)));
+          }
+        }
+      }
     };
     const onMouseUp = (e: MouseEvent) => {
       if (e.button === 3 && selectedId !== null) {
@@ -569,14 +690,14 @@ export function App() {
       }
     };
     window.addEventListener("popstate", onPopState);
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("mouseup", onMouseUp);
     return () => {
       window.removeEventListener("popstate", onPopState);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("mouseup", onMouseUp);
     };
-  }, [selectedId, tab, watchStatus, selectionMode]);
+  }, [selectedId, tab, watchStatus, selectionMode, filteredItems]);
 
   function filterByYear(y: number) {
     setSelectedId(null);
@@ -646,10 +767,14 @@ export function App() {
           </button>
           <button
             onClick={() => appWindow.toggleMaximize()}
-            title="Maximize / Restore"
+            title={isMaximized ? "Restore" : "Maximize"}
             className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
           >
-            <Square className="h-3 w-3" />
+            {isMaximized ? (
+              <Copy className="h-3 w-3 -scale-x-100" />
+            ) : (
+              <Square className="h-3 w-3" />
+            )}
           </button>
           <button
             onClick={() => appWindow.close()}
@@ -813,8 +938,18 @@ export function App() {
                   }
                 }}
                 placeholder="Filter library"
-                className="pl-9"
+                className={search ? "pl-9 pr-8" : "pl-9"}
               />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  title="Clear search"
+                  className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -1283,7 +1418,18 @@ export function App() {
                 </div>
               ) : sortedItems.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] py-16 text-center text-sm text-[hsl(var(--muted-foreground))]">
-                  No items match your current filters
+                  <p>No items match your current filters</p>
+                  {hasActiveFilters && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={clearFilters}
+                      className="mt-3"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Clear filters
+                    </Button>
+                  )}
                 </div>
               ) : viewMode === "table" ? (
                 <MediaTable
@@ -1449,7 +1595,7 @@ export function App() {
           className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
         >
           <span className="mr-1 font-mono text-xs font-medium text-[hsl(var(--primary))] tabular-nums">
-            {selectedIds.size} selected
+            {selectedIds.size} / {tab === "library" ? filteredItems.length : allItems.length} selected
           </span>
           <Button
             size="sm"
@@ -1473,21 +1619,37 @@ export function App() {
           <Button
             size="sm"
             variant="outline"
-            disabled={selectedIds.size === 0}
+            disabled={selectedIds.size === 0 || scanProgress?.stage === "applying_posters"}
             onClick={async () => {
               const ids = Array.from(selectedIds);
-              const count = await api.applyFolderPosters(ids);
+              await api.applyFolderPosters(ids);
+            }}
+          >
+            {scanProgress?.stage === "applying_posters" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[hsl(var(--primary))]" />
+            ) : (
+              <FolderCheck className="h-3.5 w-3.5 text-[hsl(var(--primary))]" strokeWidth={1.5} />
+            )}
+            Folder Posters
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={selectedIds.size === 0 || scanProgress?.stage === "applying_posters"}
+            onClick={async () => {
+              const ids = Array.from(selectedIds);
+              const count = await api.resetFolderPosters(ids);
               setScanProgress({
                 stage: "done",
-                message: `Updated folder icons for ${count} of ${ids.length} item(s)`,
+                message: `Reset folder posters for ${count} of ${ids.length} item(s)`,
                 current: count,
                 total: ids.length,
               });
               setTimeout(() => setScanProgress(null), 3500);
             }}
           >
-            <FolderCheck className="h-3.5 w-3.5 text-[hsl(var(--primary))]" strokeWidth={1.5} />
-            Folder Posters
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset Posters
           </Button>
           <Select
             size="sm"
@@ -1557,9 +1719,11 @@ export function App() {
                   ? "Scanning Folders"
                   : scanProgress.stage === "matching"
                     ? "Matching TMDB Metadata"
-                    : scanProgress.stage === "done"
-                      ? "Scan Complete"
-                      : "Scan Notice"}
+                    : scanProgress.stage === "applying_posters"
+                      ? "Applying Folder Posters"
+                      : scanProgress.stage === "done"
+                        ? "Complete"
+                        : "Scan Notice"}
               </span>
             </div>
             {scanProgress.stage === "scanning" ||
@@ -1584,7 +1748,8 @@ export function App() {
             {scanProgress.message}
           </p>
 
-          {scanProgress.stage === "matching" && scanProgress.total > 0 && (
+          {(scanProgress.stage === "matching" || scanProgress.stage === "applying_posters") &&
+            scanProgress.total > 0 && (
             <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[hsl(var(--secondary))]">
               <div
                 className="h-full rounded-full bg-[hsl(var(--primary))] transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"

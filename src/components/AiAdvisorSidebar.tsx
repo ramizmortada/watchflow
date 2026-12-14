@@ -461,7 +461,7 @@ export function AiAdvisorSidebar({
             }
           }}
           placeholder="Ask for a recommendation"
-          className="w-full resize-none rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 py-2 text-xs text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+          className="w-full resize-none rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--card))] px-3 py-2 text-xs text-[hsl(var(--foreground))] transition-colors duration-150 placeholder:text-[hsl(var(--muted-foreground))] focus-visible:outline-none focus-visible:bg-[hsl(var(--background))] focus-visible:border-white/15"
         />
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">

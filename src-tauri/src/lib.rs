@@ -9,7 +9,7 @@ mod tmdb;
 use db::Database;
 use models::{
     AiChatMessage, AiChatResponse, AppSettings, FilterOptions, MediaDetail, MediaItem, MediaQuery,
-    ScanResult, TmdbPosterOption, TmdbSearchCandidate, WatchedFolder,
+    ScanProgress, ScanResult, TmdbPosterOption, TmdbSearchCandidate, WatchedFolder,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::PathBuf;
@@ -366,37 +366,80 @@ async fn set_custom_poster(
 }
 
 #[tauri::command]
-fn apply_folder_posters(state: State<AppState>, media_ids: Vec<i64>) -> Result<usize, String> {
-    let mut applied = 0usize;
-    for id in media_ids {
-        let poster_path: Option<String> = {
-            let conn = state.db.conn.lock().map_err(|e| e.to_string())?;
-            conn.query_row(
-                "SELECT poster_local_path FROM media_items WHERE id = ?1",
-                rusqlite::params![id],
-                |r| r.get(0),
-            )
-            .ok()
-            .flatten()
-        };
-        if let Some(p) = poster_path {
-            if folder_icon::apply_item_folder_poster(&state.db, id, &p).is_ok() {
-                applied += 1;
+async fn apply_folder_posters(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    media_ids: Vec<i64>,
+) -> Result<usize, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let total = media_ids.len();
+        let mut applied = 0usize;
+
+        for (idx, id) in media_ids.into_iter().enumerate() {
+            let info: Option<(String, Option<String>)> = {
+                let conn = db.conn.lock().map_err(|e| e.to_string())?;
+                conn.query_row(
+                    "SELECT title, poster_local_path FROM media_items WHERE id = ?1",
+                    rusqlite::params![id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .ok()
+            };
+
+            let title = info
+                .as_ref()
+                .map(|(t, _)| t.as_str())
+                .unwrap_or("Unknown");
+            let _ = app.emit(
+                "scan-progress",
+                ScanProgress {
+                    stage: "applying_posters".to_string(),
+                    message: format!("Applying folder poster: {}", title),
+                    current: idx + 1,
+                    total,
+                },
+            );
+
+            if let Some((_, Some(p))) = info {
+                if folder_icon::apply_item_folder_poster(&db, id, &p).is_ok() {
+                    applied += 1;
+                }
             }
         }
-    }
-    Ok(applied)
+
+        let _ = app.emit(
+            "scan-progress",
+            ScanProgress {
+                stage: "done".to_string(),
+                message: format!("Updated folder posters for {} of {} item(s)", applied, total),
+                current: applied,
+                total,
+            },
+        );
+        Ok(applied)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn reset_folder_posters(state: State<AppState>, media_ids: Vec<i64>) -> Result<usize, String> {
-    let mut reset = 0usize;
-    for id in media_ids {
-        if folder_icon::reset_item_folder_poster(&state.db, id).is_ok() {
-            reset += 1;
+async fn reset_folder_posters(
+    state: State<'_, AppState>,
+    media_ids: Vec<i64>,
+) -> Result<usize, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut reset = 0usize;
+        for id in media_ids {
+            if folder_icon::reset_item_folder_poster(&db, id).is_ok() {
+                reset += 1;
+            }
         }
-    }
-    Ok(reset)
+        Ok(reset)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -529,6 +572,20 @@ pub fn run() {
                 ai_cancel: Arc::new(tokio::sync::Notify::new()),
             };
             let _ = refresh_watchers(app.handle(), &state);
+            let _ = folder_icon::ensure_thumb_provider_registered();
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(Some(monitor)) = win.current_monitor() {
+                    let work = monitor.work_area();
+                    if let Ok(size) = win.outer_size() {
+                        let w = size.width.min(work.size.width);
+                        let h = size.height.min(work.size.height);
+                        if w != size.width || h != size.height {
+                            let _ = win.set_size(tauri::PhysicalSize::new(w, h));
+                            let _ = win.center();
+                        }
+                    }
+                }
+            }
             app.manage(state);
             Ok(())
         })
