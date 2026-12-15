@@ -3,7 +3,10 @@ import {
   Bookmark,
   CheckSquare,
   CircleDashed,
+  CloudRain,
+  Compass,
   Eye,
+  Flame,
   FolderCheck,
   FolderOpen,
   Image as ImageIcon,
@@ -11,9 +14,10 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Sun,
   Trash2,
 } from "lucide-react";
-import type { MediaItem } from "@/types";
+import type { MediaItem, Mood } from "@/types";
 import { cn } from "@/lib/utils";
 
 interface MediaContextMenuProps {
@@ -30,6 +34,7 @@ interface MediaContextMenuProps {
     item: MediaItem,
     status: MediaItem["watch_status"],
   ) => void;
+  onSetMood: (item: MediaItem, mood: Mood) => void;
   onOpenExplorer: (filePath: string) => void;
   onApplyFolderPoster: (item: MediaItem) => void;
   onResetFolderPoster: (item: MediaItem) => void;
@@ -70,6 +75,39 @@ const STATUS_TABS = [
   },
 ];
 
+const MOOD_TABS = [
+  {
+    id: "light" as const,
+    label: "Light (Effortless / Playful)",
+    Icon: Sun,
+    activeClass: "bg-amber-400/20 text-amber-300",
+  },
+  {
+    id: "heavy" as const,
+    label: "Heavy (Emotional / Reflective)",
+    Icon: CloudRain,
+    activeClass: "bg-blue-400/20 text-blue-400",
+  },
+  {
+    id: "intense" as const,
+    label: "Intense (Visceral / Adrenaline)",
+    Icon: Flame,
+    activeClass: "bg-rose-400/20 text-rose-400",
+  },
+  {
+    id: "curious" as const,
+    label: "Curious (Mental / Investigative)",
+    Icon: Compass,
+    activeClass: "bg-teal-400/20 text-teal-400",
+  },
+  {
+    id: "uncategorized" as const,
+    label: "Uncategorized",
+    Icon: CircleDashed,
+    activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--muted-foreground))]",
+  },
+];
+
 export function MediaContextMenu({
   x,
   y,
@@ -81,6 +119,7 @@ export function MediaContextMenu({
   onChangePoster,
   onRematchAuto,
   onSetStatus,
+  onSetMood,
   onOpenExplorer,
   onApplyFolderPoster,
   onResetFolderPoster,
@@ -136,6 +175,31 @@ export function MediaContextMenu({
                 isActive
                   ? activeClass
                   : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/70 hover:text-[hsl(var(--foreground))]",
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" />
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Mood quick-bar */}
+      <div className="mb-1 flex items-center gap-0.5 border-b border-[hsl(var(--border))] pb-1.5 px-0.5">
+        {MOOD_TABS.map(({ id, label, Icon, activeClass }) => {
+          const active = item.mood === id;
+          return (
+            <button
+              key={id}
+              title={`Mood: ${label}`}
+              onClick={() => {
+                onSetMood(item, id);
+                onClose();
+              }}
+              className={cn(
+                "flex flex-1 items-center justify-center rounded-md py-1.5 transition-colors cursor-pointer",
+                active
+                  ? activeClass
+                  : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))]",
               )}
             >
               <Icon className="h-3.5 w-3.5" />

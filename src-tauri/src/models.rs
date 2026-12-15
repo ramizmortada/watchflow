@@ -47,12 +47,15 @@ pub struct MediaItem {
     pub overview: Option<String>,
     pub director: Option<String>,
     pub genres: Vec<String>,
+    pub keywords: Vec<String>,
     pub cast_members: Vec<String>,
     pub rating: Option<f64>,
     pub runtime: Option<i32>,
     pub poster_local_path: Option<String>,
     pub backdrop_local_path: Option<String>,
     pub watch_status: String, // "untracked" | "to_watch" | "watching" | "watched" | "rewatch"
+    pub mood: String,         // "uncategorized" | "light" | "heavy" | "intense" | "curious"
+    pub mood_locked: bool,
     pub last_watched_at: Option<String>,
     pub added_at: String,
     pub resolution: Option<String>,
@@ -104,10 +107,12 @@ pub struct MediaQuery {
     pub media_type: Option<String>,
     pub search: Option<String>,
     pub genre: Option<String>,
+    pub genres: Option<Vec<String>>,
     pub director: Option<String>,
     pub year: Option<i32>,
     pub decade: Option<i32>,
     pub watch_status: Option<String>,
+    pub mood: Option<String>,
     pub resolution: Option<String>,
     pub folder_id: Option<i64>,
     pub sort_by: Option<String>, // "added_desc" | "year_desc" | "rating_desc" | "title_asc" | "last_watched_desc"
@@ -119,6 +124,12 @@ pub struct ScanResult {
     pub new_files: usize,
     pub removed_files: usize,
     pub tmdb_matched: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutoCategorizeResult {
+    pub categorized: usize,
+    pub remaining: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -41,8 +41,20 @@ struct DetailResponse {
     poster_path: Option<String>,
     backdrop_path: Option<String>,
     genres: Option<Vec<GenreItem>>,
+    keywords: Option<KeywordsBlock>,
     created_by: Option<Vec<CreatorItem>>,
     credits: Option<Credits>,
+}
+
+#[derive(Deserialize)]
+struct KeywordsBlock {
+    keywords: Option<Vec<KeywordItem>>,
+    results: Option<Vec<KeywordItem>>,
+}
+
+#[derive(Deserialize)]
+struct KeywordItem {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -221,7 +233,7 @@ pub async fn apply_tmdb_match(
     let client = http_client()?;
     let resp = client
         .get(format!("{}/{}/{}", TMDB_BASE, endpoint, tmdb_id))
-        .query(&[("api_key", api_key), ("append_to_response", "credits")])
+        .query(&[("api_key", api_key), ("append_to_response", "credits,keywords")])
         .send()
         .await
         .map_err(|e| format!("TMDB detail failed: {}", e))?;
@@ -251,6 +263,20 @@ pub async fn apply_tmdb_match(
             .map(|g| g.name)
             .collect(),
     );
+
+    let keywords: Vec<String> = detail
+        .keywords
+        .map(|kb| {
+            kb.keywords
+                .or(kb.results)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|k| k.name.trim().to_string())
+                .filter(|k| !k.is_empty())
+                .take(20)
+                .collect()
+        })
+        .unwrap_or_default();
 
     let mut director: Option<String> = None;
     let mut cast_members: Vec<String> = Vec::new();
@@ -311,7 +337,9 @@ pub async fn apply_tmdb_match(
     };
 
     let genres_json = serde_json::to_string(&genres).unwrap_or_else(|_| "[]".to_string());
+    let keywords_json = serde_json::to_string(&keywords).unwrap_or_else(|_| "[]".to_string());
     let cast_json = serde_json::to_string(&cast_members).unwrap_or_else(|_| "[]".to_string());
+    let auto_mood = crate::db::classify_mood(&genres, &keywords);
 
     let final_item_id = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
@@ -346,12 +374,14 @@ pub async fn apply_tmdb_match(
                     overview = ?6,
                     director = ?7,
                     genres_json = ?8,
-                    cast_json = ?9,
-                    rating = ?10,
-                    runtime = ?11,
-                    poster_local_path = COALESCE(?12, poster_local_path),
-                    backdrop_local_path = COALESCE(?13, backdrop_local_path)
-                 WHERE id = ?14",
+                    keywords_json = ?9,
+                    cast_json = ?10,
+                    rating = ?11,
+                    runtime = ?12,
+                    poster_local_path = COALESCE(?13, poster_local_path),
+                    backdrop_local_path = COALESCE(?14, backdrop_local_path),
+                    mood = CASE WHEN mood_locked = 0 AND mood = 'uncategorized' THEN ?15 ELSE mood END
+                 WHERE id = ?16",
                 params![
                     detail.id,
                     endpoint,
@@ -361,11 +391,13 @@ pub async fn apply_tmdb_match(
                     detail.overview,
                     director,
                     genres_json,
+                    keywords_json,
                     cast_json,
                     detail.vote_average,
                     runtime,
                     poster_local,
                     backdrop_local,
+                    auto_mood,
                     item_id
                 ],
             )
@@ -394,6 +426,90 @@ struct ImagesResponse {
 struct ImageItem {
     file_path: String,
     iso_639_1: Option<String>,
+}
+
+pub async fn backfill_missing_keywords(db: &Database, api_key: &str) -> Result<usize, String> {
+    if api_key.trim().is_empty() {
+        return Ok(0);
+    }
+    let targets: Vec<(i64, i64, String)> = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, tmdb_id, media_type
+                 FROM media_items
+                 WHERE tmdb_id IS NOT NULL AND keywords_json = '[]'",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<(i64, i64, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok())
+            .collect();
+        rows
+    };
+
+    if targets.is_empty() {
+        return Ok(0);
+    }
+
+    let client = http_client()?;
+    let mut updated = 0usize;
+
+    for chunk in targets.chunks(8) {
+        let mut handles = Vec::with_capacity(chunk.len());
+        for (item_id, tmdb_id, media_type) in chunk {
+            let client = client.clone();
+            let api_key = api_key.to_string();
+            let endpoint = if media_type == "tv" { "tv" } else { "movie" };
+            let url = format!("{}/{}/{}/keywords", TMDB_BASE, endpoint, tmdb_id);
+            let item_id = *item_id;
+            handles.push(tokio::spawn(async move {
+                let resp = client
+                    .get(&url)
+                    .query(&[("api_key", api_key.as_str())])
+                    .send()
+                    .await
+                    .ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                let kb = resp.json::<KeywordsBlock>().await.ok()?;
+                let kws: Vec<String> = kb
+                    .keywords
+                    .or(kb.results)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|k| k.name.trim().to_string())
+                    .filter(|k| !k.is_empty())
+                    .take(20)
+                    .collect();
+                Some((item_id, kws))
+            }));
+        }
+
+        for h in handles {
+            if let Ok(Some((item_id, kws))) = h.await {
+                if !kws.is_empty() {
+                    if let Ok(json) = serde_json::to_string(&kws) {
+                        if let Ok(conn) = db.conn.lock() {
+                            if conn
+                                .execute(
+                                    "UPDATE media_items SET keywords_json = ?1 WHERE id = ?2",
+                                    params![json, item_id],
+                                )
+                                .is_ok()
+                            {
+                                updated += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(updated)
 }
 
 async fn download_image(

@@ -3,6 +3,7 @@ import type {
   AiChatMessage,
   AiChatResponse,
   AppSettings,
+  AutoCategorizeResult,
   DetectedPlayer,
   FilterOptions,
   MediaDetail,
@@ -46,6 +47,10 @@ export const api = {
     }),
   setWatchStatus: (mediaId: number, status: string) =>
     invoke<void>("set_watch_status", { mediaId, status }),
+  setMood: (mediaId: number, mood: string) =>
+    invoke<void>("set_mood", { mediaId, mood }),
+  autoCategorizeMoods: () =>
+    invoke<AutoCategorizeResult>("auto_categorize_moods"),
   setFileWatched: (fileId: number, watched: boolean) =>
     invoke<void>("set_file_watched", { fileId, watched }),
   playInPlayer: (filePath: string) =>

@@ -133,7 +133,8 @@ export function sortMediaItems(
       case "watch_status": {
         const ao = STATUS_META[a.watch_status]?.order ?? 99;
         const bo = STATUS_META[b.watch_status]?.order ?? 99;
-        return (ao - bo) * dir;
+        if (ao !== bo) return (ao - bo) * dir;
+        return b.added_at.localeCompare(a.added_at);
       }
       case "last_watched_at": {
         const al =

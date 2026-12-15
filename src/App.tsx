@@ -9,11 +9,16 @@ import {
   Bookmark,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   CircleDashed,
+  CloudRain,
+  Compass,
   Copy,
   Download,
   Eye,
   Film,
+  Flame,
   FolderCheck,
   FolderPlus,
   Home as HomeIcon,
@@ -28,7 +33,9 @@ import {
   Search,
   Settings,
   Shuffle,
+  Sparkles,
   Square,
+  Sun,
   Table2,
   Trash2,
   Tv,
@@ -47,6 +54,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
+import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
+import { DirectorSelect } from "@/components/ui/director-select";
+import { StatusFilterSelect } from "@/components/ui/status-filter-select";
 import { MediaCard } from "@/components/MediaCard";
 import {
   MediaTable,
@@ -74,10 +84,11 @@ interface SavedFilters {
   tab: NavTab;
   mediaTypeFilter: MediaTypeFilter;
   search: string;
-  genre: string;
+  genres: string[];
   director: string;
   year: string;
   watchStatus: string;
+  mood: string;
   sortBy: `${SortField}:${SortDirection}`;
 }
 
@@ -86,16 +97,17 @@ function loadSavedFilters(): SavedFilters {
     tab: "home",
     mediaTypeFilter: "all",
     search: "",
-    genre: "all",
+    genres: [],
     director: "all",
     year: "all",
     watchStatus: "all",
+    mood: "all",
     sortBy: "added_at:desc",
   };
   try {
     const raw = localStorage.getItem(FILTERS_STORAGE_KEY);
     if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<SavedFilters>;
+    const parsed = JSON.parse(raw) as Partial<SavedFilters> & { genre?: string };
     const tab: NavTab = parsed.tab === "library" ? "library" : "home";
     const mediaTypeFilter: MediaTypeFilter =
       parsed.mediaTypeFilter === "movie" || parsed.mediaTypeFilter === "tv"
@@ -109,14 +121,20 @@ function loadSavedFilters(): SavedFilters {
         : watchStatus === "watched"
           ? "last_watched_at:desc"
           : "added_at:desc";
+    const genres = Array.isArray(parsed.genres)
+      ? parsed.genres.filter((g): g is string => typeof g === "string")
+      : typeof parsed.genre === "string" && parsed.genre !== "all"
+        ? [parsed.genre]
+        : [];
     return {
       tab,
       mediaTypeFilter,
       search: typeof parsed.search === "string" ? parsed.search : "",
-      genre: typeof parsed.genre === "string" ? parsed.genre : "all",
+      genres,
       director: typeof parsed.director === "string" ? parsed.director : "all",
       year: typeof parsed.year === "string" ? parsed.year : "all",
       watchStatus,
+      mood: typeof parsed.mood === "string" ? parsed.mood : "all",
       sortBy,
     };
   } catch {
@@ -173,10 +191,13 @@ export function App() {
 
   // Filters
   const [search, setSearch] = useState(initialFilters.search);
-  const [genre, setGenre] = useState(initialFilters.genre);
+  const [genres, setGenres] = useState<string[]>(initialFilters.genres);
   const [director, setDirector] = useState(initialFilters.director);
   const [year, setYear] = useState<string>(initialFilters.year);
   const [watchStatus, setWatchStatus] = useState(initialFilters.watchStatus);
+  const [mood, setMood] = useState(initialFilters.mood);
+  const [moodsOpen, setMoodsOpen] = useState(true);
+  const [categorizingMoods, setCategorizingMoods] = useState(false);
   const [sortBy, setSortBy] = useState<`${SortField}:${SortDirection}`>(initialFilters.sortBy);
 
   useEffect(() => {
@@ -184,10 +205,11 @@ export function App() {
       tab: tab === "settings" ? "home" : tab,
       mediaTypeFilter,
       search,
-      genre,
+      genres,
       director,
       year,
       watchStatus,
+      mood,
       sortBy,
     };
     try {
@@ -195,7 +217,7 @@ export function App() {
     } catch {
       // ignore storage quota errors
     }
-  }, [tab, mediaTypeFilter, search, genre, director, year, watchStatus, sortBy]);
+  }, [tab, mediaTypeFilter, search, genres, director, year, watchStatus, mood, sortBy]);
 
   const [sortField, sortDir] = sortBy.split(":") as [SortField, SortDirection];
 
@@ -205,14 +227,15 @@ export function App() {
     return {
       media_type: tab === "library" ? mediaTypeFilter : "all",
       search: search.trim() || undefined,
-      genre: genre !== "all" ? genre : undefined,
+      genres: genres.length > 0 ? genres : undefined,
       director: director !== "all" ? director : undefined,
       year: isSingleYear ? Number(year) : undefined,
       decade: isDecade ? Number(year.slice(0, 4)) : undefined,
       watch_status: watchStatus !== "all" ? watchStatus : undefined,
+      mood: mood !== "all" ? mood : undefined,
       sort_by: "added_desc",
     };
-  }, [tab, mediaTypeFilter, search, genre, director, year, watchStatus]);
+  }, [tab, mediaTypeFilter, search, genres, director, year, watchStatus, mood]);
 
   const { data: allItems = [] } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
@@ -249,6 +272,9 @@ export function App() {
       if (watchStatus !== "all" && item.watch_status !== watchStatus) {
         return false;
       }
+      if (mood !== "all" && item.mood !== mood) {
+        return false;
+      }
       if (searchLc) {
         const inTitle = item.title.toLowerCase().includes(searchLc);
         const inDir = item.director?.toLowerCase().includes(searchLc) ?? false;
@@ -267,7 +293,11 @@ export function App() {
       item: MediaItem,
       exclude: "genre" | "year" | "director",
     ) => {
-      if (exclude !== "genre" && genre !== "all" && !item.genres.includes(genre)) {
+      if (
+        exclude !== "genre" &&
+        genres.length > 0 &&
+        !genres.every((g) => item.genres.includes(g))
+      ) {
         return false;
       }
       if (exclude !== "year" && year !== "all") {
@@ -283,35 +313,57 @@ export function App() {
       if (
         exclude !== "director" &&
         director !== "all" &&
-        item.director !== director
+        !(item.director
+          ?.split(",")
+          .map((d) => d.trim())
+          .includes(director) ?? false)
       ) {
         return false;
       }
       return true;
     };
 
-    const genreSet = new Set<string>();
+    const genreCounts = new Map<string, number>();
     const yearSet = new Set<number>();
-    const directorSet = new Set<string>();
+    const directorCounts = new Map<string, number>();
 
     for (const item of basePool) {
-      if (matchesOthers(item, "genre")) {
-        for (const g of item.genres) genreSet.add(g);
+      if (
+        matchesOthers(item, "genre") &&
+        (genres.length === 0 || genres.every((g) => item.genres.includes(g)))
+      ) {
+        for (const g of item.genres) {
+          genreCounts.set(g, (genreCounts.get(g) ?? 0) + 1);
+        }
       }
       if (matchesOthers(item, "year") && item.year !== null) {
         yearSet.add(item.year);
       }
       if (matchesOthers(item, "director") && item.director) {
-        directorSet.add(item.director);
+        const dirs = Array.from(
+          new Set(
+            item.director
+              .split(",")
+              .map((d) => d.trim())
+              .filter(Boolean),
+          ),
+        );
+        for (const d of dirs) {
+          directorCounts.set(d, (directorCounts.get(d) ?? 0) + 1);
+        }
       }
     }
 
     return {
-      genres: Array.from(genreSet).sort((a, b) => a.localeCompare(b)),
+      genres: Array.from(genreCounts.entries())
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
       years: Array.from(yearSet).sort((a, b) => b - a),
-      directors: Array.from(directorSet).sort((a, b) => a.localeCompare(b)),
+      directors: Array.from(directorCounts.entries())
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
     };
-  }, [allItems, tab, mediaTypeFilter, watchStatus, search, genre, year, director]);
+  }, [allItems, tab, mediaTypeFilter, watchStatus, mood, search, genres, year, director]);
 
   // Listen for live scan progress events across all tabs
   useEffect(() => {
@@ -425,30 +477,77 @@ export function App() {
     return counts;
   }, [allItems]);
 
+  const moodCounts = useMemo(() => {
+    const counts = {
+      all: 0,
+      light: 0,
+      heavy: 0,
+      intense: 0,
+      curious: 0,
+      uncategorized: 0,
+    };
+    for (const item of allItems) {
+      if (watchStatus !== "all" && item.watch_status !== watchStatus) continue;
+      counts.all += 1;
+      if (item.mood in counts) {
+        counts[item.mood as keyof typeof counts] += 1;
+      } else {
+        counts.uncategorized += 1;
+      }
+    }
+    return counts;
+  }, [allItems, watchStatus]);
+
   const mediaTypeCounts = useMemo(() => {
     let all = 0;
     let movie = 0;
     let tv = 0;
     for (const item of allItems) {
       if (watchStatus !== "all" && item.watch_status !== watchStatus) continue;
+      if (mood !== "all" && item.mood !== mood) continue;
       all += 1;
       if (item.media_type === "tv") tv += 1;
       else movie += 1;
     }
     return { all, movie, tv };
-  }, [allItems, watchStatus]);
+  }, [allItems, watchStatus, mood]);
 
   const hasActiveFilters =
     search !== "" ||
-    genre !== "all" ||
+    genres.length > 0 ||
     director !== "all" ||
-    year !== "all";
+    year !== "all" ||
+    (mood !== "all" && watchStatus !== "all");
 
   function clearFilters() {
     setSearch("");
-    setGenre("all");
+    setGenres([]);
     setDirector("all");
     setYear("all");
+    if (mood !== "all") {
+      setWatchStatus("all");
+    }
+  }
+
+  async function handleAutoCategorizeMoods() {
+    if (categorizingMoods) return;
+    setCategorizingMoods(true);
+    try {
+      const res = await api.autoCategorizeMoods();
+      await refreshAllLists();
+      setScanProgress({
+        stage: "done",
+        message:
+          res.categorized > 0
+            ? `Auto-categorized ${res.categorized} title${res.categorized === 1 ? "" : "s"} (${res.remaining} uncategorized)`
+            : `No new matches found (${res.remaining} uncategorized)`,
+        current: res.categorized,
+        total: res.categorized + res.remaining,
+      });
+      setTimeout(() => setScanProgress(null), 4000);
+    } finally {
+      setCategorizingMoods(false);
+    }
   }
 
   async function handleScan(mediaType?: "movie" | "tv"): Promise<ScanResult | null> {
@@ -617,9 +716,9 @@ export function App() {
     });
   }
 
-  function switchTab(nextTab: NavTab, nextStatus?: string) {
+  function switchTab(nextTab: NavTab, nextStatus?: string, nextMood?: string) {
     if (mainRef.current && selectedId === null) {
-      const prevKey = `${tab}:${mediaTypeFilter}:${watchStatus}`;
+      const prevKey = `${tab}:${mediaTypeFilter}:${watchStatus}:${mood}`;
       scrollPositionsRef.current[prevKey] = mainRef.current.scrollTop;
     }
     if (selectionMode || selectedIds.size > 0) {
@@ -638,8 +737,12 @@ export function App() {
         setSortBy("added_at:desc");
       }
     }
+    if (nextMood !== undefined) {
+      setMood(nextMood);
+    }
     const targetStatus = nextStatus ?? watchStatus;
-    const nextKey = `${nextTab}:${mediaTypeFilter}:${targetStatus}`;
+    const targetMood = nextMood ?? mood;
+    const nextKey = `${nextTab}:${mediaTypeFilter}:${targetStatus}:${targetMood}`;
     const saved = scrollPositionsRef.current[nextKey] ?? 0;
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = saved;
@@ -727,7 +830,7 @@ export function App() {
       setMediaTypeFilter("all");
       setWatchStatus("all");
     }
-    setGenre(g);
+    setGenres([g]);
   }
 
   function openDirectorFilter(dir: string) {
@@ -743,7 +846,7 @@ export function App() {
     setTab("library");
     setMediaTypeFilter("all");
     setWatchStatus("all");
-    setGenre(g);
+    setGenres([g]);
   }
 
   const appWindow = getCurrentWindow();
@@ -843,10 +946,10 @@ export function App() {
               {/* All Titles & Statuses */}
               <div className="space-y-0.5 pt-1">
                 <button
-                  onClick={() => switchTab("library", "all")}
+                  onClick={() => switchTab("library", "all", "all")}
                   className={cn(
                     "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                    tab === "library" && watchStatus === "all" && selectedId === null
+                    tab === "library" && watchStatus === "all" && mood === "all" && selectedId === null
                       ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
                       : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                   )}
@@ -870,10 +973,10 @@ export function App() {
                 ).map(({ id, label, Icon, color }) => (
                   <button
                     key={id}
-                    onClick={() => switchTab("library", id)}
+                    onClick={() => switchTab("library", id, "all")}
                     className={cn(
                       "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                      tab === "library" && watchStatus === id && selectedId === null
+                      tab === "library" && watchStatus === id && mood === "all" && selectedId === null
                         ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
                         : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                     )}
@@ -887,6 +990,55 @@ export function App() {
                     </span>
                   </button>
                 ))}
+              </div>
+
+              {/* Moods */}
+              <div className="space-y-0.5 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setMoodsOpen((o) => !o)}
+                  className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                >
+                  <span>Moods</span>
+                  {moodsOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {moodsOpen &&
+                  (
+                    [
+                      { id: "light", label: "Light", hint: "Effortless / Playful", Icon: Sun, color: "text-amber-300" },
+                      { id: "heavy", label: "Heavy", hint: "Emotional / Reflective", Icon: CloudRain, color: "text-blue-400" },
+                      { id: "intense", label: "Intense", hint: "Visceral / Adrenaline", Icon: Flame, color: "text-rose-400" },
+                      { id: "curious", label: "Curious", hint: "Mental / Investigative", Icon: Compass, color: "text-teal-400" },
+                      { id: "uncategorized", label: "Uncategorized", hint: "Needs mood sorting", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
+                    ] as const
+                  ).map(({ id, label, hint, Icon, color }) => {
+                    const active = tab === "library" && mood === id && selectedId === null;
+                    return (
+                      <button
+                        key={id}
+                        title={hint}
+                        onClick={() => switchTab("library", undefined, active ? "all" : id)}
+                        className={cn(
+                          "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                          active
+                            ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                            : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                        )}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Icon className={cn("h-4 w-4 shrink-0", color)} strokeWidth={1.5} />
+                          <span>{label}</span>
+                        </span>
+                        <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                          {moodCounts[id]}
+                        </span>
+                      </button>
+                    );
+                  })}
               </div>
             </div>
           </nav>
@@ -1304,6 +1456,22 @@ export function App() {
 
                 {/* Filter Bar */}
                 <div className="flex flex-wrap items-center gap-2">
+                  {(moodCounts.uncategorized > 0 || mood !== "all") && (
+                    <Button
+                      variant={mood === "uncategorized" ? "default" : "outline"}
+                      size="sm"
+                      disabled={categorizingMoods}
+                      onClick={handleAutoCategorizeMoods}
+                      title="Auto-categorize unlocked titles using genre and TMDB keyword rules"
+                    >
+                      {categorizingMoods ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      Auto-Categorize
+                    </Button>
+                  )}
                   {hasActiveFilters && (
                     <Button variant="ghost" size="sm" onClick={clearFilters}>
                       <X className="h-3.5 w-3.5" />
@@ -1355,18 +1523,16 @@ export function App() {
                     <CheckSquare className="h-3.5 w-3.5" />
                     {selectionMode ? "Done Selecting" : "Select"}
                   </Button>
-                  <Select
-                    size="sm"
-                    value={genre}
-                    onChange={(e) => setGenre(e.target.value)}
-                  >
-                    <option value="all">All Genres</option>
-                    {filterOptions?.genres.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </Select>
+                  <StatusFilterSelect
+                    value={watchStatus}
+                    onChange={setWatchStatus}
+                  />
+
+                  <GenreMultiSelect
+                    selected={genres}
+                    onChange={setGenres}
+                    options={filterOptions.genres}
+                  />
 
                   <YearDecadePicker
                     value={year}
@@ -1374,18 +1540,11 @@ export function App() {
                     availableYears={filterOptions.years}
                   />
 
-                  <Select
-                    size="sm"
+                  <DirectorSelect
                     value={director}
-                    onChange={(e) => setDirector(e.target.value)}
-                  >
-                    <option value="all">All Directors</option>
-                    {filterOptions?.directors.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </Select>
+                    onChange={setDirector}
+                    options={filterOptions.directors}
+                  />
 
                   <Select
                     size="sm"
@@ -1411,8 +1570,8 @@ export function App() {
                       )}
                     {watchStatus === "all" && (
                       <>
-                        <option value="watch_status:asc">Status (Watching → Watched)</option>
-                        <option value="watch_status:desc">Status (Watched → Watching)</option>
+                        <option value="watch_status:asc">Status (To Watch → Untracked)</option>
+                        <option value="watch_status:desc">Status (Untracked → To Watch)</option>
                       </>
                     )}
                     {mediaTypeFilter === "all" && (
@@ -1528,6 +1687,10 @@ export function App() {
           onRematchAuto={(it) => handleRematchItems([it.id])}
           onSetStatus={async (it, status) => {
             await api.setWatchStatus(it.id, status);
+            await refreshAllLists();
+          }}
+          onSetMood={async (it, nextMood) => {
+            await api.setMood(it.id, nextMood);
             await refreshAllLists();
           }}
           onOpenExplorer={(path) => api.openInExplorer(path)}

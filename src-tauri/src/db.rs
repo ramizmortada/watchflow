@@ -1,11 +1,160 @@
 use crate::models::{
-    AppSettings, FilterOptions, MediaDetail, MediaFile, MediaItem, MediaQuery, WatchedFolder,
+    AppSettings, AutoCategorizeResult, FilterOptions, MediaDetail, MediaFile, MediaItem,
+    MediaQuery, WatchedFolder,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
+
+pub fn classify_mood(genres: &[String], keywords: &[String]) -> &'static str {
+    let mut light: i32 = 0;
+    let mut heavy: i32 = 0;
+    let mut intense: i32 = 0;
+    let mut curious: i32 = 0;
+
+    for kw in keywords {
+        let k = kw.trim().to_lowercase();
+        match k.as_str() {
+            "sitcom" | "stand-up comedy" | "stand-up" | "feel-good" | "parody" | "spoof"
+            | "slapstick" | "buddy comedy" | "romcom" => light += 4,
+            "slow cinema" | "arthouse" | "social realism" | "melodrama" | "grief" | "tragedy"
+            | "bereavement" => heavy += 4,
+            "slasher" | "survival" | "disaster" | "psychological thriller" | "gore"
+            | "home invasion" | "body horror" => intense += 4,
+            "neo-noir" | "mockumentary" | "whodunit" | "conspiracy" | "legal drama"
+            | "political thriller" | "detective" | "time loop" | "murder mystery" => curious += 4,
+            _ => {}
+        }
+    }
+
+    let gl_list: Vec<String> = genres.iter().map(|g| g.trim().to_lowercase()).collect();
+    let has_comedy = gl_list.iter().any(|g| g == "comedy");
+    let has_family = gl_list.iter().any(|g| g == "family");
+    let has_animation = gl_list.iter().any(|g| g == "animation");
+    let has_drama = gl_list.iter().any(|g| g == "drama");
+    let has_romance = gl_list.iter().any(|g| g == "romance");
+    let has_action = gl_list.iter().any(|g| g == "action");
+    let has_horror = gl_list.iter().any(|g| g == "horror");
+    let has_thriller = gl_list.iter().any(|g| g == "thriller");
+    let has_crime = gl_list.iter().any(|g| g == "crime");
+    let has_mystery = gl_list.iter().any(|g| g == "mystery");
+    let has_scifi = gl_list
+        .iter()
+        .any(|g| g == "sci-fi" || g == "science fiction");
+    let has_doc = gl_list.iter().any(|g| g == "documentary");
+    let has_light_anchor = has_comedy || has_family || has_animation;
+
+    for gl in &gl_list {
+        match gl.as_str() {
+            "comedy" | "family" | "musical" | "sitcom" | "stand-up" | "sports" | "sport" => {
+                light += 2;
+            }
+            "animation" => {
+                // Animation is Light unless paired with serious adult drama + action/horror
+                light += if has_drama && (has_action || has_horror) { 1 } else { 2 };
+            }
+            "romance" => {
+                light += if has_comedy { 2 } else { 1 };
+            }
+            "adventure" => {
+                // Adventure is a scale/setting genre: Light only with Comedy/Family/Animation
+                if has_light_anchor {
+                    light += 1;
+                } else if has_action {
+                    intense += 1;
+                } else if has_drama {
+                    heavy += 1;
+                }
+            }
+            "fantasy" => {
+                if has_light_anchor {
+                    light += 1;
+                } else if has_drama {
+                    heavy += 1;
+                }
+            }
+            "music" => {
+                // TMDB "Music" is often used for musician dramas unless paired with Comedy/Family/Animation
+                if has_light_anchor {
+                    light += 2;
+                } else if has_drama {
+                    heavy += 1;
+                } else {
+                    light += 1;
+                }
+            }
+            "drama" => heavy += 1,
+            "biography" | "history" | "war" | "melodrama" => heavy += 2,
+            "horror" => intense += 5,
+            "thriller" | "action" => intense += 2,
+            "mystery" | "sci-fi" | "science fiction" | "documentary" => curious += 2,
+            "crime" => {
+                // Drama + Crime without investigative genres (Mystery/Thriller/Sci-Fi/Doc) leans Heavy
+                if has_drama && !has_mystery && !has_thriller && !has_scifi && !has_doc {
+                    heavy += 1;
+                    curious += 1;
+                } else {
+                    curious += 2;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Romantic dramas without comedy/thriller/mystery lean emotional/reflective
+    if has_drama && has_romance && !has_comedy && intense == 0 && curious == 0 {
+        return "heavy";
+    }
+
+    let scores = [
+        ("light", light),
+        ("heavy", heavy),
+        ("intense", intense),
+        ("curious", curious),
+    ];
+    let max_score = scores.iter().map(|(_, s)| *s).max().unwrap_or(0);
+    if max_score == 0 {
+        return "uncategorized";
+    }
+
+    let winners: Vec<&'static str> = scores
+        .iter()
+        .filter(|(_, s)| *s == max_score)
+        .map(|(name, _)| *name)
+        .collect();
+
+    if winners.len() == 1 {
+        winners[0]
+    } else {
+        // Action-comedies without thriller/horror lean Light
+        if winners.contains(&"intense")
+            && winners.contains(&"light")
+            && has_comedy
+            && !has_thriller
+            && !has_horror
+        {
+            return "light";
+        }
+        // Comedy + Crime + Thriller without Mystery/Sci-Fi/Doc leans Intense
+        if winners.contains(&"intense")
+            && has_thriller
+            && has_crime
+            && !has_mystery
+            && !has_scifi
+            && !has_doc
+        {
+            return "intense";
+        }
+        for preferred in ["curious", "intense", "heavy", "light"] {
+            if winners.contains(&preferred) {
+                return preferred;
+            }
+        }
+        "uncategorized"
+    }
+}
 
 pub fn normalize_genres(raw: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
@@ -67,12 +216,15 @@ impl Database {
                 overview TEXT,
                 director TEXT,
                 genres_json TEXT NOT NULL DEFAULT '[]',
+                keywords_json TEXT NOT NULL DEFAULT '[]',
                 cast_json TEXT NOT NULL DEFAULT '[]',
                 rating REAL,
                 runtime INTEGER,
                 poster_local_path TEXT,
                 backdrop_local_path TEXT,
                 watch_status TEXT NOT NULL DEFAULT 'untracked',
+                mood TEXT NOT NULL DEFAULT 'uncategorized',
+                mood_locked INTEGER NOT NULL DEFAULT 0,
                 last_watched_at TEXT,
                 added_at TEXT NOT NULL
             );
@@ -171,6 +323,40 @@ impl Database {
         if !has_duration_col {
             conn.execute("ALTER TABLE media_files ADD COLUMN duration_secs INTEGER", [])
                 .map_err(|e| e.to_string())?;
+        }
+
+        // Ensure keywords_json, mood, mood_locked columns exist on media_items
+        let media_cols: Vec<String> = {
+            let mut stmt = conn
+                .prepare("PRAGMA table_info(media_items)")
+                .map_err(|e| e.to_string())?;
+            let names: Vec<String> = stmt
+                .query_map([], |r| r.get::<_, String>(1))
+                .map_err(|e| e.to_string())?
+                .filter_map(|r| r.ok())
+                .collect();
+            names
+        };
+        if !media_cols.iter().any(|n| n == "keywords_json") {
+            conn.execute(
+                "ALTER TABLE media_items ADD COLUMN keywords_json TEXT NOT NULL DEFAULT '[]'",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        if !media_cols.iter().any(|n| n == "mood") {
+            conn.execute(
+                "ALTER TABLE media_items ADD COLUMN mood TEXT NOT NULL DEFAULT 'uncategorized'",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        if !media_cols.iter().any(|n| n == "mood_locked") {
+            conn.execute(
+                "ALTER TABLE media_items ADD COLUMN mood_locked INTEGER NOT NULL DEFAULT 0",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
         }
 
         // Migrate legacy watch_status values to updated terminology
@@ -452,8 +638,8 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT id, tmdb_id, media_type, title, original_title, year, overview,
-                        director, genres_json, cast_json, rating, runtime,
-                        poster_local_path, backdrop_local_path, watch_status,
+                        director, genres_json, keywords_json, cast_json, rating, runtime,
+                        poster_local_path, backdrop_local_path, watch_status, mood, mood_locked,
                         last_watched_at, added_at
                  FROM media_items",
             )
@@ -462,7 +648,8 @@ impl Database {
         let raw_items = stmt
             .query_map([], |row| {
                 let genres_str: String = row.get(8)?;
-                let cast_str: String = row.get(9)?;
+                let keywords_str: String = row.get(9)?;
+                let cast_str: String = row.get(10)?;
                 Ok(MediaItem {
                     id: row.get(0)?,
                     tmdb_id: row.get(1)?,
@@ -473,14 +660,17 @@ impl Database {
                     overview: row.get(6)?,
                     director: row.get(7)?,
                     genres: serde_json::from_str(&genres_str).unwrap_or_default(),
+                    keywords: serde_json::from_str(&keywords_str).unwrap_or_default(),
                     cast_members: serde_json::from_str(&cast_str).unwrap_or_default(),
-                    rating: row.get(10)?,
-                    runtime: row.get(11)?,
-                    poster_local_path: row.get(12)?,
-                    backdrop_local_path: row.get(13)?,
-                    watch_status: row.get(14)?,
-                    last_watched_at: row.get(15)?,
-                    added_at: row.get(16)?,
+                    rating: row.get(11)?,
+                    runtime: row.get(12)?,
+                    poster_local_path: row.get(13)?,
+                    backdrop_local_path: row.get(14)?,
+                    watch_status: row.get(15)?,
+                    mood: row.get(16)?,
+                    mood_locked: row.get::<_, i64>(17)? != 0,
+                    last_watched_at: row.get(18)?,
+                    added_at: row.get(19)?,
                     resolution: None,
                     has_subtitles: false,
                     file_count: 0,
@@ -514,6 +704,11 @@ impl Database {
                     return false;
                 }
             }
+            if let Some(m) = &query.mood {
+                if !m.is_empty() && m != "all" && item.mood != *m {
+                    return false;
+                }
+            }
             if let Some(y) = query.year {
                 if item.year != Some(y) {
                     return false;
@@ -527,7 +722,12 @@ impl Database {
             }
             if let Some(dir) = &query.director {
                 if !dir.is_empty() && dir != "all" {
-                    if item.director.as_deref() != Some(dir.as_str()) {
+                    let has_dir = item
+                        .director
+                        .as_deref()
+                        .map(|d| d.split(',').any(|part| part.trim() == dir.as_str()))
+                        .unwrap_or(false);
+                    if !has_dir {
                         return false;
                     }
                 }
@@ -536,6 +736,15 @@ impl Database {
                 if !genre_filter.is_empty()
                     && genre_filter != "all"
                     && !item.genres.iter().any(|g| g == genre_filter)
+                {
+                    return false;
+                }
+            }
+            if let Some(genres_filter) = &query.genres {
+                if !genres_filter.is_empty()
+                    && !genres_filter
+                        .iter()
+                        .all(|gf| item.genres.iter().any(|ig| ig == gf))
                 {
                     return false;
                 }
@@ -670,14 +879,15 @@ impl Database {
         let mut item = conn
             .query_row(
                 "SELECT id, tmdb_id, media_type, title, original_title, year, overview,
-                        director, genres_json, cast_json, rating, runtime,
-                        poster_local_path, backdrop_local_path, watch_status,
+                        director, genres_json, keywords_json, cast_json, rating, runtime,
+                        poster_local_path, backdrop_local_path, watch_status, mood, mood_locked,
                         last_watched_at, added_at
                  FROM media_items WHERE id = ?1",
                 params![media_id],
                 |row| {
                     let genres_str: String = row.get(8)?;
-                    let cast_str: String = row.get(9)?;
+                    let keywords_str: String = row.get(9)?;
+                    let cast_str: String = row.get(10)?;
                     Ok(MediaItem {
                         id: row.get(0)?,
                         tmdb_id: row.get(1)?,
@@ -688,14 +898,17 @@ impl Database {
                         overview: row.get(6)?,
                         director: row.get(7)?,
                         genres: serde_json::from_str(&genres_str).unwrap_or_default(),
+                        keywords: serde_json::from_str(&keywords_str).unwrap_or_default(),
                         cast_members: serde_json::from_str(&cast_str).unwrap_or_default(),
-                        rating: row.get(10)?,
-                        runtime: row.get(11)?,
-                        poster_local_path: row.get(12)?,
-                        backdrop_local_path: row.get(13)?,
-                        watch_status: row.get(14)?,
-                        last_watched_at: row.get(15)?,
-                        added_at: row.get(16)?,
+                        rating: row.get(11)?,
+                        runtime: row.get(12)?,
+                        poster_local_path: row.get(13)?,
+                        backdrop_local_path: row.get(14)?,
+                        watch_status: row.get(15)?,
+                        mood: row.get(16)?,
+                        mood_locked: row.get::<_, i64>(17)? != 0,
+                        last_watched_at: row.get(18)?,
+                        added_at: row.get(19)?,
                         resolution: None,
                         has_subtitles: false,
                         file_count: 0,
@@ -859,6 +1072,68 @@ impl Database {
             .map_err(|e| e.to_string())?;
         }
         Ok(())
+    }
+
+    pub fn set_mood(&self, media_id: i64, mood: &str) -> Result<(), String> {
+        let valid = matches!(
+            mood,
+            "uncategorized" | "light" | "heavy" | "intense" | "curious"
+        );
+        if !valid {
+            return Err(format!("Invalid mood: {}", mood));
+        }
+        let locked: i64 = if mood == "uncategorized" { 0 } else { 1 };
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE media_items SET mood = ?1, mood_locked = ?2 WHERE id = ?3",
+            params![mood, locked, media_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn auto_categorize_moods(&self) -> Result<AutoCategorizeResult, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, mood, genres_json, keywords_json
+                 FROM media_items
+                 WHERE mood_locked = 0",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let rows: Vec<(i64, String, String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok())
+            .collect();
+        drop(stmt);
+
+        let mut categorized = 0usize;
+        let mut remaining = 0usize;
+
+        for (id, current_mood, genres_json, keywords_json) in rows {
+            let genres: Vec<String> = serde_json::from_str(&genres_json).unwrap_or_default();
+            let keywords: Vec<String> = serde_json::from_str(&keywords_json).unwrap_or_default();
+            let next_mood = classify_mood(&genres, &keywords);
+            if next_mood != "uncategorized" {
+                if next_mood != current_mood {
+                    conn.execute(
+                        "UPDATE media_items SET mood = ?1 WHERE id = ?2",
+                        params![next_mood, id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    categorized += 1;
+                }
+            } else {
+                remaining += 1;
+            }
+        }
+
+        Ok(AutoCategorizeResult {
+            categorized,
+            remaining,
+        })
     }
 
     pub fn set_file_watched(&self, file_id: i64, watched: bool) -> Result<(), String> {

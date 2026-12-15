@@ -23,6 +23,8 @@ export interface WatchedFolder {
   created_at: string;
 }
 
+export type Mood = "uncategorized" | "light" | "heavy" | "intense" | "curious";
+
 export interface MediaItem {
   id: number;
   tmdb_id: number | null;
@@ -33,12 +35,15 @@ export interface MediaItem {
   overview: string | null;
   director: string | null;
   genres: string[];
+  keywords: string[];
   cast_members: string[];
   rating: number | null;
   runtime: number | null;
   poster_local_path: string | null;
   backdrop_local_path: string | null;
   watch_status: "untracked" | "to_watch" | "watching" | "watched" | "rewatch";
+  mood: Mood;
+  mood_locked: boolean;
   last_watched_at: string | null;
   added_at: string;
   resolution: string | null;
@@ -86,10 +91,12 @@ export interface MediaQuery {
   media_type?: string;
   search?: string;
   genre?: string;
+  genres?: string[];
   director?: string;
   year?: number;
   decade?: number;
   watch_status?: string;
+  mood?: string;
   resolution?: string;
   folder_id?: number;
   sort_by?: string;
@@ -100,6 +107,11 @@ export interface ScanResult {
   new_files: number;
   removed_files: number;
   tmdb_matched: number;
+}
+
+export interface AutoCategorizeResult {
+  categorized: number;
+  remaining: number;
 }
 
 export interface DetectedPlayer {

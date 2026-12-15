@@ -5,13 +5,17 @@ import {
   Bookmark,
   CircleDashed,
   Clock,
+  CloudRain,
+  Compass,
   Eye,
   Film,
+  Flame,
   FolderOpen,
   Play,
   RotateCcw,
   Star,
   Subtitles,
+  Sun,
   Wrench,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
@@ -107,6 +111,44 @@ const DETAIL_STATUS_TABS = [
   {
     id: "untracked" as const,
     label: "Untracked",
+    Icon: CircleDashed,
+    activeClass: "border-white/15 bg-white/10 text-[hsl(var(--foreground))]",
+  },
+];
+
+const DETAIL_MOOD_TABS = [
+  {
+    id: "light" as const,
+    label: "Light",
+    hint: "Effortless / Playful",
+    Icon: Sun,
+    activeClass: "border-amber-400/30 bg-amber-400/15 text-amber-300",
+  },
+  {
+    id: "heavy" as const,
+    label: "Heavy",
+    hint: "Emotional / Reflective",
+    Icon: CloudRain,
+    activeClass: "border-blue-400/30 bg-blue-400/15 text-blue-400",
+  },
+  {
+    id: "intense" as const,
+    label: "Intense",
+    hint: "Visceral / Adrenaline",
+    Icon: Flame,
+    activeClass: "border-rose-400/30 bg-rose-400/15 text-rose-400",
+  },
+  {
+    id: "curious" as const,
+    label: "Curious",
+    hint: "Mental / Investigative",
+    Icon: Compass,
+    activeClass: "border-teal-400/30 bg-teal-400/15 text-teal-400",
+  },
+  {
+    id: "uncategorized" as const,
+    label: "Uncategorized",
+    hint: "Needs mood sorting",
     Icon: CircleDashed,
     activeClass: "border-white/15 bg-white/10 text-[hsl(var(--foreground))]",
   },
@@ -364,6 +406,38 @@ export function MediaDetailView({
                         }}
                         className={cn(
                           "inline-flex h-full items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors duration-150 cursor-pointer",
+                          active
+                            ? activeClass
+                            : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div
+                  role="tablist"
+                  aria-label="Mood"
+                  className="inline-flex h-10 flex-wrap items-center gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 p-1"
+                >
+                  {DETAIL_MOOD_TABS.map(({ id, label, hint, Icon, activeClass }) => {
+                    const active = item.mood === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        title={hint}
+                        aria-selected={active}
+                        onClick={async () => {
+                          if (active) return;
+                          await api.setMood(item.id, id);
+                          await refresh();
+                        }}
+                        className={cn(
+                          "inline-flex h-full items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer",
                           active
                             ? activeClass
                             : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",

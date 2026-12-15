@@ -220,6 +220,23 @@ fn set_watch_status(
 }
 
 #[tauri::command]
+fn set_mood(state: State<AppState>, media_id: i64, mood: String) -> Result<(), String> {
+    state.db.set_mood(media_id, &mood)
+}
+
+#[tauri::command]
+async fn auto_categorize_moods(
+    state: State<'_, AppState>,
+) -> Result<models::AutoCategorizeResult, String> {
+    if let Ok(settings) = state.db.get_settings() {
+        if !settings.tmdb_api_key.trim().is_empty() {
+            let _ = tmdb::backfill_missing_keywords(&state.db, &settings.tmdb_api_key).await;
+        }
+    }
+    state.db.auto_categorize_moods()
+}
+
+#[tauri::command]
 fn set_file_watched(
     state: State<AppState>,
     file_id: i64,
@@ -644,6 +661,8 @@ pub fn run() {
             get_media_detail,
             get_filter_options,
             set_watch_status,
+            set_mood,
+            auto_categorize_moods,
             set_file_watched,
             play_in_player,
             detect_video_players,
