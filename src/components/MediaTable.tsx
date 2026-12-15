@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import type { MediaItem } from "@/types";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatDuration } from "@/lib/utils";
 
 export type SortField =
@@ -494,21 +495,25 @@ export function MediaTable({
                 {/* Quick Play */}
                 <td className="px-3 py-2.5 text-right">
                   {!selectionMode && playTarget && onQuickPlay && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onQuickPlay(playTarget);
-                      }}
-                      title={
+                    <Tooltip
+                      content={
                         item.next_episode_label
                           ? `Play ${item.next_episode_label}`
                           : "Play"
                       }
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] opacity-0 transition-opacity duration-150 group-hover:opacity-100 cursor-pointer"
+                      side="left"
                     >
-                      <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onQuickPlay(playTarget);
+                        }}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] opacity-0 transition-opacity duration-150 group-hover:opacity-100 cursor-pointer"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                      </button>
+                    </Tooltip>
                   )}
                 </td>
               </tr>

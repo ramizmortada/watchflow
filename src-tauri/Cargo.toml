@@ -3,7 +3,7 @@ members = [".", "watchflow_thumb"]
 
 [package]
 name = "tauri-app"
-version = "0.1.5"
+version = "0.1.6"
 description = "Watchflow — Local Media Explorer"
 authors = ["ramizmortada"]
 edition = "2024"
@@ -41,6 +41,10 @@ tauri-plugin-single-instance = "2.5.5"
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_System_Com"] }
 
+
+# Skip debug symbols for third-party dependencies in dev builds to save disk space and speed up linking
+[profile.dev.package."*"]
+debug = false
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

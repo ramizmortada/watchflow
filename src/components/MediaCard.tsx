@@ -1,6 +1,7 @@
 import { Check, Eye, Film, Play, RotateCcw, Tv } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import type { MediaItem } from "@/types";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatDuration } from "@/lib/utils";
 
 interface MediaCardProps {
@@ -120,20 +121,18 @@ export function MediaCard({
               </span>
             )}
             {item.watch_status === "watched" && (
-              <span
-                title="Watched"
-                className="flex h-5 w-5 items-center justify-center rounded-full bg-[#4cc38a] text-zinc-950"
-              >
-                <Eye className="h-3 w-3" strokeWidth={2} />
-              </span>
+              <Tooltip content="Watched" side="top">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#4cc38a] text-zinc-950">
+                  <Eye className="h-3 w-3" strokeWidth={2} />
+                </span>
+              </Tooltip>
             )}
             {item.watch_status === "rewatch" && (
-              <span
-                title="To Rewatch"
-                className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-300 text-zinc-950"
-              >
-                <RotateCcw className="h-3 w-3" strokeWidth={2} />
-              </span>
+              <Tooltip content="To Rewatch" side="top">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-300 text-zinc-950">
+                  <RotateCcw className="h-3 w-3" strokeWidth={2} />
+                </span>
+              </Tooltip>
             )}
           </div>
         </div>
@@ -142,20 +141,24 @@ export function MediaCard({
         {!selectionMode && (
           <div className="absolute -inset-px flex items-center justify-center bg-black/45 opacity-0 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100">
             {playTarget && onQuickPlay && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onQuickPlay(playTarget);
-                }}
-                title={
+              <Tooltip
+                content={
                   item.next_episode_label
                     ? `Play ${item.next_episode_label}`
                     : "Play"
                 }
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-transform duration-150 active:scale-[0.96] cursor-pointer"
+                side="top"
               >
-                <Play className="h-5 w-5 fill-current ml-0.5" />
-              </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onQuickPlay(playTarget);
+                  }}
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-transform duration-150 active:scale-[0.96] cursor-pointer"
+                >
+                  <Play className="h-5 w-5 fill-current ml-0.5" />
+                </button>
+              </Tooltip>
             )}
           </div>
         )}

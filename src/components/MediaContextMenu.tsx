@@ -18,6 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { MediaItem, Mood } from "@/types";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 interface MediaContextMenuProps {
@@ -162,23 +163,23 @@ export function MediaContextMenu({
         {STATUS_TABS.map(({ id, label, Icon, activeClass }) => {
           const isActive = item.watch_status === id;
           return (
-            <button
-              key={id}
-              type="button"
-              title={label}
-              onClick={() => {
-                onSetStatus(item, id);
-                onClose();
-              }}
-              className={cn(
-                "flex h-7 items-center justify-center rounded-md transition-colors cursor-pointer",
-                isActive
-                  ? activeClass
-                  : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/70 hover:text-[hsl(var(--foreground))]",
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-            </button>
+            <Tooltip key={id} content={label} side="top" className="w-full">
+              <button
+                type="button"
+                onClick={() => {
+                  onSetStatus(item, id);
+                  onClose();
+                }}
+                className={cn(
+                  "flex h-7 w-full items-center justify-center rounded-md transition-colors cursor-pointer",
+                  isActive
+                    ? activeClass
+                    : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/70 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
           );
         })}
       </div>
@@ -188,22 +189,22 @@ export function MediaContextMenu({
         {MOOD_TABS.map(({ id, label, Icon, activeClass }) => {
           const active = item.mood === id;
           return (
-            <button
-              key={id}
-              title={`Mood: ${label}`}
-              onClick={() => {
-                onSetMood(item, id);
-                onClose();
-              }}
-              className={cn(
-                "flex flex-1 items-center justify-center rounded-md py-1.5 transition-colors cursor-pointer",
-                active
-                  ? activeClass
-                  : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))]",
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-            </button>
+            <Tooltip key={id} content={`Mood: ${label}`} side="top" className="flex-1">
+              <button
+                onClick={() => {
+                  onSetMood(item, id);
+                  onClose();
+                }}
+                className={cn(
+                  "flex w-full items-center justify-center rounded-md py-1.5 transition-colors cursor-pointer",
+                  active
+                    ? activeClass
+                    : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
           );
         })}
       </div>

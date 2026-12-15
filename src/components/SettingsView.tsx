@@ -23,6 +23,7 @@ import {
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { ScanResult } from "@/types";
 
 interface SettingsViewProps {
@@ -224,14 +225,15 @@ export function SettingsView({
                 className="flex items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-4 py-2.5"
               >
                 <p className="truncate text-sm font-medium">{f.path}</p>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => handleRemoveFolder(f.id)}
-                  title="Remove folder"
-                >
-                  <Trash2 className="h-4 w-4 text-red-400" />
-                </Button>
+                <Tooltip content="Remove folder" side="left">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleRemoveFolder(f.id)}
+                  >
+                    <Trash2 className="h-4 w-4 text-red-400" />
+                  </Button>
+                </Tooltip>
               </div>
             ))
           )}
@@ -283,14 +285,15 @@ export function SettingsView({
                 className="flex items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-4 py-2.5"
               >
                 <p className="truncate text-sm font-medium">{f.path}</p>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => handleRemoveFolder(f.id)}
-                  title="Remove folder"
-                >
-                  <Trash2 className="h-4 w-4 text-red-400" />
-                </Button>
+                <Tooltip content="Remove folder" side="left">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleRemoveFolder(f.id)}
+                  >
+                    <Trash2 className="h-4 w-4 text-red-400" />
+                  </Button>
+                </Tooltip>
               </div>
             ))
           )}
@@ -315,14 +318,15 @@ export function SettingsView({
                 className="flex items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-4 py-2.5"
               >
                 <p className="truncate text-sm font-medium">{f.path}</p>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => handleRemoveFolder(f.id)}
-                  title="Remove folder"
-                >
-                  <Trash2 className="h-4 w-4 text-red-400" />
-                </Button>
+                <Tooltip content="Remove folder" side="left">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleRemoveFolder(f.id)}
+                  >
+                    <Trash2 className="h-4 w-4 text-red-400" />
+                  </Button>
+                </Tooltip>
               </div>
             ))}
           </div>
@@ -344,33 +348,36 @@ export function SettingsView({
             )}
             {scanTarget === "all" ? "Scanning..." : "Scan All Folders"}
           </Button>
-          <Button
-            variant="secondary"
-            onClick={handleRematch}
-            disabled={scanning || folders.length === 0}
-            title="Re-parse and match only items missing TMDB data"
-          >
-            <RefreshCw className="h-4 w-4" />
-            Re-match Unmatched Only
-          </Button>
-          <Button
-            variant="outline"
-            onClick={handleResetOnly}
-            disabled={scanning}
-            title="Clear indexed items without scanning"
-          >
-            <Trash2 className="h-4 w-4 text-red-400" />
-            Reset Library
-          </Button>
-          <Button
-            variant="outline"
-            onClick={handleResetAndRescan}
-            disabled={scanning || folders.length === 0}
-            title="Clear indexed items and re-scan from scratch"
-          >
-            <RotateCcw className="h-4 w-4" />
-            Reset & Re-scan All
-          </Button>
+          <Tooltip content="Re-parse and match only items missing TMDB data" side="top">
+            <Button
+              variant="secondary"
+              onClick={handleRematch}
+              disabled={scanning || folders.length === 0}
+            >
+              <RefreshCw className="h-4 w-4" />
+              Re-match Unmatched Only
+            </Button>
+          </Tooltip>
+          <Tooltip content="Clear indexed items without scanning" side="top">
+            <Button
+              variant="outline"
+              onClick={handleResetOnly}
+              disabled={scanning}
+            >
+              <Trash2 className="h-4 w-4 text-red-400" />
+              Reset Library
+            </Button>
+          </Tooltip>
+          <Tooltip content="Clear indexed items and re-scan from scratch" side="top">
+            <Button
+              variant="outline"
+              onClick={handleResetAndRescan}
+              disabled={scanning || folders.length === 0}
+            >
+              <RotateCcw className="h-4 w-4" />
+              Reset & Re-scan All
+            </Button>
+          </Tooltip>
         </div>
 
         {scanResult && (

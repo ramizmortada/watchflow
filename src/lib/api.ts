@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type {
   AiChatMessage,
   AiChatResponse,
+  AiMoodSuggestion,
   AppSettings,
   AutoCategorizeResult,
   DetectedPlayer,
@@ -9,6 +10,7 @@ import type {
   MediaDetail,
   MediaItem,
   MediaQuery,
+  MoodUpdateItem,
   ScanResult,
   TmdbPosterOption,
   TmdbSearchCandidate,
@@ -51,6 +53,16 @@ export const api = {
     invoke<void>("set_mood", { mediaId, mood }),
   autoCategorizeMoods: () =>
     invoke<AutoCategorizeResult>("auto_categorize_moods"),
+  suggestMoodsWithAi: (
+    scope: "uncategorized" | "all_unlocked" | "selected",
+    mediaIds?: number[],
+  ) =>
+    invoke<AiMoodSuggestion[]>("suggest_moods_with_ai", {
+      scope,
+      mediaIds: mediaIds ?? null,
+    }),
+  applyMoodUpdates: (updates: MoodUpdateItem[]) =>
+    invoke<number>("apply_mood_updates", { updates }),
   setFileWatched: (fileId: number, watched: boolean) =>
     invoke<void>("set_file_watched", { fileId, watched }),
   playInPlayer: (filePath: string) =>

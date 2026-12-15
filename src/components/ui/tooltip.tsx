@@ -1,0 +1,115 @@
+import * as React from "react";
+import { createPortal } from "react-dom";
+import { cn } from "@/lib/utils";
+
+export interface TooltipProps {
+  content: React.ReactNode;
+  side?: "top" | "bottom" | "left" | "right";
+  delayMs?: number;
+  children: React.ReactNode;
+  className?: string;
+}
+
+export function Tooltip({
+  content,
+  side = "top",
+  delayMs = 150,
+  children,
+  className,
+}: TooltipProps) {
+  const [open, setOpen] = React.useState(false);
+  const [coords, setCoords] = React.useState<{
+    top: number;
+    left: number;
+    ready: boolean;
+  }>({ top: 0, left: 0, ready: false });
+  const triggerRef = React.useRef<HTMLSpanElement>(null);
+  const tooltipRef = React.useRef<HTMLDivElement>(null);
+  const timerRef = React.useRef<number | null>(null);
+
+  const clearTimer = React.useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => () => clearTimer(), [clearTimer]);
+
+  React.useLayoutEffect(() => {
+    if (!open) return;
+    const triggerEl = triggerRef.current;
+    const tipEl = tooltipRef.current;
+    if (!triggerEl || !tipEl) return;
+
+    const triggerRect = triggerEl.getBoundingClientRect();
+    const tipRect = tipEl.getBoundingClientRect();
+    const gap = 6;
+    const pad = 8;
+
+    let top = triggerRect.top - tipRect.height - gap;
+    let left = triggerRect.left + (triggerRect.width - tipRect.width) / 2;
+
+    if (side === "bottom") {
+      top = triggerRect.bottom + gap;
+    } else if (side === "left") {
+      top = triggerRect.top + (triggerRect.height - tipRect.height) / 2;
+      left = triggerRect.left - tipRect.width - gap;
+    } else if (side === "right") {
+      top = triggerRect.top + (triggerRect.height - tipRect.height) / 2;
+      left = triggerRect.right + gap;
+    }
+
+    // Clamp cleanly inside viewport boundaries
+    const maxLeft = Math.max(pad, window.innerWidth - tipRect.width - pad);
+    const maxTop = Math.max(pad, window.innerHeight - tipRect.height - pad);
+    left = Math.min(Math.max(pad, left), maxLeft);
+    top = Math.min(Math.max(pad, top), maxTop);
+
+    setCoords({ top, left, ready: true });
+  }, [open, side, content]);
+
+  function handleShow() {
+    if (!content) return;
+    clearTimer();
+    timerRef.current = window.setTimeout(() => {
+      setCoords((prev) => ({ ...prev, ready: false }));
+      setOpen(true);
+    }, delayMs);
+  }
+
+  function handleHide() {
+    clearTimer();
+    setOpen(false);
+  }
+
+  return (
+    <span
+      ref={triggerRef}
+      onMouseEnter={handleShow}
+      onMouseLeave={handleHide}
+      onMouseDown={handleHide}
+      onFocus={handleShow}
+      onBlur={handleHide}
+      className={cn("inline-flex", className)}
+    >
+      {children}
+      {open &&
+        content &&
+        createPortal(
+          <div
+            ref={tooltipRef}
+            role="tooltip"
+            style={{ top: coords.top, left: coords.left }}
+            className={cn(
+              "pointer-events-none fixed z-[100] max-w-xs rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--popover))] px-2.5 py-1 text-[11px] font-medium text-[hsl(var(--foreground))] shadow-lg whitespace-nowrap",
+              !coords.ready && "opacity-0",
+            )}
+          >
+            {content}
+          </div>,
+          document.body,
+        )}
+    </span>
+  );
+}

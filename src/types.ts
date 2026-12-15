@@ -114,6 +114,22 @@ export interface AutoCategorizeResult {
   remaining: number;
 }
 
+export interface AiMoodSuggestion {
+  id: number;
+  title: string;
+  year: number | null;
+  poster_local_path: string | null;
+  current_mood: Mood;
+  suggested_mood: Mood;
+  reason: string;
+  source: "knowledge" | "metadata";
+}
+
+export interface MoodUpdateItem {
+  media_id: number;
+  mood: Mood;
+}
+
 export interface DetectedPlayer {
   name: string;
   path: string;

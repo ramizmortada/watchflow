@@ -1,6 +1,6 @@
 use crate::models::{
     AppSettings, AutoCategorizeResult, FilterOptions, MediaDetail, MediaFile, MediaItem,
-    MediaQuery, WatchedFolder,
+    MediaQuery, MoodUpdateItem, WatchedFolder,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -1134,6 +1134,32 @@ impl Database {
             categorized,
             remaining,
         })
+    }
+
+    pub fn apply_mood_updates(&self, updates: &[MoodUpdateItem]) -> Result<usize, String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut updated = 0usize;
+
+        for u in updates {
+            let valid = matches!(
+                u.mood.as_str(),
+                "uncategorized" | "light" | "heavy" | "intense" | "curious"
+            );
+            if !valid {
+                continue;
+            }
+            let locked: i64 = if u.mood == "uncategorized" { 0 } else { 1 };
+            tx.execute(
+                "UPDATE media_items SET mood = ?1, mood_locked = ?2 WHERE id = ?3",
+                params![u.mood, locked, u.media_id],
+            )
+            .map_err(|e| e.to_string())?;
+            updated += 1;
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(updated)
     }
 
     pub fn set_file_watched(&self, file_id: i64, watched: bool) -> Result<(), String> {

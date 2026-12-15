@@ -237,6 +237,27 @@ async fn auto_categorize_moods(
 }
 
 #[tauri::command]
+async fn suggest_moods_with_ai(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    scope: String,
+    media_ids: Option<Vec<i64>>,
+) -> Result<Vec<models::AiMoodSuggestion>, String> {
+    tokio::select! {
+        res = gemini::suggest_moods_with_ai(&app, &state.db, &scope, media_ids) => res,
+        _ = state.ai_cancel.notified() => Err("Cancelled".to_string()),
+    }
+}
+
+#[tauri::command]
+fn apply_mood_updates(
+    state: State<AppState>,
+    updates: Vec<models::MoodUpdateItem>,
+) -> Result<usize, String> {
+    state.db.apply_mood_updates(&updates)
+}
+
+#[tauri::command]
 fn set_file_watched(
     state: State<AppState>,
     file_id: i64,
@@ -663,6 +684,8 @@ pub fn run() {
             set_watch_status,
             set_mood,
             auto_categorize_moods,
+            suggest_moods_with_ai,
+            apply_mood_updates,
             set_file_watched,
             play_in_player,
             detect_video_players,

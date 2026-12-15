@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Calendar, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 export interface YearDecadePickerProps {
@@ -103,27 +104,29 @@ export function YearDecadePicker({
         <div className="absolute right-0 top-full z-50 mt-1.5 w-72 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.45)] tabular-nums">
           {/* Decade Header Navigation */}
           <div className="mb-2.5 flex items-center justify-between border-b border-[hsl(var(--border))] pb-2">
-            <button
-              type="button"
-              onClick={() => setViewDecade((d) => d - 10)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-              title="Previous decade"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
+            <Tooltip content="Previous decade" side="top">
+              <button
+                type="button"
+                onClick={() => setViewDecade((d) => d - 10)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+            </Tooltip>
 
             <span className="text-xs font-medium text-[hsl(var(--foreground))]">
               {viewDecade}s ({viewDecade}–{viewDecade + 9})
             </span>
 
-            <button
-              type="button"
-              onClick={() => setViewDecade((d) => d + 10)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-              title="Next decade"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
+            <Tooltip content="Next decade" side="top">
+              <button
+                type="button"
+                onClick={() => setViewDecade((d) => d + 10)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </Tooltip>
           </div>
 
           {/* Quick Actions */}

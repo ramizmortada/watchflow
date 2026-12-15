@@ -22,6 +22,7 @@ import { api, localImageUrl } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatDuration } from "@/lib/utils";
 
 function formatFileDuration(secs: number | null): string {
@@ -51,12 +52,12 @@ function FileThumbnail({
   const src = localImageUrl(thumbPath ?? null) ?? fallbackUrl;
 
   return (
-    <button
-      type="button"
-      onClick={onPlay}
-      title="Play Video"
-      className="group/thumb relative aspect-video w-full overflow-hidden bg-zinc-900 flex items-center justify-center cursor-pointer"
-    >
+    <Tooltip content="Play Video" side="top" className="w-full">
+      <button
+        type="button"
+        onClick={onPlay}
+        className="group/thumb relative aspect-video w-full overflow-hidden bg-zinc-900 flex items-center justify-center cursor-pointer"
+      >
       {src ? (
         <img
           src={src}
@@ -72,7 +73,8 @@ function FileThumbnail({
           <Play className="h-4 w-4 fill-current ml-0.5" />
         </div>
       </div>
-    </button>
+      </button>
+    </Tooltip>
   );
 }
 
@@ -425,27 +427,27 @@ export function MediaDetailView({
                   {DETAIL_MOOD_TABS.map(({ id, label, hint, Icon, activeClass }) => {
                     const active = item.mood === id;
                     return (
-                      <button
-                        key={id}
-                        type="button"
-                        role="tab"
-                        title={hint}
-                        aria-selected={active}
-                        onClick={async () => {
-                          if (active) return;
-                          await api.setMood(item.id, id);
-                          await refresh();
-                        }}
-                        className={cn(
-                          "inline-flex h-full items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer",
-                          active
-                            ? activeClass
-                            : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                        )}
-                      >
-                        <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                        <span>{label}</span>
-                      </button>
+                      <Tooltip key={id} content={hint} side="top" className="h-full">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={async () => {
+                            if (active) return;
+                            await api.setMood(item.id, id);
+                            await refresh();
+                          }}
+                          className={cn(
+                            "inline-flex h-full items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer",
+                            active
+                              ? activeClass
+                              : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                          )}
+                        >
+                          <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                          <span>{label}</span>
+                        </button>
+                      </Tooltip>
                     );
                   })}
                 </div>
@@ -509,22 +511,26 @@ export function MediaDetailView({
                     fallbackUrl={backdropUrl}
                     onPlay={() => handlePlay(file.file_path)}
                   />
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleToggleEpisode(file.id, file.watched);
-                    }}
-                    title={file.watched ? "Mark Unwatched" : "Mark Watched"}
-                    className={cn(
-                      "absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-sm transition-colors cursor-pointer",
-                      file.watched
-                        ? "border-emerald-400/50 bg-emerald-500/25 text-emerald-300"
-                        : "border-white/15 bg-black/60 text-zinc-300 hover:bg-black/80 hover:text-white",
-                    )}
+                  <Tooltip
+                    content={file.watched ? "Mark Unwatched" : "Mark Watched"}
+                    side="top"
                   >
-                    <Eye className="h-3.5 w-3.5" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleEpisode(file.id, file.watched);
+                      }}
+                      className={cn(
+                        "absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-sm transition-colors cursor-pointer",
+                        file.watched
+                          ? "border-emerald-400/50 bg-emerald-500/25 text-emerald-300"
+                          : "border-white/15 bg-black/60 text-zinc-300 hover:bg-black/80 hover:text-white",
+                      )}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                    </button>
+                  </Tooltip>
                   {file.season !== null && file.episode !== null && (
                     <Badge
                       variant="outline"

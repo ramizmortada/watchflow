@@ -34,6 +34,7 @@ import {
   Search,
   Settings,
   Shuffle,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Sun,
@@ -54,6 +55,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { SegmentedTabs } from "@/components/ui/segmented-tabs";
+import { Tooltip } from "@/components/ui/tooltip";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { DirectorSelect } from "@/components/ui/director-select";
@@ -190,6 +193,33 @@ export function App() {
   const [changePosterItem, setChangePosterItem] = useState<MediaItem | null>(null);
   const [addFolderOpen, setAddFolderOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [filtersPopoverOpen, setFiltersPopoverOpen] = useState(false);
+  const filtersPopoverRef = useRef<HTMLDivElement>(null);
+  const [aiMoodTrigger, setAiMoodTrigger] = useState<{
+    ids: number[];
+    seq: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!filtersPopoverOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (
+        filtersPopoverRef.current &&
+        !filtersPopoverRef.current.contains(e.target as Node)
+      ) {
+        setFiltersPopoverOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFiltersPopoverOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [filtersPopoverOpen]);
 
   const gridClass = aiOpen
     ? "grid grid-cols-2 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4"
@@ -884,31 +914,34 @@ export function App() {
         </div>
 
         <div className="flex items-center gap-0.5">
-          <button
-            onClick={() => appWindow.minimize()}
-            title="Minimize"
-            className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-          >
-            <Minus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            onClick={() => appWindow.toggleMaximize()}
-            title={isMaximized ? "Restore" : "Maximize"}
-            className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-          >
-            {isMaximized ? (
-              <Copy className="h-3 w-3 -scale-x-100" />
-            ) : (
-              <Square className="h-3 w-3" />
-            )}
-          </button>
-          <button
-            onClick={() => appWindow.close()}
-            title="Close"
-            className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-red-500/80 hover:text-white cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <Tooltip content="Minimize" side="bottom">
+            <button
+              onClick={() => appWindow.minimize()}
+              className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip content={isMaximized ? "Restore" : "Maximize"} side="bottom">
+            <button
+              onClick={() => appWindow.toggleMaximize()}
+              className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+            >
+              {isMaximized ? (
+                <Copy className="h-3 w-3 -scale-x-100" />
+              ) : (
+                <Square className="h-3 w-3" />
+              )}
+            </button>
+          </Tooltip>
+          <Tooltip content="Close" side="bottom">
+            <button
+              onClick={() => appWindow.close()}
+              className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-red-500/80 hover:text-white cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
         </div>
       </div>
 
@@ -1030,25 +1063,25 @@ export function App() {
                   ).map(({ id, label, hint, Icon, color }) => {
                     const active = tab === "library" && mood === id && selectedId === null;
                     return (
-                      <button
-                        key={id}
-                        title={hint}
-                        onClick={() => switchTab("library", undefined, active ? "all" : id)}
-                        className={cn(
-                          "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                          active
-                            ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-                            : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                        )}
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Icon className={cn("h-4 w-4 shrink-0", color)} strokeWidth={1.5} />
-                          <span>{label}</span>
-                        </span>
-                        <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                          {moodCounts[id]}
-                        </span>
-                      </button>
+                      <Tooltip key={id} content={hint} side="right" className="w-full">
+                        <button
+                          onClick={() => switchTab("library", undefined, active ? "all" : id)}
+                          className={cn(
+                            "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                            active
+                              ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                              : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                          )}
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Icon className={cn("h-4 w-4 shrink-0", color)} strokeWidth={1.5} />
+                            <span>{label}</span>
+                          </span>
+                          <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                            {moodCounts[id]}
+                          </span>
+                        </button>
+                      </Tooltip>
                     );
                   })}
               </div>
@@ -1115,27 +1148,29 @@ export function App() {
                 className={search ? "pl-9 pr-8" : "pl-9"}
               />
               {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch("")}
-                  title="Clear search"
-                  className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                <Tooltip content="Clear search" side="bottom">
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
               )}
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setAddFolderOpen(true)}
-              title="Scan a specific folder as one Movie or TV Show"
-            >
-              <FolderPlus className="h-4 w-4" strokeWidth={1.5} />
-              Import Title Folder
-            </Button>
+            <Tooltip content="Scan a specific folder as one Movie or TV Show" side="bottom">
+              <Button
+                variant="outline"
+                onClick={() => setAddFolderOpen(true)}
+              >
+                <FolderPlus className="h-4 w-4" strokeWidth={1.5} />
+                Import Title Folder
+              </Button>
+            </Tooltip>
             {filteredItems.length > 0 && tab !== "settings" && (
               <Button variant="outline" onClick={handleRandomPick}>
                 <Shuffle className="h-4 w-4" strokeWidth={1.5} />
@@ -1154,15 +1189,16 @@ export function App() {
               )}
               {scanning ? "Scanning" : "Scan"}
             </Button>
-            <Button
-              variant={aiOpen ? "secondary" : "outline"}
-              size="icon"
-              onClick={() => setAiOpen((v) => !v)}
-              title="AI Companion"
-              aria-label="Toggle AI Companion"
-            >
-              <MessageSquare className="h-4 w-4" strokeWidth={1.5} />
-            </Button>
+            <Tooltip content="AI Companion" side="bottom">
+              <Button
+                variant={aiOpen ? "secondary" : "outline"}
+                size="icon"
+                onClick={() => setAiOpen((v) => !v)}
+                aria-label="Toggle AI Companion"
+              >
+                <MessageSquare className="h-4 w-4" strokeWidth={1.5} />
+              </Button>
+            </Tooltip>
           </div>
         </header>
 
@@ -1173,7 +1209,7 @@ export function App() {
             if (selectionMode) clearSelection();
           }}
           className={cn(
-            "flex-1 p-6",
+            "relative z-20 flex-1 p-6",
             selectedId === null && tab === "library" && viewMode === "table"
               ? "flex flex-col overflow-hidden"
               : "overflow-y-auto scroll-gutter-stable",
@@ -1436,53 +1472,41 @@ export function App() {
                   : "space-y-5 pb-12",
               )}
             >
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
                 {/* Media Type Tabs */}
-                <div className="inline-flex h-9 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
-                  {(
-                    [
-                      { id: "all", label: "All", Icon: Library, count: mediaTypeCounts.all },
-                      { id: "movie", label: "Movies", Icon: Film, count: mediaTypeCounts.movie },
-                      { id: "tv", label: "TV Shows", Icon: Tv, count: mediaTypeCounts.tv },
-                    ] as const
-                  ).map(({ id, label, Icon, count }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setMediaTypeFilter(id)}
-                      className={cn(
-                        "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors duration-150 cursor-pointer",
-                        mediaTypeFilter === id
-                          ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] shadow-sm"
-                          : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-                      )}
-                    >
-                      <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      <span>{label}</span>
-                      <span className="ml-0.5 font-mono text-[11px] opacity-70 tabular-nums">
-                        {count}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                <SegmentedTabs
+                  ariaLabel="Media type"
+                  value={mediaTypeFilter}
+                  onChange={setMediaTypeFilter}
+                  className="shrink-0"
+                  items={[
+                    { id: "all", label: "All", Icon: Library, count: mediaTypeCounts.all },
+                    { id: "movie", label: "Movies", Icon: Film, count: mediaTypeCounts.movie },
+                    { id: "tv", label: "TV Shows", Icon: Tv, count: mediaTypeCounts.tv },
+                  ]}
+                />
 
                 {/* Filter Bar */}
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
                   {(moodCounts.uncategorized > 0 || mood !== "all") && (
-                    <Button
-                      variant={mood === "uncategorized" ? "default" : "outline"}
-                      size="sm"
-                      disabled={categorizingMoods}
-                      onClick={handleAutoCategorizeMoods}
-                      title="Auto-categorize unlocked titles using genre and TMDB keyword rules"
+                    <Tooltip
+                      content="Auto-categorize unlocked titles using genre and TMDB keyword rules"
+                      side="bottom"
                     >
-                      {categorizingMoods ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="h-3.5 w-3.5" />
-                      )}
-                      Auto-Categorize
-                    </Button>
+                      <Button
+                        variant={mood === "uncategorized" ? "default" : "outline"}
+                        size="sm"
+                        disabled={categorizingMoods}
+                        onClick={handleAutoCategorizeMoods}
+                      >
+                        {categorizingMoods ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        Auto-Categorize
+                      </Button>
+                    </Tooltip>
                   )}
                   {hasActiveFilters && (
                     <Button variant="ghost" size="sm" onClick={clearFilters}>
@@ -1499,35 +1523,43 @@ export function App() {
                         { id: "medium", label: "Posters", Icon: LayoutGrid },
                       ] as const
                     ).map(({ id, label, Icon }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => updateViewMode(id)}
-                        title={label}
-                        className={cn(
-                          "flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 cursor-pointer",
-                          viewMode === id
-                            ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                            : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-                        )}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                      </button>
+                      <Tooltip key={id} content={label} side="bottom">
+                        <button
+                          type="button"
+                          onClick={() => updateViewMode(id)}
+                          className={cn(
+                            "flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 cursor-pointer",
+                            viewMode === id
+                              ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                              : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                          )}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </button>
+                      </Tooltip>
                     ))}
                   </div>
-                  <Button
-                    variant={dimWatched ? "secondary" : "outline"}
-                    size="sm"
-                    onClick={toggleDimWatched}
-                    title={dimWatched ? "Show watched titles at full brightness" : "Dim watched titles"}
-                    className="px-2.5"
+                  <Tooltip
+                    content={
+                      dimWatched
+                        ? "Show watched titles at full brightness"
+                        : "Dim watched titles"
+                    }
+                    side="bottom"
                   >
-                    {dimWatched ? (
-                      <EyeOff className="h-3.5 w-3.5 text-[#4cc38a]" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" />
-                    )}
-                  </Button>
+                    <Button
+                      variant={dimWatched ? "secondary" : "outline"}
+                      size="sm"
+                      onClick={toggleDimWatched}
+                      className="px-2.5"
+                    >
+                      {dimWatched ? (
+                        <EyeOff className="h-3.5 w-3.5 text-[#4cc38a]" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" />
+                      )}
+                    </Button>
+                  </Tooltip>
                   <Button
                     variant="outline"
                     size="sm"
@@ -1548,28 +1580,33 @@ export function App() {
                     <CheckSquare className="h-3.5 w-3.5" />
                     {selectionMode ? "Done Selecting" : "Select"}
                   </Button>
-                  <StatusFilterSelect
-                    value={watchStatus}
-                    onChange={setWatchStatus}
-                  />
-
-                  <GenreMultiSelect
-                    selected={genres}
-                    onChange={setGenres}
-                    options={filterOptions.genres}
-                  />
-
-                  <YearDecadePicker
-                    value={year}
-                    onChange={setYear}
-                    availableYears={filterOptions.years}
-                  />
-
-                  <DirectorSelect
-                    value={director}
-                    onChange={setDirector}
-                    options={filterOptions.directors}
-                  />
+                  {/* Inline Filters on wide screens when AI sidebar is closed */}
+                  <div
+                    className={cn(
+                      "items-center gap-1.5",
+                      aiOpen ? "hidden" : "hidden 2xl:flex",
+                    )}
+                  >
+                    <StatusFilterSelect
+                      value={watchStatus}
+                      onChange={setWatchStatus}
+                    />
+                    <GenreMultiSelect
+                      selected={genres}
+                      onChange={setGenres}
+                      options={filterOptions.genres}
+                    />
+                    <YearDecadePicker
+                      value={year}
+                      onChange={setYear}
+                      availableYears={filterOptions.years}
+                    />
+                    <DirectorSelect
+                      value={director}
+                      onChange={setDirector}
+                      options={filterOptions.directors}
+                    />
+                  </div>
 
                   <Select
                     size="sm"
@@ -1594,10 +1631,7 @@ export function App() {
                         </>
                       )}
                     {watchStatus === "all" && (
-                      <>
-                        <option value="watch_status:asc">Status (To Watch → Untracked)</option>
-                        <option value="watch_status:desc">Status (Untracked → To Watch)</option>
-                      </>
+                      <option value="watch_status:asc">Status</option>
                     )}
                     {mediaTypeFilter === "all" && (
                       <>
@@ -1606,6 +1640,95 @@ export function App() {
                       </>
                     )}
                   </Select>
+
+                  {/* Collapsed Filters Popover on far right when AI sidebar is open or window is narrower */}
+                  {(() => {
+                    const collapsedFilterCount =
+                      (watchStatus !== "all" ? 1 : 0) +
+                      (genres.length > 0 ? 1 : 0) +
+                      (year !== "all" ? 1 : 0) +
+                      (director !== "all" ? 1 : 0);
+                    return (
+                      <div
+                        ref={filtersPopoverRef}
+                        className={cn(
+                          "relative",
+                          aiOpen ? "inline-block" : "inline-block 2xl:hidden",
+                        )}
+                      >
+                        <Tooltip content="Filter library" side="bottom">
+                          <Button
+                            variant={collapsedFilterCount > 0 ? "secondary" : "outline"}
+                            size="sm"
+                            onClick={() => setFiltersPopoverOpen((o) => !o)}
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5" />
+                            <span>Filters</span>
+                            {collapsedFilterCount > 0 && (
+                              <span className="rounded-full bg-[hsl(var(--primary))]/20 px-1.5 font-mono text-[10px] font-semibold text-[hsl(var(--primary))] tabular-nums">
+                                {collapsedFilterCount}
+                              </span>
+                            )}
+                          </Button>
+                        </Tooltip>
+                        {filtersPopoverOpen && (
+                          <div className="absolute right-0 z-50 mt-1.5 w-72 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--popover))] p-3 shadow-xl space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                                Filters
+                              </span>
+                              {collapsedFilterCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={clearFilters}
+                                  className="text-[11px] font-medium text-[hsl(var(--primary))] hover:underline cursor-pointer"
+                                >
+                                  Clear all
+                                </button>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-[64px_1fr] items-center gap-2">
+                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                                Status
+                              </span>
+                              <StatusFilterSelect
+                                value={watchStatus}
+                                onChange={setWatchStatus}
+                                className="w-full"
+                              />
+                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                                Genres
+                              </span>
+                              <GenreMultiSelect
+                                selected={genres}
+                                onChange={setGenres}
+                                options={filterOptions.genres}
+                                className="w-full"
+                              />
+                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                                Year
+                              </span>
+                              <YearDecadePicker
+                                value={year}
+                                onChange={setYear}
+                                availableYears={filterOptions.years}
+                                className="w-full"
+                              />
+                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                                Director
+                              </span>
+                              <DirectorSelect
+                                value={director}
+                                onChange={setDirector}
+                                options={filterOptions.directors}
+                                className="w-full"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -1690,6 +1813,18 @@ export function App() {
         onSelectMedia={(id) => openDetail(id)}
         onPlayFile={handleQuickPlay}
         onOpenSettings={() => switchTab("settings")}
+        selectedIds={Array.from(selectedIds)}
+        aiMoodTrigger={aiMoodTrigger}
+        onMoodsApplied={async (count) => {
+          await refreshAllLists();
+          setScanProgress({
+            stage: "done",
+            message: `Applied ${count} AI mood update${count === 1 ? "" : "s"}`,
+            current: count,
+            total: count,
+          });
+          setTimeout(() => setScanProgress(null), 4000);
+        }}
       />
       </div>
 
@@ -1796,10 +1931,10 @@ export function App() {
       {selectionMode && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+          className="fixed bottom-5 left-1/2 z-40 flex max-w-[95vw] -translate-x-1/2 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 py-2 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
         >
-          <span className="mr-1 font-mono text-xs font-medium text-[hsl(var(--primary))] tabular-nums">
-            {selectedIds.size} / {tab === "library" ? filteredItems.length : allItems.length} selected
+          <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-[hsl(var(--primary))]/15 px-2 font-mono text-xs font-semibold text-[hsl(var(--primary))] tabular-nums">
+            {selectedIds.size}
           </span>
           <Button
             size="sm"
@@ -1888,6 +2023,23 @@ export function App() {
             <option value="watched">Watched</option>
             <option value="untracked">Untracked</option>
           </Select>
+          <Tooltip content="Categorize selected titles with AI Companion" side="top">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={selectedIds.size === 0}
+              onClick={() => {
+                setAiOpen(true);
+                setAiMoodTrigger({
+                  ids: Array.from(selectedIds),
+                  seq: Date.now(),
+                });
+              }}
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
+              AI Moods
+            </Button>
+          </Tooltip>
           <Button
             size="sm"
             variant="destructive"

@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Check, ChevronDown, User } from "lucide-react";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 export interface DirectorOption {
@@ -76,14 +77,18 @@ export function DirectorSelect({
               Directors
             </span>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSortBy((s) => (s === "name" ? "count" : "name"))}
-                title={sortBy === "name" ? "Sort by title count" : "Sort alphabetically"}
-                className="rounded border border-[hsl(var(--border))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))] cursor-pointer"
+              <Tooltip
+                content={sortBy === "name" ? "Sort by title count" : "Sort alphabetically"}
+                side="top"
               >
-                {sortBy === "name" ? "A–Z" : "Count"}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setSortBy((s) => (s === "name" ? "count" : "name"))}
+                  className="rounded border border-[hsl(var(--border))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                >
+                  {sortBy === "name" ? "A–Z" : "Count"}
+                </button>
+              </Tooltip>
               {value !== "all" && (
                 <button
                   type="button"

@@ -133,6 +133,24 @@ pub struct AutoCategorizeResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiMoodSuggestion {
+    pub id: i64,
+    pub title: String,
+    pub year: Option<i32>,
+    pub poster_local_path: Option<String>,
+    pub current_mood: String,
+    pub suggested_mood: String,
+    pub reason: String,
+    pub source: String, // "knowledge" | "metadata"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MoodUpdateItem {
+    pub media_id: i64,
+    pub mood: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanProgress {
     pub stage: String, // "scanning" | "matching" | "done" | "error"
     pub message: String,
