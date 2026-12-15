@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
-  ChevronsUp,
+  Bookmark,
+  CircleDashed,
   Clock,
   Eye,
   Film,
@@ -18,6 +19,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { cn, formatDuration } from "@/lib/utils";
+
+function formatFileDuration(secs: number | null): string {
+  if (!secs || secs <= 0) return "";
+  const totalMins = Math.round(secs / 60);
+  if (totalMins < 1) return "<1m";
+  return formatDuration(totalMins);
+}
 
 function FileThumbnail({
   fileId,
@@ -70,6 +78,39 @@ interface MediaDetailViewProps {
   onFilterByDirector: (director: string) => void;
   onFilterByGenre: (genre: string) => void;
 }
+
+const DETAIL_STATUS_TABS = [
+  {
+    id: "to_watch" as const,
+    label: "To Watch",
+    Icon: Bookmark,
+    activeClass: "border-amber-500/30 bg-amber-500/15 text-amber-400",
+  },
+  {
+    id: "rewatch" as const,
+    label: "To Rewatch",
+    Icon: RotateCcw,
+    activeClass: "border-violet-500/30 bg-violet-500/15 text-violet-400",
+  },
+  {
+    id: "watching" as const,
+    label: "Watching",
+    Icon: Play,
+    activeClass: "border-sky-500/30 bg-sky-500/15 text-sky-400",
+  },
+  {
+    id: "watched" as const,
+    label: "Watched",
+    Icon: Eye,
+    activeClass: "border-[#4cc38a]/30 bg-[#4cc38a]/15 text-[#4cc38a]",
+  },
+  {
+    id: "untracked" as const,
+    label: "Untracked",
+    Icon: CircleDashed,
+    activeClass: "border-white/15 bg-white/10 text-[hsl(var(--foreground))]",
+  },
+];
 
 export function MediaDetailView({
   mediaId,
@@ -130,12 +171,6 @@ export function MediaDetailView({
     }
   }
 
-  async function handleToggleWatchStatus() {
-    const next = item.watch_status === "watched" ? "to_watch" : "watched";
-    await api.setWatchStatus(item.id, next);
-    await refresh();
-  }
-
   async function handleToggleEpisode(fileId: number, watched: boolean) {
     await api.setFileWatched(fileId, !watched);
     await refresh();
@@ -160,19 +195,31 @@ export function MediaDetailView({
         <div className="absolute inset-0 bg-gradient-to-t from-[hsl(var(--card))] via-[hsl(var(--card))]/80 to-transparent" />
 
         <div className="relative z-10 p-6 md:p-8">
-          <div className="mb-6 flex items-center justify-between">
+          <div className="mb-6 flex items-center justify-between gap-3">
             <Button variant="secondary" size="sm" onClick={onBack}>
               <ArrowLeft className="h-4 w-4" />
               Back to Library
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setFixMatchOpen(true)}
-            >
-              <Wrench className="h-3.5 w-3.5" />
-              Fix Match
-            </Button>
+            <div className="flex items-center gap-2">
+              {playTarget && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => api.openInExplorer(playTarget)}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  Show in Explorer
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setFixMatchOpen(true)}
+              >
+                <Wrench className="h-3.5 w-3.5" />
+                Fix Match
+              </Button>
+            </div>
           </div>
 
           <div className="flex flex-col gap-6 md:flex-row">
@@ -284,7 +331,11 @@ export function MediaDetailView({
               {/* Actions */}
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 {playTarget && (
-                  <Button size="lg" onClick={() => handlePlay(playTarget)}>
+                  <Button
+                    size="default"
+                    className="h-10 px-4"
+                    onClick={() => handlePlay(playTarget)}
+                  >
                     <Play className="h-4 w-4 fill-current" />
                     {item.watched_episodes > 0 && item.next_episode_label
                       ? `Continue (${item.next_episode_label})`
@@ -293,69 +344,37 @@ export function MediaDetailView({
                         : "Play"}
                   </Button>
                 )}
-                <Button
-                  variant="outline"
-                  size="lg"
-                  className={cn(
-                    "w-44 justify-center",
-                    item.watch_status === "watched" &&
-                      "border-[#4cc38a]/40 bg-[#4cc38a]/12 text-[#4cc38a] hover:bg-[#4cc38a]/20",
-                  )}
-                  onClick={handleToggleWatchStatus}
+                <div
+                  role="tablist"
+                  aria-label="Watch status"
+                  className="inline-flex h-10 flex-wrap items-center gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 p-1"
                 >
-                  <Eye className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  {item.watch_status === "watched" ? "Watched" : "Mark Watched"}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="lg"
-                  className={cn(
-                    item.watch_status === "up_next" &&
-                      "border-[hsl(var(--primary))]/40 bg-[hsl(var(--primary))]/12 text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary))]/20",
-                  )}
-                  onClick={async () => {
-                    const next =
-                      item.watch_status === "up_next"
-                        ? "to_watch"
-                        : "up_next";
-                    await api.setWatchStatus(item.id, next);
-                    await refresh();
-                  }}
-                >
-                  <ChevronsUp className="h-4 w-4" strokeWidth={1.75} />
-                  {item.watch_status === "up_next"
-                    ? "In Up Next"
-                    : "Up Next"}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="lg"
-                  className={cn(
-                    item.watch_status === "rewatch" &&
-                      "border-white/30 bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]",
-                  )}
-                  onClick={async () => {
-                    const next =
-                      item.watch_status === "rewatch" ? "watched" : "rewatch";
-                    await api.setWatchStatus(item.id, next);
-                    await refresh();
-                  }}
-                >
-                  <RotateCcw className="h-4 w-4" strokeWidth={1.5} />
-                  {item.watch_status === "rewatch"
-                    ? "In Rewatch"
-                    : "To Rewatch"}
-                </Button>
-                {playTarget && (
-                  <Button
-                    variant="outline"
-                    size="lg"
-                    onClick={() => api.openInExplorer(playTarget)}
-                  >
-                    <FolderOpen className="h-4 w-4" />
-                    Show in Explorer
-                  </Button>
-                )}
+                  {DETAIL_STATUS_TABS.map(({ id, label, Icon, activeClass }) => {
+                    const active = item.watch_status === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={async () => {
+                          if (active) return;
+                          await api.setWatchStatus(item.id, id);
+                          await refresh();
+                        }}
+                        className={cn(
+                          "inline-flex h-full items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors duration-150 cursor-pointer",
+                          active
+                            ? activeClass
+                            : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {actionError && (
@@ -393,7 +412,14 @@ export function MediaDetailView({
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {seasonFiles.map((file) => {
-            const title = file.episode_title || file.file_name;
+            const cardTitle =
+              item.media_type === "movie"
+                ? item.title
+                : file.episode_title || file.file_name;
+            const showSubtitle = cardTitle !== file.file_name;
+            const durationText =
+              formatFileDuration(file.duration_secs) ||
+              (item.media_type === "tv" && item.runtime ? formatDuration(item.runtime) : "");
             return (
               <div
                 key={file.id}
@@ -428,41 +454,58 @@ export function MediaDetailView({
                   {file.season !== null && file.episode !== null && (
                     <Badge
                       variant="outline"
-                      className="absolute right-2 top-2 z-10 border-white/15 bg-black/70 text-white backdrop-blur-sm"
+                      className="pointer-events-none absolute right-2 top-2 z-10 border-white/15 bg-black/70 text-white backdrop-blur-sm"
                     >
                       S{String(file.season).padStart(2, "0")}E
                       {String(file.episode).padStart(2, "0")}
                     </Badge>
                   )}
+                  {(file.resolution || file.has_subtitles) && (
+                    <div className="pointer-events-none absolute bottom-2 left-2 z-10 flex items-center gap-1">
+                      {file.resolution && (
+                        <Badge
+                          variant="outline"
+                          className="border-white/15 bg-black/70 px-1.5 py-0 text-[10px] text-white backdrop-blur-sm"
+                        >
+                          {file.resolution}
+                        </Badge>
+                      )}
+                      {file.has_subtitles && (
+                        <Badge
+                          variant="success"
+                          className="bg-black/70 px-1.5 py-0 text-[10px] backdrop-blur-sm"
+                        >
+                          SRT
+                        </Badge>
+                      )}
+                    </div>
+                  )}
+                  {durationText && (
+                    <Badge
+                      variant="outline"
+                      className="pointer-events-none absolute bottom-2 right-2 z-10 gap-1 border-white/15 bg-black/70 px-1.5 py-0 font-mono text-[10px] text-white backdrop-blur-sm tabular-nums"
+                    >
+                      <Clock className="h-2.5 w-2.5" />
+                      {durationText}
+                    </Badge>
+                  )}
                 </div>
 
-                <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5 p-3">
+                <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 p-3">
                   <p
                     className="truncate text-sm font-medium"
-                    title={title}
+                    title={cardTitle}
                   >
-                    {title}
+                    {cardTitle}
                   </p>
-                  <div className="flex items-center justify-between gap-2">
+                  {showSubtitle && (
                     <span
                       className="truncate text-[11px] text-[hsl(var(--muted-foreground))]"
                       title={file.file_name}
                     >
                       {file.file_name}
                     </span>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {file.resolution && (
-                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
-                          {file.resolution}
-                        </Badge>
-                      )}
-                      {file.has_subtitles && (
-                        <Badge variant="success" className="text-[10px] px-1.5 py-0">
-                          SRT
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
+                  )}
                 </div>
               </div>
             );

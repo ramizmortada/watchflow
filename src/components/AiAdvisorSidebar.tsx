@@ -4,7 +4,6 @@ import {
   Bookmark,
   Check,
   ChevronDown,
-  ChevronsUp,
   CircleDashed,
   Copy,
   Eye,
@@ -48,7 +47,7 @@ const MOOD_PRESETS = [
   "Cozy & light movie tonight",
   "Mind-bending sci-fi or mystery",
   "Something under 100 minutes",
-  "Pick from my Up Next list",
+  "Pick from my To Watch list",
   "A great rewatch favorite",
 ];
 
@@ -58,8 +57,7 @@ const STATUS_OPTIONS: {
   Icon: typeof Eye;
   color: string;
 }[] = [
-  { id: "up_next", label: "Up Next", Icon: ChevronsUp, color: "text-amber-400" },
-  { id: "to_watch", label: "To Watch", Icon: Bookmark, color: "text-zinc-300" },
+  { id: "to_watch", label: "To Watch", Icon: Bookmark, color: "text-amber-400" },
   { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
   { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
   { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
@@ -81,7 +79,6 @@ export function AiAdvisorSidebar({
   onOpenSettings,
 }: AiAdvisorSidebarProps) {
   const [selectedStatuses, setSelectedStatuses] = useState<MediaItem["watch_status"][]>([
-    "up_next",
     "to_watch",
   ]);
   const [allowOutside, setAllowOutside] = useState(false);
@@ -144,12 +141,8 @@ export function AiAdvisorSidebar({
     if (selectedStatuses.length === STATUS_OPTIONS.length) {
       return allowOutside ? "All + Ideas" : "All Library";
     }
-    if (
-      selectedStatuses.length === 2 &&
-      selectedStatuses.includes("up_next") &&
-      selectedStatuses.includes("to_watch")
-    ) {
-      return allowOutside ? "Up Next, To Watch + Ideas" : "Up Next & To Watch";
+    if (selectedStatuses.length === 1 && selectedStatuses[0] === "to_watch") {
+      return allowOutside ? "To Watch + Ideas" : "To Watch";
     }
     if (selectedStatuses.length === 1) {
       const label =
@@ -507,7 +500,7 @@ export function AiAdvisorSidebar({
                       type="button"
                       onClick={() => {
                         if (selectedStatuses.length === STATUS_OPTIONS.length) {
-                          setSelectedStatuses(["up_next", "to_watch"]);
+                          setSelectedStatuses(["to_watch"]);
                         } else {
                           setSelectedStatuses(STATUS_OPTIONS.map((s) => s.id));
                         }

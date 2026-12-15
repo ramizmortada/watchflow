@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import {
   Bookmark,
   CheckSquare,
-  ChevronsUp,
   CircleDashed,
   Eye,
   FolderCheck,
@@ -40,16 +39,10 @@ interface MediaContextMenuProps {
 
 const STATUS_TABS = [
   {
-    id: "up_next" as const,
-    label: "Up Next",
-    Icon: ChevronsUp,
-    activeClass: "bg-amber-500/20 text-amber-400",
-  },
-  {
     id: "to_watch" as const,
     label: "To Watch",
     Icon: Bookmark,
-    activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]",
+    activeClass: "bg-amber-500/20 text-amber-400",
   },
   {
     id: "rewatch" as const,

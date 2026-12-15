@@ -4,7 +4,6 @@ import {
   ArrowUpDown,
   Bookmark,
   Check,
-  ChevronsUp,
   CircleDashed,
   Eye,
   Film,
@@ -21,6 +20,7 @@ export type SortField =
   | "media_type"
   | "year"
   | "director"
+  | "genres"
   | "watch_status"
   | "added_at"
   | "last_watched_at";
@@ -45,45 +45,40 @@ interface MediaTableProps {
   onSelectStatus?: (status: MediaItem["watch_status"]) => void;
   onSelectYear?: (year: number) => void;
   onSelectDirector?: (director: string) => void;
+  onSelectGenre?: (genre: string) => void;
 }
 
 const STATUS_META: Record<
   MediaItem["watch_status"],
   { label: string; order: number; Icon: typeof Eye; className: string }
 > = {
-  up_next: {
-    label: "Up Next",
-    order: 0,
-    Icon: ChevronsUp,
-    className: "text-amber-400 bg-amber-500/10 border-amber-500/20",
-  },
   to_watch: {
     label: "To Watch",
-    order: 1,
+    order: 0,
     Icon: Bookmark,
-    className: "text-zinc-300 bg-white/5 border-white/15",
+    className: "text-amber-400 bg-amber-500/10 border-amber-500/20",
   },
   rewatch: {
     label: "To Rewatch",
-    order: 2,
+    order: 1,
     Icon: RotateCcw,
     className: "text-violet-400 bg-violet-500/10 border-violet-500/20",
   },
   watching: {
     label: "Watching",
-    order: 3,
+    order: 2,
     Icon: Play,
     className: "text-sky-400 bg-sky-500/10 border-sky-500/20",
   },
   watched: {
     label: "Watched",
-    order: 4,
+    order: 3,
     Icon: Eye,
     className: "text-[#4cc38a] bg-[#4cc38a]/10 border-[#4cc38a]/25",
   },
   untracked: {
     label: "Untracked",
-    order: 5,
+    order: 4,
     Icon: CircleDashed,
     className: "text-[hsl(var(--muted-foreground))] bg-white/5 border-white/10",
   },
@@ -127,6 +122,14 @@ export function sortMediaItems(
         if (!bd) return -1;
         return ad.localeCompare(bd) * dir;
       }
+      case "genres": {
+        const ag = a.genres[0] ?? "";
+        const bg = b.genres[0] ?? "";
+        if (!ag && !bg) return 0;
+        if (!ag) return 1;
+        if (!bg) return -1;
+        return ag.localeCompare(bg) * dir;
+      }
       case "watch_status": {
         const ao = STATUS_META[a.watch_status]?.order ?? 99;
         const bo = STATUS_META[b.watch_status]?.order ?? 99;
@@ -134,15 +137,11 @@ export function sortMediaItems(
       }
       case "last_watched_at": {
         const al =
-          a.watch_status === "to_watch" ||
-          a.watch_status === "up_next" ||
-          a.watch_status === "untracked"
+          a.watch_status === "to_watch" || a.watch_status === "untracked"
             ? ""
             : (a.last_watched_at ?? "");
         const bl =
-          b.watch_status === "to_watch" ||
-          b.watch_status === "up_next" ||
-          b.watch_status === "untracked"
+          b.watch_status === "to_watch" || b.watch_status === "untracked"
             ? ""
             : (b.last_watched_at ?? "");
         if (!al && !bl) return 0;
@@ -177,6 +176,7 @@ export function MediaTable({
   onSelectStatus,
   onSelectYear,
   onSelectDirector,
+  onSelectGenre,
 }: MediaTableProps) {
   function handleSort(field: SortField) {
     if (sortField === field) {
@@ -203,6 +203,7 @@ export function MediaTable({
       : []),
     { field: "year", label: "Year", className: "w-20" },
     { field: "director", label: "Director" },
+    { field: "genres", label: "Genres" },
     ...(!hideStatusColumn
       ? [{ field: "watch_status" as const, label: "Status", className: "w-36" }]
       : []),
@@ -412,6 +413,30 @@ export function MediaTable({
                   )}
                 </td>
 
+                {/* Genres */}
+                <td className="max-w-[220px] px-3 py-2.5 text-xs text-[hsl(var(--muted-foreground))]">
+                  {item.genres.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {item.genres.slice(0, 3).map((g) => (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectGenre?.(g);
+                          }}
+                          title={`Filter by ${g}`}
+                          className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:border-white/20 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                        >
+                          {g}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+
                 {/* Status */}
                 {!hideStatusColumn && (
                   <td className="px-3 py-2.5">
@@ -442,7 +467,6 @@ export function MediaTable({
                 {!hideLastWatchedColumn && (
                   <td className="px-3 py-2.5 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
                     {item.watch_status === "to_watch" ||
-                    item.watch_status === "up_next" ||
                     item.watch_status === "untracked"
                       ? "—"
                       : formatShortDate(item.last_watched_at)}

@@ -159,8 +159,47 @@ fn list_media(state: State<AppState>, query: MediaQuery) -> Result<Vec<MediaItem
 }
 
 #[tauri::command]
-fn get_media_detail(state: State<AppState>, media_id: i64) -> Result<MediaDetail, String> {
-    state.db.get_media_detail(media_id)
+async fn get_media_detail(
+    state: State<'_, AppState>,
+    media_id: i64,
+) -> Result<MediaDetail, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut detail = db.get_media_detail(media_id)?;
+        let missing: Vec<(i64, String)> = detail
+            .files
+            .iter()
+            .filter(|f| f.duration_secs.is_none())
+            .map(|f| (f.id, f.file_path.clone()))
+            .collect();
+
+        if !missing.is_empty() {
+            let mut updates = Vec::new();
+            for (fid, fpath) in missing {
+                if let Some(secs) = scanner::get_video_duration_secs(std::path::Path::new(&fpath)) {
+                    updates.push((fid, secs));
+                }
+            }
+            if !updates.is_empty() {
+                if let Ok(conn) = db.conn.lock() {
+                    for (fid, secs) in &updates {
+                        let _ = conn.execute(
+                            "UPDATE media_files SET duration_secs = ?1 WHERE id = ?2",
+                            rusqlite::params![secs, fid],
+                        );
+                    }
+                }
+                for f in &mut detail.files {
+                    if let Some((_, secs)) = updates.iter().find(|(id, _)| *id == f.id) {
+                        f.duration_secs = Some(*secs);
+                    }
+                }
+            }
+        }
+        Ok(detail)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

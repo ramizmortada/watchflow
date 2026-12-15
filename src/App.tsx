@@ -9,7 +9,6 @@ import {
   Bookmark,
   CheckCircle2,
   CheckSquare,
-  ChevronsUp,
   CircleDashed,
   Copy,
   Download,
@@ -102,7 +101,8 @@ function loadSavedFilters(): SavedFilters {
       parsed.mediaTypeFilter === "movie" || parsed.mediaTypeFilter === "tv"
         ? parsed.mediaTypeFilter
         : "all";
-    const watchStatus = typeof parsed.watchStatus === "string" ? parsed.watchStatus : "all";
+    const rawStatus = typeof parsed.watchStatus === "string" ? parsed.watchStatus : "all";
+    const watchStatus = rawStatus === "up_next" ? "to_watch" : rawStatus;
     const sortBy =
       typeof parsed.sortBy === "string" && parsed.sortBy.includes(":")
         ? (parsed.sortBy as `${SortField}:${SortDirection}`)
@@ -145,8 +145,6 @@ export function App() {
     localStorage.setItem("watchflow_card_size", mode);
   }
 
-  const gridClass =
-    "grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6";
   const [cmdOpen, setCmdOpen] = useState(false);
   const [scanTarget, setScanTarget] = useState<"movie" | "tv" | "all" | null>(null);
   const scanning = scanTarget !== null;
@@ -162,6 +160,10 @@ export function App() {
   const [changePosterItem, setChangePosterItem] = useState<MediaItem | null>(null);
   const [addFolderOpen, setAddFolderOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+
+  const gridClass = aiOpen
+    ? "grid grid-cols-2 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4"
+    : "grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6";
   const [appVersion, setAppVersion] = useState("");
   const [isMaximized, setIsMaximized] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
@@ -393,8 +395,8 @@ export function App() {
     [allItems],
   );
 
-  const upNextItems = useMemo(
-    () => allItems.filter((i) => i.watch_status === "up_next").slice(0, 12),
+  const toWatchItems = useMemo(
+    () => allItems.filter((i) => i.watch_status === "to_watch").slice(0, 12),
     [allItems],
   );
 
@@ -408,7 +410,6 @@ export function App() {
   const sidebarCounts = useMemo(() => {
     const counts = {
       all: allItems.length,
-      up_next: 0,
       to_watch: 0,
       rewatch: 0,
       watching: 0,
@@ -574,7 +575,7 @@ export function App() {
   }
 
   async function handleBulkWatchStatus(
-    status: "untracked" | "to_watch" | "up_next" | "watching" | "watched" | "rewatch",
+    status: "untracked" | "to_watch" | "watching" | "watched" | "rewatch",
   ) {
     const ids = Array.from(selectedIds);
     for (const id of ids) {
@@ -631,7 +632,7 @@ export function App() {
       if (nextStatus === "watched" && watchStatus !== "watched") {
         setSortBy("last_watched_at:desc");
       } else if (
-        (nextStatus === "up_next" || nextStatus === "to_watch" || nextStatus === "untracked") &&
+        (nextStatus === "to_watch" || nextStatus === "untracked") &&
         sortBy.startsWith("last_watched_at:")
       ) {
         setSortBy("added_at:desc");
@@ -717,6 +718,16 @@ export function App() {
       setWatchStatus("all");
     }
     setDirector(dir);
+  }
+
+  function filterByGenre(g: string) {
+    setSelectedId(null);
+    if (tab !== "library") {
+      setTab("library");
+      setMediaTypeFilter("all");
+      setWatchStatus("all");
+    }
+    setGenre(g);
   }
 
   function openDirectorFilter(dir: string) {
@@ -850,8 +861,7 @@ export function App() {
                 </button>
                 {(
                   [
-                    { id: "up_next", label: "Up Next", Icon: ChevronsUp, color: "text-amber-400" },
-                    { id: "to_watch", label: "To Watch", Icon: Bookmark, color: "text-zinc-300" },
+                    { id: "to_watch", label: "To Watch", Icon: Bookmark, color: "text-amber-400" },
                     { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
                     { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
                     { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
@@ -1153,6 +1163,7 @@ export function App() {
                             }
                             onFilterByYear={filterByYear}
                             onFilterByDirector={filterByDirector}
+                            onFilterByGenre={filterByGenre}
                             selectionMode={selectionMode}
                             selected={selectedIds.has(item.id)}
                             onToggleSelect={toggleSelectId}
@@ -1162,13 +1173,13 @@ export function App() {
                     </section>
                   )}
 
-                  {upNextItems.length > 0 && (
+                  {toWatchItems.length > 0 && (
                     <section className="space-y-3">
                       <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
-                        Up Next
+                        To Watch
                       </h2>
                       <div className={gridClass}>
-                        {upNextItems.map((item) => (
+                        {toWatchItems.map((item) => (
                           <MediaCard
                             key={item.id}
                             item={item}
@@ -1179,6 +1190,7 @@ export function App() {
                             }
                             onFilterByYear={filterByYear}
                             onFilterByDirector={filterByDirector}
+                            onFilterByGenre={filterByGenre}
                             selectionMode={selectionMode}
                             selected={selectedIds.has(item.id)}
                             onToggleSelect={toggleSelectId}
@@ -1205,6 +1217,7 @@ export function App() {
                             }
                             onFilterByYear={filterByYear}
                             onFilterByDirector={filterByDirector}
+                            onFilterByGenre={filterByGenre}
                             selectionMode={selectionMode}
                             selected={selectedIds.has(item.id)}
                             onToggleSelect={toggleSelectId}
@@ -1239,6 +1252,7 @@ export function App() {
                           }
                           onFilterByYear={filterByYear}
                           onFilterByDirector={filterByDirector}
+                          onFilterByGenre={filterByGenre}
                           selectionMode={selectionMode}
                           selected={selectedIds.has(item.id)}
                           onToggleSelect={toggleSelectId}
@@ -1388,8 +1402,7 @@ export function App() {
                     <option value="title:desc">Title (Z–A)</option>
                     <option value="director:asc">Director (A–Z)</option>
                     <option value="director:desc">Director (Z–A)</option>
-                    {watchStatus !== "up_next" &&
-                      watchStatus !== "to_watch" &&
+                    {watchStatus !== "to_watch" &&
                       watchStatus !== "untracked" && (
                         <>
                           <option value="last_watched_at:desc">Last Watched (Newest)</option>
@@ -1448,7 +1461,6 @@ export function App() {
                   hideTypeColumn={mediaTypeFilter !== "all"}
                   hideStatusColumn={watchStatus !== "all"}
                   hideLastWatchedColumn={
-                    watchStatus === "up_next" ||
                     watchStatus === "to_watch" ||
                     watchStatus === "untracked"
                   }
@@ -1456,6 +1468,7 @@ export function App() {
                   onSelectStatus={(status) => switchTab("library", status)}
                   onSelectYear={filterByYear}
                   onSelectDirector={filterByDirector}
+                  onSelectGenre={filterByGenre}
                 />
               ) : (
                 <div className={gridClass}>
@@ -1470,6 +1483,7 @@ export function App() {
                       }
                       onFilterByYear={filterByYear}
                       onFilterByDirector={filterByDirector}
+                      onFilterByGenre={filterByGenre}
                       selectionMode={selectionMode}
                       selected={selectedIds.has(item.id)}
                       onToggleSelect={toggleSelectId}
@@ -1657,8 +1671,7 @@ export function App() {
             disabled={selectedIds.size === 0}
             value="placeholder"
             icons={{
-              up_next: <ChevronsUp className="h-3.5 w-3.5 text-amber-400" strokeWidth={2} />,
-              to_watch: <Bookmark className="h-3.5 w-3.5 text-zinc-300" strokeWidth={1.75} />,
+              to_watch: <Bookmark className="h-3.5 w-3.5 text-amber-400" strokeWidth={1.75} />,
               rewatch: <RotateCcw className="h-3.5 w-3.5 text-violet-400" strokeWidth={1.75} />,
               watching: <Play className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.75} />,
               watched: <Eye className="h-3.5 w-3.5 text-[#4cc38a]" strokeWidth={1.75} />,
@@ -1671,7 +1684,6 @@ export function App() {
                   val as
                     | "untracked"
                     | "to_watch"
-                    | "up_next"
                     | "watching"
                     | "watched"
                     | "rewatch",
@@ -1680,7 +1692,6 @@ export function App() {
             }}
           >
             <option value="placeholder">Set Status</option>
-            <option value="up_next">Up Next</option>
             <option value="to_watch">To Watch</option>
             <option value="rewatch">To Rewatch</option>
             <option value="watching">Watching</option>

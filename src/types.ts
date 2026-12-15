@@ -38,7 +38,7 @@ export interface MediaItem {
   runtime: number | null;
   poster_local_path: string | null;
   backdrop_local_path: string | null;
-  watch_status: "untracked" | "to_watch" | "up_next" | "watching" | "watched" | "rewatch";
+  watch_status: "untracked" | "to_watch" | "watching" | "watched" | "rewatch";
   last_watched_at: string | null;
   added_at: string;
   resolution: string | null;
@@ -63,6 +63,7 @@ export interface MediaFile {
   episode: number | null;
   episode_title: string | null;
   resolution: string | null;
+  duration_secs: number | null;
   has_subtitles: boolean;
   watched: boolean;
   last_watched_at: string | null;

@@ -1,4 +1,4 @@
-import { Check, ChevronsUp, Eye, Film, Play, RotateCcw, Tv } from "lucide-react";
+import { Check, Eye, Film, Play, RotateCcw, Tv } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import type { MediaItem } from "@/types";
 import { cn } from "@/lib/utils";
@@ -10,6 +10,7 @@ interface MediaCardProps {
   onContextMenu?: (e: React.MouseEvent, item: MediaItem) => void;
   onFilterByYear?: (year: number) => void;
   onFilterByDirector?: (director: string) => void;
+  onFilterByGenre?: (genre: string) => void;
   selectionMode?: boolean;
   selected?: boolean;
   onToggleSelect?: (id: number) => void;
@@ -22,6 +23,7 @@ export function MediaCard({
   onContextMenu,
   onFilterByYear,
   onFilterByDirector,
+  onFilterByGenre,
   selectionMode = false,
   selected = false,
   onToggleSelect,
@@ -114,14 +116,6 @@ export function MediaCard({
               className="flex h-5 w-5 items-center justify-center rounded-full bg-[#4cc38a] text-zinc-950"
             >
               <Eye className="h-3 w-3" strokeWidth={2} />
-            </span>
-          )}
-          {item.watch_status === "up_next" && (
-            <span
-              title="Up Next"
-              className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-200 text-zinc-950"
-            >
-              <ChevronsUp className="h-3 w-3" strokeWidth={2.5} />
             </span>
           )}
           {item.watch_status === "rewatch" && (
@@ -222,6 +216,34 @@ export function MediaCard({
               </span>
             )}
           </p>
+          {item.genres.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {item.genres.slice(0, 3).map((g) =>
+                !selectionMode && onFilterByGenre ? (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={(e) => {
+                      if (e.ctrlKey || e.metaKey) return;
+                      e.stopPropagation();
+                      onFilterByGenre(g);
+                    }}
+                    title={`Filter by ${g}`}
+                    className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:border-white/20 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                  >
+                    {g}
+                  </button>
+                ) : (
+                  <span
+                    key={g}
+                    className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
+                  >
+                    {g}
+                  </span>
+                ),
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

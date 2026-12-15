@@ -243,12 +243,14 @@ pub async fn apply_tmdb_match(
             .as_deref()
             .or(detail.first_air_date.as_deref()),
     );
-    let genres: Vec<String> = detail
-        .genres
-        .unwrap_or_default()
-        .into_iter()
-        .map(|g| g.name)
-        .collect();
+    let genres: Vec<String> = crate::db::normalize_genres(
+        detail
+            .genres
+            .unwrap_or_default()
+            .into_iter()
+            .map(|g| g.name)
+            .collect(),
+    );
 
     let mut director: Option<String> = None;
     let mut cast_members: Vec<String> = Vec::new();

@@ -7,6 +7,30 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+pub fn normalize_genres(raw: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for g in raw {
+        let parts: &[&str] = match g.trim() {
+            "Action & Adventure" => &["Action", "Adventure"],
+            "Sci-Fi & Fantasy" => &["Sci-Fi", "Fantasy"],
+            "Science Fiction" => &["Sci-Fi"],
+            "War & Politics" => &["War", "Politics"],
+            other => {
+                if !other.is_empty() && !out.iter().any(|x| x == other) {
+                    out.push(other.to_string());
+                }
+                continue;
+            }
+        };
+        for p in parts {
+            if !out.iter().any(|x| x == p) {
+                out.push((*p).to_string());
+            }
+        }
+    }
+    out
+}
+
 pub struct Database {
     pub conn: Mutex<Connection>,
 }
@@ -132,14 +156,56 @@ impl Database {
             .map_err(|e| e.to_string())?;
         }
 
+        // Ensure duration_secs column exists on media_files
+        let has_duration_col: bool = {
+            let mut stmt = conn
+                .prepare("PRAGMA table_info(media_files)")
+                .map_err(|e| e.to_string())?;
+            let names: Vec<String> = stmt
+                .query_map([], |r| r.get::<_, String>(1))
+                .map_err(|e| e.to_string())?
+                .filter_map(|r| r.ok())
+                .collect();
+            names.iter().any(|n| n == "duration_secs")
+        };
+        if !has_duration_col {
+            conn.execute("ALTER TABLE media_files ADD COLUMN duration_secs INTEGER", [])
+                .map_err(|e| e.to_string())?;
+        }
+
         // Migrate legacy watch_status values to updated terminology
         conn.execute_batch(
             "
-            UPDATE media_items SET watch_status = 'up_next' WHERE watch_status = 'plan_to_watch';
-            UPDATE media_items SET watch_status = 'to_watch' WHERE watch_status = 'unwatched';
+            UPDATE media_items SET watch_status = 'to_watch' WHERE watch_status IN ('plan_to_watch', 'unwatched', 'up_next');
             ",
         )
         .map_err(|e| e.to_string())?;
+
+        // Standardize combined TMDB TV genres and simplify "Science Fiction" -> "Sci-Fi"
+        {
+            let mut stmt = conn
+                .prepare("SELECT id, genres_json FROM media_items WHERE genres_json LIKE '%&%' OR genres_json LIKE '%Science Fiction%'")
+                .map_err(|e| e.to_string())?;
+            let rows: Vec<(i64, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| e.to_string())?
+                .filter_map(|r| r.ok())
+                .collect();
+
+            for (id, raw_json) in rows {
+                if let Ok(parsed) = serde_json::from_str::<Vec<String>>(&raw_json) {
+                    let normalized = normalize_genres(parsed);
+                    if let Ok(next_json) = serde_json::to_string(&normalized) {
+                        if next_json != raw_json {
+                            let _ = conn.execute(
+                                "UPDATE media_items SET genres_json = ?1 WHERE id = ?2",
+                                params![next_json, id],
+                            );
+                        }
+                    }
+                }
+            }
+        }
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -649,7 +715,7 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT id, media_item_id, folder_id, file_path, file_name, file_size,
-                        season, episode, episode_title, resolution, has_subtitles,
+                        season, episode, episode_title, resolution, duration_secs, has_subtitles,
                         watched, last_watched_at, added_at
                  FROM media_files
                  WHERE media_item_id = ?1
@@ -670,10 +736,11 @@ impl Database {
                     episode: row.get(7)?,
                     episode_title: row.get(8)?,
                     resolution: row.get(9)?,
-                    has_subtitles: row.get::<_, i64>(10)? != 0,
-                    watched: row.get::<_, i64>(11)? != 0,
-                    last_watched_at: row.get(12)?,
-                    added_at: row.get(13)?,
+                    duration_secs: row.get(10)?,
+                    has_subtitles: row.get::<_, i64>(11)? != 0,
+                    watched: row.get::<_, i64>(12)? != 0,
+                    last_watched_at: row.get(13)?,
+                    added_at: row.get(14)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -770,7 +837,7 @@ impl Database {
             )
             .map_err(|e| e.to_string())?;
         } else {
-            // For up_next and rewatch, preserve existing last_watched_at (do not fabricate a watch date)
+            // For rewatch, preserve existing last_watched_at (do not fabricate a watch date)
             conn.execute(
                 "UPDATE media_items SET watch_status = ?1 WHERE id = ?2",
                 params![status, media_id],

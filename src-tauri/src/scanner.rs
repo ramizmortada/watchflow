@@ -23,6 +23,57 @@ fn emit_progress(app: &tauri::AppHandle, stage: &str, message: String, current: 
     );
 }
 
+#[cfg(windows)]
+pub fn get_video_duration_secs(path: &Path) -> Option<i64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{GUID, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+    use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
+
+    const PKEY_MEDIA_DURATION: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0x64440490_4c8b_11d1_8b70_080036b11a03),
+        pid: 3,
+    };
+
+    if !path.is_file() {
+        return None;
+    }
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = hr.is_ok();
+        let result = (|| -> Option<i64> {
+            let item: IShellItem2 =
+                SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
+            let duration_100ns = item.GetUInt64(&PKEY_MEDIA_DURATION).ok()?;
+            let secs = (duration_100ns / 10_000_000) as i64;
+            if secs > 0 {
+                Some(secs)
+            } else {
+                None
+            }
+        })();
+        if should_uninit {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(not(windows))]
+pub fn get_video_duration_secs(_path: &Path) -> Option<i64> {
+    None
+}
+
 fn is_ignored_dir(name: &str) -> bool {
     matches!(
         name.to_lowercase().as_str(),
@@ -717,7 +768,43 @@ fn upsert_scanned_file(
         return Ok((false, mid, !has_tmdb));
     }
 
+    // Check if this exact file (same file_name and file_size) was moved from a path that no longer exists
+    let mut move_stmt = conn
+        .prepare("SELECT id, media_item_id, file_path FROM media_files WHERE file_name = ?1 AND file_size = ?2")
+        .map_err(|e| e.to_string())?;
+    let move_candidates: Vec<(i64, i64, String)> = move_stmt
+        .query_map(params![file_name, file_size], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(move_stmt);
+
+    if let Some((fid, mid, _)) = move_candidates
+        .into_iter()
+        .find(|(_, _, old_path)| !Path::new(old_path).exists())
+    {
+        let has_subs = detect_subtitles(raw_path);
+        conn.execute(
+            "UPDATE media_files SET file_path = ?1, folder_id = ?2, has_subtitles = ?3 WHERE id = ?4",
+            params![file_path, folder_id, if has_subs { 1 } else { 0 }, fid],
+        )
+        .map_err(|e| e.to_string())?;
+
+        let has_tmdb: bool = conn
+            .query_row(
+                "SELECT tmdb_id IS NOT NULL FROM media_items WHERE id = ?1",
+                params![mid],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+
+        return Ok((false, mid, !has_tmdb));
+    }
+
     let has_subtitles = detect_subtitles(raw_path);
+    let duration_secs = get_video_duration_secs(raw_path);
     let now = Utc::now().to_rfc3339();
 
     let existing_item: Option<(i64, bool)> = conn
@@ -742,8 +829,8 @@ fn upsert_scanned_file(
     };
 
     conn.execute(
-        "INSERT INTO media_files (media_item_id, folder_id, file_path, file_name, file_size, season, episode, resolution, has_subtitles, added_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO media_files (media_item_id, folder_id, file_path, file_name, file_size, season, episode, resolution, duration_secs, has_subtitles, added_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             media_item_id,
             folder_id,
@@ -753,6 +840,7 @@ fn upsert_scanned_file(
             season,
             episode,
             resolution,
+            duration_secs,
             if has_subtitles { 1 } else { 0 },
             now
         ],
