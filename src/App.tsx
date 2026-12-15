@@ -17,6 +17,7 @@ import {
   Copy,
   Download,
   Eye,
+  EyeOff,
   Film,
   Flame,
   FolderCheck,
@@ -157,6 +158,17 @@ export function App() {
     const saved = localStorage.getItem("watchflow_card_size");
     return saved === "table" ? "table" : "medium";
   });
+  const [dimWatched, setDimWatched] = useState<boolean>(() => {
+    return localStorage.getItem("watchflow_dim_watched") === "true";
+  });
+
+  function toggleDimWatched() {
+    setDimWatched((prev) => {
+      const next = !prev;
+      localStorage.setItem("watchflow_dim_watched", String(next));
+      return next;
+    });
+  }
 
   function updateViewMode(mode: ViewMode) {
     setViewMode(mode);
@@ -1504,6 +1516,19 @@ export function App() {
                     ))}
                   </div>
                   <Button
+                    variant={dimWatched ? "secondary" : "outline"}
+                    size="sm"
+                    onClick={toggleDimWatched}
+                    title={dimWatched ? "Show watched titles at full brightness" : "Dim watched titles"}
+                    className="px-2.5"
+                  >
+                    {dimWatched ? (
+                      <EyeOff className="h-3.5 w-3.5 text-[#4cc38a]" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                  <Button
                     variant="outline"
                     size="sm"
                     onClick={() => setAddFolderOpen(true)}
@@ -1623,6 +1648,7 @@ export function App() {
                     watchStatus === "to_watch" ||
                     watchStatus === "untracked"
                   }
+                  dimWatched={dimWatched}
                   onSelectMediaType={(type) => setMediaTypeFilter(type)}
                   onSelectStatus={(status) => switchTab("library", status)}
                   onSelectYear={filterByYear}
@@ -1646,6 +1672,7 @@ export function App() {
                       selectionMode={selectionMode}
                       selected={selectedIds.has(item.id)}
                       onToggleSelect={toggleSelectId}
+                      dimWatched={dimWatched}
                     />
                   ))}
                 </div>

@@ -13,12 +13,13 @@ import {
 } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import type { MediaItem } from "@/types";
-import { cn } from "@/lib/utils";
+import { cn, formatDuration } from "@/lib/utils";
 
 export type SortField =
   | "title"
   | "media_type"
   | "year"
+  | "runtime"
   | "director"
   | "genres"
   | "watch_status"
@@ -41,6 +42,7 @@ interface MediaTableProps {
   hideTypeColumn?: boolean;
   hideStatusColumn?: boolean;
   hideLastWatchedColumn?: boolean;
+  dimWatched?: boolean;
   onSelectMediaType?: (type: "movie" | "tv") => void;
   onSelectStatus?: (status: MediaItem["watch_status"]) => void;
   onSelectYear?: (year: number) => void;
@@ -114,6 +116,11 @@ export function sortMediaItems(
         const by = b.year ?? -Infinity;
         return (ay - by) * dir;
       }
+      case "runtime": {
+        const ar = a.runtime ?? -Infinity;
+        const br = b.runtime ?? -Infinity;
+        return (ar - br) * dir;
+      }
       case "director": {
         const ad = a.director ?? "";
         const bd = b.director ?? "";
@@ -173,6 +180,7 @@ export function MediaTable({
   hideTypeColumn = false,
   hideStatusColumn = false,
   hideLastWatchedColumn = false,
+  dimWatched = false,
   onSelectMediaType,
   onSelectStatus,
   onSelectYear,
@@ -203,6 +211,7 @@ export function MediaTable({
       ? [{ field: "media_type" as const, label: "Type", className: "w-24" }]
       : []),
     { field: "year", label: "Year", className: "w-20" },
+    { field: "runtime", label: "Duration", className: "w-24" },
     { field: "director", label: "Director" },
     { field: "genres", label: "Genres" },
     ...(!hideStatusColumn
@@ -282,10 +291,11 @@ export function MediaTable({
                   }
                 }}
                 className={cn(
-                  "group select-none transition-colors duration-100 cursor-pointer",
+                  "group select-none transition-[colors,opacity] duration-100 cursor-pointer",
                   selected
                     ? "bg-[hsl(var(--primary))]/10 hover:bg-[hsl(var(--primary))]/15"
                     : "hover:bg-[hsl(var(--accent))]/40",
+                  dimWatched && item.watch_status === "watched" && "opacity-45 hover:opacity-100",
                 )}
               >
                 {showCheckboxes && (
@@ -393,6 +403,13 @@ export function MediaTable({
                   ) : (
                     "—"
                   )}
+                </td>
+
+                {/* Duration */}
+                <td className="px-3 py-2.5 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                  {item.runtime != null && item.runtime > 0
+                    ? formatDuration(item.runtime)
+                    : "—"}
                 </td>
 
                 {/* Director */}

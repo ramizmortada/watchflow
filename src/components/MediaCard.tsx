@@ -1,7 +1,7 @@
 import { Check, Eye, Film, Play, RotateCcw, Tv } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import type { MediaItem } from "@/types";
-import { cn } from "@/lib/utils";
+import { cn, formatDuration } from "@/lib/utils";
 
 interface MediaCardProps {
   item: MediaItem;
@@ -14,6 +14,7 @@ interface MediaCardProps {
   selectionMode?: boolean;
   selected?: boolean;
   onToggleSelect?: (id: number) => void;
+  dimWatched?: boolean;
 }
 
 export function MediaCard({
@@ -27,6 +28,7 @@ export function MediaCard({
   selectionMode = false,
   selected = false,
   onToggleSelect,
+  dimWatched = false,
 }: MediaCardProps) {
   const posterUrl = localImageUrl(item.poster_local_path);
   const playTarget =
@@ -54,10 +56,11 @@ export function MediaCard({
         }
       }}
       className={cn(
-        "group relative flex select-none flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer",
+        "group relative flex select-none flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))] transition-[colors,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer",
         selected
           ? "border-[hsl(var(--primary))] ring-2 ring-[hsl(var(--primary))]/40"
           : "border-[hsl(var(--border))] hover:border-white/20",
+        dimWatched && item.watch_status === "watched" && "opacity-45 hover:opacity-100",
       )}
     >
       <div className="relative aspect-[2/3] w-full overflow-hidden isolate bg-[hsl(var(--card))]">
@@ -110,22 +113,29 @@ export function MediaCard({
             )}
           </div>
 
-          {item.watch_status === "watched" && (
-            <span
-              title="Watched"
-              className="flex h-5 w-5 items-center justify-center rounded-full bg-[#4cc38a] text-zinc-950"
-            >
-              <Eye className="h-3 w-3" strokeWidth={2} />
-            </span>
-          )}
-          {item.watch_status === "rewatch" && (
-            <span
-              title="To Rewatch"
-              className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-300 text-zinc-950"
-            >
-              <RotateCcw className="h-3 w-3" strokeWidth={2} />
-            </span>
-          )}
+          <div className="flex items-center gap-1">
+            {item.runtime != null && item.runtime > 0 && (
+              <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100 tabular-nums">
+                {formatDuration(item.runtime)}
+              </span>
+            )}
+            {item.watch_status === "watched" && (
+              <span
+                title="Watched"
+                className="flex h-5 w-5 items-center justify-center rounded-full bg-[#4cc38a] text-zinc-950"
+              >
+                <Eye className="h-3 w-3" strokeWidth={2} />
+              </span>
+            )}
+            {item.watch_status === "rewatch" && (
+              <span
+                title="To Rewatch"
+                className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-300 text-zinc-950"
+              >
+                <RotateCcw className="h-3 w-3" strokeWidth={2} />
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Hover play overlay */}
