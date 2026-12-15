@@ -4,7 +4,7 @@ A fast, local-first desktop media library explorer for Windows built with **Taur
 
 Watchflow indexes your local movie and TV show folders, enriches them with posters, metadata, and ratings from TMDB, tracks watch progress, and includes **AI Companion** — an optional mood-based recommendation sidebar powered by Gemini.
 
-![Watchflow](public/preview.png)
+![Watchflow](public/preview-v2.png)
 
 ## Features
 
