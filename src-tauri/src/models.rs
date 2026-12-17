@@ -22,6 +22,12 @@ pub struct AppSettings {
     pub tv_search_source: String, // "both" | "eztv" | "qbt_plugins"
     #[serde(default = "default_eztv_base_url")]
     pub eztv_base_url: String,
+    #[serde(default = "default_subtitle_language")]
+    pub subtitle_language: String,
+    #[serde(default)]
+    pub auto_download_subtitles: bool,
+    #[serde(default)]
+    pub subdl_api_key: String,
 }
 
 fn default_gemini_model() -> String {
@@ -33,7 +39,7 @@ fn default_qbt_url() -> String {
 }
 
 fn default_yts_base_url() -> String {
-    "https://yts.mx".to_string()
+    "https://yts.pw".to_string()
 }
 
 fn default_tv_search_source() -> String {
@@ -42,6 +48,10 @@ fn default_tv_search_source() -> String {
 
 fn default_eztv_base_url() -> String {
     "https://eztvx.to".to_string()
+}
+
+fn default_subtitle_language() -> String {
+    "English,Arabic".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -376,4 +386,16 @@ pub struct TmdbTvEpisode {
     pub air_date: Option<String>,
     pub runtime: Option<i32>,
     pub still_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubtitleOption {
+    pub id: String,
+    pub source: String, // "subdl"
+    pub language: String,
+    pub release_name: String,
+    pub rating: i32,
+    pub download_url: String,
+    pub is_hi: bool,
+    pub match_score: i32,
 }

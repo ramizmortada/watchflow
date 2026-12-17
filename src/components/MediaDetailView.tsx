@@ -32,7 +32,12 @@ import {
   Wrench,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import type { DiscoverDetailTarget, MediaFile, UnifiedTorrentOption } from "@/types";
+import type {
+  DiscoverDetailTarget,
+  MediaFile,
+  SubtitleOption,
+  UnifiedTorrentOption,
+} from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
@@ -205,6 +210,17 @@ export function MediaDetailView({
   const [activeSeason, setActiveSeason] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [showDownloadOptions, setShowDownloadOptions] = useState(false);
+  const [showSubtitlesPicker, setShowSubtitlesPicker] = useState(false);
+  const [subtitleTarget, setSubtitleTarget] = useState<{
+    filePath: string;
+    label: string;
+    season?: number | null;
+    episode?: number | null;
+  } | null>(null);
+  const [subActiveLangTab, setSubActiveLangTab] = useState<string>("all");
+  const [downloadingSubId, setDownloadingSubId] = useState<string | null>(null);
+  const subtitleSectionRef = useRef<HTMLDivElement>(null);
+  const autoSubAttemptedRef = useRef<number | null>(null);
 
   // Download options state
   const [selectedProvider, setSelectedProvider] = useState<"all" | "yts" | "eztv" | "qbt">("all");
@@ -232,6 +248,9 @@ export function MediaDetailView({
     setSelectedOption(null);
     setAddError(null);
     setShowDownloadOptions(false);
+    setShowSubtitlesPicker(false);
+    setSubtitleTarget(null);
+    setSubActiveLangTab("all");
   }, [effectiveMediaId, discoverTarget?.tmdbId, discoverTarget?.mediaType]);
 
   const { data, isLoading } = useQuery({
@@ -318,6 +337,115 @@ export function MediaDetailView({
       setSavePath((prev) => prev || matched.path);
     }
   }, [folders, mediaType]);
+
+  const { data: appSettings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.getSettings,
+    staleTime: 60_000,
+  });
+
+  const configuredSubLanguages = useMemo(() => {
+    const raw = appSettings?.subtitle_language || "English,Arabic";
+    const list = raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return list.length > 0 ? list : ["English", "Arabic"];
+  }, [appSettings?.subtitle_language]);
+
+  const effectiveSubLanguagesCsv = configuredSubLanguages.join(",");
+  const activeSubFilePath =
+    subtitleTarget?.filePath ?? (mediaType === "movie" ? playTarget : null);
+
+  const {
+    data: subtitleOptions = [],
+    isLoading: loadingSubtitles,
+    isError: subtitleError,
+    error: subtitleErrorObj,
+    refetch: refetchSubtitles,
+  } = useQuery({
+    queryKey: [
+      "subtitles-search",
+      item?.id,
+      activeSubFilePath,
+      subtitleTarget?.season ?? null,
+      subtitleTarget?.episode ?? null,
+      effectiveSubLanguagesCsv,
+    ],
+    queryFn: () =>
+      api.searchSubtitles({
+        mediaId: item!.id,
+        filePath: activeSubFilePath!,
+        season: subtitleTarget?.season ?? null,
+        episode: subtitleTarget?.episode ?? null,
+        language: effectiveSubLanguagesCsv,
+      }),
+    enabled:
+      Boolean(item && activeSubFilePath && (item.tmdb_id || mediaType === "movie")) &&
+      (showSubtitlesPicker ||
+        Boolean(
+          mediaType === "movie" &&
+            appSettings?.auto_download_subtitles &&
+            !item?.has_subtitles,
+        )),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const subtitleLanguageTabs = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of subtitleOptions) {
+      counts.set(s.language, (counts.get(s.language) ?? 0) + 1);
+    }
+    const orderedLangs = Array.from(
+      new Set([...configuredSubLanguages, ...Array.from(counts.keys())]),
+    ).filter((l) => (counts.get(l) ?? 0) > 0 || configuredSubLanguages.includes(l));
+
+    return [
+      { id: "all", label: "All", count: subtitleOptions.length },
+      ...orderedLangs.map((lang) => ({
+        id: lang,
+        label: lang,
+        count: counts.get(lang) ?? 0,
+      })),
+    ];
+  }, [subtitleOptions, configuredSubLanguages]);
+
+  const filteredSubtitles = useMemo(() => {
+    if (subActiveLangTab === "all") return subtitleOptions;
+    return subtitleOptions.filter(
+      (s) => s.language.toLowerCase() === subActiveLangTab.toLowerCase(),
+    );
+  }, [subtitleOptions, subActiveLangTab]);
+
+  useEffect(() => {
+    if (
+      !item ||
+      !playTarget ||
+      mediaType !== "movie" ||
+      item.has_subtitles ||
+      !appSettings?.auto_download_subtitles ||
+      subtitleOptions.length === 0 ||
+      autoSubAttemptedRef.current === item.id
+    ) {
+      return;
+    }
+    autoSubAttemptedRef.current = item.id;
+    const best = subtitleOptions[0];
+    api
+      .downloadSubtitle({
+        mediaId: item.id,
+        filePath: playTarget,
+        downloadUrl: best.download_url,
+        language: best.language,
+      })
+      .then(() => {
+        refresh();
+        showToast(`Auto-downloaded ${best.language} subtitle`);
+      })
+      .catch(() => {
+        // silent fallback if auto-download fails
+      });
+  }, [item, playTarget, mediaType, appSettings?.auto_download_subtitles, subtitleOptions]);
 
   // Torrent search options (auto-open for non-library items; triggered on demand for library items)
   const shouldFetchTorrents = !isInLibrary || showDownloadOptions;
@@ -685,6 +813,32 @@ export function MediaDetailView({
                 >
                   <Wrench className="h-3.5 w-3.5" />
                   Fix Match
+                </Button>
+              )}
+              {isInLibrary && mediaType === "movie" && playTarget && (
+                <Button
+                  variant={showSubtitlesPicker ? "secondary" : "outline"}
+                  size="sm"
+                  onClick={() => {
+                    if (!showSubtitlesPicker) {
+                      setSubtitleTarget({
+                        filePath: playTarget,
+                        label: title,
+                      });
+                      setShowSubtitlesPicker(true);
+                      setTimeout(() => {
+                        subtitleSectionRef.current?.scrollIntoView({
+                          behavior: "smooth",
+                          block: "start",
+                        });
+                      }, 50);
+                    } else {
+                      setShowSubtitlesPicker(false);
+                    }
+                  }}
+                >
+                  <Subtitles className="h-3.5 w-3.5" />
+                  Subtitles
                 </Button>
               )}
               <Button
@@ -1098,17 +1252,45 @@ export function MediaDetailView({
                           )}
                         </div>
 
-                        <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 p-3">
-                          <p className="truncate text-sm font-medium" title={cardTitle}>
-                            {cardTitle}
-                          </p>
-                          {showSubtitle && (
-                            <span
-                              className="truncate text-[11px] text-[hsl(var(--muted-foreground))]"
-                              title={file.file_name}
-                            >
-                              {file.file_name}
-                            </span>
+                        <div className="flex min-w-0 flex-1 items-center justify-between gap-2 p-3">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium" title={cardTitle}>
+                              {cardTitle}
+                            </p>
+                            {showSubtitle && (
+                              <span
+                                className="block truncate text-[11px] text-[hsl(var(--muted-foreground))]"
+                                title={file.file_name}
+                              >
+                                {file.file_name}
+                              </span>
+                            )}
+                          </div>
+                          {item && (
+                            <Tooltip content="Find Subtitles" side="top">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSubtitleTarget({
+                                    filePath: file.file_path,
+                                    label: epCode,
+                                    season: ep.season_number,
+                                    episode: ep.episode_number,
+                                  });
+                                  setShowSubtitlesPicker(true);
+                                  setTimeout(() => {
+                                    subtitleSectionRef.current?.scrollIntoView({
+                                      behavior: "smooth",
+                                      block: "start",
+                                    });
+                                  }, 50);
+                                }}
+                                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--muted-foreground))] transition hover:text-[hsl(var(--foreground))] cursor-pointer"
+                              >
+                                <Subtitles className="h-3.5 w-3.5" />
+                              </button>
+                            </Tooltip>
                           )}
                         </div>
                       </div>
@@ -1654,6 +1836,131 @@ export function MediaDetailView({
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {item && showSubtitlesPicker && activeSubFilePath && (
+        <div
+          ref={subtitleSectionRef}
+          className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-medium text-[hsl(var(--foreground))]">
+                Subtitles{subtitleTarget ? ` · ${subtitleTarget.label}` : ""}
+              </h2>
+              <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                Powered by SubDL. Languages are configured in Settings.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <SegmentedTabs
+                ariaLabel="Subtitle Languages"
+                value={subActiveLangTab}
+                onChange={(val) => setSubActiveLangTab(val)}
+                items={subtitleLanguageTabs}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => refetchSubtitles()}
+                disabled={loadingSubtitles}
+              >
+                {loadingSubtitles ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                Refresh
+              </Button>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            {loadingSubtitles ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-sm text-[hsl(var(--muted-foreground))]">
+                <Loader2 className="h-4 w-4 animate-spin text-[hsl(var(--primary))]" />
+                Searching SubDL...
+              </div>
+            ) : subtitleError ? (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
+                {subtitleErrorObj instanceof Error
+                  ? subtitleErrorObj.message
+                  : String(subtitleErrorObj)}
+              </div>
+            ) : filteredSubtitles.length === 0 ? (
+              <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/40 p-6 text-center text-xs text-[hsl(var(--muted-foreground))]">
+                No subtitles found for{" "}
+                {subActiveLangTab === "all"
+                  ? configuredSubLanguages.join(" / ")
+                  : subActiveLangTab}
+                .
+              </div>
+            ) : (
+              <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
+                {filteredSubtitles.map((sub: SubtitleOption, idx: number) => (
+                  <div
+                    key={sub.id}
+                    className={cn(
+                      "flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 transition",
+                      idx === 0
+                        ? "border-emerald-500/35 bg-emerald-500/[0.06]"
+                        : "border-[hsl(var(--border))] bg-[hsl(var(--background))]/40",
+                    )}
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="secondary">{sub.language}</Badge>
+                        {idx === 0 && (
+                          <Badge variant="success">Best Match</Badge>
+                        )}
+                        {sub.is_hi && (
+                          <Badge variant="outline">HI</Badge>
+                        )}
+                      </div>
+                      <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                        {sub.release_name}
+                      </div>
+                    </div>
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={idx === 0 ? "default" : "outline"}
+                      disabled={downloadingSubId !== null}
+                      onClick={async () => {
+                        setDownloadingSubId(sub.id);
+                        try {
+                          const saved = await api.downloadSubtitle({
+                            mediaId: item.id,
+                            filePath: activeSubFilePath,
+                            downloadUrl: sub.download_url,
+                            language: sub.language,
+                            season: subtitleTarget?.season ?? null,
+                            episode: subtitleTarget?.episode ?? null,
+                          });
+                          await refresh();
+                          showToast(`Saved subtitle: ${saved.split(/[\\/]/).pop()}`);
+                        } catch (err) {
+                          showToast(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setDownloadingSubId(null);
+                        }
+                      }}
+                    >
+                      {downloadingSubId === sub.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      Download
+                    </Button>
+                  </div>
+                ))}
               </div>
             )}
           </div>

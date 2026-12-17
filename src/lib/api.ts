@@ -13,6 +13,7 @@ import type {
   MediaQuery,
   MoodUpdateItem,
   ScanResult,
+  SubtitleOption,
   TmdbPosterOption,
   TmdbSearchCandidate,
   TmdbTvEpisode,
@@ -256,4 +257,34 @@ export const api = {
   getLaunchAtStartup: () => invoke<boolean>("get_launch_at_startup"),
   setLaunchAtStartup: (enabled: boolean) =>
     invoke<boolean>("set_launch_at_startup", { enabled }),
+  searchSubtitles: (params: {
+    mediaId: number;
+    filePath: string;
+    season?: number | null;
+    episode?: number | null;
+    language?: string | null;
+  }) =>
+    invoke<SubtitleOption[]>("search_subtitles", {
+      mediaId: params.mediaId,
+      filePath: params.filePath,
+      season: params.season ?? null,
+      episode: params.episode ?? null,
+      language: params.language ?? null,
+    }),
+  downloadSubtitle: (params: {
+    mediaId: number;
+    filePath: string;
+    downloadUrl: string;
+    language: string;
+    season?: number | null;
+    episode?: number | null;
+  }) =>
+    invoke<string>("download_subtitle", {
+      mediaId: params.mediaId,
+      filePath: params.filePath,
+      downloadUrl: params.downloadUrl,
+      language: params.language,
+      season: params.season ?? null,
+      episode: params.episode ?? null,
+    }),
 };

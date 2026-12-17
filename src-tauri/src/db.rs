@@ -616,7 +616,7 @@ impl Database {
             .optional()
             .map_err(|e| e.to_string())?
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "https://yts.mx".to_string());
+            .unwrap_or_else(|| "https://yts.pw".to_string());
 
         let tv_search_source = conn
             .query_row(
@@ -640,6 +640,38 @@ impl Database {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "https://eztvx.to".to_string());
 
+        let subtitle_language = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'subtitle_language'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "English,Arabic".to_string());
+
+        let auto_download_subtitles = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'auto_download_subtitles'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .map(|v| v == "true")
+            .unwrap_or(false);
+
+        let subdl_api_key = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'subdl_api_key'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+
         Ok(AppSettings {
             tmdb_api_key,
             player_path,
@@ -652,6 +684,9 @@ impl Database {
             yts_base_url,
             tv_search_source,
             eztv_base_url,
+            subtitle_language,
+            auto_download_subtitles,
+            subdl_api_key,
         })
     }
 
@@ -721,6 +756,34 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('eztv_base_url', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![settings.eztv_base_url.trim().trim_end_matches('/')],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('subtitle_language', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.subtitle_language.trim()],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('auto_download_subtitles', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![if settings.auto_download_subtitles { "true" } else { "false" }],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('subdl_api_key', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.subdl_api_key.trim()],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn mark_file_has_subtitles(&self, _media_id: i64, file_path: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE media_files SET has_subtitles = 1 WHERE file_path = ?1",
+            params![file_path],
         )
         .map_err(|e| e.to_string())?;
         Ok(())

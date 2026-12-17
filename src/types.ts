@@ -10,6 +10,9 @@ export interface AppSettings {
   yts_base_url: string;
   tv_search_source: "both" | "eztv" | "qbt_plugins";
   eztv_base_url: string;
+  subtitle_language: string;
+  auto_download_subtitles: boolean;
+  subdl_api_key: string;
 }
 
 export interface AiChatMessage {
@@ -294,6 +297,17 @@ export interface TmdbTvEpisode {
   air_date: string | null;
   runtime: number | null;
   still_url: string | null;
+}
+
+export interface SubtitleOption {
+  id: string;
+  source: "subdl";
+  language: string;
+  release_name: string;
+  rating: number;
+  download_url: string;
+  is_hi: boolean;
+  match_score: number;
 }
 
 export interface DiscoverDetailTarget {

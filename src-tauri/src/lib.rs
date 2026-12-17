@@ -5,6 +5,7 @@ mod models;
 mod parser;
 mod qbittorrent;
 mod scanner;
+mod subtitles;
 mod tmdb;
 mod tv_search;
 mod yts;
@@ -12,7 +13,7 @@ mod yts;
 use db::Database;
 use models::{
     AiChatMessage, AiChatResponse, AppSettings, DiscoverItem, FilterOptions, MediaDetail,
-    MediaItem, MediaQuery, ScanProgress, ScanResult, TmdbPosterOption, TmdbSearchCandidate,
+    MediaItem, MediaQuery, ScanProgress, ScanResult, SubtitleOption, TmdbPosterOption, TmdbSearchCandidate,
     TmdbTvEpisode, TmdbTvSeason, TorrentItem, TorrentMetadataPreview, UnifiedTorrentOption,
     WantToDownloadItem, WatchedFolder, YtsMovie,
 };
@@ -1276,6 +1277,78 @@ async fn get_tmdb_tv_season_episodes(
 }
 
 #[tauri::command]
+async fn search_subtitles(
+    state: State<'_, AppState>,
+    media_id: i64,
+    file_path: String,
+    season: Option<i32>,
+    episode: Option<i32>,
+    language: Option<String>,
+) -> Result<Vec<SubtitleOption>, String> {
+    let settings = state.db.get_settings()?;
+    if settings.subdl_api_key.trim().is_empty() {
+        return Err("Add a SubDL API key in Settings to search subtitles.".to_string());
+    }
+
+    let detail = state.db.get_media_detail(media_id)?;
+    let tmdb_id = detail.item.tmdb_id;
+    let media_type = detail.item.media_type.as_str();
+    let imdb_id = if let Some(tid) = tmdb_id {
+        tmdb::get_imdb_id(&settings.tmdb_api_key, tid, media_type).await
+    } else {
+        None
+    };
+
+    if tmdb_id.is_none() && imdb_id.is_none() {
+        return Err("Title has no TMDB match yet. Use Fix Match first.".to_string());
+    }
+
+    let lang = language
+        .filter(|l| !l.trim().is_empty())
+        .unwrap_or_else(|| settings.subtitle_language.clone());
+    let file_name = std::path::Path::new(&file_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&detail.item.title);
+
+    let mut list = subtitles::search_subdl(
+        &settings.subdl_api_key,
+        tmdb_id,
+        imdb_id.as_deref(),
+        media_type,
+        season,
+        episode,
+        &lang,
+        file_name,
+    )
+    .await?;
+
+    list.sort_by(|a, b| {
+        b.match_score
+            .cmp(&a.match_score)
+            .then_with(|| b.rating.cmp(&a.rating))
+    });
+    Ok(list)
+}
+
+#[tauri::command]
+async fn download_subtitle(
+    state: State<'_, AppState>,
+    media_id: i64,
+    file_path: String,
+    download_url: String,
+    language: String,
+    season: Option<i32>,
+    episode: Option<i32>,
+) -> Result<String, String> {
+    let saved_path =
+        subtitles::download_subdl_subtitle(&download_url, &file_path, &language, season, episode)
+            .await?;
+    state.db.mark_file_has_subtitles(media_id, &file_path)?;
+    Ok(saved_path)
+}
+
+#[tauri::command]
 async fn search_torrents_for_title(
     state: State<'_, AppState>,
     tmdb_id: i64,
@@ -1288,33 +1361,28 @@ async fn search_torrents_for_title(
     let settings = state.db.get_settings()?;
     if media_type == "tv" {
         let mut results = Vec::new();
-        let src = settings.tv_search_source.as_str();
-        if src == "eztv" || src == "both" {
-            if let Some(imdb_id) = tmdb::get_imdb_id(&settings.tmdb_api_key, tmdb_id, "tv").await {
-                if let Ok(mut eztv_res) =
-                    tv_search::search_eztv(&settings.eztv_base_url, &imdb_id).await
-                {
-                    if let Some(s) = season {
-                        eztv_res.retain(|o| o.season == Some(s));
-                    }
-                    if let Some(e) = episode {
-                        eztv_res.retain(|o| o.episode == Some(e));
-                    }
-                    results.append(&mut eztv_res);
+        if let Some(imdb_id) = tmdb::get_imdb_id(&settings.tmdb_api_key, tmdb_id, "tv").await {
+            if let Ok(mut eztv_res) =
+                tv_search::search_eztv(&settings.eztv_base_url, &imdb_id).await
+            {
+                if let Some(s) = season {
+                    eztv_res.retain(|o| o.season == Some(s));
                 }
+                if let Some(e) = episode {
+                    eztv_res.retain(|o| o.episode == Some(e));
+                }
+                results.append(&mut eztv_res);
             }
         }
-        if src == "qbt_plugins" || src == "both" {
-            let qbt_query = match (season, episode) {
-                (Some(s), Some(e)) => format!("{} S{:02}E{:02}", title, s, e),
-                (Some(s), None) => format!("{} S{:02}", title, s),
-                _ => title.clone(),
-            };
-            if let Ok(mut qbt_res) =
-                tv_search::search_qbt_plugins(&state.qbt_client, &settings, &qbt_query).await
-            {
-                results.append(&mut qbt_res);
-            }
+        let qbt_query = match (season, episode) {
+            (Some(s), Some(e)) => format!("{} S{:02}E{:02}", title, s, e),
+            (Some(s), None) => format!("{} S{:02}", title, s),
+            _ => title.clone(),
+        };
+        if let Ok(mut qbt_res) =
+            tv_search::search_qbt_plugins(&state.qbt_client, &settings, &qbt_query).await
+        {
+            results.append(&mut qbt_res);
         }
         results.sort_by(|a, b| b.seeds.cmp(&a.seeds));
         return Ok(results);
@@ -1480,6 +1548,8 @@ pub fn run() {
             get_tmdb_tv_season_episodes,
             get_launch_at_startup,
             set_launch_at_startup,
+            search_subtitles,
+            download_subtitle,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

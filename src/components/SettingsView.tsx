@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { Input } from "@/components/ui/input";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { ScanResult } from "@/types";
@@ -73,9 +74,11 @@ export function SettingsView({
   const [qbtUrl, setQbtUrl] = useState("http://127.0.0.1:8080");
   const [qbtUsername, setQbtUsername] = useState("");
   const [qbtPassword, setQbtPassword] = useState("");
-  const [ytsBaseUrl, setYtsBaseUrl] = useState("https://yts.mx");
-  const [tvSearchSource, setTvSearchSource] = useState<"both" | "eztv" | "qbt_plugins">("both");
+  const [ytsBaseUrl, setYtsBaseUrl] = useState("https://yts.pw");
   const [eztvBaseUrl, setEztvBaseUrl] = useState("https://eztvx.to");
+  const [subtitleLanguage, setSubtitleLanguage] = useState("English,Arabic");
+  const [autoDownloadSubtitles, setAutoDownloadSubtitles] = useState(false);
+  const [subdlApiKey, setSubdlApiKey] = useState("");
   const [qbtTesting, setQbtTesting] = useState(false);
   const [qbtTestStatus, setQbtTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -111,9 +114,11 @@ export function SettingsView({
       setQbtUrl(settings.qbt_url || "http://127.0.0.1:8080");
       setQbtUsername(settings.qbt_username || "");
       setQbtPassword(settings.qbt_password || "");
-      setYtsBaseUrl(settings.yts_base_url || "https://yts.mx");
-      setTvSearchSource(settings.tv_search_source || "both");
+      setYtsBaseUrl(settings.yts_base_url || "https://yts.pw");
       setEztvBaseUrl(settings.eztv_base_url || "https://eztvx.to");
+      setSubtitleLanguage(settings.subtitle_language || "English,Arabic");
+      setAutoDownloadSubtitles(Boolean(settings.auto_download_subtitles));
+      setSubdlApiKey(settings.subdl_api_key || "");
     }
   }, [settings]);
 
@@ -136,8 +141,11 @@ export function SettingsView({
         qbt_username: qbtUsername,
         qbt_password: qbtPassword,
         yts_base_url: ytsBaseUrl,
-        tv_search_source: tvSearchSource,
+        tv_search_source: "both",
         eztv_base_url: eztvBaseUrl,
+        subtitle_language: subtitleLanguage,
+        auto_download_subtitles: autoDownloadSubtitles,
+        subdl_api_key: subdlApiKey,
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       setMessage("Settings saved.");
@@ -160,8 +168,11 @@ export function SettingsView({
         qbt_username: qbtUsername,
         qbt_password: qbtPassword,
         yts_base_url: ytsBaseUrl,
-        tv_search_source: tvSearchSource,
+        tv_search_source: "both",
         eztv_base_url: eztvBaseUrl,
+        subtitle_language: subtitleLanguage,
+        auto_download_subtitles: autoDownloadSubtitles,
+        subdl_api_key: subdlApiKey,
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       const ver = await api.qbtTestConnection();
@@ -630,6 +641,97 @@ export function SettingsView({
             />
           </span>
         </div>
+        <div className="space-y-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-medium">
+                Subtitles (SubDL)
+              </div>
+              <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                Select the languages to display in the subtitle picker for Movies and TV Episodes.
+              </p>
+            </div>
+            <GenreMultiSelect
+              title="Subtitle Languages"
+              allLabel="All Languages"
+              emptyLabel="No languages"
+              hideCounts
+              icon={<Globe className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />}
+              align="right"
+              selected={subtitleLanguage
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean)}
+              onChange={(next) =>
+                setSubtitleLanguage(next.length > 0 ? next.join(",") : "English,Arabic")
+              }
+              options={[
+                "English",
+                "Arabic",
+                "Spanish",
+                "French",
+                "German",
+                "Italian",
+                "Portuguese",
+                "Turkish",
+                "Dutch",
+              ].map((name) => ({ name, count: 0 }))}
+            />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium">SubDL API Key</span>
+              <button
+                type="button"
+                onClick={() => openUrl("https://subdl.com/panel/api")}
+                className="inline-flex items-center gap-1 text-[11px] text-[hsl(var(--primary))] hover:underline cursor-pointer"
+              >
+                Get free key <ExternalLink className="h-3 w-3" />
+              </button>
+            </div>
+            <Input
+              type="password"
+              value={subdlApiKey}
+              onChange={(e) => setSubdlApiKey(e.target.value)}
+              placeholder="Paste your SubDL API key..."
+            />
+          </div>
+
+          <div
+            role="switch"
+            aria-checked={autoDownloadSubtitles}
+            tabIndex={0}
+            onClick={() => setAutoDownloadSubtitles((v) => !v)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setAutoDownloadSubtitles((v) => !v);
+              }
+            }}
+            className="flex items-center justify-between gap-4 border-t border-[hsl(var(--border))] pt-3 cursor-pointer"
+          >
+            <div className="space-y-0.5">
+              <div className="text-xs font-medium">
+                Auto-download best matching subtitle when missing
+              </div>
+              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                When opening a library movie without subtitles, automatically download the top match in your preferred language.
+              </p>
+            </div>
+            <span
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                autoDownloadSubtitles ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  autoDownloadSubtitles ? "translate-x-4" : "translate-x-0.5"
+                }`}
+              />
+            </span>
+          </div>
+        </div>
         </div>
 
         {/* AI Companion */}
@@ -734,7 +836,7 @@ export function SettingsView({
             )}
           </div>
 
-          <div id="settings-yts" className="space-y-4 border-t border-[hsl(var(--border))] pt-5">
+          <div id="settings-yts" className="grid grid-cols-1 gap-4 border-t border-[hsl(var(--border))] pt-5 sm:grid-cols-2">
             <div className="space-y-2">
               <label className="flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
                 <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
@@ -743,38 +845,19 @@ export function SettingsView({
               <Input
                 value={ytsBaseUrl}
                 onChange={(e) => setYtsBaseUrl(e.target.value)}
-                placeholder="https://yts.mx"
+                placeholder="https://yts.pw"
               />
             </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                  TV Show Search Source
-                </label>
-                <select
-                  value={tvSearchSource}
-                  onChange={(e) =>
-                    setTvSearchSource(
-                      e.target.value as "both" | "eztv" | "qbt_plugins",
-                    )
-                  }
-                  className="flex h-9 w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 text-sm text-[hsl(var(--foreground))]"
-                >
-                  <option value="both">EZTV + qBittorrent Plugins</option>
-                  <option value="eztv">EZTV Only</option>
-                  <option value="qbt_plugins">qBittorrent Plugins Only</option>
-                </select>
-              </div>
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                  EZTV Mirror URL (TV Shows)
-                </label>
-                <Input
-                  value={eztvBaseUrl}
-                  onChange={(e) => setEztvBaseUrl(e.target.value)}
-                  placeholder="https://eztvx.to"
-                />
-              </div>
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                EZTV Mirror URL (TV Shows)
+              </label>
+              <Input
+                value={eztvBaseUrl}
+                onChange={(e) => setEztvBaseUrl(e.target.value)}
+                placeholder="https://eztvx.to"
+              />
             </div>
           </div>
         </div>

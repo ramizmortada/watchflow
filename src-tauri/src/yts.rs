@@ -123,7 +123,7 @@ pub async fn search_movies(
 ) -> Result<Vec<YtsMovie>, String> {
     let trimmed_base = base_url.trim().trim_end_matches('/');
     let base = if trimmed_base.is_empty() {
-        "https://yts.mx"
+        "https://yts.pw"
     } else {
         trimmed_base
     };
