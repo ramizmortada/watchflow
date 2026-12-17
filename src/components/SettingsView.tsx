@@ -68,6 +68,8 @@ export function SettingsView({
   const [qbtUsername, setQbtUsername] = useState("");
   const [qbtPassword, setQbtPassword] = useState("");
   const [ytsBaseUrl, setYtsBaseUrl] = useState("https://yts.mx");
+  const [tvSearchSource, setTvSearchSource] = useState<"both" | "eztv" | "qbt_plugins">("both");
+  const [eztvBaseUrl, setEztvBaseUrl] = useState("https://eztvx.to");
   const [qbtTesting, setQbtTesting] = useState(false);
   const [qbtTestStatus, setQbtTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -104,6 +106,8 @@ export function SettingsView({
       setQbtUsername(settings.qbt_username || "");
       setQbtPassword(settings.qbt_password || "");
       setYtsBaseUrl(settings.yts_base_url || "https://yts.mx");
+      setTvSearchSource(settings.tv_search_source || "both");
+      setEztvBaseUrl(settings.eztv_base_url || "https://eztvx.to");
     }
   }, [settings]);
 
@@ -126,6 +130,8 @@ export function SettingsView({
         qbt_username: qbtUsername,
         qbt_password: qbtPassword,
         yts_base_url: ytsBaseUrl,
+        tv_search_source: tvSearchSource,
+        eztv_base_url: eztvBaseUrl,
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       setMessage("Settings saved.");
@@ -148,6 +154,8 @@ export function SettingsView({
         qbt_username: qbtUsername,
         qbt_password: qbtPassword,
         yts_base_url: ytsBaseUrl,
+        tv_search_source: tvSearchSource,
+        eztv_base_url: eztvBaseUrl,
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       const ver = await api.qbtTestConnection();
@@ -642,19 +650,48 @@ export function SettingsView({
             )}
           </div>
 
-          <div id="settings-yts" className="space-y-2 border-t border-[hsl(var(--border))] pt-5">
-            <label className="flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
-              <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-              YTS Mirror URL
-            </label>
-            <Input
-              value={ytsBaseUrl}
-              onChange={(e) => setYtsBaseUrl(e.target.value)}
-              placeholder="https://yts.mx"
-            />
-            <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Base API domain used for YTS Search. Change this if your ISP blocks the default domain.
-            </p>
+          <div id="settings-yts" className="space-y-4 border-t border-[hsl(var(--border))] pt-5">
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                YTS Mirror URL (Movies)
+              </label>
+              <Input
+                value={ytsBaseUrl}
+                onChange={(e) => setYtsBaseUrl(e.target.value)}
+                placeholder="https://yts.mx"
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                  TV Show Search Source
+                </label>
+                <select
+                  value={tvSearchSource}
+                  onChange={(e) =>
+                    setTvSearchSource(
+                      e.target.value as "both" | "eztv" | "qbt_plugins",
+                    )
+                  }
+                  className="flex h-9 w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 text-sm text-[hsl(var(--foreground))]"
+                >
+                  <option value="both">EZTV + qBittorrent Plugins</option>
+                  <option value="eztv">EZTV Only</option>
+                  <option value="qbt_plugins">qBittorrent Plugins Only</option>
+                </select>
+              </div>
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                  EZTV Mirror URL (TV Shows)
+                </label>
+                <Input
+                  value={eztvBaseUrl}
+                  onChange={(e) => setEztvBaseUrl(e.target.value)}
+                  placeholder="https://eztvx.to"
+                />
+              </div>
+            </div>
           </div>
         </div>
 

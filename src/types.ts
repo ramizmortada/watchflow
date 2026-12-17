@@ -8,6 +8,8 @@ export interface AppSettings {
   qbt_username: string;
   qbt_password: string;
   yts_base_url: string;
+  tv_search_source: "both" | "eztv" | "qbt_plugins";
+  eztv_base_url: string;
 }
 
 export interface AiChatMessage {
@@ -210,6 +212,51 @@ export interface TorrentMetadataPreview {
   name: string;
   total_size: number;
   files: TorrentFilePreview[];
+}
+
+export interface WantToDownloadItem {
+  id: number;
+  tmdb_id: number;
+  media_type: "movie" | "tv";
+  title: string;
+  year: number | null;
+  director: string | null;
+  genres: string[];
+  runtime: number | null;
+  poster_local_path: string | null;
+  overview: string | null;
+  preferred_quality: string | null;
+  added_at: string;
+}
+
+export interface DiscoverItem {
+  tmdb_id: number;
+  media_type: "movie" | "tv";
+  title: string;
+  year: number | null;
+  director: string | null;
+  genres: string[];
+  runtime: number | null;
+  overview: string | null;
+  poster_url: string | null;
+  imdb_id: string | null;
+  in_library_id: number | null;
+  in_wishlist: boolean;
+}
+
+export interface UnifiedTorrentOption {
+  title: string;
+  quality: string;
+  torrent_type: string;
+  size: string;
+  seeds: number;
+  peers: number;
+  magnet: string;
+  torrent_url: string | null;
+  hash: string;
+  season: number | null;
+  episode: number | null;
+  source: "yts" | "eztv" | "qbt";
 }
 
 export interface YtsMovie {

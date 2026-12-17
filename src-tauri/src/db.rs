@@ -1,6 +1,6 @@
 use crate::models::{
     AppSettings, AutoCategorizeResult, FilterOptions, MediaDetail, MediaFile, MediaItem,
-    MediaQuery, MoodUpdateItem, TorrentMatch, WatchedFolder,
+    MediaQuery, MoodUpdateItem, TorrentMatch, WantToDownloadItem, WatchedFolder,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -273,6 +273,22 @@ impl Database {
                 media_item_id INTEGER,
                 files_checked INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS want_to_download (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tmdb_id INTEGER NOT NULL,
+                media_type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                year INTEGER,
+                director TEXT,
+                genres_json TEXT NOT NULL DEFAULT '[]',
+                runtime INTEGER,
+                poster_local_path TEXT,
+                overview TEXT,
+                preferred_quality TEXT,
+                added_at TEXT NOT NULL,
+                UNIQUE(tmdb_id, media_type)
             );
             ",
         )
@@ -566,6 +582,28 @@ impl Database {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "https://yts.mx".to_string());
 
+        let tv_search_source = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'tv_search_source'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "both".to_string());
+
+        let eztv_base_url = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'eztv_base_url'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "https://eztvx.to".to_string());
+
         Ok(AppSettings {
             tmdb_api_key,
             player_path,
@@ -576,6 +614,8 @@ impl Database {
             qbt_username,
             qbt_password,
             yts_base_url,
+            tv_search_source,
+            eztv_base_url,
         })
     }
 
@@ -633,6 +673,18 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('yts_base_url', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![settings.yts_base_url.trim().trim_end_matches('/')],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('tv_search_source', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.tv_search_source.trim()],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('eztv_base_url', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.eztv_base_url.trim().trim_end_matches('/')],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
@@ -759,6 +811,110 @@ impl Database {
         )
         .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn list_want_to_download(&self) -> Result<Vec<WantToDownloadItem>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at
+                 FROM want_to_download
+                 ORDER BY id DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                let genres_json: String = row.get(6)?;
+                let genres: Vec<String> = serde_json::from_str(&genres_json).unwrap_or_default();
+                Ok(WantToDownloadItem {
+                    id: row.get(0)?,
+                    tmdb_id: row.get(1)?,
+                    media_type: row.get(2)?,
+                    title: row.get(3)?,
+                    year: row.get(4)?,
+                    director: row.get(5)?,
+                    genres,
+                    runtime: row.get(7)?,
+                    poster_local_path: row.get(8)?,
+                    overview: row.get(9)?,
+                    preferred_quality: row.get(10)?,
+                    added_at: row.get(11)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_want_to_download(&self, item: &WantToDownloadItem) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let genres_json = serde_json::to_string(&item.genres).unwrap_or_else(|_| "[]".to_string());
+        conn.execute(
+            "INSERT INTO want_to_download (tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(tmdb_id, media_type) DO UPDATE SET
+               title = excluded.title,
+               year = excluded.year,
+               director = excluded.director,
+               genres_json = excluded.genres_json,
+               runtime = excluded.runtime,
+               poster_local_path = COALESCE(excluded.poster_local_path, want_to_download.poster_local_path),
+               overview = COALESCE(excluded.overview, want_to_download.overview),
+               preferred_quality = COALESCE(excluded.preferred_quality, want_to_download.preferred_quality)",
+            params![
+                item.tmdb_id,
+                item.media_type,
+                item.title,
+                item.year,
+                item.director,
+                genres_json,
+                item.runtime,
+                item.poster_local_path,
+                item.overview,
+                item.preferred_quality,
+                now
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn remove_want_to_download(&self, tmdb_id: i64, media_type: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM want_to_download WHERE tmdb_id = ?1 AND media_type = ?2",
+            params![tmdb_id, media_type],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn is_in_want_to_download(&self, tmdb_id: i64, media_type: &str) -> bool {
+        let Ok(conn) = self.conn.lock() else {
+            return false;
+        };
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM want_to_download WHERE tmdb_id = ?1 AND media_type = ?2)",
+            params![tmdb_id, media_type],
+            |r| r.get::<_, bool>(0),
+        )
+        .unwrap_or(false)
+    }
+
+    pub fn find_library_id_by_tmdb(&self, tmdb_id: i64, media_type: &str) -> Option<i64> {
+        let Ok(conn) = self.conn.lock() else {
+            return None;
+        };
+        conn.query_row(
+            "SELECT id FROM media_items WHERE tmdb_id = ?1 AND media_type = ?2 LIMIT 1",
+            params![tmdb_id, media_type],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
     }
 
     pub fn find_media_item_by_torrent_path(

@@ -18,6 +18,10 @@ pub struct AppSettings {
     pub qbt_password: String,
     #[serde(default = "default_yts_base_url")]
     pub yts_base_url: String,
+    #[serde(default = "default_tv_search_source")]
+    pub tv_search_source: String, // "both" | "eztv" | "qbt_plugins"
+    #[serde(default = "default_eztv_base_url")]
+    pub eztv_base_url: String,
 }
 
 fn default_gemini_model() -> String {
@@ -30,6 +34,14 @@ fn default_qbt_url() -> String {
 
 fn default_yts_base_url() -> String {
     "https://yts.mx".to_string()
+}
+
+fn default_tv_search_source() -> String {
+    "both".to_string()
+}
+
+fn default_eztv_base_url() -> String {
+    "https://eztvx.to".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -284,4 +296,52 @@ pub struct YtsMovie {
     pub summary: String,
     pub poster_url: String,
     pub torrents: Vec<YtsTorrentVariant>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WantToDownloadItem {
+    pub id: i64,
+    pub tmdb_id: i64,
+    pub media_type: String, // "movie" | "tv"
+    pub title: String,
+    pub year: Option<i32>,
+    pub director: Option<String>,
+    pub genres: Vec<String>,
+    pub runtime: Option<i32>,
+    pub poster_local_path: Option<String>,
+    pub overview: Option<String>,
+    pub preferred_quality: Option<String>,
+    pub added_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoverItem {
+    pub tmdb_id: i64,
+    pub media_type: String, // "movie" | "tv"
+    pub title: String,
+    pub year: Option<i32>,
+    pub director: Option<String>,
+    pub genres: Vec<String>,
+    pub runtime: Option<i32>,
+    pub overview: Option<String>,
+    pub poster_url: Option<String>,
+    pub imdb_id: Option<String>,
+    pub in_library_id: Option<i64>,
+    pub in_wishlist: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnifiedTorrentOption {
+    pub title: String,
+    pub quality: String,
+    pub torrent_type: String,
+    pub size: String,
+    pub seeds: i64,
+    pub peers: i64,
+    pub magnet: String,
+    pub torrent_url: Option<String>,
+    pub hash: String,
+    pub season: Option<i32>,
+    pub episode: Option<i32>,
+    pub source: String, // "yts" | "eztv" | "qbt"
 }

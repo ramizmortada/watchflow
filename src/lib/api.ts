@@ -6,6 +6,7 @@ import type {
   AppSettings,
   AutoCategorizeResult,
   DetectedPlayer,
+  DiscoverItem,
   FilterOptions,
   MediaDetail,
   MediaItem,
@@ -16,6 +17,8 @@ import type {
   TmdbSearchCandidate,
   TorrentItem,
   TorrentMetadataPreview,
+  UnifiedTorrentOption,
+  WantToDownloadItem,
   WatchedFolder,
   YtsMovie,
 } from "@/types";
@@ -149,6 +152,8 @@ export const api = {
       title?: string;
       year?: number;
       resolution?: string;
+      tmdbId?: number;
+      mediaType?: "movie" | "tv";
     },
   ) =>
     invoke<void>("qbt_add_magnet", {
@@ -161,6 +166,8 @@ export const api = {
       title: meta?.title ?? null,
       year: meta?.year ?? null,
       resolution: meta?.resolution ?? null,
+      tmdbId: meta?.tmdbId ?? null,
+      mediaType: meta?.mediaType ?? null,
     }),
   qbtFixMatch: (hash: string, tmdbId: number, mediaType: string) =>
     invoke<void>("qbt_fix_match", { hash, tmdbId, mediaType }),
@@ -183,4 +190,47 @@ export const api = {
     }),
   ytsPreviewTorrent: (torrentUrl: string) =>
     invoke<TorrentMetadataPreview>("yts_preview_torrent", { torrentUrl }),
+  discoverMedia: (query: string, mediaType: "all" | "movie" | "tv") =>
+    invoke<DiscoverItem[]>("discover_media", { query, mediaType }),
+  listWantToDownload: () =>
+    invoke<WantToDownloadItem[]>("list_want_to_download"),
+  addWantToDownload: (params: {
+    tmdbId: number;
+    mediaType: "movie" | "tv";
+    title: string;
+    year?: number | null;
+    overview?: string | null;
+    preferredQuality?: string | null;
+  }) =>
+    invoke<void>("add_want_to_download", {
+      tmdbId: params.tmdbId,
+      mediaType: params.mediaType,
+      title: params.title,
+      year: params.year ?? null,
+      overview: params.overview ?? null,
+      preferredQuality: params.preferredQuality ?? null,
+    }),
+  removeWantToDownload: (tmdbId: number, mediaType: "movie" | "tv") =>
+    invoke<void>("remove_want_to_download", { tmdbId, mediaType }),
+  checkDiscoverAvailability: (
+    items: Array<{
+      tmdb_id: number;
+      media_type: "movie" | "tv";
+      title: string;
+      year: number | null;
+    }>,
+  ) =>
+    invoke<Record<string, boolean>>("check_discover_availability", { items }),
+  searchTorrentsForTitle: (params: {
+    tmdbId: number;
+    mediaType: "movie" | "tv";
+    title: string;
+    year?: number | null;
+  }) =>
+    invoke<UnifiedTorrentOption[]>("search_torrents_for_title", {
+      tmdbId: params.tmdbId,
+      mediaType: params.mediaType,
+      title: params.title,
+      year: params.year ?? null,
+    }),
 };

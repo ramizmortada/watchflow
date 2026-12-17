@@ -729,3 +729,164 @@ pub async fn fetch_torrent_tmdb_match(
         files_checked: true,
     })
 }
+
+#[derive(Deserialize)]
+struct MultiSearchResponse {
+    results: Vec<MultiSearchItem>,
+}
+
+#[derive(Deserialize)]
+struct MultiSearchItem {
+    id: i64,
+    media_type: Option<String>,
+    title: Option<String>,
+    name: Option<String>,
+    release_date: Option<String>,
+    first_air_date: Option<String>,
+    overview: Option<String>,
+    poster_path: Option<String>,
+    genre_ids: Option<Vec<i64>>,
+}
+
+#[derive(Deserialize)]
+struct ExternalIdsResponse {
+    imdb_id: Option<String>,
+}
+
+fn tmdb_genre_name(id: i64) -> Option<&'static str> {
+    match id {
+        28 => Some("Action"),
+        12 => Some("Adventure"),
+        16 => Some("Animation"),
+        35 => Some("Comedy"),
+        80 => Some("Crime"),
+        99 => Some("Documentary"),
+        18 => Some("Drama"),
+        10751 => Some("Family"),
+        14 => Some("Fantasy"),
+        36 => Some("History"),
+        27 => Some("Horror"),
+        10402 => Some("Music"),
+        9648 => Some("Mystery"),
+        10749 => Some("Romance"),
+        878 => Some("Science Fiction"),
+        53 => Some("Thriller"),
+        10752 => Some("War"),
+        37 => Some("Western"),
+        10759 => Some("Action & Adventure"),
+        10762 => Some("Kids"),
+        10765 => Some("Sci-Fi & Fantasy"),
+        10768 => Some("War & Politics"),
+        _ => None,
+    }
+}
+
+pub async fn discover_search(
+    db: &Database,
+    api_key: &str,
+    query: &str,
+    media_type: &str,
+) -> Result<Vec<crate::models::DiscoverItem>, String> {
+    if api_key.trim().is_empty() {
+        return Err("TMDB API key is not configured in Settings".to_string());
+    }
+    let client = http_client()?;
+    let trimmed = query.trim();
+
+    let url = if trimmed.is_empty() {
+        match media_type {
+            "movie" => format!("{}/trending/movie/week", TMDB_BASE),
+            "tv" => format!("{}/trending/tv/week", TMDB_BASE),
+            _ => format!("{}/trending/all/week", TMDB_BASE),
+        }
+    } else {
+        match media_type {
+            "movie" => format!("{}/search/movie", TMDB_BASE),
+            "tv" => format!("{}/search/tv", TMDB_BASE),
+            _ => format!("{}/search/multi", TMDB_BASE),
+        }
+    };
+
+    let mut req = client.get(&url).query(&[("api_key", api_key)]);
+    if !trimmed.is_empty() {
+        req = req.query(&[("query", trimmed)]);
+    }
+
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("TMDB request failed: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("TMDB returned status {}", resp.status()));
+    }
+
+    let parsed: MultiSearchResponse = resp.json().await.map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for item in parsed.results.into_iter().take(30) {
+        let mt = match item.media_type.as_deref() {
+            Some("movie") => "movie",
+            Some("tv") => "tv",
+            Some(_) => continue,
+            None => {
+                if media_type == "tv" {
+                    "tv"
+                } else {
+                    "movie"
+                }
+            }
+        };
+        let title = match item.title.or(item.name) {
+            Some(t) if !t.trim().is_empty() => t,
+            _ => continue,
+        };
+        let year = parse_year(item.release_date.as_deref().or(item.first_air_date.as_deref()));
+        let genres = item
+            .genre_ids
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
+            .collect();
+        let poster_url = item
+            .poster_path
+            .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
+
+        let in_library_id = db.find_library_id_by_tmdb(item.id, mt);
+        let in_wishlist = db.is_in_want_to_download(item.id, mt);
+
+        out.push(crate::models::DiscoverItem {
+            tmdb_id: item.id,
+            media_type: mt.to_string(),
+            title,
+            year,
+            director: None,
+            genres,
+            runtime: None,
+            overview: item.overview,
+            poster_url,
+            imdb_id: None,
+            in_library_id,
+            in_wishlist,
+        });
+    }
+
+    Ok(out)
+}
+
+pub async fn get_imdb_id(api_key: &str, tmdb_id: i64, media_type: &str) -> Option<String> {
+    if api_key.trim().is_empty() {
+        return None;
+    }
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" };
+    let client = http_client().ok()?;
+    let resp = client
+        .get(format!("{}/{}/{}/external_ids", TMDB_BASE, endpoint, tmdb_id))
+        .query(&[("api_key", api_key)])
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let parsed: ExternalIdsResponse = resp.json().await.ok()?;
+    parsed.imdb_id.filter(|s| !s.trim().is_empty())
+}

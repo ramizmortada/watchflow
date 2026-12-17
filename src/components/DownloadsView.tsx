@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
+import { Toast } from "@/components/ui/toast";
 import {
   Dialog,
   DialogContent,
@@ -53,6 +54,40 @@ type SortOption = "added_desc" | "status" | "type" | "progress_desc" | "size_des
 // Track torrents seen below 100% so we only auto-scan when an active download finishes
 const inProgressHashes = new Set<string>();
 const autoScannedCompletedHashes = new Set<string>();
+
+const DOWNLOADS_FILTERS_KEY = "watchflow_downloads_filters";
+
+interface SavedDownloadsFilters {
+  stateFilter: StateFilter;
+  mediaTypeFilter: MediaTypeFilter;
+  genres: string[];
+  year: string;
+  sortBy: SortOption;
+}
+
+function loadSavedDownloadsFilters(): SavedDownloadsFilters {
+  const defaults: SavedDownloadsFilters = {
+    stateFilter: "all",
+    mediaTypeFilter: "everything",
+    genres: [],
+    year: "all",
+    sortBy: "added_desc",
+  };
+  try {
+    const raw = localStorage.getItem(DOWNLOADS_FILTERS_KEY);
+    if (!raw) return defaults;
+    const p = JSON.parse(raw) as Partial<SavedDownloadsFilters>;
+    return {
+      stateFilter: p.stateFilter ?? "all",
+      mediaTypeFilter: p.mediaTypeFilter ?? "everything",
+      genres: Array.isArray(p.genres) ? p.genres.filter((g) => typeof g === "string") : [],
+      year: typeof p.year === "string" ? p.year : "all",
+      sortBy: p.sortBy ?? "added_desc",
+    };
+  } catch {
+    return defaults;
+  }
+}
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return "0 B";
@@ -168,11 +203,27 @@ export function DownloadsView({ searchText, onOpenSettings, onOpenMedia, onOpenY
 
 function DownloadsViewInner({ searchText, onOpenSettings, onOpenMedia, onOpenYts }: DownloadsViewProps) {
   const queryClient = useQueryClient();
-  const [stateFilter, setStateFilter] = useState<StateFilter>("all");
-  const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>("everything");
-  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
-  const [selectedYear, setSelectedYear] = useState<string>("all");
-  const [sortBy, setSortBy] = useState<SortOption>("added_desc");
+  const [initialFilters] = useState<SavedDownloadsFilters>(() => loadSavedDownloadsFilters());
+  const [stateFilter, setStateFilter] = useState<StateFilter>(initialFilters.stateFilter);
+  const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>(initialFilters.mediaTypeFilter);
+  const [selectedGenres, setSelectedGenres] = useState<string[]>(initialFilters.genres);
+  const [selectedYear, setSelectedYear] = useState<string>(initialFilters.year);
+  const [sortBy, setSortBy] = useState<SortOption>(initialFilters.sortBy);
+
+  useEffect(() => {
+    try {
+      const payload: SavedDownloadsFilters = {
+        stateFilter,
+        mediaTypeFilter,
+        genres: selectedGenres,
+        year: selectedYear,
+        sortBy,
+      };
+      localStorage.setItem(DOWNLOADS_FILTERS_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage errors
+    }
+  }, [stateFilter, mediaTypeFilter, selectedGenres, selectedYear, sortBy]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -564,12 +615,7 @@ function DownloadsViewInner({ searchText, onOpenSettings, onOpenMedia, onOpenYts
 
   return (
     <div className="space-y-5 pb-12">
-      {toast && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{toast}</span>
-        </div>
-      )}
+      <Toast message={toast} />
 
       {actionError && (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">

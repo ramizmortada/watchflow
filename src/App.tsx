@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
+  Bell,
   Bookmark,
   CheckCircle2,
   CheckSquare,
@@ -79,9 +80,11 @@ import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 import { AiAdvisorSidebar } from "@/components/AiAdvisorSidebar";
 import { DownloadsView } from "@/components/DownloadsView";
 import { YtsSearchView } from "@/components/YtsSearchView";
+import { DiscoverView } from "@/components/DiscoverView";
+import { WantToDownloadView } from "@/components/WantToDownloadView";
 import { cn } from "@/lib/utils";
 
-type NavTab = "home" | "library" | "downloads" | "yts" | "settings";
+type NavTab = "home" | "library" | "discover" | "wishlist" | "downloads" | "yts" | "settings";
 type MediaTypeFilter = "all" | "movie" | "tv";
 type ViewMode = "table" | "medium";
 
@@ -162,6 +165,9 @@ export function App() {
   const scrollPositionsRef = useRef<Record<string, number>>({});
   const [settingsSection, setSettingsSection] = useState<"qbt" | "yts" | null>(null);
   const [downloadsSearch, setDownloadsSearch] = useState("");
+  const [wishlistSearch, setWishlistSearch] = useState("");
+  const [discoverQuery, setDiscoverQuery] = useState("");
+  const [discoverSubmitted, setDiscoverSubmitted] = useState("");
   const [ytsQuery, setYtsQuery] = useState(() => {
     try {
       return localStorage.getItem("watchflow_yts_query") ?? "";
@@ -266,12 +272,21 @@ export function App() {
   const [watchStatus, setWatchStatus] = useState(initialFilters.watchStatus);
   const [mood, setMood] = useState(initialFilters.mood);
   const [moodsOpen, setMoodsOpen] = useState(true);
+  const [libraryOpen, setLibraryOpen] = useState(true);
+  const [discoverOpen, setDiscoverOpen] = useState(true);
   const [categorizingMoods, setCategorizingMoods] = useState(false);
   const [sortBy, setSortBy] = useState<`${SortField}:${SortDirection}`>(initialFilters.sortBy);
 
   useEffect(() => {
     const payload: SavedFilters = {
-      tab: tab === "settings" || tab === "downloads" || tab === "yts" ? "home" : tab,
+      tab:
+        tab === "settings" ||
+        tab === "downloads" ||
+        tab === "yts" ||
+        tab === "discover" ||
+        tab === "wishlist"
+          ? "home"
+          : tab,
       mediaTypeFilter,
       search,
       genres,
@@ -314,6 +329,12 @@ export function App() {
   const { data: qbtTorrents = [] } = useQuery({
     queryKey: ["qbt-torrents"],
     queryFn: api.qbtListTorrents,
+    retry: false,
+  });
+
+  const { data: wishlistItems = [] } = useQuery({
+    queryKey: ["want-to-download"],
+    queryFn: api.listWantToDownload,
     retry: false,
   });
 
@@ -1052,9 +1073,6 @@ export function App() {
           </div>
 
           <nav className="flex-1 overflow-y-auto px-3 py-4">
-            <div className="px-3 pb-2 text-xs text-[hsl(var(--muted-foreground))]">
-              Navigation
-            </div>
             <div className="space-y-0.5">
               <button
                 onClick={() => switchTab("home")}
@@ -1068,40 +1086,23 @@ export function App() {
                 <HomeIcon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
                 <span>Home</span>
               </button>
+            </div>
 
+            <div className="space-y-0.5 pt-3">
               <button
-                onClick={() => switchTab("yts")}
-                className={cn(
-                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "yts" && selectedId === null
-                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                )}
+                type="button"
+                onClick={() => setLibraryOpen((o) => !o)}
+                className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
               >
-                <Globe className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                <span>YTS Search</span>
-              </button>
-
-              <button
-                onClick={() => switchTab("downloads")}
-                className={cn(
-                  "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "downloads" && selectedId === null
-                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                <span>Library</span>
+                {libraryOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
                 )}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Download className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  <span>Downloads</span>
-                </span>
-                <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                  {qbtTorrents.length}
-                </span>
               </button>
-
-              {/* All Titles & Statuses */}
-              <div className="space-y-0.5 pt-1">
+              {libraryOpen && (
+                <div className="space-y-0.5">
                 <button
                   onClick={() => switchTab("library", "all", "all")}
                   className={cn(
@@ -1147,7 +1148,8 @@ export function App() {
                     </span>
                   </button>
                 ))}
-              </div>
+                </div>
+              )}
 
               {/* Moods */}
               <div className="space-y-0.5 pt-3">
@@ -1197,6 +1199,87 @@ export function App() {
                     );
                   })}
               </div>
+            </div>
+
+            {/* Discover & Downloads Section */}
+            <div className="space-y-0.5 pt-3">
+              <button
+                type="button"
+                onClick={() => setDiscoverOpen((o) => !o)}
+                className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+              >
+                <span>Discover &amp; Downloads</span>
+                {discoverOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+              </button>
+              {discoverOpen && (
+                <div className="space-y-0.5">
+                  <button
+                    onClick={() => switchTab("discover")}
+                    className={cn(
+                      "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                      tab === "discover" && selectedId === null
+                        ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                    )}
+                  >
+                    <Search className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                    <span>Discover</span>
+                  </button>
+
+                  <button
+                    onClick={() => switchTab("yts")}
+                    className={cn(
+                      "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                      tab === "yts" && selectedId === null
+                        ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                    )}
+                  >
+                    <Globe className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                    <span>YTS Search</span>
+                  </button>
+
+                  <button
+                    onClick={() => switchTab("wishlist")}
+                    className={cn(
+                      "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                      tab === "wishlist" && selectedId === null
+                        ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                    )}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Bell className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                      <span>Want to Download</span>
+                    </span>
+                    <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                      {wishlistItems.length}
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => switchTab("downloads")}
+                    className={cn(
+                      "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                      tab === "downloads" && selectedId === null
+                        ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                    )}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Download className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                      <span>Downloads</span>
+                    </span>
+                    <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                      {qbtTorrents.length}
+                    </span>
+                  </button>
+                </div>
+              )}
             </div>
           </nav>
 
@@ -1328,6 +1411,62 @@ export function App() {
                   Search
                 </Button>
               </form>
+            ) : tab === "discover" && selectedId === null ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setDiscoverSubmitted(discoverQuery.trim());
+                }}
+                className="flex items-center gap-2"
+              >
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+                  <Input
+                    value={discoverQuery}
+                    onChange={(e) => setDiscoverQuery(e.target.value)}
+                    placeholder="Search movies & TV shows"
+                    className={discoverQuery ? "pl-9 pr-8" : "pl-9"}
+                  />
+                  {discoverQuery && (
+                    <Tooltip content="Clear search" side="bottom">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiscoverQuery("");
+                          setDiscoverSubmitted("");
+                        }}
+                        className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </Tooltip>
+                  )}
+                </div>
+                <Button type="submit" variant="secondary">
+                  Search
+                </Button>
+              </form>
+            ) : tab === "wishlist" && selectedId === null ? (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+                <Input
+                  value={wishlistSearch}
+                  onChange={(e) => setWishlistSearch(e.target.value)}
+                  placeholder="Filter want to download"
+                  className={wishlistSearch ? "pl-9 pr-8" : "pl-9"}
+                />
+                {wishlistSearch && (
+                  <Tooltip content="Clear search" side="bottom">
+                    <button
+                      type="button"
+                      onClick={() => setWishlistSearch("")}
+                      className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </Tooltip>
+                )}
+              </div>
             ) : null}
           </div>
 
@@ -1391,6 +1530,26 @@ export function App() {
               onBack={() => closeDetail()}
               onFilterByDirector={openDirectorFilter}
               onFilterByGenre={openGenreFilter}
+            />
+          ) : tab === "discover" ? (
+            <DiscoverView
+              submittedQuery={discoverSubmitted}
+              onOpenSettings={() => {
+                setSettingsSection("yts");
+                switchTab("settings");
+              }}
+              onOpenMedia={(id) => openDetail(id)}
+            />
+          ) : tab === "wishlist" ? (
+            <WantToDownloadView
+              searchText={wishlistSearch}
+              libraryItems={allItems}
+              onOpenSettings={() => {
+                setSettingsSection("yts");
+                switchTab("settings");
+              }}
+              onOpenMedia={(id) => openDetail(id)}
+              onOpenDiscover={() => switchTab("discover")}
             />
           ) : tab === "downloads" ? (
             <DownloadsView

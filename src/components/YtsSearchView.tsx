@@ -4,10 +4,12 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   ArrowUpDown,
   CheckCircle2,
+  CircleDashed,
   Download,
   FileText,
   Film,
   FolderOpen,
+  Layers,
   Library,
   Loader2,
   Pause,
@@ -21,6 +23,8 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
+import { Toast } from "@/components/ui/toast";
+import { cn, formatDuration } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -31,7 +35,10 @@ import {
 
 const YTS_FILTERS_STORAGE_KEY = "watchflow_yts_filters";
 
+type YtsStatusFilter = "all" | "not_added" | "library" | "downloads";
+
 interface SavedYtsFilters {
+  status: YtsStatusFilter;
   genres: string[];
   year: string;
   sort: string;
@@ -39,6 +46,7 @@ interface SavedYtsFilters {
 
 function loadSavedYtsFilters(): SavedYtsFilters {
   const defaults: SavedYtsFilters = {
+    status: "all",
     genres: [],
     year: "all",
     sort: "relevance",
@@ -48,6 +56,7 @@ function loadSavedYtsFilters(): SavedYtsFilters {
     if (!raw) return defaults;
     const p = JSON.parse(raw) as Partial<SavedYtsFilters>;
     return {
+      status: p.status ?? "all",
       genres: Array.isArray(p.genres) ? p.genres.filter((g) => typeof g === "string") : [],
       year: typeof p.year === "string" ? p.year : "all",
       sort: typeof p.sort === "string" ? p.sort : "relevance",
@@ -135,6 +144,7 @@ export function YtsSearchView({
 }: YtsSearchViewProps) {
   const queryClient = useQueryClient();
   const [initial] = useState<SavedYtsFilters>(() => loadSavedYtsFilters());
+  const [ytsStatus, setYtsStatus] = useState<YtsStatusFilter>(initial.status);
   const [ytsGenres, setYtsGenres] = useState<string[]>(initial.genres);
   const [ytsYear, setYtsYear] = useState(initial.year);
   const [ytsSort, setYtsSort] = useState(initial.sort);
@@ -153,6 +163,7 @@ export function YtsSearchView({
   useEffect(() => {
     try {
       const payload: SavedYtsFilters = {
+        status: ytsStatus,
         genres: ytsGenres,
         year: ytsYear,
         sort: ytsSort,
@@ -161,7 +172,7 @@ export function YtsSearchView({
     } catch {
       // ignore storage errors
     }
-  }, [ytsGenres, ytsYear, ytsSort]);
+  }, [ytsStatus, ytsGenres, ytsYear, ytsSort]);
 
   const { data: folders = [] } = useQuery({
     queryKey: ["folders"],
@@ -285,6 +296,22 @@ export function YtsSearchView({
   );
 
   const filteredYtsMovies = ytsMovies.filter((m) => {
+    const libMatch = findLibraryMatch(m);
+    const activeTorrent =
+      m.torrents
+        .map((t) => torrents.find((q) => q.hash.toLowerCase() === t.hash.toLowerCase()))
+        .find(Boolean) ??
+      torrents.find(
+        (q) =>
+          q.is_media &&
+          q.media_type !== "tv" &&
+          normalizeTitle(q.title) === normalizeTitle(m.title) &&
+          (q.year === null || q.year === m.year),
+      );
+    if (ytsStatus === "not_added" && (libMatch || activeTorrent)) return false;
+    if (ytsStatus === "library" && !libMatch) return false;
+    if (ytsStatus === "downloads" && !activeTorrent) return false;
+
     if (ytsGenres.length > 0) {
       const mGenres = new Set(m.genres.map((g) => g.toLowerCase()));
       if (!ytsGenres.every((g) => mGenres.has(g.toLowerCase()))) return false;
@@ -316,12 +343,7 @@ export function YtsSearchView({
 
   return (
     <div className="space-y-5 pb-12">
-      {toast && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{toast}</span>
-        </div>
-      )}
+      <Toast message={toast} />
 
       {actionError && (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
@@ -332,6 +354,24 @@ export function YtsSearchView({
       {/* Filter Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
+          <Select
+            size="sm"
+            value={ytsStatus}
+            onChange={(e) => setYtsStatus(e.target.value as YtsStatusFilter)}
+            className="w-44"
+            icons={{
+              all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+              not_added: <CircleDashed className="h-3.5 w-3.5 text-zinc-400" />,
+              library: <Library className="h-3.5 w-3.5 text-emerald-400" />,
+              downloads: <Download className="h-3.5 w-3.5 text-sky-400" />,
+            }}
+          >
+            <option value="all">All Status</option>
+            <option value="not_added">Not Added</option>
+            <option value="library">In Library</option>
+            <option value="downloads">In Downloads</option>
+          </Select>
+
           <GenreMultiSelect
             selected={ytsGenres}
             onChange={setYtsGenres}
@@ -396,7 +436,7 @@ export function YtsSearchView({
           No YTS movies found matching your filters.
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {filteredYtsMovies.map((movie) => {
             const libMatch = findLibraryMatch(movie);
             const activeTorrents = movie.torrents
@@ -428,63 +468,76 @@ export function YtsSearchView({
             return (
               <div
                 key={movie.id}
-                className={
+                className={cn(
+                  "group flex flex-col overflow-hidden rounded-xl border transition-colors",
                   libMatch
-                    ? "flex gap-3.5 rounded-xl border border-emerald-500/35 bg-emerald-500/[0.06] p-3 transition-colors"
-                    : "flex gap-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 transition-colors"
-                }
+                    ? "border-emerald-500/35 bg-emerald-500/[0.06]"
+                    : "border-[hsl(var(--border))] bg-[hsl(var(--card))] hover:border-white/20",
+                )}
               >
-                <div className="relative h-36 w-24 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
+                <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-900">
                   {movie.poster_url ? (
                     <img
                       src={movie.poster_url}
                       alt={movie.title}
-                      className="h-full w-full object-cover"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                       loading="lazy"
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center">
-                      <Film className="h-6 w-6 opacity-40" />
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-3 text-center text-[hsl(var(--muted-foreground))]">
+                      <Film className="h-8 w-8 opacity-40" />
+                      <span className="line-clamp-3 text-[11px] leading-tight">
+                        {movie.title}
+                      </span>
                     </div>
                   )}
-                  {libMatch ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenMedia(libMatch.id)}
-                      className="absolute inset-x-1 bottom-1 flex items-center justify-center gap-1 rounded bg-emerald-500/90 px-1 py-0.5 text-[10px] font-medium text-zinc-950 hover:bg-emerald-400 cursor-pointer"
-                      title="Open in Library"
-                    >
-                      <Library className="h-2.5 w-2.5" />
-                      In Library
-                    </button>
-                  ) : isCompleted ? (
-                    <span className="absolute inset-x-1 bottom-1 flex items-center justify-center gap-1 rounded bg-emerald-500/90 px-1 py-0.5 text-[10px] font-medium text-zinc-950">
-                      <CheckCircle2 className="h-2.5 w-2.5" />
-                      Downloaded
-                    </span>
-                  ) : isDownloading && titleTorrentMatch ? (
-                    <span className="absolute inset-x-1 bottom-1 flex items-center justify-center rounded bg-sky-500/90 px-1 py-0.5 font-mono text-[10px] font-medium text-zinc-950">
-                      {Math.round(titleTorrentMatch.progress * 100)}%
-                    </span>
-                  ) : null}
-                </div>
 
-                <div className="flex min-w-0 flex-1 flex-col justify-between">
-                  <div className="space-y-1">
-                    <h3 className="line-clamp-1 text-sm font-medium" title={movie.title}>
-                      {movie.title}
-                    </h3>
-                    <div className="flex items-center gap-1.5 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                      <span>{movie.year}</span>
+                  <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-1">
+                    <div className="flex items-center gap-1">
+                      <span className="inline-flex items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100">
+                        <Film className="h-3 w-3 text-amber-400" strokeWidth={1.75} />
+                        <span>Film</span>
+                      </span>
                       {movie.runtime > 0 && (
-                        <>
-                          <span>·</span>
-                          <span>{movie.runtime}m</span>
-                        </>
+                        <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100 tabular-nums">
+                          {formatDuration(movie.runtime)}
+                        </span>
                       )}
                     </div>
+
+                    {libMatch ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenMedia(libMatch.id)}
+                        className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-1.5 py-0.5 text-[10px] font-medium text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+                        title="Open in Library"
+                      >
+                        <Library className="h-2.5 w-2.5" />
+                        In Library
+                      </button>
+                    ) : isCompleted ? (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-1.5 py-0.5 text-[10px] font-medium text-zinc-950">
+                        <CheckCircle2 className="h-2.5 w-2.5" />
+                        Downloaded
+                      </span>
+                    ) : isDownloading && titleTorrentMatch ? (
+                      <span className="rounded-md bg-sky-500 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-950">
+                        {Math.round(titleTorrentMatch.progress * 100)}%
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="flex flex-1 flex-col justify-between p-3 space-y-2.5">
+                  <div>
+                    <h3 className="line-clamp-1 text-sm font-medium leading-tight" title={movie.title}>
+                      {movie.title}
+                    </h3>
+                    <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                      {movie.year}
+                    </p>
                     {movie.genres.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap gap-1">
+                      <div className="mt-2 flex flex-wrap gap-1">
                         {movie.genres.slice(0, 3).map((g) => (
                           <span
                             key={g}
@@ -497,7 +550,7 @@ export function YtsSearchView({
                     )}
                   </div>
 
-                  <div className="mt-2 flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-1 border-t border-[hsl(var(--border))] pt-2">
                     {movie.torrents.map((t) => {
                       const matchedQbt = torrents.find(
                         (q) => q.hash.toLowerCase() === t.hash.toLowerCase(),
@@ -524,8 +577,8 @@ export function YtsSearchView({
                           onClick={() => openAddDialog(movie, t)}
                           className={
                             inLibraryQuality
-                              ? "h-7 px-2 text-[11px] border-emerald-500/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
-                              : "h-7 px-2 text-[11px]"
+                              ? "h-6 px-1.5 text-[10px] border-emerald-500/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                              : "h-6 px-1.5 text-[10px]"
                           }
                           title={
                             alreadyQueued
@@ -536,19 +589,14 @@ export function YtsSearchView({
                           }
                         >
                           {addingHash === t.hash ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
                           ) : alreadyQueued || inLibraryQuality ? (
-                            <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                            <CheckCircle2 className="h-2.5 w-2.5 text-emerald-400" />
                           ) : (
-                            <Download className="h-3 w-3" />
+                            <Download className="h-2.5 w-2.5" />
                           )}
                           <span>{t.quality}</span>
-                          {typeLabel && (
-                            <span className="opacity-75">{typeLabel}</span>
-                          )}
-                          <span className="text-[hsl(var(--muted-foreground))]">
-                            {t.size}
-                          </span>
+                          {typeLabel && <span className="opacity-75">{typeLabel}</span>}
                         </Button>
                       );
                     })}
