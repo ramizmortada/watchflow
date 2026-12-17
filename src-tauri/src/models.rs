@@ -318,6 +318,12 @@ pub struct WantToDownloadItem {
     pub available_at: Option<String>,
     #[serde(default)]
     pub notified_read: bool,
+    #[serde(default)]
+    pub last_seen_season: Option<i32>,
+    #[serde(default)]
+    pub last_seen_episode: Option<i32>,
+    #[serde(default)]
+    pub latest_release_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,4 +356,24 @@ pub struct UnifiedTorrentOption {
     pub season: Option<i32>,
     pub episode: Option<i32>,
     pub source: String, // "yts" | "eztv" | "qbt"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbTvSeason {
+    pub season_number: i32,
+    pub name: String,
+    pub episode_count: i32,
+    pub air_date: Option<String>,
+    pub poster_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbTvEpisode {
+    pub season_number: i32,
+    pub episode_number: i32,
+    pub name: String,
+    pub overview: Option<String>,
+    pub air_date: Option<String>,
+    pub runtime: Option<i32>,
+    pub still_url: Option<String>,
 }

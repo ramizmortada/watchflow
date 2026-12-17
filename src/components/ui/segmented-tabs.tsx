@@ -47,7 +47,7 @@ export function SegmentedTabs<T extends string>({
             disabled={disabled}
             onClick={() => onChange(id)}
             className={cn(
-              "inline-flex h-full items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed",
+              "inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed",
               fullWidth && "flex-1 min-w-0",
               active
                 ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] shadow-sm"

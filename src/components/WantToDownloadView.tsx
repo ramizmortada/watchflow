@@ -12,8 +12,7 @@ import {
   Tv,
 } from "lucide-react";
 import { api, localImageUrl } from "../lib/api";
-import type { WantToDownloadItem } from "../types";
-import type { DiscoverDetailTarget } from "./DiscoverDetailView";
+import type { DiscoverDetailTarget, WantToDownloadItem } from "../types";
 import { Button } from "./ui/button";
 import { MediaTypeBadge } from "./ui/media-type-badge";
 import { Select } from "./ui/select";
@@ -264,7 +263,11 @@ export function WantToDownloadView({
                     {item.is_available ? (
                       <span className="inline-flex h-5 items-center gap-1 rounded bg-emerald-500 px-1.5 font-mono text-[10px] font-semibold leading-none text-zinc-950 shadow">
                         <CheckCircle2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                        <span className="leading-none">Available</span>
+                        <span className="leading-none">
+                          {item.media_type === "tv" && item.latest_release_label
+                            ? item.latest_release_label
+                            : "Available"}
+                        </span>
                       </span>
                     ) : (
                       <span className="inline-flex h-5 items-center gap-1 rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-200">

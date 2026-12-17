@@ -1,27 +1,45 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   ArrowLeft,
+  Bell,
+  BellRing,
   Bookmark,
+  Check,
+  CheckCircle2,
   CircleDashed,
   Clock,
   CloudRain,
   Compass,
+  Download,
   Eye,
   Film,
   Flame,
   FolderOpen,
+  HardDrive,
+  Layers,
+  Loader2,
+  Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   Star,
   Subtitles,
   Sun,
+  Tv,
+  Users,
   Wrench,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import type { DiscoverDetailTarget, MediaFile, UnifiedTorrentOption } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
+import { Input } from "@/components/ui/input";
+import { SegmentedTabs } from "@/components/ui/segmented-tabs";
+import { Select } from "@/components/ui/select";
+import { Toast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatDuration } from "@/lib/utils";
 
@@ -30,6 +48,21 @@ function formatFileDuration(secs: number | null): string {
   const totalMins = Math.round(secs / 60);
   if (totalMins < 1) return "<1m";
   return formatDuration(totalMins);
+}
+
+function providerBadge(source: string) {
+  const s = source.toLowerCase();
+  if (s === "yts") return "border-emerald-500/30 bg-emerald-500/15 text-emerald-300";
+  if (s === "eztv") return "border-sky-500/30 bg-sky-500/15 text-sky-300";
+  return "border-amber-500/30 bg-amber-500/15 text-amber-300";
+}
+
+function providerLabel(source: string) {
+  const s = source.toLowerCase();
+  if (s === "yts") return "YTS";
+  if (s === "eztv") return "EZTV";
+  if (s === "qbt") return "qBittorrent";
+  return source.toUpperCase();
 }
 
 function FileThumbnail({
@@ -58,28 +91,29 @@ function FileThumbnail({
         onClick={onPlay}
         className="group/thumb relative aspect-video w-full overflow-hidden bg-zinc-900 flex items-center justify-center cursor-pointer"
       >
-      {src ? (
-        <img
-          src={src}
-          alt=""
-          loading="lazy"
-          className="h-full w-full object-cover"
-        />
-      ) : (
-        <Film className="h-6 w-6 text-[hsl(var(--muted-foreground))] opacity-40" strokeWidth={1.5} />
-      )}
-      <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-80 transition-opacity duration-150 group-hover/thumb:bg-black/50 group-hover/thumb:opacity-100">
-        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-transform duration-150 group-active/thumb:scale-[0.96]">
-          <Play className="h-4 w-4 fill-current ml-0.5" />
+        {src ? (
+          <img
+            src={src}
+            alt=""
+            loading="lazy"
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <Film className="h-6 w-6 text-[hsl(var(--muted-foreground))] opacity-40" strokeWidth={1.5} />
+        )}
+        <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-80 transition-opacity duration-150 group-hover/thumb:bg-black/50 group-hover/thumb:opacity-100">
+          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-transform duration-150 group-active/thumb:scale-[0.96]">
+            <Play className="h-4 w-4 fill-current ml-0.5" />
+          </div>
         </div>
-      </div>
       </button>
     </Tooltip>
   );
 }
 
 interface MediaDetailViewProps {
-  mediaId: number;
+  mediaId?: number | null;
+  discoverTarget?: DiscoverDetailTarget | null;
   onBack: () => void;
   onFilterByDirector: (director: string) => void;
   onFilterByGenre: (genre: string) => void;
@@ -158,32 +192,326 @@ const DETAIL_MOOD_TABS = [
 
 export function MediaDetailView({
   mediaId,
+  discoverTarget,
   onBack,
   onFilterByDirector,
   onFilterByGenre,
 }: MediaDetailViewProps) {
   const queryClient = useQueryClient();
+  const effectiveMediaId = mediaId ?? discoverTarget?.inLibraryId ?? null;
+  const downloadSectionRef = useRef<HTMLDivElement>(null);
+
   const [fixMatchOpen, setFixMatchOpen] = useState(false);
   const [activeSeason, setActiveSeason] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [showDownloadOptions, setShowDownloadOptions] = useState(false);
+
+  // Download options state
+  const [selectedProvider, setSelectedProvider] = useState<"all" | "yts" | "eztv" | "qbt">("all");
+  const [torrentSeasonFilter, setTorrentSeasonFilter] = useState<string>("all");
+  const [torrentEpisodeFilter, setTorrentEpisodeFilter] = useState<string>("all");
+  const [selectedOption, setSelectedOption] = useState<UnifiedTorrentOption | null>(null);
+  const [savePath, setSavePath] = useState("");
+  const [adding, setAdding] = useState<"paused" | "start" | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [togglingNotify, setTogglingNotify] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3000);
+  };
+
+  useEffect(() => {
+    setActiveSeason(null);
+    setSelectedProvider("all");
+    setTorrentSeasonFilter("all");
+    setTorrentEpisodeFilter("all");
+    setSelectedOption(null);
+    setAddError(null);
+    setShowDownloadOptions(false);
+  }, [effectiveMediaId, discoverTarget?.tmdbId, discoverTarget?.mediaType]);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["media-detail", mediaId],
-    queryFn: () => api.getMediaDetail(mediaId),
+    queryKey: ["media-detail", effectiveMediaId],
+    queryFn: () => api.getMediaDetail(effectiveMediaId!),
+    enabled: effectiveMediaId !== null,
+  });
+
+  const item = data?.item ?? null;
+  const files = data?.files ?? [];
+
+  const isInLibrary = Boolean(item);
+  const title = item?.title ?? discoverTarget?.title ?? "";
+  const year = item?.year ?? discoverTarget?.year ?? null;
+  const mediaType = (item?.media_type ?? discoverTarget?.mediaType ?? "movie") as
+    | "movie"
+    | "tv";
+  const tmdbId = item?.tmdb_id ?? discoverTarget?.tmdbId ?? null;
+  const genres = item?.genres ?? discoverTarget?.genres ?? [];
+  const runtime = item?.runtime ?? discoverTarget?.runtime ?? null;
+  const director = item?.director ?? discoverTarget?.director ?? null;
+  const overview = item?.overview ?? discoverTarget?.overview ?? null;
+  const backdropUrl = item
+    ? localImageUrl(item.backdrop_local_path) ?? localImageUrl(item.poster_local_path)
+    : discoverTarget?.posterSrc ?? null;
+  const posterUrl = item
+    ? localImageUrl(item.poster_local_path)
+    : discoverTarget?.posterSrc ?? null;
+  const playTarget = item
+    ? item.media_type === "tv"
+      ? item.next_episode_file_path || item.primary_file_path
+      : item.primary_file_path
+    : null;
+
+  // TMDB Seasons & Episodes for TV shows (both in library and in Discover/Wishlist)
+  const { data: tmdbSeasons = [] } = useQuery({
+    queryKey: ["tmdb-tv-seasons", tmdbId],
+    queryFn: () => api.getTmdbTvSeasons(tmdbId!),
+    enabled: mediaType === "tv" && tmdbId !== null && tmdbId > 0,
+    staleTime: 10 * 60 * 1000,
   });
 
   const seasons = useMemo(() => {
-    if (!data) return [];
     const set = new Set<number>();
-    for (const f of data.files) {
-      set.add(f.season ?? 1);
-    }
+    for (const s of tmdbSeasons) set.add(s.season_number);
+    for (const f of files) set.add(f.season ?? 1);
     return Array.from(set).sort((a, b) => a - b);
-  }, [data]);
+  }, [tmdbSeasons, files]);
 
   const currentSeason = activeSeason ?? seasons[0] ?? 1;
 
-  if (isLoading || !data) {
+  const { data: tmdbEpisodes = [], isLoading: loadingEpisodes } = useQuery({
+    queryKey: ["tmdb-tv-season-episodes", tmdbId, currentSeason],
+    queryFn: () => api.getTmdbTvSeasonEpisodes(tmdbId!, currentSeason),
+    enabled: mediaType === "tv" && tmdbId !== null && tmdbId > 0 && currentSeason > 0,
+    staleTime: 10 * 60 * 1000,
+  });
+
+  // Wishlist state
+  const { data: wishlist = [] } = useQuery({
+    queryKey: ["want-to-download"],
+    queryFn: api.listWantToDownload,
+    staleTime: 30_000,
+  });
+
+  const isInWishlist = useMemo(
+    () =>
+      tmdbId !== null &&
+      wishlist.some((w) => w.tmdb_id === tmdbId && w.media_type === mediaType),
+    [wishlist, tmdbId, mediaType],
+  );
+
+  // Watched folders for Download save path
+  const { data: folders = [] } = useQuery({
+    queryKey: ["watched-folders"],
+    queryFn: api.listFolders,
+  });
+
+  useEffect(() => {
+    if (folders.length === 0) return;
+    const desiredHint = mediaType === "tv" ? "tv" : "movies";
+    const matched = folders.find((f) => f.media_hint === desiredHint) ?? folders[0];
+    if (matched) {
+      setSavePath((prev) => prev || matched.path);
+    }
+  }, [folders, mediaType]);
+
+  // Torrent search options (show-wide + targeted episode/season search when needed)
+  const shouldFetchTorrents =
+    !isInLibrary || mediaType === "tv" || showDownloadOptions;
+
+  const {
+    data: baseOptions = [],
+    isLoading: loadingBaseTorrents,
+    isError: torrentError,
+    error: torrentErrorObj,
+    refetch: refetchBaseTorrents,
+  } = useQuery({
+    queryKey: ["torrent-search-detail", tmdbId ?? 0, mediaType, title, year],
+    queryFn: () =>
+      api.searchTorrentsForTitle({
+        tmdbId: tmdbId ?? 0,
+        mediaType,
+        title,
+        year,
+      }),
+    enabled: shouldFetchTorrents && title.trim().length > 0,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const targetSeasonNum =
+    torrentSeasonFilter !== "all" ? Number(torrentSeasonFilter) : null;
+  const targetEpisodeNum =
+    torrentEpisodeFilter !== "all" && torrentEpisodeFilter !== "pack"
+      ? Number(torrentEpisodeFilter)
+      : null;
+
+  const {
+    data: targetedOptions = [],
+    isLoading: loadingTargetedTorrents,
+    refetch: refetchTargetedTorrents,
+  } = useQuery({
+    queryKey: [
+      "torrent-search-episode",
+      tmdbId ?? 0,
+      mediaType,
+      title,
+      year,
+      targetSeasonNum,
+      targetEpisodeNum,
+    ],
+    queryFn: () =>
+      api.searchTorrentsForTitle({
+        tmdbId: tmdbId ?? 0,
+        mediaType,
+        title,
+        year,
+        season: targetSeasonNum,
+        episode: targetEpisodeNum,
+      }),
+    enabled:
+      shouldFetchTorrents &&
+      mediaType === "tv" &&
+      title.trim().length > 0 &&
+      targetSeasonNum !== null,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const options = useMemo(() => {
+    const merged = [...baseOptions];
+    const seen = new Set(merged.map((o) => o.hash || o.magnet));
+    for (const o of targetedOptions) {
+      const k = o.hash || o.magnet;
+      if (!seen.has(k)) {
+        seen.add(k);
+        merged.push(o);
+      }
+    }
+    return merged.sort((a, b) => b.seeds - a.seeds);
+  }, [baseOptions, targetedOptions]);
+
+  const loadingTorrents =
+    loadingBaseTorrents || (targetSeasonNum !== null && loadingTargetedTorrents);
+
+  const refetchTorrents = () => {
+    refetchBaseTorrents();
+    if (targetSeasonNum !== null) refetchTargetedTorrents();
+  };
+
+  const torrentSeasons = useMemo(() => {
+    if (mediaType !== "tv") return [];
+    const set = new Set<number>();
+    for (const s of seasons) set.add(s);
+    for (const o of options) {
+      if (o.season != null) set.add(o.season);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [options, seasons, mediaType]);
+
+  const torrentEpisodes = useMemo(() => {
+    if (mediaType !== "tv") return [];
+    const set = new Set<number>();
+    if (torrentSeasonFilter !== "all" && Number(torrentSeasonFilter) === currentSeason) {
+      for (const ep of tmdbEpisodes) set.add(ep.episode_number);
+    }
+    for (const o of options) {
+      if (selectedProvider !== "all" && o.source.toLowerCase() !== selectedProvider) continue;
+      if (torrentSeasonFilter !== "all" && o.season !== Number(torrentSeasonFilter)) continue;
+      if (o.episode != null) set.add(o.episode);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [options, mediaType, selectedProvider, torrentSeasonFilter, currentSeason, tmdbEpisodes]);
+
+  const hasSeasonPacks = useMemo(() => {
+    if (mediaType !== "tv") return false;
+    return options.some(
+      (o) =>
+        (selectedProvider === "all" || o.source.toLowerCase() === selectedProvider) &&
+        (torrentSeasonFilter === "all" || o.season === Number(torrentSeasonFilter)) &&
+        o.season != null &&
+        o.episode == null,
+    );
+  }, [options, mediaType, selectedProvider, torrentSeasonFilter]);
+
+  const seasonTorrentCounts = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const o of options) {
+      if (o.season != null) {
+        map.set(o.season, (map.get(o.season) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [options]);
+
+  const episodeTorrentCounts = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const o of options) {
+      if (torrentSeasonFilter !== "all" && o.season !== Number(torrentSeasonFilter)) continue;
+      if (o.episode != null) {
+        map.set(o.episode, (map.get(o.episode) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [options, torrentSeasonFilter]);
+
+  const seasonEpisodeFiltered = useMemo(() => {
+    let list = options;
+    if (torrentSeasonFilter !== "all") {
+      const sNum = Number(torrentSeasonFilter);
+      list = list.filter((o) => o.season === sNum);
+    }
+    if (torrentEpisodeFilter === "pack") {
+      list = list.filter((o) => o.season != null && o.episode == null);
+    } else if (torrentEpisodeFilter !== "all") {
+      const eNum = Number(torrentEpisodeFilter);
+      list = list.filter((o) => o.episode === eNum);
+    }
+    return list;
+  }, [options, torrentSeasonFilter, torrentEpisodeFilter]);
+
+  const providerCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      all: seasonEpisodeFiltered.length,
+      yts: 0,
+      eztv: 0,
+      qbt: 0,
+    };
+    for (const o of seasonEpisodeFiltered) {
+      const s = o.source.toLowerCase();
+      if (s === "yts" || s === "eztv" || s === "qbt") {
+        counts[s] = (counts[s] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [seasonEpisodeFiltered]);
+
+  const filteredOptions = useMemo(() => {
+    if (selectedProvider === "all") return seasonEpisodeFiltered;
+    return seasonEpisodeFiltered.filter(
+      (o) => o.source.toLowerCase() === selectedProvider,
+    );
+  }, [seasonEpisodeFiltered, selectedProvider]);
+
+  const hasActiveTorrentFilters =
+    selectedProvider !== "all" ||
+    torrentSeasonFilter !== "all" ||
+    torrentEpisodeFilter !== "all";
+
+  const seasonProgressMap = useMemo(() => {
+    const map = new Map<number, { downloaded: number; total: number }>();
+    for (const s of seasons) {
+      const tmdbS = tmdbSeasons.find((ts) => ts.season_number === s);
+      const localCount = files.filter((f) => (f.season ?? 1) === s).length;
+      const total = tmdbS && tmdbS.episode_count > 0 ? tmdbS.episode_count : localCount;
+      map.set(s, { downloaded: localCount, total });
+    }
+    return map;
+  }, [seasons, tmdbSeasons, files]);
+
+  if (effectiveMediaId !== null && (isLoading || !data)) {
     return (
       <div className="flex h-64 items-center justify-center text-sm text-[hsl(var(--muted-foreground))]">
         Loading details...
@@ -191,16 +519,10 @@ export function MediaDetailView({
     );
   }
 
-  const { item, files } = data;
-  const backdropUrl = localImageUrl(item.backdrop_local_path);
-  const posterUrl = localImageUrl(item.poster_local_path);
-  const playTarget =
-    item.media_type === "tv"
-      ? item.next_episode_file_path || item.primary_file_path
-      : item.primary_file_path;
-
   async function refresh() {
-    await queryClient.invalidateQueries({ queryKey: ["media-detail", mediaId] });
+    if (effectiveMediaId !== null) {
+      await queryClient.invalidateQueries({ queryKey: ["media-detail", effectiveMediaId] });
+    }
     await queryClient.invalidateQueries({ queryKey: ["media-list"] });
     await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
   }
@@ -220,32 +542,133 @@ export function MediaDetailView({
     await refresh();
   }
 
-  const seasonFiles =
-    item.media_type === "tv"
+  async function handleToggleNotify() {
+    if (!tmdbId) return;
+    setTogglingNotify(true);
+    try {
+      if (isInWishlist) {
+        await api.removeWantToDownload(tmdbId, mediaType);
+        showToast("Removed from Want to Download");
+      } else {
+        await api.addWantToDownload({
+          tmdbId,
+          mediaType,
+          title,
+          year,
+          overview,
+        });
+        showToast(
+          mediaType === "tv"
+            ? "Added to Want to Download — you will be notified for new episodes"
+            : "Added to Want to Download — you will be notified when available",
+        );
+      }
+      await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
+      await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+      await queryClient.invalidateQueries({ queryKey: ["discover-media"] });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTogglingNotify(false);
+    }
+  }
+
+  function handleJumpToEpisodeDownload(seasonNum: number, episodeNum: number) {
+    setTorrentSeasonFilter(String(seasonNum));
+    setTorrentEpisodeFilter(String(episodeNum));
+    setSelectedOption(null);
+    setShowDownloadOptions(true);
+    requestAnimationFrame(() => {
+      downloadSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  async function handleBrowseFolder() {
+    const selected = await openDialog({ directory: true, multiple: false });
+    if (typeof selected === "string" && selected) {
+      setSavePath(selected);
+    }
+  }
+
+  async function handleAddTorrent(paused: boolean) {
+    if (!selectedOption) return;
+    setAdding(paused ? "paused" : "start");
+    setAddError(null);
+    try {
+      await api.qbtAddMagnet(
+        selectedOption.magnet,
+        savePath.trim() || undefined,
+        paused,
+        {
+          category: mediaType === "tv" ? "tv" : "movies",
+          torrentUrl: selectedOption.torrent_url ?? undefined,
+          hash: selectedOption.hash ?? undefined,
+          title,
+          year: year ?? undefined,
+          resolution: selectedOption.quality ?? undefined,
+          tmdbId: tmdbId ?? undefined,
+          mediaType,
+        },
+      );
+      if (mediaType === "movie" && isInWishlist && tmdbId) {
+        await api.removeWantToDownload(tmdbId, "movie");
+      }
+      await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+      await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
+      await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+      await queryClient.invalidateQueries({ queryKey: ["discover-media"] });
+      setSelectedOption(null);
+      showToast(
+        paused
+          ? `Added "${title}" (Paused) to qBittorrent`
+          : `Started downloading "${title}"`,
+      );
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAdding(null);
+    }
+  }
+
+  const seasonFiles: MediaFile[] =
+    mediaType === "tv"
       ? files.filter((f) => (f.season ?? 1) === currentSeason)
       : files;
+
+  const matchedFileIds = new Set<number>();
+  const mergedEpisodes = tmdbEpisodes.map((ep) => {
+    const file = seasonFiles.find((f) => f.episode === ep.episode_number) ?? null;
+    if (file) matchedFileIds.add(file.id);
+    return { ep, file };
+  });
+  const extraLocalFiles = seasonFiles.filter((f) => !matchedFileIds.has(f.id));
 
   return (
     <div className="space-y-6 pb-12">
       {/* Hero with backdrop */}
-      <div className="relative overflow-hidden rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
-        {backdropUrl && (
-          <img
-            src={backdropUrl}
-            alt=""
-            className="absolute inset-0 h-full w-full object-cover opacity-25 blur-[2px]"
-          />
-        )}
-        <div className="absolute inset-0 bg-gradient-to-t from-[hsl(var(--card))] via-[hsl(var(--card))]/80 to-transparent" />
+      <div className="relative z-20 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
+        <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
+          {backdropUrl && (
+            <img
+              src={backdropUrl}
+              alt=""
+              className={cn(
+                "absolute inset-0 h-full w-full object-cover",
+                item?.backdrop_local_path ? "opacity-25 blur-[2px]" : "opacity-20 blur-md scale-105",
+              )}
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-[hsl(var(--card))] via-[hsl(var(--card))]/80 to-transparent" />
+        </div>
 
         <div className="relative z-10 p-6 md:p-8">
           <div className="mb-6 flex items-center justify-between gap-3">
             <Button variant="secondary" size="sm" onClick={onBack}>
               <ArrowLeft className="h-4 w-4" />
-              Back to Library
+              {isInLibrary ? "Back to Library" : "Back"}
             </Button>
             <div className="flex items-center gap-2">
-              {playTarget && (
+              {isInLibrary && playTarget && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -255,14 +678,26 @@ export function MediaDetailView({
                   Show in Explorer
                 </Button>
               )}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setFixMatchOpen(true)}
-              >
-                <Wrench className="h-3.5 w-3.5" />
-                Fix Match
-              </Button>
+              {isInLibrary && item && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setFixMatchOpen(true)}
+                >
+                  <Wrench className="h-3.5 w-3.5" />
+                  Fix Match
+                </Button>
+              )}
+              {isInLibrary && mediaType === "movie" && (
+                <Button
+                  variant={showDownloadOptions ? "secondary" : "outline"}
+                  size="sm"
+                  onClick={() => setShowDownloadOptions((v) => !v)}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download Options
+                </Button>
+              )}
             </div>
           </div>
 
@@ -272,12 +707,16 @@ export function MediaDetailView({
               {posterUrl ? (
                 <img
                   src={posterUrl}
-                  alt={item.title}
+                  alt={title}
                   className="h-full w-full object-cover"
                 />
               ) : (
                 <div className="flex h-full w-full items-center justify-center text-xs text-[hsl(var(--muted-foreground))]">
-                  No Poster
+                  {mediaType === "tv" ? (
+                    <Tv className="h-10 w-10 opacity-40" />
+                  ) : (
+                    <Film className="h-10 w-10 opacity-40" />
+                  )}
                 </div>
               )}
             </div>
@@ -287,22 +726,22 @@ export function MediaDetailView({
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="secondary">
-                    {item.media_type === "tv" ? "TV Series" : "Movie"}
+                    {mediaType === "tv" ? "TV Series" : "Movie"}
                   </Badge>
-                  {item.resolution && (
+                  {item?.resolution && (
                     <Badge variant="secondary">{item.resolution}</Badge>
                   )}
-                  {item.has_subtitles && (
+                  {item?.has_subtitles && (
                     <Badge variant="success">
                       <Subtitles className="h-3 w-3" /> Subtitles
                     </Badge>
                   )}
-                  {item.watch_status === "watched" && (
+                  {item?.watch_status === "watched" && (
                     <Badge variant="success">
                       <Eye className="h-3.5 w-3.5" /> Watched
                     </Badge>
                   )}
-                  {item.watch_status === "rewatch" && (
+                  {item?.watch_status === "rewatch" && (
                     <Badge variant="secondary">
                       <RotateCcw className="h-3 w-3" /> To Rewatch
                     </Badge>
@@ -310,62 +749,77 @@ export function MediaDetailView({
                 </div>
 
                 <h1 className="mt-3 text-3xl font-medium tracking-tight tabular-nums">
-                  {item.title}{" "}
-                  {item.year && (
+                  {title}{" "}
+                  {year && (
                     <span className="font-normal text-[hsl(var(--muted-foreground))]">
-                      ({item.year})
+                      ({year})
                     </span>
                   )}
                 </h1>
               </div>
 
               <div className="flex flex-wrap items-center gap-4 text-sm text-[hsl(var(--muted-foreground))] tabular-nums">
-                {item.rating && (
+                {item?.rating && (
                   <span className="inline-flex items-center gap-1.5 font-medium text-[hsl(var(--foreground))]">
                     <Star className="h-4 w-4 fill-[hsl(var(--primary))] text-[hsl(var(--primary))]" />
                     {item.rating.toFixed(1)}
                   </span>
                 )}
-                {item.runtime && (
+                {runtime && runtime > 0 && (
                   <span className="inline-flex items-center gap-1.5">
                     <Clock className="h-4 w-4" />
-                    {formatDuration(item.runtime)}
+                    {formatDuration(runtime)}
                   </span>
                 )}
-                {item.director && (
+                {director && (
                   <span>
                     Director:{" "}
-                    <button
-                      onClick={() => onFilterByDirector(item.director!)}
-                      className="font-medium text-[hsl(var(--foreground))] hover:text-[hsl(var(--primary))] underline-offset-4 hover:underline cursor-pointer"
-                    >
-                      {item.director}
-                    </button>
+                    {isInLibrary ? (
+                      <button
+                        onClick={() => onFilterByDirector(director)}
+                        className="font-medium text-[hsl(var(--foreground))] hover:text-[hsl(var(--primary))] underline-offset-4 hover:underline cursor-pointer"
+                      >
+                        {director}
+                      </button>
+                    ) : (
+                      <span className="font-medium text-[hsl(var(--foreground))]">
+                        {director}
+                      </span>
+                    )}
                   </span>
                 )}
               </div>
 
-              {item.genres.length > 0 && (
+              {genres.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
-                  {item.genres.map((g) => (
-                    <button
-                      key={g}
-                      onClick={() => onFilterByGenre(g)}
-                      className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-2.5 py-1 text-xs hover:border-[hsl(var(--primary))]/50 hover:text-[hsl(var(--primary))] cursor-pointer"
-                    >
-                      {g}
-                    </button>
-                  ))}
+                  {genres.map((g) =>
+                    isInLibrary ? (
+                      <button
+                        key={g}
+                        onClick={() => onFilterByGenre(g)}
+                        className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-2.5 py-1 text-xs hover:border-[hsl(var(--primary))]/50 hover:text-[hsl(var(--primary))] cursor-pointer"
+                      >
+                        {g}
+                      </button>
+                    ) : (
+                      <span
+                        key={g}
+                        className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-2.5 py-1 text-xs"
+                      >
+                        {g}
+                      </span>
+                    ),
+                  )}
                 </div>
               )}
 
-              {item.overview && (
+              {overview && (
                 <p className="max-w-3xl text-sm leading-relaxed text-zinc-300">
-                  {item.overview}
+                  {overview}
                 </p>
               )}
 
-              {item.cast_members.length > 0 && (
+              {item && item.cast_members.length > 0 && (
                 <p className="text-xs text-[hsl(var(--muted-foreground))]">
                   <span className="font-medium text-zinc-300">Cast:</span>{" "}
                   {item.cast_members.join(", ")}
@@ -374,10 +828,10 @@ export function MediaDetailView({
 
               {/* Actions */}
               <div className="flex flex-wrap items-center gap-3 pt-2">
-                {playTarget && (
+                {item && playTarget && (
                   <Button
                     size="default"
-                    className="h-10 px-4"
+                    className="h-9 px-4"
                     onClick={() => handlePlay(playTarget)}
                   >
                     <Play className="h-4 w-4 fill-current" />
@@ -388,69 +842,85 @@ export function MediaDetailView({
                         : "Play"}
                   </Button>
                 )}
-                <div
-                  role="tablist"
-                  aria-label="Watch status"
-                  className="inline-flex h-10 flex-wrap items-center gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 p-1"
-                >
-                  {DETAIL_STATUS_TABS.map(({ id, label, Icon, activeClass }) => {
-                    const active = item.watch_status === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={async () => {
-                          if (active) return;
-                          await api.setWatchStatus(item.id, id);
-                          await refresh();
-                        }}
-                        className={cn(
-                          "inline-flex h-full items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors duration-150 cursor-pointer",
-                          active
-                            ? activeClass
-                            : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                        )}
-                      >
-                        <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                        <span>{label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div
-                  role="tablist"
-                  aria-label="Mood"
-                  className="inline-flex h-10 flex-wrap items-center gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 p-1"
-                >
-                  {DETAIL_MOOD_TABS.map(({ id, label, hint, Icon, activeClass }) => {
-                    const active = item.mood === id;
-                    return (
-                      <Tooltip key={id} content={hint} side="top" className="h-full">
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={async () => {
-                            if (active) return;
-                            await api.setMood(item.id, id);
-                            await refresh();
-                          }}
-                          className={cn(
-                            "inline-flex h-full items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer",
-                            active
-                              ? activeClass
-                              : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                          )}
-                        >
-                          <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                          <span>{label}</span>
-                        </button>
-                      </Tooltip>
-                    );
-                  })}
-                </div>
+
+                {item && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select
+                      value={item.watch_status}
+                      onChange={async (e) => {
+                        const next = e.target.value;
+                        if (next === item.watch_status) return;
+                        await api.setWatchStatus(item.id, next);
+                        await refresh();
+                      }}
+                      className="w-40"
+                      icons={{
+                        to_watch: <Bookmark className="h-3.5 w-3.5 text-amber-400" />,
+                        rewatch: <RotateCcw className="h-3.5 w-3.5 text-violet-400" />,
+                        watching: <Play className="h-3.5 w-3.5 text-sky-400" />,
+                        watched: <Eye className="h-3.5 w-3.5 text-[#4cc38a]" />,
+                        untracked: <CircleDashed className="h-3.5 w-3.5 text-zinc-400" />,
+                      }}
+                    >
+                      {DETAIL_STATUS_TABS.map(({ id, label }) => (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      ))}
+                    </Select>
+
+                    <Select
+                      value={item.mood}
+                      onChange={async (e) => {
+                        const next = e.target.value;
+                        if (next === item.mood) return;
+                        await api.setMood(item.id, next);
+                        await refresh();
+                      }}
+                      className="w-44"
+                      icons={{
+                        light: <Sun className="h-3.5 w-3.5 text-amber-300" />,
+                        heavy: <CloudRain className="h-3.5 w-3.5 text-blue-400" />,
+                        intense: <Flame className="h-3.5 w-3.5 text-rose-400" />,
+                        curious: <Compass className="h-3.5 w-3.5 text-teal-400" />,
+                        uncategorized: <CircleDashed className="h-3.5 w-3.5 text-zinc-400" />,
+                      }}
+                    >
+                      {DETAIL_MOOD_TABS.map(({ id, label }) => (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                )}
+
+                {tmdbId !== null &&
+                  (mediaType === "tv" ||
+                    (!isInLibrary && (isInWishlist || (!loadingTorrents && options.length === 0)))) && (
+                    <Button
+                      variant={isInWishlist ? "secondary" : "outline"}
+                      size="default"
+                      className="h-9 px-4"
+                      disabled={togglingNotify}
+                      onClick={handleToggleNotify}
+                    >
+                      {togglingNotify ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : isInWishlist ? (
+                        <BellRing className="h-4 w-4 text-sky-400" />
+                      ) : (
+                        <Bell className="h-4 w-4" />
+                      )}
+                      {mediaType === "tv"
+                        ? isInWishlist
+                          ? "Notifying for New Episodes"
+                          : "Notify for New Episodes"
+                        : isInWishlist
+                          ? "Notifying When Available"
+                          : "Notify Me"}
+                    </Button>
+                  )}
               </div>
 
               {actionError && (
@@ -463,145 +933,730 @@ export function MediaDetailView({
         </div>
       </div>
 
-      {/* Episodes or Local Files */}
-      <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-medium">
-            {item.media_type === "tv" ? "Episodes on Disk" : "Local Video Files"}
-          </h2>
-
-          {item.media_type === "tv" && seasons.length > 1 && (
-            <div className="flex flex-wrap gap-1.5">
-              {seasons.map((s) => (
-                <Button
-                  key={s}
-                  size="sm"
-                  variant={currentSeason === s ? "default" : "secondary"}
-                  onClick={() => setActiveSeason(s)}
-                >
-                  Season {s}
-                </Button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {seasonFiles.map((file) => {
-            const cardTitle =
-              item.media_type === "movie"
-                ? item.title
-                : file.episode_title || file.file_name;
-            const showSubtitle = cardTitle !== file.file_name;
-            const durationText =
-              formatFileDuration(file.duration_secs) ||
-              (item.media_type === "tv" && item.runtime ? formatDuration(item.runtime) : "");
-            return (
-              <div
-                key={file.id}
-                className={cn(
-                  "group flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] transition-[border-color,opacity] duration-150 hover:border-white/20",
-                  file.watched && "opacity-55 hover:opacity-95",
-                )}
-              >
-                <div className="relative">
-                  <FileThumbnail
-                    fileId={file.id}
-                    filePath={file.file_path}
-                    fallbackUrl={backdropUrl}
-                    onPlay={() => handlePlay(file.file_path)}
-                  />
-                  <Tooltip
-                    content={file.watched ? "Mark Unwatched" : "Mark Watched"}
-                    side="top"
+      {/* Episodes (TV Shows — merged TMDB + Local Disk) OR Local Video Files (Library Movies) */}
+      {(mediaType === "tv" || (isInLibrary && files.length > 0)) && (
+        <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-base font-medium">
+                {mediaType === "tv" ? "Episodes" : "Local Video Files"}
+              </h2>
+              {mediaType === "tv" && (() => {
+                const prog = seasonProgressMap.get(currentSeason);
+                if (!prog || prog.total === 0) return null;
+                const complete = prog.downloaded >= prog.total;
+                const partial = prog.downloaded > 0 && !complete;
+                return (
+                  <Badge
+                    variant={complete ? "success" : "secondary"}
+                    className={cn(
+                      partial && "border-amber-500/30 bg-amber-500/15 text-amber-300",
+                    )}
                   >
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggleEpisode(file.id, file.watched);
-                      }}
-                      className={cn(
-                        "absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-sm transition-colors cursor-pointer",
-                        file.watched
-                          ? "border-emerald-400/50 bg-emerald-500/25 text-emerald-300"
-                          : "border-white/15 bg-black/60 text-zinc-300 hover:bg-black/80 hover:text-white",
-                      )}
+                    {complete ? (
+                      <CheckCircle2 className="h-3 w-3" />
+                    ) : partial ? (
+                      <CircleDashed className="h-3 w-3" />
+                    ) : null}
+                    {prog.downloaded}/{prog.total} Downloaded
+                  </Badge>
+                );
+              })()}
+            </div>
+
+            {mediaType === "tv" && seasons.length > 0 && (
+              <SegmentedTabs
+                ariaLabel="Seasons"
+                className="flex-wrap min-h-9 h-auto py-1"
+                value={String(currentSeason)}
+                onChange={(val) => setActiveSeason(Number(val))}
+                items={seasons.map((s) => {
+                  const prog = seasonProgressMap.get(s);
+                  const complete = prog && prog.total > 0 && prog.downloaded >= prog.total;
+                  const partial = prog && prog.downloaded > 0 && !complete;
+                  return {
+                    id: String(s),
+                    label: `S${String(s).padStart(2, "0")}`,
+                    Icon: complete
+                      ? CheckCircle2
+                      : partial
+                        ? CircleDashed
+                        : undefined,
+                    count: prog && prog.downloaded > 0 ? prog.downloaded : undefined,
+                  };
+                })}
+              />
+            )}
+          </div>
+
+          {mediaType === "tv" && loadingEpisodes && tmdbEpisodes.length === 0 && extraLocalFiles.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 py-10 text-sm text-[hsl(var(--muted-foreground))]">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading Season {currentSeason} episodes...
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {mediaType === "tv" &&
+                mergedEpisodes.map(({ ep, file }) => {
+                  const epCode = `S${String(ep.season_number).padStart(2, "0")}E${String(
+                    ep.episode_number,
+                  ).padStart(2, "0")}`;
+
+                  if (file) {
+                    const cardTitle = file.episode_title || ep.name || file.file_name;
+                    const showSubtitle = cardTitle !== file.file_name;
+                    const durationText =
+                      formatFileDuration(file.duration_secs) ||
+                      (ep.runtime ? formatDuration(ep.runtime) : "") ||
+                      (runtime ? formatDuration(runtime) : "");
+
+                    return (
+                      <div
+                        key={`ep-${ep.episode_number}-file-${file.id}`}
+                        className={cn(
+                          "group flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] transition-[border-color,opacity] duration-150 hover:border-white/20",
+                          file.watched && "opacity-55 hover:opacity-95",
+                        )}
+                      >
+                        <div className="relative">
+                          <FileThumbnail
+                            fileId={file.id}
+                            filePath={file.file_path}
+                            fallbackUrl={ep.still_url ?? backdropUrl}
+                            onPlay={() => handlePlay(file.file_path)}
+                          />
+                          <Tooltip
+                            content={file.watched ? "Mark Unwatched" : "Mark Watched"}
+                            side="top"
+                          >
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleEpisode(file.id, file.watched);
+                              }}
+                              className={cn(
+                                "absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-sm transition-colors cursor-pointer",
+                                file.watched
+                                  ? "border-emerald-400/50 bg-emerald-500/25 text-emerald-300"
+                                  : "border-white/15 bg-black/60 text-zinc-300 hover:bg-black/80 hover:text-white",
+                              )}
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </button>
+                          </Tooltip>
+                          <Badge
+                            variant="outline"
+                            className="pointer-events-none absolute right-2 top-2 z-10 border-white/15 bg-black/70 text-white backdrop-blur-sm"
+                          >
+                            {epCode}
+                          </Badge>
+                          {(file.resolution || file.has_subtitles) && (
+                            <div className="pointer-events-none absolute bottom-2 left-2 z-10 flex items-center gap-1">
+                              {file.resolution && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-white/15 bg-black/70 px-1.5 py-0 text-[10px] text-white backdrop-blur-sm"
+                                >
+                                  {file.resolution}
+                                </Badge>
+                              )}
+                              {file.has_subtitles && (
+                                <Badge
+                                  variant="success"
+                                  className="bg-black/70 px-1.5 py-0 text-[10px] backdrop-blur-sm"
+                                >
+                                  SRT
+                                </Badge>
+                              )}
+                            </div>
+                          )}
+                          {durationText && (
+                            <Badge
+                              variant="outline"
+                              className="pointer-events-none absolute bottom-2 right-2 z-10 gap-1 border-white/15 bg-black/70 px-1.5 py-0 font-mono text-[10px] text-white backdrop-blur-sm tabular-nums"
+                            >
+                              <Clock className="h-2.5 w-2.5" />
+                              {durationText}
+                            </Badge>
+                          )}
+                        </div>
+
+                        <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 p-3">
+                          <p className="truncate text-sm font-medium" title={cardTitle}>
+                            {cardTitle}
+                          </p>
+                          {showSubtitle && (
+                            <span
+                              className="truncate text-[11px] text-[hsl(var(--muted-foreground))]"
+                              title={file.file_name}
+                            >
+                              {file.file_name}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  // Episode not downloaded yet — show Download button
+                  const epDuration = ep.runtime
+                    ? formatDuration(ep.runtime)
+                    : runtime
+                      ? formatDuration(runtime)
+                      : "";
+                  return (
+                    <div
+                      key={`ep-${ep.season_number}-${ep.episode_number}`}
+                      onClick={() =>
+                        handleJumpToEpisodeDownload(ep.season_number, ep.episode_number)
+                      }
+                      className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 transition hover:border-white/20"
                     >
-                      <Eye className="h-3.5 w-3.5" />
-                    </button>
-                  </Tooltip>
-                  {file.season !== null && file.episode !== null && (
-                    <Badge
-                      variant="outline"
-                      className="pointer-events-none absolute right-2 top-2 z-10 border-white/15 bg-black/70 text-white backdrop-blur-sm"
-                    >
-                      S{String(file.season).padStart(2, "0")}E
-                      {String(file.episode).padStart(2, "0")}
-                    </Badge>
-                  )}
-                  {(file.resolution || file.has_subtitles) && (
-                    <div className="pointer-events-none absolute bottom-2 left-2 z-10 flex items-center gap-1">
-                      {file.resolution && (
+                      <div className="relative aspect-video w-full overflow-hidden bg-zinc-900">
+                        {ep.still_url || backdropUrl ? (
+                          <img
+                            src={ep.still_url ?? backdropUrl!}
+                            alt={ep.name}
+                            loading="lazy"
+                            className="h-full w-full object-cover opacity-75 transition duration-200 group-hover:opacity-100"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                            <Tv className="h-7 w-7 opacity-40" />
+                          </div>
+                        )}
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition-opacity group-hover:opacity-100">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 shadow">
+                            <Download className="h-3.5 w-3.5" />
+                            Download {epCode}
+                          </span>
+                        </div>
                         <Badge
                           variant="outline"
-                          className="border-white/15 bg-black/70 px-1.5 py-0 text-[10px] text-white backdrop-blur-sm"
+                          className="pointer-events-none absolute right-2 top-2 z-10 border-white/15 bg-black/70 text-white backdrop-blur-sm"
                         >
-                          {file.resolution}
+                          {epCode}
+                        </Badge>
+                        {epDuration && (
+                          <Badge
+                            variant="outline"
+                            className="pointer-events-none absolute bottom-2 right-2 z-10 gap-1 border-white/15 bg-black/70 px-1.5 py-0 font-mono text-[10px] text-white backdrop-blur-sm tabular-nums"
+                          >
+                            <Clock className="h-2.5 w-2.5" />
+                            {epDuration}
+                          </Badge>
+                        )}
+                      </div>
+
+                      <div className="flex min-w-0 flex-1 items-center justify-between gap-2 p-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium" title={ep.name}>
+                            {ep.name}
+                          </p>
+                          {ep.air_date && (
+                            <span className="text-[11px] text-[hsl(var(--muted-foreground))] tabular-nums">
+                              {ep.air_date}
+                            </span>
+                          )}
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 shrink-0 px-2 text-[11px]"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleJumpToEpisodeDownload(ep.season_number, ep.episode_number);
+                          }}
+                        >
+                          <Download className="h-3 w-3" />
+                          Download
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+              {(mediaType === "tv" ? extraLocalFiles : seasonFiles).map((file) => {
+                const cardTitle =
+                  mediaType === "movie"
+                    ? title
+                    : file.episode_title || file.file_name;
+                const showSubtitle = cardTitle !== file.file_name;
+                const durationText =
+                  formatFileDuration(file.duration_secs) ||
+                  (mediaType === "tv" && runtime ? formatDuration(runtime) : "");
+                return (
+                  <div
+                    key={file.id}
+                    className={cn(
+                      "group flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] transition-[border-color,opacity] duration-150 hover:border-white/20",
+                      file.watched && "opacity-55 hover:opacity-95",
+                    )}
+                  >
+                    <div className="relative">
+                      <FileThumbnail
+                        fileId={file.id}
+                        filePath={file.file_path}
+                        fallbackUrl={backdropUrl}
+                        onPlay={() => handlePlay(file.file_path)}
+                      />
+                      <Tooltip
+                        content={file.watched ? "Mark Unwatched" : "Mark Watched"}
+                        side="top"
+                      >
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleEpisode(file.id, file.watched);
+                          }}
+                          className={cn(
+                            "absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-sm transition-colors cursor-pointer",
+                            file.watched
+                              ? "border-emerald-400/50 bg-emerald-500/25 text-emerald-300"
+                              : "border-white/15 bg-black/60 text-zinc-300 hover:bg-black/80 hover:text-white",
+                          )}
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                        </button>
+                      </Tooltip>
+                      {file.season !== null && file.episode !== null && (
+                        <Badge
+                          variant="outline"
+                          className="pointer-events-none absolute right-2 top-2 z-10 border-white/15 bg-black/70 text-white backdrop-blur-sm"
+                        >
+                          S{String(file.season).padStart(2, "0")}E
+                          {String(file.episode).padStart(2, "0")}
                         </Badge>
                       )}
-                      {file.has_subtitles && (
+                      {(file.resolution || file.has_subtitles) && (
+                        <div className="pointer-events-none absolute bottom-2 left-2 z-10 flex items-center gap-1">
+                          {file.resolution && (
+                            <Badge
+                              variant="outline"
+                              className="border-white/15 bg-black/70 px-1.5 py-0 text-[10px] text-white backdrop-blur-sm"
+                            >
+                              {file.resolution}
+                            </Badge>
+                          )}
+                          {file.has_subtitles && (
+                            <Badge
+                              variant="success"
+                              className="bg-black/70 px-1.5 py-0 text-[10px] backdrop-blur-sm"
+                            >
+                              SRT
+                            </Badge>
+                          )}
+                        </div>
+                      )}
+                      {durationText && (
                         <Badge
-                          variant="success"
-                          className="bg-black/70 px-1.5 py-0 text-[10px] backdrop-blur-sm"
+                          variant="outline"
+                          className="pointer-events-none absolute bottom-2 right-2 z-10 gap-1 border-white/15 bg-black/70 px-1.5 py-0 font-mono text-[10px] text-white backdrop-blur-sm tabular-nums"
                         >
-                          SRT
+                          <Clock className="h-2.5 w-2.5" />
+                          {durationText}
                         </Badge>
                       )}
                     </div>
-                  )}
-                  {durationText && (
-                    <Badge
-                      variant="outline"
-                      className="pointer-events-none absolute bottom-2 right-2 z-10 gap-1 border-white/15 bg-black/70 px-1.5 py-0 font-mono text-[10px] text-white backdrop-blur-sm tabular-nums"
-                    >
-                      <Clock className="h-2.5 w-2.5" />
-                      {durationText}
-                    </Badge>
-                  )}
-                </div>
 
-                <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 p-3">
-                  <p
-                    className="truncate text-sm font-medium"
-                    title={cardTitle}
+                    <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 p-3">
+                      <p className="truncate text-sm font-medium" title={cardTitle}>
+                        {cardTitle}
+                      </p>
+                      {showSubtitle && (
+                        <span
+                          className="truncate text-[11px] text-[hsl(var(--muted-foreground))]"
+                          title={file.file_name}
+                        >
+                          {file.file_name}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Unified Download Options Section */}
+      {shouldFetchTorrents && (
+        <div
+          ref={downloadSectionRef}
+          className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-medium text-[hsl(var(--foreground))]">
+                Download Options
+              </h2>
+              <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                Select a release below to choose a destination folder and add it to qBittorrent.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => refetchTorrents()}
+              disabled={loadingTorrents}
+            >
+              {loadingTorrents ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              Refresh Sources
+            </Button>
+          </div>
+
+          {(!loadingTorrents || targetSeasonNum !== null) && (options.length > 0 || mediaType === "tv") && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] pb-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  size="sm"
+                  value={selectedProvider}
+                  onChange={(e) =>
+                    setSelectedProvider(e.target.value as "all" | "yts" | "eztv" | "qbt")
+                  }
+                  className="w-44"
+                  icons={{
+                    all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+                  }}
+                >
+                  <option value="all">
+                    All Providers ({providerCounts.all ?? 0})
+                  </option>
+                  {(["yts", "eztv", "qbt"] as const)
+                    .filter((p) => (providerCounts[p] ?? 0) > 0 || selectedProvider === p)
+                    .map((p) => (
+                      <option key={p} value={p}>
+                        {providerLabel(p)} ({providerCounts[p] ?? 0})
+                      </option>
+                    ))}
+                </Select>
+
+                {mediaType === "tv" && torrentSeasons.length > 0 && (
+                  <Select
+                    size="sm"
+                    value={torrentSeasonFilter}
+                    onChange={(e) => {
+                      setTorrentSeasonFilter(e.target.value);
+                      setTorrentEpisodeFilter("all");
+                      setSelectedProvider("all");
+                    }}
+                    className="w-40"
                   >
-                    {cardTitle}
-                  </p>
-                  {showSubtitle && (
-                    <span
-                      className="truncate text-[11px] text-[hsl(var(--muted-foreground))]"
-                      title={file.file_name}
-                    >
-                      {file.file_name}
-                    </span>
-                  )}
+                    <option value="all">All Seasons ({options.length})</option>
+                    {torrentSeasons.map((s) => (
+                      <option key={s} value={String(s)}>
+                        Season {s} ({seasonTorrentCounts.get(s) ?? 0})
+                      </option>
+                    ))}
+                  </Select>
+                )}
+
+                {mediaType === "tv" && (torrentEpisodes.length > 0 || hasSeasonPacks) && (
+                  <Select
+                    size="sm"
+                    value={torrentEpisodeFilter}
+                    onChange={(e) => {
+                      setTorrentEpisodeFilter(e.target.value);
+                      setSelectedProvider("all");
+                    }}
+                    className="w-44"
+                  >
+                    <option value="all">All Episodes</option>
+                    {hasSeasonPacks && (
+                      <option value="pack">Season Packs</option>
+                    )}
+                    {torrentEpisodes.map((ep) => (
+                      <option key={ep} value={String(ep)}>
+                        Episode {String(ep).padStart(2, "0")} ({episodeTorrentCounts.get(ep) ?? 0})
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </div>
+
+              {hasActiveTorrentFilters && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setSelectedProvider("all");
+                    setTorrentSeasonFilter("all");
+                    setTorrentEpisodeFilter("all");
+                  }}
+                >
+                  Reset Filters
+                </Button>
+              )}
+            </div>
+          )}
+
+          {selectedOption && (
+            <div className="mt-4 space-y-3 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.06] p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium uppercase tracking-wider text-emerald-300">
+                    Ready to Add to qBittorrent
+                  </div>
+                  <div className="mt-0.5 truncate text-sm font-semibold text-[hsl(var(--foreground))]">
+                    {selectedOption.title}
+                  </div>
+                  <div className="mt-0.5 text-xs text-[hsl(var(--muted-foreground))]">
+                    {[
+                      providerLabel(selectedOption.source),
+                      selectedOption.quality,
+                      selectedOption.torrent_type,
+                      selectedOption.size,
+                      `${selectedOption.seeds} seeds`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSelectedOption(null)}
+                >
+                  Cancel
+                </Button>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[hsl(var(--foreground))]">
+                  Download Folder
+                </label>
+                {folders.length > 0 && (
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {folders.map((f) => {
+                      const active = savePath === f.path;
+                      return (
+                        <Button
+                          key={f.id}
+                          type="button"
+                          size="sm"
+                          variant={active ? "secondary" : "outline"}
+                          onClick={() => setSavePath(f.path)}
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                          {f.path}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <Input
+                    type="text"
+                    value={savePath}
+                    onChange={(e) => setSavePath(e.target.value)}
+                    placeholder="Default qBittorrent save path"
+                    className="flex-1"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleBrowseFolder}
+                  >
+                    Browse...
+                  </Button>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      </div>
 
-      <FixMatchDialog
-        open={fixMatchOpen}
-        onOpenChange={setFixMatchOpen}
-        mediaId={item.id}
-        initialTitle={item.title}
-        initialType={item.media_type}
-        initialYear={item.year}
-        onMatched={refresh}
-      />
+              {addError && (
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                  {addError}
+                </div>
+              )}
+
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={adding !== null}
+                  onClick={() => handleAddTorrent(true)}
+                >
+                  {adding === "paused" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Pause className="h-3.5 w-3.5" />
+                  )}
+                  Add Paused
+                </Button>
+                <Button
+                  type="button"
+                  disabled={adding !== null}
+                  onClick={() => handleAddTorrent(false)}
+                >
+                  {adding === "start" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5" />
+                  )}
+                  Add &amp; Start Download
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="mt-4">
+            {loadingTorrents ? (
+              <div className="flex items-center justify-center gap-2 py-12 text-sm text-[hsl(var(--muted-foreground))]">
+                <Loader2 className="h-4 w-4 animate-spin text-[hsl(var(--primary))]" />
+                Searching YTS, EZTV, and qBittorrent plugins...
+              </div>
+            ) : torrentError ? (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
+                Failed to search torrents:{" "}
+                {torrentErrorObj instanceof Error
+                  ? torrentErrorObj.message
+                  : String(torrentErrorObj)}
+              </div>
+            ) : filteredOptions.length === 0 ? (
+              <div className="space-y-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/40 p-8 text-center">
+                <div>
+                  <p className="text-sm font-medium text-[hsl(var(--foreground))]">
+                    {hasActiveTorrentFilters && options.length > 0
+                      ? "No torrents match the selected filters"
+                      : "No torrent downloads found yet"}
+                  </p>
+                  <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
+                    {hasActiveTorrentFilters && options.length > 0
+                      ? "Switch back to All Seasons / All Episodes or reset filters to see available releases."
+                      : "Use Notify Me above and Watchflow will notify you as soon as a release becomes available."}
+                  </p>
+                </div>
+                {hasActiveTorrentFilters && options.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setSelectedProvider("all");
+                      setTorrentSeasonFilter("all");
+                      setTorrentEpisodeFilter("all");
+                    }}
+                  >
+                    Show All Torrents ({options.length})
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {filteredOptions.map((opt, idx) => {
+                  const isSelected =
+                    selectedOption?.magnet === opt.magnet &&
+                    selectedOption?.title === opt.title;
+                  return (
+                    <div
+                      key={`${opt.source}-${opt.hash ?? idx}-${opt.title}`}
+                      onClick={() => {
+                        setSelectedOption(opt);
+                        setAddError(null);
+                      }}
+                      className={cn(
+                        "flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 transition",
+                        isSelected
+                          ? "border-emerald-500/50 bg-emerald-500/10"
+                          : "border-[hsl(var(--border))] bg-[hsl(var(--background))]/40 hover:border-white/20 hover:bg-white/[0.04]",
+                      )}
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={cn(
+                              "rounded border px-1.5 py-0.5 text-[10px] font-semibold",
+                              providerBadge(opt.source),
+                            )}
+                          >
+                            {providerLabel(opt.source)}
+                          </span>
+                          {opt.quality && (
+                            <Badge variant="secondary">{opt.quality}</Badge>
+                          )}
+                          {opt.torrent_type && (
+                            <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                              {opt.torrent_type}
+                            </span>
+                          )}
+                          {opt.season != null && (
+                            <Badge variant="secondary">
+                              S{String(opt.season).padStart(2, "0")}
+                              {opt.episode != null
+                                ? `E${String(opt.episode).padStart(2, "0")}`
+                                : " Complete"}
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                          {opt.title}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-4 text-xs text-[hsl(var(--muted-foreground))]">
+                        {opt.size && (
+                          <span className="inline-flex items-center gap-1">
+                            <HardDrive className="h-3.5 w-3.5" />
+                            {opt.size}
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 text-emerald-300">
+                          <Users className="h-3.5 w-3.5" />
+                          {opt.seeds}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={isSelected ? "default" : "outline"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedOption(opt);
+                            setAddError(null);
+                          }}
+                        >
+                          {isSelected ? (
+                            <>
+                              <Check className="h-3.5 w-3.5" /> Selected
+                            </>
+                          ) : (
+                            <>
+                              <Download className="h-3.5 w-3.5" /> Download
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {item && (
+        <FixMatchDialog
+          open={fixMatchOpen}
+          onOpenChange={setFixMatchOpen}
+          mediaId={item.id}
+          initialTitle={item.title}
+          initialType={item.media_type}
+          initialYear={item.year}
+          onMatched={refresh}
+        />
+      )}
+
+      <Toast message={toastMessage} />
     </div>
   );
 }

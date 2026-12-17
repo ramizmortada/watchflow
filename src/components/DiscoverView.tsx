@@ -13,14 +13,13 @@ import {
   Tv,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import type { DiscoverItem, TorrentItem } from "@/types";
+import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { Toast } from "@/components/ui/toast";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
-import type { DiscoverDetailTarget } from "@/components/DiscoverDetailView";
 import { cn } from "@/lib/utils";
 
 interface DiscoverViewProps {

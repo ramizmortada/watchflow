@@ -13,8 +13,8 @@ use db::Database;
 use models::{
     AiChatMessage, AiChatResponse, AppSettings, DiscoverItem, FilterOptions, MediaDetail,
     MediaItem, MediaQuery, ScanProgress, ScanResult, TmdbPosterOption, TmdbSearchCandidate,
-    TorrentItem, TorrentMetadataPreview, UnifiedTorrentOption, WantToDownloadItem, WatchedFolder,
-    YtsMovie,
+    TmdbTvEpisode, TmdbTvSeason, TorrentItem, TorrentMetadataPreview, UnifiedTorrentOption,
+    WantToDownloadItem, WatchedFolder, YtsMovie,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::PathBuf;
@@ -873,6 +873,9 @@ async fn add_want_to_download(
         is_available: false,
         available_at: None,
         notified_read: false,
+        last_seen_season: None,
+        last_seen_episode: None,
+        latest_release_label: None,
     };
 
     if !settings.tmdb_api_key.trim().is_empty() {
@@ -897,7 +900,36 @@ async fn add_want_to_download(
         }
     }
 
-    state.db.upsert_want_to_download(&item)
+    state.db.upsert_want_to_download(&item)?;
+
+    // For TV shows, baseline the latest currently available episode/season pack so we only
+    // trigger an unread notification when a *newer* episode or season pack arrives.
+    if endpoint == "tv" {
+        if let Ok(opts) = search_torrents_for_title(
+            state.clone(),
+            tmdb_id,
+            "tv".to_string(),
+            item.title.clone(),
+            item.year,
+            None,
+            None,
+        )
+        .await
+        {
+            if let Some((s, e, label)) = compute_highest_tv_release(&opts) {
+                let _ = state.db.set_want_to_download_tv_progress(
+                    tmdb_id,
+                    "tv",
+                    s,
+                    e,
+                    &label,
+                    true,
+                );
+            }
+        }
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -967,13 +999,36 @@ async fn check_discover_availability(
     Ok(out)
 }
 
+fn compute_highest_tv_release(options: &[UnifiedTorrentOption]) -> Option<(i32, i32, String)> {
+    if options.is_empty() {
+        return None;
+    }
+    let mut best: Option<(i32, i32, String)> = None;
+    for opt in options {
+        let candidate = match (opt.season, opt.episode) {
+            (Some(s), Some(e)) => (s, e, format!("S{:02}E{:02}", s, e)),
+            (Some(s), None) => (s, 999, format!("S{:02} Complete", s)),
+            (None, _) => (0, 0, "Available".to_string()),
+        };
+        let replace = match &best {
+            None => true,
+            Some((bs, be, _)) => (candidate.0, candidate.1) > (*bs, *be),
+        };
+        if replace {
+            best = Some(candidate);
+        }
+    }
+    best
+}
+
 #[tauri::command]
 async fn refresh_wishlist_availability(
     state: State<'_, AppState>,
 ) -> Result<Vec<WantToDownloadItem>, String> {
     let items = state.db.list_want_to_download()?;
-    let inputs: Vec<AvailabilityCheckInput> = items
+    let movie_inputs: Vec<AvailabilityCheckInput> = items
         .iter()
+        .filter(|i| i.media_type != "tv")
         .map(|i| AvailabilityCheckInput {
             tmdb_id: i.tmdb_id,
             media_type: i.media_type.clone(),
@@ -982,14 +1037,43 @@ async fn refresh_wishlist_availability(
         })
         .collect();
 
-    if !inputs.is_empty() {
-        let map = check_discover_availability(state.clone(), inputs).await?;
-        for i in &items {
+    if !movie_inputs.is_empty() {
+        let map = check_discover_availability(state.clone(), movie_inputs).await?;
+        for i in items.iter().filter(|i| i.media_type != "tv") {
             let key = format!("{}-{}", i.media_type, i.tmdb_id);
             if let Some(&avail) = map.get(&key) {
                 let _ = state
                     .db
                     .set_want_to_download_availability(i.tmdb_id, &i.media_type, avail);
+            }
+        }
+    }
+
+    for i in items.iter().filter(|i| i.media_type == "tv") {
+        if let Ok(opts) = search_torrents_for_title(
+            state.clone(),
+            i.tmdb_id,
+            "tv".to_string(),
+            i.title.clone(),
+            i.year,
+            None,
+            None,
+        )
+        .await
+        {
+            if let Some((s, e, label)) = compute_highest_tv_release(&opts) {
+                let _ = state.db.set_want_to_download_tv_progress(
+                    i.tmdb_id,
+                    &i.media_type,
+                    s,
+                    e,
+                    &label,
+                    false,
+                );
+            } else {
+                let _ = state
+                    .db
+                    .set_want_to_download_availability(i.tmdb_id, &i.media_type, false);
             }
         }
     }
@@ -1009,12 +1093,33 @@ fn mark_wishlist_notification_read(
 }
 
 #[tauri::command]
+async fn get_tmdb_tv_seasons(
+    state: State<'_, AppState>,
+    tmdb_id: i64,
+) -> Result<Vec<TmdbTvSeason>, String> {
+    let settings = state.db.get_settings()?;
+    tmdb::fetch_tv_seasons(&settings.tmdb_api_key, tmdb_id).await
+}
+
+#[tauri::command]
+async fn get_tmdb_tv_season_episodes(
+    state: State<'_, AppState>,
+    tmdb_id: i64,
+    season_number: i32,
+) -> Result<Vec<TmdbTvEpisode>, String> {
+    let settings = state.db.get_settings()?;
+    tmdb::fetch_tv_season_episodes(&settings.tmdb_api_key, tmdb_id, season_number).await
+}
+
+#[tauri::command]
 async fn search_torrents_for_title(
     state: State<'_, AppState>,
     tmdb_id: i64,
     media_type: String,
     title: String,
     year: Option<i32>,
+    season: Option<i32>,
+    episode: Option<i32>,
 ) -> Result<Vec<UnifiedTorrentOption>, String> {
     let settings = state.db.get_settings()?;
     if media_type == "tv" {
@@ -1025,13 +1130,24 @@ async fn search_torrents_for_title(
                 if let Ok(mut eztv_res) =
                     tv_search::search_eztv(&settings.eztv_base_url, &imdb_id).await
                 {
+                    if let Some(s) = season {
+                        eztv_res.retain(|o| o.season == Some(s));
+                    }
+                    if let Some(e) = episode {
+                        eztv_res.retain(|o| o.episode == Some(e));
+                    }
                     results.append(&mut eztv_res);
                 }
             }
         }
         if src == "qbt_plugins" || src == "both" {
+            let qbt_query = match (season, episode) {
+                (Some(s), Some(e)) => format!("{} S{:02}E{:02}", title, s, e),
+                (Some(s), None) => format!("{} S{:02}", title, s),
+                _ => title.clone(),
+            };
             if let Ok(mut qbt_res) =
-                tv_search::search_qbt_plugins(&state.qbt_client, &settings, &title).await
+                tv_search::search_qbt_plugins(&state.qbt_client, &settings, &qbt_query).await
             {
                 results.append(&mut qbt_res);
             }
@@ -1195,6 +1311,8 @@ pub fn run() {
             refresh_wishlist_availability,
             mark_wishlist_notification_read,
             search_torrents_for_title,
+            get_tmdb_tv_seasons,
+            get_tmdb_tv_season_episodes,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

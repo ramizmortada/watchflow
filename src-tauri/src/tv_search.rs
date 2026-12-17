@@ -127,27 +127,57 @@ pub async fn search_eztv(
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp = client
-        .get(format!("{}/api/get-torrents", base))
-        .query(&[("imdb_id", numeric_id), ("limit", "100")])
-        .send()
-        .await
-        .map_err(|e| format!("EZTV request failed: {}", e))?;
+    let mut all_raw = Vec::new();
+    for page in 1..=3 {
+        let resp = client
+            .get(format!("{}/api/get-torrents", base))
+            .query(&[
+                ("imdb_id", numeric_id),
+                ("limit", "100"),
+                ("page", &page.to_string()),
+            ])
+            .send()
+            .await
+            .map_err(|e| format!("EZTV request failed: {}", e))?;
 
-    if !resp.status().is_success() {
-        return Err(format!("EZTV returned status {}", resp.status()));
+        if !resp.status().is_success() {
+            if page == 1 {
+                return Err(format!("EZTV returned status {}", resp.status()));
+            }
+            break;
+        }
+
+        let parsed: EztvResponse = resp.json().await.map_err(|e| e.to_string())?;
+        let batch_len = parsed.torrents.len();
+        all_raw.extend(parsed.torrents);
+        if batch_len < 100 {
+            break;
+        }
     }
 
-    let parsed: EztvResponse = resp.json().await.map_err(|e| e.to_string())?;
-    let out = parsed
-        .torrents
+    let out = all_raw
         .into_iter()
         .filter(|t| !t.magnet_url.trim().is_empty())
         .map(|t| {
             let (quality, ttype) = detect_quality_and_type(&t.title);
             let size_bytes = t.size_bytes.parse::<i64>().unwrap_or(0);
-            let season = t.season.parse::<i32>().ok().filter(|&s| s > 0);
-            let episode = t.episode.parse::<i32>().ok().filter(|&e| e > 0);
+            let parsed_fn = parser::parse_media_path(
+                Path::new(&format!("{}.mkv", t.title)),
+                Path::new(""),
+                "tv",
+            );
+            let season = t
+                .season
+                .parse::<i32>()
+                .ok()
+                .filter(|&s| s > 0)
+                .or(parsed_fn.season);
+            let episode = t
+                .episode
+                .parse::<i32>()
+                .ok()
+                .filter(|&e| e > 0)
+                .or(parsed_fn.episode);
             UnifiedTorrentOption {
                 title: t.title,
                 quality,
@@ -186,7 +216,7 @@ pub async fn search_qbt_plugins(
         .form(&[
             ("pattern", query.trim()),
             ("plugins", "enabled"),
-            ("category", "tv"),
+            ("category", "all"),
         ])
         .send()
         .await
@@ -199,7 +229,7 @@ pub async fn search_qbt_plugins(
             .form(&[
                 ("pattern", query.trim()),
                 ("plugins", "enabled"),
-                ("category", "tv"),
+                ("category", "all"),
             ])
             .send()
             .await
@@ -213,8 +243,8 @@ pub async fn search_qbt_plugins(
     let started: QbtSearchStartResp = start_resp.json().await.map_err(|e| e.to_string())?;
     let search_id = started.id.to_string();
 
-    // Poll briefly up to ~4.5s for search plugins to return results
-    for _ in 0..9 {
+    // Poll briefly up to ~6s for search plugins to return results
+    for _ in 0..12 {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         if let Ok(st_resp) = client
             .get(format!("{}/api/v2/search/status", base))
@@ -232,7 +262,7 @@ pub async fn search_qbt_plugins(
 
     let res_resp = client
         .get(format!("{}/api/v2/search/results", base))
-        .query(&[("id", search_id.as_str()), ("limit", "50")])
+        .query(&[("id", search_id.as_str()), ("limit", "100")])
         .send()
         .await
         .map_err(|e| format!("qBittorrent search results failed: {}", e))?;

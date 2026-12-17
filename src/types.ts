@@ -230,6 +230,9 @@ export interface WantToDownloadItem {
   is_available: boolean;
   available_at: string | null;
   notified_read: boolean;
+  last_seen_season: number | null;
+  last_seen_episode: number | null;
+  latest_release_label: string | null;
 }
 
 export interface DiscoverItem {
@@ -273,4 +276,35 @@ export interface YtsMovie {
   summary: string;
   poster_url: string;
   torrents: YtsTorrentVariant[];
+}
+
+export interface TmdbTvSeason {
+  season_number: number;
+  name: string;
+  episode_count: number;
+  air_date: string | null;
+  poster_url: string | null;
+}
+
+export interface TmdbTvEpisode {
+  season_number: number;
+  episode_number: number;
+  name: string;
+  overview: string | null;
+  air_date: string | null;
+  runtime: number | null;
+  still_url: string | null;
+}
+
+export interface DiscoverDetailTarget {
+  tmdbId: number;
+  mediaType: "movie" | "tv";
+  title: string;
+  year: number | null;
+  posterSrc: string | null;
+  overview: string | null;
+  director?: string | null;
+  genres?: string[];
+  runtime?: number | null;
+  inLibraryId?: number | null;
 }

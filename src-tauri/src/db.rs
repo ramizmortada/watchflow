@@ -315,6 +315,20 @@ impl Database {
                 [],
             );
         }
+        if !wtd_cols.iter().any(|c| c == "last_seen_season") {
+            let _ = conn.execute(
+                "ALTER TABLE want_to_download ADD COLUMN last_seen_season INTEGER",
+                [],
+            );
+            let _ = conn.execute(
+                "ALTER TABLE want_to_download ADD COLUMN last_seen_episode INTEGER",
+                [],
+            );
+            let _ = conn.execute(
+                "ALTER TABLE want_to_download ADD COLUMN latest_release_label TEXT",
+                [],
+            );
+        }
 
         // Migrate torrent_matches columns safely without wiping existing Fix Match rows
         let tm_cols: Vec<String> = conn
@@ -839,7 +853,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at, is_available, available_at, notified_read
+                "SELECT id, tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at, is_available, available_at, notified_read, last_seen_season, last_seen_episode, latest_release_label
                  FROM want_to_download
                  ORDER BY id DESC",
             )
@@ -866,6 +880,9 @@ impl Database {
                     is_available: is_avail != 0,
                     available_at: row.get(13)?,
                     notified_read: is_read != 0,
+                    last_seen_season: row.get(15)?,
+                    last_seen_episode: row.get(16)?,
+                    latest_release_label: row.get(17)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -874,6 +891,65 @@ impl Database {
             out.push(r.map_err(|e| e.to_string())?);
         }
         Ok(out)
+    }
+
+    pub fn set_want_to_download_tv_progress(
+        &self,
+        tmdb_id: i64,
+        media_type: &str,
+        season: i32,
+        episode: i32,
+        label: &str,
+        mark_read: bool,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let prev: Option<(Option<i32>, Option<i32>)> = conn
+            .query_row(
+                "SELECT last_seen_season, last_seen_episode FROM want_to_download WHERE tmdb_id = ?1 AND media_type = ?2",
+                params![tmdb_id, media_type],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+
+        let is_newer = match prev {
+            Some((Some(ps), Some(pe))) => (season, episode) > (ps, pe),
+            Some((None, _)) | Some((_, None)) => true,
+            None => false,
+        };
+
+        let now = Utc::now().to_rfc3339();
+        if is_newer {
+            conn.execute(
+                "UPDATE want_to_download
+                 SET is_available = 1,
+                     available_at = ?1,
+                     last_seen_season = ?2,
+                     last_seen_episode = ?3,
+                     latest_release_label = ?4,
+                     notified_read = ?5
+                 WHERE tmdb_id = ?6 AND media_type = ?7",
+                params![
+                    now,
+                    season,
+                    episode,
+                    label,
+                    if mark_read { 1 } else { 0 },
+                    tmdb_id,
+                    media_type
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute(
+                "UPDATE want_to_download
+                 SET is_available = 1,
+                     available_at = COALESCE(available_at, ?1)
+                 WHERE tmdb_id = ?2 AND media_type = ?3",
+                params![now, tmdb_id, media_type],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     pub fn set_want_to_download_availability(

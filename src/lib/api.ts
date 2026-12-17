@@ -15,6 +15,8 @@ import type {
   ScanResult,
   TmdbPosterOption,
   TmdbSearchCandidate,
+  TmdbTvEpisode,
+  TmdbTvSeason,
   TorrentItem,
   TorrentMetadataPreview,
   UnifiedTorrentOption,
@@ -233,11 +235,22 @@ export const api = {
     mediaType: "movie" | "tv";
     title: string;
     year?: number | null;
+    season?: number | null;
+    episode?: number | null;
   }) =>
     invoke<UnifiedTorrentOption[]>("search_torrents_for_title", {
       tmdbId: params.tmdbId,
       mediaType: params.mediaType,
       title: params.title,
       year: params.year ?? null,
+      season: params.season ?? null,
+      episode: params.episode ?? null,
+    }),
+  getTmdbTvSeasons: (tmdbId: number) =>
+    invoke<TmdbTvSeason[]>("get_tmdb_tv_seasons", { tmdbId }),
+  getTmdbTvSeasonEpisodes: (tmdbId: number, seasonNumber: number) =>
+    invoke<TmdbTvEpisode[]>("get_tmdb_tv_season_episodes", {
+      tmdbId,
+      seasonNumber,
     }),
 };

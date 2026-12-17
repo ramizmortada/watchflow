@@ -46,7 +46,7 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import type { MediaItem, MediaQuery, ScanProgress, ScanResult } from "@/types";
+import type { DiscoverDetailTarget, MediaItem, MediaQuery, ScanProgress, ScanResult } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -81,10 +81,6 @@ import { AiAdvisorSidebar } from "@/components/AiAdvisorSidebar";
 import { DownloadsView } from "@/components/DownloadsView";
 import { YtsSearchView } from "@/components/YtsSearchView";
 import { DiscoverView } from "@/components/DiscoverView";
-import {
-  DiscoverDetailView,
-  type DiscoverDetailTarget,
-} from "@/components/DiscoverDetailView";
 import { WantToDownloadView } from "@/components/WantToDownloadView";
 import { cn } from "@/lib/utils";
 
@@ -1680,7 +1676,9 @@ export function App() {
                                 )}
                               </div>
                               <div className="mt-0.5 text-[11px] text-emerald-400">
-                                Available to download
+                                {item.media_type === "tv" && item.latest_release_label
+                                  ? `New release: ${item.latest_release_label}`
+                                  : "Available to download"}
                                 {item.year ? ` · ${item.year}` : ""}
                               </div>
                             </div>
@@ -1719,18 +1717,19 @@ export function App() {
               : "overflow-y-auto scroll-gutter-stable",
           )}
         >
-          {selectedId !== null ? (
+          {selectedId !== null || discoverDetailTarget !== null ? (
             <MediaDetailView
               mediaId={selectedId}
-              onBack={() => closeDetail()}
+              discoverTarget={discoverDetailTarget}
+              onBack={() => {
+                if (selectedId !== null) {
+                  closeDetail();
+                } else {
+                  setDiscoverDetailTarget(null);
+                }
+              }}
               onFilterByDirector={openDirectorFilter}
               onFilterByGenre={openGenreFilter}
-            />
-          ) : discoverDetailTarget !== null ? (
-            <DiscoverDetailView
-              target={discoverDetailTarget}
-              onBack={() => setDiscoverDetailTarget(null)}
-              onOpenLibraryItem={(id) => openDetail(id)}
             />
           ) : tab === "discover" ? (
             <DiscoverView
