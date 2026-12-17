@@ -14,7 +14,10 @@ import type {
   ScanResult,
   TmdbPosterOption,
   TmdbSearchCandidate,
+  TorrentItem,
+  TorrentMetadataPreview,
   WatchedFolder,
+  YtsMovie,
 } from "@/types";
 
 export function localImageUrl(path: string | null): string | null {
@@ -124,4 +127,60 @@ export const api = {
       mediaFilter,
     }),
   cancelAiChat: () => invoke<void>("cancel_ai_chat"),
+  qbtTestConnection: () => invoke<string>("qbt_test_connection"),
+  qbtListTorrents: () => invoke<TorrentItem[]>("qbt_list_torrents"),
+  qbtPauseTorrents: (hashes: string[]) =>
+    invoke<void>("qbt_pause_torrents", { hashes }),
+  qbtResumeTorrents: (hashes: string[], contentPaths?: string[]) =>
+    invoke<void>("qbt_resume_torrents", {
+      hashes,
+      contentPaths: contentPaths ?? null,
+    }),
+  qbtDeleteTorrents: (hashes: string[], deleteFiles: boolean) =>
+    invoke<void>("qbt_delete_torrents", { hashes, deleteFiles }),
+  qbtAddMagnet: (
+    magnet: string,
+    savePath?: string | null,
+    paused = false,
+    meta?: {
+      category?: string;
+      torrentUrl?: string;
+      hash?: string;
+      title?: string;
+      year?: number;
+      resolution?: string;
+    },
+  ) =>
+    invoke<void>("qbt_add_magnet", {
+      magnet,
+      savePath: savePath ?? null,
+      paused,
+      category: meta?.category ?? null,
+      torrentUrl: meta?.torrentUrl ?? null,
+      hash: meta?.hash ?? null,
+      title: meta?.title ?? null,
+      year: meta?.year ?? null,
+      resolution: meta?.resolution ?? null,
+    }),
+  qbtFixMatch: (hash: string, tmdbId: number, mediaType: string) =>
+    invoke<void>("qbt_fix_match", { hash, tmdbId, mediaType }),
+  qbtSetTorrentType: (
+    hash: string,
+    title: string,
+    mediaType: "movie" | "tv" | "game" | "program",
+  ) => invoke<void>("qbt_set_torrent_type", { hash, title, mediaType }),
+  ytsSearchMovies: (
+    query: string,
+    genre?: string,
+    sortBy?: string,
+    limit?: number,
+  ) =>
+    invoke<YtsMovie[]>("yts_search_movies", {
+      query,
+      genre: genre ?? null,
+      sortBy: sortBy ?? null,
+      limit: limit ?? 40,
+    }),
+  ytsPreviewTorrent: (torrentUrl: string) =>
+    invoke<TorrentMetadataPreview>("yts_preview_torrent", { torrentUrl }),
 };

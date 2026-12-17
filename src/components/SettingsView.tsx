@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Film,
   FolderPlus,
+  Globe,
   KeyRound,
   Loader2,
   MessageSquare,
@@ -30,12 +31,16 @@ interface SettingsViewProps {
   scanTarget: "movie" | "tv" | "all" | null;
   onStartScan: (mediaType?: "movie" | "tv") => Promise<ScanResult | null>;
   onRematchUnmatched: () => Promise<ScanResult | null>;
+  focusSection?: "qbt" | "yts" | null;
+  onFocusedSection?: () => void;
 }
 
 export function SettingsView({
   scanTarget,
   onStartScan,
   onRematchUnmatched,
+  focusSection,
+  onFocusedSection,
 }: SettingsViewProps) {
   const scanning = scanTarget !== null;
   const queryClient = useQueryClient();
@@ -59,6 +64,12 @@ export function SettingsView({
   const [playerPath, setPlayerPath] = useState("");
   const [autoApplyFolderPosters, setAutoApplyFolderPosters] = useState(false);
   const [geminiKey, setGeminiKey] = useState("");
+  const [qbtUrl, setQbtUrl] = useState("http://127.0.0.1:8080");
+  const [qbtUsername, setQbtUsername] = useState("");
+  const [qbtPassword, setQbtPassword] = useState("");
+  const [ytsBaseUrl, setYtsBaseUrl] = useState("https://yts.mx");
+  const [qbtTesting, setQbtTesting] = useState(false);
+  const [qbtTestStatus, setQbtTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -75,11 +86,24 @@ export function SettingsView({
   }, []);
 
   useEffect(() => {
+    if (!focusSection) return;
+    const id = focusSection === "qbt" ? "settings-qbt" : "settings-yts";
+    requestAnimationFrame(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      onFocusedSection?.();
+    });
+  }, [focusSection, onFocusedSection]);
+
+  useEffect(() => {
     if (settings) {
       setTmdbKey(settings.tmdb_api_key);
       setPlayerPath(settings.player_path);
       setAutoApplyFolderPosters(settings.auto_apply_folder_posters);
       setGeminiKey(settings.gemini_api_key);
+      setQbtUrl(settings.qbt_url || "http://127.0.0.1:8080");
+      setQbtUsername(settings.qbt_username || "");
+      setQbtPassword(settings.qbt_password || "");
+      setYtsBaseUrl(settings.yts_base_url || "https://yts.mx");
     }
   }, [settings]);
 
@@ -98,11 +122,40 @@ export function SettingsView({
         auto_apply_folder_posters: autoApplyFolderPosters,
         gemini_api_key: geminiKey,
         gemini_model: "gemini-3.5-flash-lite",
+        qbt_url: qbtUrl,
+        qbt_username: qbtUsername,
+        qbt_password: qbtPassword,
+        yts_base_url: ytsBaseUrl,
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       setMessage("Settings saved.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleTestQbt() {
+    setQbtTesting(true);
+    setQbtTestStatus(null);
+    try {
+      await api.saveSettings({
+        tmdb_api_key: tmdbKey,
+        player_path: playerPath,
+        auto_apply_folder_posters: autoApplyFolderPosters,
+        gemini_api_key: geminiKey,
+        gemini_model: "gemini-3.5-flash-lite",
+        qbt_url: qbtUrl,
+        qbt_username: qbtUsername,
+        qbt_password: qbtPassword,
+        yts_base_url: ytsBaseUrl,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      const ver = await api.qbtTestConnection();
+      setQbtTestStatus({ ok: true, text: `Connected to qBittorrent ${ver}` });
+    } catch (err) {
+      setQbtTestStatus({ ok: false, text: String(err) });
+    } finally {
+      setQbtTesting(false);
     }
   }
 
@@ -172,7 +225,7 @@ export function SettingsView({
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 pb-12">
+    <div className="mx-auto max-w-3xl space-y-6 pb-16">
       <div>
         <h1 className="text-2xl font-medium tracking-tight">Settings & Folders</h1>
         <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">
@@ -388,11 +441,18 @@ export function SettingsView({
         )}
       </div>
 
-      {/* TMDB & Video Player */}
+      {/* Library & Playback */}
       <form
         onSubmit={handleSaveSettings}
-        className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-5"
+        className="space-y-6"
       >
+        <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-6">
+          <div className="space-y-1">
+            <h2 className="text-base font-medium">Library &amp; Playback</h2>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              TMDB metadata matching, folder icons, and default video player.
+            </p>
+          </div>
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label className="flex items-center gap-2 text-sm font-medium">
@@ -478,13 +538,20 @@ export function SettingsView({
             </p>
           </div>
         </label>
+        </div>
 
-        <div className="space-y-2 border-t border-[hsl(var(--border))] pt-4">
-          <div className="flex items-center justify-between gap-2">
-            <label className="flex items-center gap-2 text-sm font-medium">
-              <MessageSquare className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
-              Gemini API Key (AI Companion)
-            </label>
+        {/* AI Companion */}
+        <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="flex items-center gap-2 text-base font-medium">
+                <MessageSquare className="h-4 w-4 shrink-0 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+                AI Companion
+              </h2>
+              <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                Optional Gemini API key for mood-based recommendations from your library.
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => openUrl("https://aistudio.google.com/apikey")}
@@ -494,18 +561,104 @@ export function SettingsView({
               <ExternalLink className="h-3 w-3" />
             </button>
           </div>
-          <Input
-            type="password"
-            value={geminiKey}
-            onChange={(e) => setGeminiKey(e.target.value)}
-            placeholder="Paste your Gemini API key..."
-          />
-          <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            Used by the AI Companion sidebar to recommend movies &amp; TV shows from your local library based on your mood. Sign in to Google AI Studio and click Create API key.
-          </p>
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+              Gemini API Key
+            </label>
+            <Input
+              type="password"
+              value={geminiKey}
+              onChange={(e) => setGeminiKey(e.target.value)}
+              placeholder="Paste your Gemini API key..."
+            />
+          </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        {/* Downloads & Torrents (qBittorrent + YTS) */}
+        <div
+          id="settings-qbt"
+          className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-6"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="flex items-center gap-2 text-base font-medium">
+                <Download className="h-4 w-4 shrink-0 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+                Downloads &amp; Torrents
+              </h2>
+              <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                Configure qBittorrent WebUI and YTS film search.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={qbtTesting}
+              onClick={handleTestQbt}
+            >
+              {qbtTesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              Test Connection
+            </Button>
+          </div>
+
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                qBittorrent WebUI URL
+              </label>
+              <Input
+                value={qbtUrl}
+                onChange={(e) => setQbtUrl(e.target.value)}
+                placeholder="http://127.0.0.1:8080"
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                  WebUI Username (optional)
+                </label>
+                <Input
+                  value={qbtUsername}
+                  onChange={(e) => setQbtUsername(e.target.value)}
+                  placeholder="admin"
+                />
+              </div>
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                  WebUI Password (optional)
+                </label>
+                <Input
+                  type="password"
+                  value={qbtPassword}
+                  onChange={(e) => setQbtPassword(e.target.value)}
+                  placeholder="Leave empty if localhost bypass is enabled"
+                />
+              </div>
+            </div>
+            {qbtTestStatus && (
+              <p className={`text-xs ${qbtTestStatus.ok ? "text-emerald-400" : "text-red-400"}`}>
+                {qbtTestStatus.text}
+              </p>
+            )}
+          </div>
+
+          <div id="settings-yts" className="space-y-2 border-t border-[hsl(var(--border))] pt-5">
+            <label className="flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
+              <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+              YTS Mirror URL
+            </label>
+            <Input
+              value={ytsBaseUrl}
+              onChange={(e) => setYtsBaseUrl(e.target.value)}
+              placeholder="https://yts.mx"
+            />
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Base API domain used for YTS Search. Change this if your ISP blocks the default domain.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 pt-1">
           <Button type="submit" variant="secondary" disabled={saving}>
             <Save className="h-4 w-4" />
             Save Settings

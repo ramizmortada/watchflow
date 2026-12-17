@@ -34,6 +34,15 @@ interface SelectProps extends VariantProps<typeof selectTriggerVariants> {
   children: React.ReactNode;
 }
 
+function extractText(node: React.ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractText).join("");
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    return extractText(node.props.children);
+  }
+  return "";
+}
+
 function collectOptions(children: React.ReactNode): OptionItem[] {
   const out: OptionItem[] = [];
   React.Children.forEach(children, (child) => {
@@ -44,12 +53,9 @@ function collectOptions(children: React.ReactNode): OptionItem[] {
     }
     if (React.isValidElement<{ value?: string; children?: React.ReactNode }>(child)) {
       if (child.type === "option") {
-        const val = String(child.props.value ?? child.props.children ?? "");
-        const label =
-          typeof child.props.children === "string" ||
-          typeof child.props.children === "number"
-            ? String(child.props.children)
-            : val;
+        const text = extractText(child.props.children);
+        const val = String(child.props.value ?? text ?? "");
+        const label = text || val;
         out.push({ value: val, label });
       } else if (child.props.children) {
         out.push(...collectOptions(child.props.children));

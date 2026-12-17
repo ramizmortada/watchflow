@@ -11,6 +11,7 @@ export interface GenreMultiSelectProps {
   selected: string[];
   onChange: (next: string[]) => void;
   options: GenreOption[];
+  align?: "left" | "right";
   className?: string;
 }
 
@@ -18,6 +19,7 @@ export function GenreMultiSelect({
   selected,
   onChange,
   options,
+  align = "right",
   className,
 }: GenreMultiSelectProps) {
   const [isOpen, setIsOpen] = React.useState(false);
@@ -73,7 +75,12 @@ export function GenreMultiSelect({
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 z-50 mt-1.5 w-60 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--popover))] p-2 shadow-xl">
+        <div
+          className={cn(
+            "absolute z-50 mt-1.5 w-60 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--popover))] p-2 shadow-xl",
+            align === "left" ? "left-0" : "right-0",
+          )}
+        >
           <div className="mb-1.5 flex items-center justify-between px-1.5 py-1">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
               Genres

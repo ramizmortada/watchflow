@@ -607,3 +607,125 @@ pub async fn set_custom_poster(
 
     Ok(dest_str)
 }
+
+pub async fn fetch_torrent_tmdb_match(
+    api_key: &str,
+    cache_dir: &Path,
+    hash: &str,
+    query_title: &str,
+    media_type: &str,
+    year: Option<i32>,
+    resolution: Option<String>,
+    explicit_tmdb_id: Option<i64>,
+) -> Result<crate::models::TorrentMatch, String> {
+    if api_key.trim().is_empty() {
+        return Err("TMDB API key is not configured".to_string());
+    }
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" };
+    let client = http_client()?;
+
+    let tmdb_id = match explicit_tmdb_id {
+        Some(id) => id,
+        None => {
+            let candidates = search_candidates(api_key, query_title, endpoint, year).await?;
+            let first = candidates
+                .into_iter()
+                .next()
+                .ok_or_else(|| format!("No TMDB match found for '{}'", query_title))?;
+            first.tmdb_id
+        }
+    };
+
+    let resp = client
+        .get(format!("{}/{}/{}", TMDB_BASE, endpoint, tmdb_id))
+        .query(&[("api_key", api_key), ("append_to_response", "credits")])
+        .send()
+        .await
+        .map_err(|e| format!("TMDB request failed: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("TMDB returned status {}", resp.status()));
+    }
+
+    let detail: DetailResponse = resp.json().await.map_err(|e| e.to_string())?;
+    let title = detail
+        .title
+        .or(detail.name)
+        .unwrap_or_else(|| query_title.to_string());
+    let parsed_year = parse_year(
+        detail
+            .release_date
+            .as_deref()
+            .or(detail.first_air_date.as_deref()),
+    )
+    .or(year);
+
+    let genres: Vec<String> = detail
+        .genres
+        .unwrap_or_default()
+        .into_iter()
+        .map(|g| g.name)
+        .collect();
+
+    let mut director: Option<String> = None;
+    if let Some(credits) = detail.credits {
+        if let Some(crew) = credits.crew {
+            let dirs: Vec<String> = crew
+                .into_iter()
+                .filter(|c| c.job == "Director")
+                .map(|c| c.name)
+                .take(2)
+                .collect();
+            if !dirs.is_empty() {
+                director = Some(dirs.join(", "));
+            }
+        }
+    }
+    if director.is_none() {
+        if let Some(creators) = detail.created_by {
+            let names: Vec<String> = creators.into_iter().map(|c| c.name).take(2).collect();
+            if !names.is_empty() {
+                director = Some(names.join(", "));
+            }
+        }
+    }
+
+    let images_dir = cache_dir.join("images");
+    std::fs::create_dir_all(&images_dir).map_err(|e| e.to_string())?;
+
+    let poster_local_path = match detail.poster_path {
+        Some(p) => {
+            let dest = images_dir.join(format!("{}_{}_poster.jpg", endpoint, detail.id));
+            if dest.exists() {
+                Some(dest.to_string_lossy().to_string())
+            } else {
+                download_image(&client, &format!("{}{}", TMDB_IMG_POSTER, p), &dest)
+                    .await
+                    .ok()
+                    .map(|p| p.to_string_lossy().to_string())
+            }
+        }
+        None => None,
+    };
+
+    let runtime = detail
+        .runtime
+        .or_else(|| detail.episode_run_time.and_then(|v| v.into_iter().next()));
+
+    Ok(crate::models::TorrentMatch {
+        hash: hash.to_string(),
+        tmdb_id: Some(detail.id),
+        media_type: endpoint.to_string(),
+        title,
+        year: parsed_year,
+        director,
+        genres,
+        poster_local_path,
+        rating: detail.vote_average,
+        runtime,
+        resolution,
+        is_media: true,
+        media_item_id: None,
+        files_checked: true,
+    })
+}

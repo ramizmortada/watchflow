@@ -1,6 +1,6 @@
 use crate::models::{
     AppSettings, AutoCategorizeResult, FilterOptions, MediaDetail, MediaFile, MediaItem,
-    MediaQuery, MoodUpdateItem, WatchedFolder,
+    MediaQuery, MoodUpdateItem, TorrentMatch, WatchedFolder,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -256,9 +256,59 @@ impl Database {
                 file_path TEXT PRIMARY KEY,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS torrent_matches (
+                hash TEXT PRIMARY KEY,
+                tmdb_id INTEGER,
+                media_type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                year INTEGER,
+                director TEXT,
+                genres_json TEXT NOT NULL DEFAULT '[]',
+                poster_local_path TEXT,
+                rating REAL,
+                runtime INTEGER,
+                resolution TEXT,
+                is_media INTEGER NOT NULL DEFAULT 1,
+                media_item_id INTEGER,
+                files_checked INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
             ",
         )
         .map_err(|e| e.to_string())?;
+
+        // Migrate torrent_matches columns safely without wiping existing Fix Match rows
+        let tm_cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(torrent_matches)")
+            .and_then(|mut s| {
+                let rows = s.query_map([], |r| r.get::<_, String>(1))?;
+                Ok(rows.flatten().collect())
+            })
+            .unwrap_or_default();
+        if !tm_cols.iter().any(|c| c == "director") {
+            let _ = conn.execute("ALTER TABLE torrent_matches ADD COLUMN director TEXT", []);
+            let _ = conn.execute(
+                "ALTER TABLE torrent_matches ADD COLUMN genres_json TEXT NOT NULL DEFAULT '[]'",
+                [],
+            );
+        }
+        if !tm_cols.iter().any(|c| c == "is_media") {
+            let _ = conn.execute(
+                "ALTER TABLE torrent_matches ADD COLUMN is_media INTEGER NOT NULL DEFAULT 1",
+                [],
+            );
+            let _ = conn.execute("ALTER TABLE torrent_matches ADD COLUMN media_item_id INTEGER", []);
+        }
+        if !tm_cols.iter().any(|c| c == "files_checked") {
+            let _ = conn.execute(
+                "ALTER TABLE torrent_matches ADD COLUMN files_checked INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
+        }
+        if !tm_cols.iter().any(|c| c == "runtime") {
+            let _ = conn.execute("ALTER TABLE torrent_matches ADD COLUMN runtime INTEGER", []);
+        }
 
         // Migrate legacy media_files where folder_id had NOT NULL constraint
         let needs_nullable_folder: bool = conn
@@ -474,12 +524,58 @@ impl Database {
             _ => raw_gemini_model,
         };
 
+        let qbt_url = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'qbt_url'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "http://127.0.0.1:8080".to_string());
+
+        let qbt_username = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'qbt_username'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+
+        let qbt_password = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'qbt_password'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+
+        let yts_base_url = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'yts_base_url'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "https://yts.mx".to_string());
+
         Ok(AppSettings {
             tmdb_api_key,
             player_path,
             auto_apply_folder_posters,
             gemini_api_key,
             gemini_model,
+            qbt_url,
+            qbt_username,
+            qbt_password,
+            yts_base_url,
         })
     }
 
@@ -515,7 +611,201 @@ impl Database {
             params![settings.gemini_model.trim()],
         )
         .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('qbt_url', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.qbt_url.trim().trim_end_matches('/')],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('qbt_username', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.qbt_username.trim()],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('qbt_password', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.qbt_password],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('yts_base_url', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.yts_base_url.trim().trim_end_matches('/')],
+        )
+        .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn get_torrent_match(&self, hash: &str) -> Result<Option<TorrentMatch>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT hash, tmdb_id, media_type, title, year, director, genres_json, poster_local_path, rating, runtime, resolution, is_media, media_item_id, files_checked
+             FROM torrent_matches WHERE hash = ?1",
+            params![hash],
+            |row| {
+                let genres_json: String = row.get(6)?;
+                let genres: Vec<String> = serde_json::from_str(&genres_json).unwrap_or_default();
+                let is_media_int: i64 = row.get(11)?;
+                let files_checked_int: i64 = row.get(13)?;
+                Ok(TorrentMatch {
+                    hash: row.get(0)?,
+                    tmdb_id: row.get(1)?,
+                    media_type: row.get(2)?,
+                    title: row.get(3)?,
+                    year: row.get(4)?,
+                    director: row.get(5)?,
+                    genres,
+                    poster_local_path: row.get(7)?,
+                    rating: row.get(8)?,
+                    runtime: row.get(9)?,
+                    resolution: row.get(10)?,
+                    is_media: is_media_int != 0,
+                    media_item_id: row.get(12)?,
+                    files_checked: files_checked_int != 0,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn upsert_torrent_match(&self, m: &TorrentMatch) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let genres_json = serde_json::to_string(&m.genres).unwrap_or_else(|_| "[]".to_string());
+        conn.execute(
+            "INSERT INTO torrent_matches (hash, tmdb_id, media_type, title, year, director, genres_json, poster_local_path, rating, runtime, resolution, is_media, media_item_id, files_checked, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             ON CONFLICT(hash) DO UPDATE SET
+               tmdb_id = excluded.tmdb_id,
+               media_type = excluded.media_type,
+               title = excluded.title,
+               year = excluded.year,
+               director = excluded.director,
+               genres_json = excluded.genres_json,
+               poster_local_path = excluded.poster_local_path,
+               rating = excluded.rating,
+               runtime = excluded.runtime,
+               resolution = excluded.resolution,
+               is_media = excluded.is_media,
+               media_item_id = excluded.media_item_id,
+               files_checked = excluded.files_checked,
+               updated_at = excluded.updated_at",
+            params![
+                m.hash,
+                m.tmdb_id,
+                m.media_type,
+                m.title,
+                m.year,
+                m.director,
+                genres_json,
+                m.poster_local_path,
+                m.rating,
+                m.runtime,
+                m.resolution,
+                if m.is_media { 1 } else { 0 },
+                m.media_item_id,
+                if m.files_checked { 1 } else { 0 },
+                now
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn update_torrent_classification(
+        &self,
+        hash: &str,
+        is_media: bool,
+        media_type: Option<&str>,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        if let Some(mt) = media_type {
+            conn.execute(
+                "UPDATE torrent_matches SET is_media = ?1, media_type = ?2, files_checked = 1 WHERE hash = ?3",
+                params![if is_media { 1 } else { 0 }, mt, hash],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute(
+                "UPDATE torrent_matches SET is_media = ?1, files_checked = 1 WHERE hash = ?2",
+                params![if is_media { 1 } else { 0 }, hash],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn set_torrent_type(
+        &self,
+        hash: &str,
+        title: &str,
+        media_type: &str,
+    ) -> Result<(), String> {
+        let is_media = media_type == "movie" || media_type == "tv";
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO torrent_matches (hash, tmdb_id, media_type, title, year, director, genres_json, poster_local_path, rating, runtime, resolution, is_media, media_item_id, files_checked, updated_at)
+             VALUES (?1, NULL, ?2, ?3, NULL, NULL, '[]', NULL, NULL, NULL, NULL, ?4, NULL, 1, ?5)
+             ON CONFLICT(hash) DO UPDATE SET
+               media_type = excluded.media_type,
+               is_media = excluded.is_media,
+               files_checked = 1,
+               updated_at = excluded.updated_at",
+            params![hash, media_type, title, if is_media { 1 } else { 0 }, now],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn find_media_item_by_torrent_path(
+        &self,
+        hash: &str,
+        content_path: &str,
+        resolution: Option<String>,
+    ) -> Result<Option<TorrentMatch>, String> {
+        let norm = content_path.trim().trim_end_matches(['\\', '/']);
+        if norm.is_empty() {
+            return Ok(None);
+        }
+        let prefix_win = format!("{}\\%", norm);
+        let prefix_unix = format!("{}/%", norm);
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT mi.id, mi.tmdb_id, mi.media_type, mi.title, mi.year, mi.director, mi.genres_json, mi.poster_local_path, mi.rating, mi.runtime
+             FROM media_files mf
+             JOIN media_items mi ON mi.id = mf.media_item_id
+             WHERE LOWER(mf.file_path) = LOWER(?1)
+                OR LOWER(mf.file_path) LIKE LOWER(?2)
+                OR LOWER(mf.file_path) LIKE LOWER(?3)
+             LIMIT 1",
+            params![norm, prefix_win, prefix_unix],
+            |row| {
+                let genres_json: String = row.get(6)?;
+                let genres: Vec<String> = serde_json::from_str(&genres_json).unwrap_or_default();
+                Ok(TorrentMatch {
+                    hash: hash.to_string(),
+                    tmdb_id: row.get(1)?,
+                    media_type: row.get(2)?,
+                    title: row.get(3)?,
+                    year: row.get(4)?,
+                    director: row.get(5)?,
+                    genres,
+                    poster_local_path: row.get(7)?,
+                    rating: row.get(8)?,
+                    runtime: row.get(9)?,
+                    resolution: resolution.clone(),
+                    is_media: true,
+                    media_item_id: Some(row.get(0)?),
+                    files_checked: true,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())
     }
 
     pub fn list_folders(&self) -> Result<Vec<WatchedFolder>, String> {
@@ -602,6 +892,25 @@ impl Database {
         .unwrap_or(false)
     }
 
+    pub fn unignore_path_prefix(&self, path: &str) -> Result<(), String> {
+        let norm = path.trim().trim_end_matches(['\\', '/']);
+        if norm.is_empty() {
+            return Ok(());
+        }
+        let prefix_win = format!("{}\\%", norm);
+        let prefix_unix = format!("{}/%", norm);
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM ignored_paths
+             WHERE LOWER(file_path) = LOWER(?1)
+                OR LOWER(file_path) LIKE LOWER(?2)
+                OR LOWER(file_path) LIKE LOWER(?3)",
+            params![norm, prefix_win, prefix_unix],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn remove_media_items(&self, media_ids: &[i64], ignore_files: bool) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
@@ -627,6 +936,11 @@ impl Database {
                     .map_err(|e| e.to_string())?;
                 }
             }
+            conn.execute(
+                "UPDATE torrent_matches SET media_item_id = NULL WHERE media_item_id = ?1",
+                params![id],
+            )
+            .map_err(|e| e.to_string())?;
             conn.execute("DELETE FROM media_items WHERE id = ?1", params![id])
                 .map_err(|e| e.to_string())?;
         }

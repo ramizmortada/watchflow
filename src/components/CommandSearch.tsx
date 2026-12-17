@@ -1,8 +1,49 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Command } from "cmdk";
-import { Film, Search, Star, Tv } from "lucide-react";
+import {
+  Bookmark,
+  CircleDashed,
+  Eye,
+  Film,
+  Play,
+  RotateCcw,
+  Search,
+  Tv,
+} from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import type { MediaItem } from "@/types";
+import { cn } from "@/lib/utils";
+
+const STATUS_BADGE: Record<
+  MediaItem["watch_status"],
+  { label: string; Icon: typeof Eye; tone: string }
+> = {
+  to_watch: {
+    label: "To Watch",
+    Icon: Bookmark,
+    tone: "border-amber-400/30 bg-amber-400/10 text-amber-300",
+  },
+  rewatch: {
+    label: "To Rewatch",
+    Icon: RotateCcw,
+    tone: "border-violet-400/30 bg-violet-400/10 text-violet-300",
+  },
+  watching: {
+    label: "Watching",
+    Icon: Play,
+    tone: "border-sky-400/30 bg-sky-400/10 text-sky-300",
+  },
+  watched: {
+    label: "Watched",
+    Icon: Eye,
+    tone: "border-[#4cc38a]/30 bg-[#4cc38a]/10 text-[#4cc38a]",
+  },
+  untracked: {
+    label: "Untracked",
+    Icon: CircleDashed,
+    tone: "border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 text-[hsl(var(--muted-foreground))]",
+  },
+};
 
 interface CommandSearchProps {
   open: boolean;
@@ -17,6 +58,8 @@ export function CommandSearch({
   items,
   onSelect,
 }: CommandSearchProps) {
+  const listRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.key === "k" && (e.metaKey || e.ctrlKey)) {
@@ -44,16 +87,25 @@ export function CommandSearch({
           <Search className="mr-3 h-4 w-4 shrink-0 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
           <Command.Input
             autoFocus
+            onValueChange={() => {
+              requestAnimationFrame(() => {
+                if (listRef.current) {
+                  listRef.current.scrollTop = 0;
+                }
+              });
+            }}
             placeholder="Search titles, cast, directors"
             className="flex h-14 w-full bg-transparent text-sm text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))] focus:outline-none"
           />
         </div>
-        <Command.List className="max-h-[30rem] overflow-y-auto p-2.5 space-y-1">
+        <Command.List ref={listRef} className="max-h-[30rem] overflow-y-auto p-2.5 space-y-1">
           <Command.Empty className="py-10 text-center text-sm text-[hsl(var(--muted-foreground))]">
             No matching media found
           </Command.Empty>
           {items.map((item) => {
             const posterUrl = localImageUrl(item.poster_local_path);
+            const st = STATUS_BADGE[item.watch_status] ?? STATUS_BADGE.untracked;
+            const StatusIcon = st.Icon;
             return (
               <Command.Item
                 key={item.id}
@@ -98,12 +150,15 @@ export function CommandSearch({
                     </div>
                   </div>
                 </div>
-                {item.rating && (
-                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-medium text-[hsl(var(--muted-foreground))] tabular-nums">
-                    <Star className="h-3.5 w-3.5 fill-[hsl(var(--primary))] text-[hsl(var(--primary))]" />
-                    {item.rating.toFixed(1)}
-                  </span>
-                )}
+                <span
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium",
+                    st.tone,
+                  )}
+                >
+                  <StatusIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  <span>{st.label}</span>
+                </span>
               </Command.Item>
             );
           })}

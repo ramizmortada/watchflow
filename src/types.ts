@@ -4,6 +4,10 @@ export interface AppSettings {
   auto_apply_folder_posters: boolean;
   gemini_api_key: string;
   gemini_model: string;
+  qbt_url: string;
+  qbt_username: string;
+  qbt_password: string;
+  yts_base_url: string;
 }
 
 export interface AiChatMessage {
@@ -155,4 +159,68 @@ export interface TmdbPosterOption {
   file_path: string;
   preview_url: string;
   language: string | null;
+}
+
+export interface TorrentItem {
+  hash: string;
+  name: string;
+  size: number;
+  progress: number;
+  dlspeed: number;
+  upspeed: number;
+  eta: number;
+  state: string;
+  num_seeds: number;
+  num_leechs: number;
+  save_path: string;
+  content_path: string;
+  added_on: number;
+  category: string;
+  title: string;
+  year: number | null;
+  director: string | null;
+  genres: string[];
+  media_type: "movie" | "tv" | "game" | "program";
+  tmdb_id: number | null;
+  poster_local_path: string | null;
+  rating: number | null;
+  runtime: number | null;
+  resolution: string | null;
+  is_media: boolean;
+  media_item_id: number | null;
+}
+
+export interface YtsTorrentVariant {
+  hash: string;
+  quality: string;
+  torrent_type: string;
+  size: string;
+  seeds: number;
+  peers: number;
+  magnet: string;
+  torrent_url: string;
+}
+
+export interface TorrentFilePreview {
+  path: string;
+  size: number;
+}
+
+export interface TorrentMetadataPreview {
+  name: string;
+  total_size: number;
+  files: TorrentFilePreview[];
+}
+
+export interface YtsMovie {
+  id: number;
+  imdb_code: string;
+  title: string;
+  year: number;
+  rating: number;
+  runtime: number;
+  genres: string[];
+  summary: string;
+  poster_url: string;
+  torrents: YtsTorrentVariant[];
 }

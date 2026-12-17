@@ -3,13 +3,16 @@ mod folder_icon;
 mod gemini;
 mod models;
 mod parser;
+mod qbittorrent;
 mod scanner;
 mod tmdb;
+mod yts;
 
 use db::Database;
 use models::{
     AiChatMessage, AiChatResponse, AppSettings, FilterOptions, MediaDetail, MediaItem, MediaQuery,
-    ScanProgress, ScanResult, TmdbPosterOption, TmdbSearchCandidate, WatchedFolder,
+    ScanProgress, ScanResult, TmdbPosterOption, TmdbSearchCandidate, TorrentItem,
+    TorrentMetadataPreview, WatchedFolder, YtsMovie,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::PathBuf;
@@ -25,6 +28,8 @@ pub struct AppState {
     pub is_scanning: AtomicBool,
     pub cancel_requested: Arc<AtomicBool>,
     pub ai_cancel: Arc<tokio::sync::Notify>,
+    pub qbt_client: reqwest::Client,
+    pub qbt_matching: Arc<AtomicBool>,
 }
 
 struct ScanGuard<'a>(&'a AtomicBool);
@@ -614,6 +619,208 @@ fn detect_video_players() -> Vec<DetectedPlayer> {
     found
 }
 
+#[tauri::command]
+async fn qbt_test_connection(state: State<'_, AppState>) -> Result<String, String> {
+    let settings = state.db.get_settings()?;
+    qbittorrent::test_connection(&state.qbt_client, &settings).await
+}
+
+#[tauri::command]
+async fn qbt_list_torrents(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<TorrentItem>, String> {
+    let settings = state.db.get_settings()?;
+    qbittorrent::list_torrents_enriched(
+        &app,
+        &state.qbt_client,
+        &state.db,
+        &state.cache_dir,
+        &settings,
+        &state.qbt_matching,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn qbt_pause_torrents(
+    state: State<'_, AppState>,
+    hashes: Vec<String>,
+) -> Result<(), String> {
+    let settings = state.db.get_settings()?;
+    qbittorrent::pause_torrents(&state.qbt_client, &settings, &hashes).await
+}
+
+#[tauri::command]
+async fn qbt_resume_torrents(
+    state: State<'_, AppState>,
+    hashes: Vec<String>,
+    content_paths: Option<Vec<String>>,
+) -> Result<(), String> {
+    if let Some(paths) = content_paths {
+        for p in paths {
+            let _ = state.db.unignore_path_prefix(&p);
+        }
+    }
+    let settings = state.db.get_settings()?;
+    qbittorrent::resume_torrents(&state.qbt_client, &settings, &hashes).await
+}
+
+#[tauri::command]
+async fn qbt_delete_torrents(
+    state: State<'_, AppState>,
+    hashes: Vec<String>,
+    delete_files: bool,
+) -> Result<(), String> {
+    let settings = state.db.get_settings()?;
+    qbittorrent::delete_torrents(&state.qbt_client, &settings, &hashes, delete_files).await
+}
+
+#[tauri::command]
+async fn qbt_add_magnet(
+    state: State<'_, AppState>,
+    magnet: String,
+    save_path: Option<String>,
+    paused: Option<bool>,
+    category: Option<String>,
+    torrent_url: Option<String>,
+    hash: Option<String>,
+    title: Option<String>,
+    year: Option<i32>,
+    resolution: Option<String>,
+) -> Result<(), String> {
+    let settings = state.db.get_settings()?;
+    let is_paused = paused.unwrap_or(false);
+
+    let mut added_via_torrent = false;
+    if let Some(ref t_url) = torrent_url {
+        if !t_url.trim().is_empty() {
+            if let Ok(bytes) = yts::download_torrent_bytes(t_url).await {
+                let fname = format!("{}.torrent", hash.as_deref().unwrap_or("movie"));
+                if qbittorrent::add_torrent_bytes(
+                    &state.qbt_client,
+                    &settings,
+                    bytes,
+                    &fname,
+                    save_path.as_deref(),
+                    is_paused,
+                )
+                .await
+                .is_ok()
+                {
+                    added_via_torrent = true;
+                }
+            }
+        }
+    }
+
+    if !added_via_torrent {
+        qbittorrent::add_magnet(
+            &state.qbt_client,
+            &settings,
+            &magnet,
+            save_path.as_deref(),
+            is_paused,
+            category.as_deref(),
+        )
+        .await?;
+    }
+
+    // Pre-cache TMDB match immediately when adding from YTS so Downloads shows the exact poster/director/genres
+    if let (Some(h), Some(t)) = (hash, title) {
+        if !h.trim().is_empty() && !t.trim().is_empty() && !settings.tmdb_api_key.trim().is_empty() {
+            if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
+                &settings.tmdb_api_key,
+                &state.cache_dir,
+                &h,
+                &t,
+                "movie",
+                year,
+                resolution,
+                None,
+            )
+            .await
+            {
+                let _ = state.db.upsert_torrent_match(&m);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn qbt_fix_match(
+    state: State<'_, AppState>,
+    hash: String,
+    tmdb_id: i64,
+    media_type: String,
+) -> Result<(), String> {
+    let settings = state.db.get_settings()?;
+    let existing = state.db.get_torrent_match(&hash)?;
+    let resolution = existing.as_ref().and_then(|e| e.resolution.clone());
+    let media_item_id = existing.and_then(|e| e.media_item_id);
+    let mut matched = tmdb::fetch_torrent_tmdb_match(
+        &settings.tmdb_api_key,
+        &state.cache_dir,
+        &hash,
+        "",
+        &media_type,
+        None,
+        resolution,
+        Some(tmdb_id),
+    )
+    .await?;
+    matched.media_item_id = media_item_id;
+    state.db.upsert_torrent_match(&matched)?;
+    if let Some(mid) = media_item_id {
+        let _ = tmdb::apply_tmdb_match(
+            &state.db,
+            &state.cache_dir,
+            &media_type,
+            tmdb_id,
+            mid,
+            &settings.tmdb_api_key,
+        )
+        .await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn qbt_set_torrent_type(
+    state: State<AppState>,
+    hash: String,
+    title: String,
+    media_type: String,
+) -> Result<(), String> {
+    state.db.set_torrent_type(&hash, &title, &media_type)
+}
+
+#[tauri::command]
+async fn yts_search_movies(
+    state: State<'_, AppState>,
+    query: String,
+    genre: Option<String>,
+    sort_by: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<YtsMovie>, String> {
+    let settings = state.db.get_settings()?;
+    yts::search_movies(
+        &settings.yts_base_url,
+        &query,
+        genre.as_deref(),
+        sort_by.as_deref(),
+        limit,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn yts_preview_torrent(torrent_url: String) -> Result<TorrentMetadataPreview, String> {
+    yts::preview_torrent(&torrent_url).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -640,6 +847,7 @@ pub fn run() {
             std::fs::create_dir_all(&cache_dir).ok();
 
             let db = Arc::new(Database::init(db_path).expect("failed to initialize sqlite db"));
+            let qbt_client = qbittorrent::build_client().expect("failed to build qbt http client");
             let state = AppState {
                 db,
                 cache_dir,
@@ -647,6 +855,8 @@ pub fn run() {
                 is_scanning: AtomicBool::new(false),
                 cancel_requested: Arc::new(AtomicBool::new(false)),
                 ai_cancel: Arc::new(tokio::sync::Notify::new()),
+                qbt_client,
+                qbt_matching: Arc::new(AtomicBool::new(false)),
             };
             let _ = refresh_watchers(app.handle(), &state);
             let _ = folder_icon::ensure_thumb_provider_registered();
@@ -700,6 +910,16 @@ pub fn run() {
             reset_folder_posters,
             chat_with_ai,
             cancel_ai_chat,
+            qbt_test_connection,
+            qbt_list_torrents,
+            qbt_pause_torrents,
+            qbt_resume_torrents,
+            qbt_delete_torrents,
+            qbt_add_magnet,
+            qbt_fix_match,
+            qbt_set_torrent_type,
+            yts_search_movies,
+            yts_preview_torrent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -10,10 +10,26 @@ pub struct AppSettings {
     pub gemini_api_key: String,
     #[serde(default = "default_gemini_model")]
     pub gemini_model: String,
+    #[serde(default = "default_qbt_url")]
+    pub qbt_url: String,
+    #[serde(default)]
+    pub qbt_username: String,
+    #[serde(default)]
+    pub qbt_password: String,
+    #[serde(default = "default_yts_base_url")]
+    pub yts_base_url: String,
 }
 
 fn default_gemini_model() -> String {
     "gemini-3.5-flash-lite".to_string()
+}
+
+fn default_qbt_url() -> String {
+    "http://127.0.0.1:8080".to_string()
+}
+
+fn default_yts_base_url() -> String {
+    "https://yts.mx".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,4 +189,99 @@ pub struct TmdbPosterOption {
     pub file_path: String,
     pub preview_url: String,
     pub language: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentMatch {
+    pub hash: String,
+    pub tmdb_id: Option<i64>,
+    pub media_type: String,
+    pub title: String,
+    pub year: Option<i32>,
+    pub director: Option<String>,
+    pub genres: Vec<String>,
+    pub poster_local_path: Option<String>,
+    pub rating: Option<f64>,
+    pub runtime: Option<i32>,
+    pub resolution: Option<String>,
+    #[serde(default = "default_true")]
+    pub is_media: bool,
+    #[serde(default)]
+    pub media_item_id: Option<i64>,
+    #[serde(default)]
+    pub files_checked: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentItem {
+    pub hash: String,
+    pub name: String,
+    pub size: i64,
+    pub progress: f64,
+    pub dlspeed: i64,
+    pub upspeed: i64,
+    pub eta: i64,
+    pub state: String,
+    pub num_seeds: i64,
+    pub num_leechs: i64,
+    pub save_path: String,
+    pub content_path: String,
+    pub added_on: i64,
+    pub category: String,
+    // Enriched TMDB/parsed fields
+    pub title: String,
+    pub year: Option<i32>,
+    pub director: Option<String>,
+    pub genres: Vec<String>,
+    pub media_type: String,
+    pub tmdb_id: Option<i64>,
+    pub poster_local_path: Option<String>,
+    pub rating: Option<f64>,
+    pub runtime: Option<i32>,
+    pub resolution: Option<String>,
+    pub is_media: bool,
+    pub media_item_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct YtsTorrentVariant {
+    pub hash: String,
+    pub quality: String,
+    pub torrent_type: String,
+    pub size: String,
+    pub seeds: i64,
+    pub peers: i64,
+    pub magnet: String,
+    pub torrent_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentFilePreview {
+    pub path: String,
+    pub size: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentMetadataPreview {
+    pub name: String,
+    pub total_size: i64,
+    pub files: Vec<TorrentFilePreview>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct YtsMovie {
+    pub id: i64,
+    pub imdb_code: String,
+    pub title: String,
+    pub year: i32,
+    pub rating: f64,
+    pub runtime: i32,
+    pub genres: Vec<String>,
+    pub summary: String,
+    pub poster_url: String,
+    pub torrents: Vec<YtsTorrentVariant>,
 }

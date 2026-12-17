@@ -22,6 +22,7 @@ import {
   Flame,
   FolderCheck,
   FolderPlus,
+  Globe,
   Home as HomeIcon,
   LayoutGrid,
   Library,
@@ -76,9 +77,11 @@ import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { AddTitleFolderDialog } from "@/components/AddTitleFolderDialog";
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 import { AiAdvisorSidebar } from "@/components/AiAdvisorSidebar";
+import { DownloadsView } from "@/components/DownloadsView";
+import { YtsSearchView } from "@/components/YtsSearchView";
 import { cn } from "@/lib/utils";
 
-type NavTab = "home" | "library" | "settings";
+type NavTab = "home" | "library" | "downloads" | "yts" | "settings";
 type MediaTypeFilter = "all" | "movie" | "tv";
 type ViewMode = "table" | "medium";
 
@@ -157,6 +160,30 @@ export function App() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
+  const [settingsSection, setSettingsSection] = useState<"qbt" | "yts" | null>(null);
+  const [downloadsSearch, setDownloadsSearch] = useState("");
+  const [ytsQuery, setYtsQuery] = useState(() => {
+    try {
+      return localStorage.getItem("watchflow_yts_query") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [ytsSubmitted, setYtsSubmitted] = useState(() => {
+    try {
+      return localStorage.getItem("watchflow_yts_submitted") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("watchflow_yts_query", ytsQuery);
+      localStorage.setItem("watchflow_yts_submitted", ytsSubmitted);
+    } catch {
+      // ignore storage errors
+    }
+  }, [ytsQuery, ytsSubmitted]);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem("watchflow_card_size");
     return saved === "table" ? "table" : "medium";
@@ -244,7 +271,7 @@ export function App() {
 
   useEffect(() => {
     const payload: SavedFilters = {
-      tab: tab === "settings" ? "home" : tab,
+      tab: tab === "settings" || tab === "downloads" || tab === "yts" ? "home" : tab,
       mediaTypeFilter,
       search,
       genres,
@@ -283,6 +310,53 @@ export function App() {
     queryKey: ["media-list", "all-unfiltered"],
     queryFn: () => api.listMedia({ sort_by: "added_desc" }),
   });
+
+  const { data: qbtTorrents = [] } = useQuery({
+    queryKey: ["qbt-torrents"],
+    queryFn: api.qbtListTorrents,
+    retry: false,
+  });
+
+  useEffect(() => {
+    const unlistenSync = listen("qbt-library-synced", () => {
+      queryClient.invalidateQueries({ queryKey: ["media-list"] });
+      queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+    });
+    return () => {
+      unlistenSync.then((fn) => fn());
+    };
+  }, [queryClient]);
+
+  const incompleteTorrentPrefixes = useMemo(
+    () =>
+      qbtTorrents
+        .filter((t) => t.is_media && t.progress < 1)
+        .flatMap((t) => {
+          const out: string[] = [];
+          if (t.content_path) {
+            out.push(t.content_path.toLowerCase().replace(/[\\/]+$/, ""));
+          }
+          if (t.save_path && t.name) {
+            const sp = t.save_path.toLowerCase().replace(/[\\/]+$/, "");
+            const nm = t.name.toLowerCase();
+            out.push(`${sp}\\${nm}`);
+            out.push(`${sp}/${nm}`);
+          }
+          return out;
+        }),
+    [qbtTorrents],
+  );
+
+  const searchableItems = useMemo(() => {
+    if (incompleteTorrentPrefixes.length === 0) return allItems;
+    return allItems.filter((item) => {
+      const p = item.primary_file_path?.toLowerCase().replace(/[\\/]+$/, "");
+      if (!p) return true;
+      return !incompleteTorrentPrefixes.some(
+        (pref) => p === pref || p.startsWith(`${pref}\\`) || p.startsWith(`${pref}/`),
+      );
+    });
+  }, [allItems, incompleteTorrentPrefixes]);
 
   const { data: folders = [] } = useQuery({
     queryKey: ["folders"],
@@ -503,7 +577,7 @@ export function App() {
 
   const sidebarCounts = useMemo(() => {
     const counts = {
-      all: allItems.length,
+      all: 0,
       to_watch: 0,
       rewatch: 0,
       watching: 0,
@@ -511,13 +585,17 @@ export function App() {
       untracked: 0,
     };
     for (const item of allItems) {
+      if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
+        continue;
+      }
+      counts.all += 1;
       const st = item.watch_status as keyof typeof counts;
       if (st in counts && st !== "all") {
         counts[st] += 1;
       }
     }
     return counts;
-  }, [allItems]);
+  }, [allItems, tab, mediaTypeFilter]);
 
   const moodCounts = useMemo(() => {
     const counts = {
@@ -529,6 +607,9 @@ export function App() {
       uncategorized: 0,
     };
     for (const item of allItems) {
+      if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
+        continue;
+      }
       if (watchStatus !== "all" && item.watch_status !== watchStatus) continue;
       counts.all += 1;
       if (item.mood in counts) {
@@ -538,7 +619,7 @@ export function App() {
       }
     }
     return counts;
-  }, [allItems, watchStatus]);
+  }, [allItems, tab, mediaTypeFilter, watchStatus]);
 
   const mediaTypeCounts = useMemo(() => {
     let all = 0;
@@ -988,6 +1069,37 @@ export function App() {
                 <span>Home</span>
               </button>
 
+              <button
+                onClick={() => switchTab("yts")}
+                className={cn(
+                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "yts" && selectedId === null
+                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <Globe className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                <span>YTS Search</span>
+              </button>
+
+              <button
+                onClick={() => switchTab("downloads")}
+                className={cn(
+                  "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "downloads" && selectedId === null
+                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Download className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                  <span>Downloads</span>
+                </span>
+                <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                  {qbtTorrents.length}
+                </span>
+              </button>
+
               {/* All Titles & Statuses */}
               <div className="space-y-0.5 pt-1">
                 <button
@@ -1130,35 +1242,93 @@ export function App() {
       <div className="flex flex-1 flex-col overflow-hidden">
         {/* Top Bar */}
         <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-[hsl(var(--border))] px-6">
-          <div className="flex flex-1 items-center gap-3 max-w-xl">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
-              <Input
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  if (tab === "settings" || tab === "home") {
-                    setTab("library");
-                    setMediaTypeFilter("all");
-                    setWatchStatus("all");
-                    setSelectedId(null);
-                  }
+          <div className="w-full max-w-md">
+            {(tab === "home" || tab === "library") && selectedId === null ? (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+                <Input
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    if (tab === "home") {
+                      setTab("library");
+                      setMediaTypeFilter("all");
+                      setWatchStatus("all");
+                      setSelectedId(null);
+                    }
+                  }}
+                  placeholder="Filter library"
+                  className={search ? "pl-9 pr-8" : "pl-9"}
+                />
+                {search && (
+                  <Tooltip content="Clear search" side="bottom">
+                    <button
+                      type="button"
+                      onClick={() => setSearch("")}
+                      className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </Tooltip>
+                )}
+              </div>
+            ) : tab === "downloads" && selectedId === null ? (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+                <Input
+                  value={downloadsSearch}
+                  onChange={(e) => setDownloadsSearch(e.target.value)}
+                  placeholder="Filter downloads"
+                  className={downloadsSearch ? "pl-9 pr-8" : "pl-9"}
+                />
+                {downloadsSearch && (
+                  <Tooltip content="Clear search" side="bottom">
+                    <button
+                      type="button"
+                      onClick={() => setDownloadsSearch("")}
+                      className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </Tooltip>
+                )}
+              </div>
+            ) : tab === "yts" && selectedId === null ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setYtsSubmitted(ytsQuery.trim());
                 }}
-                placeholder="Filter library"
-                className={search ? "pl-9 pr-8" : "pl-9"}
-              />
-              {search && (
-                <Tooltip content="Clear search" side="bottom">
-                  <button
-                    type="button"
-                    onClick={() => setSearch("")}
-                    className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </Tooltip>
-              )}
-            </div>
+                className="flex items-center gap-2"
+              >
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+                  <Input
+                    value={ytsQuery}
+                    onChange={(e) => setYtsQuery(e.target.value)}
+                    placeholder="Search YTS films"
+                    className={ytsQuery ? "pl-9 pr-8" : "pl-9"}
+                  />
+                  {ytsQuery && (
+                    <Tooltip content="Clear search" side="bottom">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setYtsQuery("");
+                          setYtsSubmitted("");
+                        }}
+                        className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </Tooltip>
+                  )}
+                </div>
+                <Button type="submit" variant="secondary">
+                  Search
+                </Button>
+              </form>
+            ) : null}
           </div>
 
           <div className="flex items-center gap-2">
@@ -1222,11 +1392,33 @@ export function App() {
               onFilterByDirector={openDirectorFilter}
               onFilterByGenre={openGenreFilter}
             />
+          ) : tab === "downloads" ? (
+            <DownloadsView
+              searchText={downloadsSearch}
+              onOpenSettings={() => {
+                setSettingsSection("qbt");
+                switchTab("settings");
+              }}
+              onOpenMedia={(id) => openDetail(id)}
+              onOpenYts={() => switchTab("yts")}
+            />
+          ) : tab === "yts" ? (
+            <YtsSearchView
+              submittedQuery={ytsSubmitted}
+              libraryItems={allItems}
+              onOpenSettings={() => {
+                setSettingsSection("yts");
+                switchTab("settings");
+              }}
+              onOpenMedia={(id) => openDetail(id)}
+            />
           ) : tab === "settings" ? (
             <SettingsView
               scanTarget={scanTarget}
               onStartScan={handleScan}
               onRematchUnmatched={handleRematchUnmatched}
+              focusSection={settingsSection}
+              onFocusedSection={() => setSettingsSection(null)}
             />
           ) : tab === "home" ? (
             <div className="space-y-8 pb-12">
@@ -1831,7 +2023,7 @@ export function App() {
       <CommandSearch
         open={cmdOpen}
         onOpenChange={setCmdOpen}
-        items={allItems}
+        items={searchableItems}
         onSelect={(item) => openDetail(item.id)}
       />
 

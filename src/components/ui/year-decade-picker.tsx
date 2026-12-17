@@ -7,6 +7,7 @@ export interface YearDecadePickerProps {
   value: string; // "all" | "2020s" | "2024"
   onChange: (value: string) => void;
   availableYears?: number[];
+  align?: "left" | "right";
   className?: string;
 }
 
@@ -14,6 +15,7 @@ export function YearDecadePicker({
   value,
   onChange,
   availableYears,
+  align = "right",
   className,
 }: YearDecadePickerProps) {
   const [isOpen, setIsOpen] = React.useState(false);
@@ -101,7 +103,12 @@ export function YearDecadePicker({
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 top-full z-50 mt-1.5 w-72 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.45)] tabular-nums">
+        <div
+          className={cn(
+            "absolute top-full z-50 mt-1.5 w-72 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.45)] tabular-nums",
+            align === "left" ? "left-0" : "right-0",
+          )}
+        >
           {/* Decade Header Navigation */}
           <div className="mb-2.5 flex items-center justify-between border-b border-[hsl(var(--border))] pb-2">
             <Tooltip content="Previous decade" side="top">

@@ -36,6 +36,22 @@ export function Tooltip({
 
   React.useEffect(() => () => clearTimer(), [clearTimer]);
 
+  React.useEffect(() => {
+    const hide = () => {
+      clearTimer();
+      setOpen(false);
+    };
+    const onVisibility = () => {
+      if (document.hidden) hide();
+    };
+    window.addEventListener("blur", hide);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("blur", hide);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [clearTimer]);
+
   React.useLayoutEffect(() => {
     if (!open) return;
     const triggerEl = triggerRef.current;
@@ -89,7 +105,12 @@ export function Tooltip({
       onMouseEnter={handleShow}
       onMouseLeave={handleHide}
       onMouseDown={handleHide}
-      onFocus={handleShow}
+      onFocus={(e) => {
+        // Only open on keyboard focus, not when restoring/focusing the window after a mouse click
+        if (e.target instanceof HTMLElement && e.target.matches(":focus-visible")) {
+          handleShow();
+        }
+      }}
       onBlur={handleHide}
       className={cn("inline-flex", className)}
     >
