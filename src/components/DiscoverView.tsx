@@ -19,16 +19,15 @@ import { Select } from "@/components/ui/select";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { Toast } from "@/components/ui/toast";
-import {
-  TorrentSearchModal,
-  type TorrentSearchTarget,
-} from "@/components/TorrentSearchModal";
+import { MediaTypeBadge } from "@/components/ui/media-type-badge";
+import type { DiscoverDetailTarget } from "@/components/DiscoverDetailView";
 import { cn } from "@/lib/utils";
 
 interface DiscoverViewProps {
   submittedQuery: string;
   onOpenSettings: () => void;
   onOpenMedia: (id: number) => void;
+  onOpenDiscoverDetail: (target: DiscoverDetailTarget) => void;
 }
 
 const DISCOVER_FILTERS_KEY = "watchflow_discover_filters";
@@ -66,6 +65,7 @@ export function DiscoverView({
   submittedQuery,
   onOpenSettings,
   onOpenMedia,
+  onOpenDiscoverDetail,
 }: DiscoverViewProps) {
   const queryClient = useQueryClient();
   const [initialFilters] = useState<SavedDiscoverFilters>(() => loadSavedDiscoverFilters());
@@ -89,9 +89,21 @@ export function DiscoverView({
       // ignore storage errors
     }
   }, [mediaType, statusFilter, selectedGenres, selectedYear]);
-  const [torrentTarget, setTorrentTarget] = useState<TorrentSearchTarget | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+
+  const openDiscoverItem = (item: DiscoverItem) => {
+    onOpenDiscoverDetail({
+      tmdbId: item.tmdb_id,
+      mediaType: item.media_type === "tv" ? "tv" : "movie",
+      title: item.title,
+      year: item.year,
+      posterSrc: item.poster_url,
+      overview: item.overview,
+      genres: item.genres,
+      inLibraryId: item.in_library_id,
+    });
+  };
 
   const {
     data: items = [],
@@ -333,7 +345,10 @@ export function DiscoverView({
                     : "border-[hsl(var(--border))] bg-[hsl(var(--card))] hover:border-white/20",
                 )}
               >
-                <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-900">
+                <div
+                  className="relative aspect-[2/3] w-full cursor-pointer overflow-hidden bg-zinc-900"
+                  onClick={() => openDiscoverItem(item)}
+                >
                   {item.poster_url ? (
                     <img
                       src={item.poster_url}
@@ -355,29 +370,22 @@ export function DiscoverView({
                   )}
 
                   <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-1">
-                    <span className="inline-flex items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100">
-                      {item.media_type === "tv" ? (
-                        <>
-                          <Tv className="h-3 w-3 text-sky-400" strokeWidth={1.75} />
-                          <span>TV</span>
-                        </>
-                      ) : (
-                        <>
-                          <Film className="h-3 w-3 text-amber-400" strokeWidth={1.75} />
-                          <span>Film</span>
-                        </>
-                      )}
-                    </span>
+                    <MediaTypeBadge
+                      mediaType={item.media_type === "tv" ? "tv" : "movie"}
+                    />
 
                     {item.in_library_id ? (
                       <button
                         type="button"
-                        onClick={() => onOpenMedia(item.in_library_id!)}
-                        className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-1.5 py-0.5 text-[10px] font-medium text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenMedia(item.in_library_id!);
+                        }}
+                        className="inline-flex h-5 items-center gap-1 rounded bg-emerald-500 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-950 hover:bg-emerald-400 cursor-pointer"
                         title="Open in Library"
                       >
-                        <Library className="h-2.5 w-2.5" />
-                        In Library
+                        <Library className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                        <span className="leading-none">In Library</span>
                       </button>
                     ) : (() => {
                       const dl = findInDownloads(item);
@@ -386,23 +394,25 @@ export function DiscoverView({
                         return (
                           <span
                             className={cn(
-                              "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium",
+                              "inline-flex h-5 items-center gap-1 rounded px-1.5 font-mono text-[10px] font-medium leading-none tabular-nums",
                               dl.progress >= 1
                                 ? "bg-emerald-500 text-zinc-950"
                                 : "bg-sky-500 text-zinc-950",
                             )}
                             title={`In Downloads (${pct}%)`}
                           >
-                            <Download className="h-2.5 w-2.5" />
-                            {dl.progress >= 1 ? "Downloaded" : `In Downloads ${pct}%`}
+                            <Download className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                            <span className="leading-none">
+                              {dl.progress >= 1 ? "Downloaded" : `In Downloads ${pct}%`}
+                            </span>
                           </span>
                         );
                       }
                       if (item.in_wishlist) {
                         return (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-sky-500 px-1.5 py-0.5 text-[10px] font-medium text-zinc-950">
-                            <BellRing className="h-2.5 w-2.5" />
-                            Notify On
+                          <span className="inline-flex h-5 items-center gap-1 rounded bg-sky-500 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-950">
+                            <BellRing className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                            <span className="leading-none">Notify On</span>
                           </span>
                         );
                       }
@@ -443,7 +453,10 @@ export function DiscoverView({
                         size="sm"
                         variant="outline"
                         className="h-7 w-full px-2 text-[11px] border-emerald-500/40 text-emerald-300"
-                        onClick={() => onOpenMedia(item.in_library_id!)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenMedia(item.in_library_id!);
+                        }}
                       >
                         <Library className="h-3 w-3" />
                         Open in Library
@@ -454,17 +467,10 @@ export function DiscoverView({
                         size="sm"
                         variant="outline"
                         className="h-7 w-full px-2 text-[11px]"
-                        onClick={() =>
-                          setTorrentTarget({
-                            tmdbId: item.tmdb_id,
-                            mediaType: item.media_type,
-                            title: item.title,
-                            year: item.year,
-                            posterSrc: item.poster_url,
-                            overview: item.overview,
-                            inWishlist: item.in_wishlist,
-                          })
-                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openDiscoverItem(item);
+                        }}
                       >
                         <Download className="h-3 w-3" />
                         Download
@@ -476,7 +482,10 @@ export function DiscoverView({
                         variant={item.in_wishlist ? "secondary" : "outline"}
                         className="h-7 w-full px-2 text-[11px]"
                         disabled={busy}
-                        onClick={() => toggleWishlist(item)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleWishlist(item);
+                        }}
                       >
                         {busy ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -496,24 +505,6 @@ export function DiscoverView({
         </div>
       )}
 
-      <TorrentSearchModal
-        target={torrentTarget}
-        onClose={() => setTorrentTarget(null)}
-        onAddedToDownloads={(msg) => showToast(msg)}
-        onAddToWishlist={async (t) => {
-          await api.addWantToDownload({
-            tmdbId: t.tmdbId,
-            mediaType: t.mediaType,
-            title: t.title,
-            year: t.year,
-            overview: t.overview,
-          });
-          queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
-          queryClient.invalidateQueries({ queryKey: ["discover-media"] });
-          setTorrentTarget(null);
-          showToast(`Saved "${t.title}" to Want to Download`);
-        }}
-      />
     </div>
   );
 }

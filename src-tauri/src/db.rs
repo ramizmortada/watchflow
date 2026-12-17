@@ -288,11 +288,33 @@ impl Database {
                 overview TEXT,
                 preferred_quality TEXT,
                 added_at TEXT NOT NULL,
+                is_available INTEGER NOT NULL DEFAULT 0,
+                available_at TEXT,
+                notified_read INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(tmdb_id, media_type)
             );
             ",
         )
         .map_err(|e| e.to_string())?;
+
+        let wtd_cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(want_to_download)")
+            .and_then(|mut s| {
+                let rows = s.query_map([], |r| r.get::<_, String>(1))?;
+                Ok(rows.flatten().collect())
+            })
+            .unwrap_or_default();
+        if !wtd_cols.iter().any(|c| c == "is_available") {
+            let _ = conn.execute(
+                "ALTER TABLE want_to_download ADD COLUMN is_available INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
+            let _ = conn.execute("ALTER TABLE want_to_download ADD COLUMN available_at TEXT", []);
+            let _ = conn.execute(
+                "ALTER TABLE want_to_download ADD COLUMN notified_read INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
+        }
 
         // Migrate torrent_matches columns safely without wiping existing Fix Match rows
         let tm_cols: Vec<String> = conn
@@ -817,7 +839,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at
+                "SELECT id, tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at, is_available, available_at, notified_read
                  FROM want_to_download
                  ORDER BY id DESC",
             )
@@ -826,6 +848,8 @@ impl Database {
             .query_map([], |row| {
                 let genres_json: String = row.get(6)?;
                 let genres: Vec<String> = serde_json::from_str(&genres_json).unwrap_or_default();
+                let is_avail: i64 = row.get(12)?;
+                let is_read: i64 = row.get(14)?;
                 Ok(WantToDownloadItem {
                     id: row.get(0)?,
                     tmdb_id: row.get(1)?,
@@ -839,6 +863,9 @@ impl Database {
                     overview: row.get(9)?,
                     preferred_quality: row.get(10)?,
                     added_at: row.get(11)?,
+                    is_available: is_avail != 0,
+                    available_at: row.get(13)?,
+                    notified_read: is_read != 0,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -847,6 +874,60 @@ impl Database {
             out.push(r.map_err(|e| e.to_string())?);
         }
         Ok(out)
+    }
+
+    pub fn set_want_to_download_availability(
+        &self,
+        tmdb_id: i64,
+        media_type: &str,
+        available: bool,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        if available {
+            conn.execute(
+                "UPDATE want_to_download
+                 SET is_available = 1,
+                     available_at = COALESCE(available_at, ?1)
+                 WHERE tmdb_id = ?2 AND media_type = ?3",
+                params![now, tmdb_id, media_type],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute(
+                "UPDATE want_to_download
+                 SET is_available = 0
+                 WHERE tmdb_id = ?1 AND media_type = ?2",
+                params![tmdb_id, media_type],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn mark_wishlist_notification_read(
+        &self,
+        tmdb_id: Option<i64>,
+        media_type: Option<&str>,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        match (tmdb_id, media_type) {
+            (Some(id), Some(mt)) => {
+                conn.execute(
+                    "UPDATE want_to_download SET notified_read = 1 WHERE tmdb_id = ?1 AND media_type = ?2",
+                    params![id, mt],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            _ => {
+                conn.execute(
+                    "UPDATE want_to_download SET notified_read = 1 WHERE is_available = 1",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
     }
 
     pub fn upsert_want_to_download(&self, item: &WantToDownloadItem) -> Result<(), String> {

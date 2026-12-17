@@ -312,6 +312,12 @@ pub struct WantToDownloadItem {
     pub overview: Option<String>,
     pub preferred_quality: Option<String>,
     pub added_at: String,
+    #[serde(default)]
+    pub is_available: bool,
+    #[serde(default)]
+    pub available_at: Option<String>,
+    #[serde(default)]
+    pub notified_read: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

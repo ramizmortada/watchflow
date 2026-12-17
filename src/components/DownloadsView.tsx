@@ -28,6 +28,7 @@ import type { TorrentItem, TmdbSearchCandidate } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { Toast } from "@/components/ui/toast";
@@ -828,54 +829,31 @@ function DownloadsViewInner({ searchText, onOpenSettings, onOpenMedia, onOpenYts
                       {/* Top badges */}
                       <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-1">
                         <div className="flex flex-wrap items-center gap-1">
-                          <span
-                            className="inline-flex items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100"
-                            title={
+                          <MediaTypeBadge
+                            mediaType={
                               !item.is_media && item.media_type === "game"
-                                ? "Game"
+                                ? "game"
                                 : !item.is_media
-                                  ? "Program"
+                                  ? "program"
                                   : item.media_type === "tv"
-                                    ? "TV Show"
-                                    : "Movie"
+                                    ? "tv"
+                                    : "movie"
                             }
-                          >
-                            {!item.is_media && item.media_type === "game" ? (
-                              <>
-                                <Gamepad2 className="h-3 w-3 text-violet-400" strokeWidth={1.75} />
-                                <span>Game</span>
-                              </>
-                            ) : !item.is_media ? (
-                              <>
-                                <AppWindow className="h-3 w-3 text-zinc-300" strokeWidth={1.75} />
-                                <span>Program</span>
-                              </>
-                            ) : item.media_type === "tv" ? (
-                              <>
-                                <Tv className="h-3 w-3 text-sky-400" strokeWidth={1.75} />
-                                <span>TV</span>
-                              </>
-                            ) : (
-                              <>
-                                <Film className="h-3 w-3 text-amber-400" strokeWidth={1.75} />
-                                <span>Film</span>
-                              </>
-                            )}
-                          </span>
+                          />
                           {item.resolution && (
-                            <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100 tabular-nums">
+                            <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
                               {item.resolution}
                             </span>
                           )}
                           {item.runtime != null && item.runtime > 0 && (
-                            <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100 tabular-nums">
+                            <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
                               {formatDuration(item.runtime)}
                             </span>
                           )}
                         </div>
                         <span
                           className={cn(
-                            "shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium backdrop-blur-sm",
+                            "inline-flex h-5 shrink-0 items-center rounded border px-1.5 font-mono text-[10px] font-medium leading-none backdrop-blur-sm tabular-nums",
                             badge.tone,
                           )}
                         >

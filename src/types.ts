@@ -227,6 +227,9 @@ export interface WantToDownloadItem {
   overview: string | null;
   preferred_quality: string | null;
   added_at: string;
+  is_available: boolean;
+  available_at: string | null;
+  notified_read: boolean;
 }
 
 export interface DiscoverItem {

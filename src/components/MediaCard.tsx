@@ -2,6 +2,7 @@ import { Check, Eye, Film, Play, RotateCcw, Tv } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import type { MediaItem } from "@/types";
 import { Tooltip } from "@/components/ui/tooltip";
+import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { cn, formatDuration } from "@/lib/utils";
 
 interface MediaCardProps {
@@ -103,20 +104,18 @@ export function MediaCard({
               </button>
             )}
             {item.resolution && (
-              <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100 tabular-nums">
+              <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
                 {item.resolution}
               </span>
             )}
-            {item.media_type === "tv" && (
-              <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-200">
-                TV
-              </span>
-            )}
+            <MediaTypeBadge
+              mediaType={item.media_type === "tv" ? "tv" : "movie"}
+            />
           </div>
 
           <div className="flex items-center gap-1">
             {item.runtime != null && item.runtime > 0 && (
-              <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100 tabular-nums">
+              <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
                 {formatDuration(item.runtime)}
               </span>
             )}

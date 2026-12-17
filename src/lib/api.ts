@@ -221,6 +221,13 @@ export const api = {
     }>,
   ) =>
     invoke<Record<string, boolean>>("check_discover_availability", { items }),
+  refreshWishlistAvailability: () =>
+    invoke<WantToDownloadItem[]>("refresh_wishlist_availability"),
+  markWishlistNotificationRead: (tmdbId?: number, mediaType?: "movie" | "tv") =>
+    invoke<void>("mark_wishlist_notification_read", {
+      tmdbId: tmdbId ?? null,
+      mediaType: mediaType ?? null,
+    }),
   searchTorrentsForTitle: (params: {
     tmdbId: number;
     mediaType: "movie" | "tv";

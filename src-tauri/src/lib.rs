@@ -870,6 +870,9 @@ async fn add_want_to_download(
         overview,
         preferred_quality,
         added_at: String::new(),
+        is_available: false,
+        available_at: None,
+        notified_read: false,
     };
 
     if !settings.tmdb_api_key.trim().is_empty() {
@@ -962,6 +965,47 @@ async fn check_discover_availability(
         }
     }
     Ok(out)
+}
+
+#[tauri::command]
+async fn refresh_wishlist_availability(
+    state: State<'_, AppState>,
+) -> Result<Vec<WantToDownloadItem>, String> {
+    let items = state.db.list_want_to_download()?;
+    let inputs: Vec<AvailabilityCheckInput> = items
+        .iter()
+        .map(|i| AvailabilityCheckInput {
+            tmdb_id: i.tmdb_id,
+            media_type: i.media_type.clone(),
+            title: i.title.clone(),
+            year: i.year,
+        })
+        .collect();
+
+    if !inputs.is_empty() {
+        let map = check_discover_availability(state.clone(), inputs).await?;
+        for i in &items {
+            let key = format!("{}-{}", i.media_type, i.tmdb_id);
+            if let Some(&avail) = map.get(&key) {
+                let _ = state
+                    .db
+                    .set_want_to_download_availability(i.tmdb_id, &i.media_type, avail);
+            }
+        }
+    }
+
+    state.db.list_want_to_download()
+}
+
+#[tauri::command]
+fn mark_wishlist_notification_read(
+    state: State<AppState>,
+    tmdb_id: Option<i64>,
+    media_type: Option<String>,
+) -> Result<(), String> {
+    state
+        .db
+        .mark_wishlist_notification_read(tmdb_id, media_type.as_deref())
 }
 
 #[tauri::command]
@@ -1148,6 +1192,8 @@ pub fn run() {
             add_want_to_download,
             remove_want_to_download,
             check_discover_availability,
+            refresh_wishlist_availability,
+            mark_wishlist_notification_read,
             search_torrents_for_title,
         ])
         .run(tauri::generate_context!())

@@ -45,7 +45,7 @@ import {
   Tv,
   X,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, localImageUrl } from "@/lib/api";
 import type { MediaItem, MediaQuery, ScanProgress, ScanResult } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -81,6 +81,10 @@ import { AiAdvisorSidebar } from "@/components/AiAdvisorSidebar";
 import { DownloadsView } from "@/components/DownloadsView";
 import { YtsSearchView } from "@/components/YtsSearchView";
 import { DiscoverView } from "@/components/DiscoverView";
+import {
+  DiscoverDetailView,
+  type DiscoverDetailTarget,
+} from "@/components/DiscoverDetailView";
 import { WantToDownloadView } from "@/components/WantToDownloadView";
 import { cn } from "@/lib/utils";
 
@@ -161,6 +165,11 @@ export function App() {
     initialFilters.mediaTypeFilter,
   );
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [discoverDetailTarget, setDiscoverDetailTarget] =
+    useState<DiscoverDetailTarget | null>(null);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [checkingNotifications, setCheckingNotifications] = useState(false);
+  const notifRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
   const [settingsSection, setSettingsSection] = useState<"qbt" | "yts" | null>(null);
@@ -337,6 +346,38 @@ export function App() {
     queryFn: api.listWantToDownload,
     retry: false,
   });
+
+  useQuery({
+    queryKey: ["want-to-download-refresh"],
+    queryFn: async () => {
+      const updated = await api.refreshWishlistAvailability();
+      queryClient.setQueryData(["want-to-download"], updated);
+      return updated;
+    },
+    refetchInterval: 30 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+
+  const availableNotifications = useMemo(
+    () => wishlistItems.filter((item) => item.is_available),
+    [wishlistItems],
+  );
+  const unreadNotifications = useMemo(
+    () => availableNotifications.filter((item) => !item.notified_read),
+    [availableNotifications],
+  );
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    return () => window.removeEventListener("mousedown", onMouseDown);
+  }, [notifOpen]);
 
   useEffect(() => {
     const unlistenSync = listen("qbt-library-synced", () => {
@@ -841,6 +882,7 @@ export function App() {
       scrollPositionsRef.current[key] = mainRef.current.scrollTop;
     }
     window.history.pushState({ mediaId: id }, "");
+    setDiscoverDetailTarget(null);
     setSelectedId(id);
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = 0;
@@ -869,6 +911,7 @@ export function App() {
       clearSelection();
     }
     setSelectedId(null);
+    setDiscoverDetailTarget(null);
     setTab(nextTab);
     if (nextStatus !== undefined) {
       setWatchStatus(nextStatus);
@@ -1326,7 +1369,7 @@ export function App() {
         {/* Top Bar */}
         <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-[hsl(var(--border))] px-6">
           <div className="w-full max-w-md">
-            {(tab === "home" || tab === "library") && selectedId === null ? (
+            {(tab === "home" || tab === "library") && selectedId === null && !discoverDetailTarget ? (
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
                 <Input
@@ -1344,18 +1387,22 @@ export function App() {
                   className={search ? "pl-9 pr-8" : "pl-9"}
                 />
                 {search && (
-                  <Tooltip content="Clear search" side="bottom">
+                  <Tooltip
+                    content="Clear search"
+                    side="bottom"
+                    className="absolute right-2 top-2"
+                  >
                     <button
                       type="button"
                       onClick={() => setSearch("")}
-                      className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                      className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </Tooltip>
                 )}
               </div>
-            ) : tab === "downloads" && selectedId === null ? (
+            ) : tab === "downloads" && selectedId === null && !discoverDetailTarget ? (
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
                 <Input
@@ -1365,18 +1412,22 @@ export function App() {
                   className={downloadsSearch ? "pl-9 pr-8" : "pl-9"}
                 />
                 {downloadsSearch && (
-                  <Tooltip content="Clear search" side="bottom">
+                  <Tooltip
+                    content="Clear search"
+                    side="bottom"
+                    className="absolute right-2 top-2"
+                  >
                     <button
                       type="button"
                       onClick={() => setDownloadsSearch("")}
-                      className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                      className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </Tooltip>
                 )}
               </div>
-            ) : tab === "yts" && selectedId === null ? (
+            ) : tab === "yts" && selectedId === null && !discoverDetailTarget ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -1393,14 +1444,18 @@ export function App() {
                     className={ytsQuery ? "pl-9 pr-8" : "pl-9"}
                   />
                   {ytsQuery && (
-                    <Tooltip content="Clear search" side="bottom">
+                    <Tooltip
+                      content="Clear search"
+                      side="bottom"
+                      className="absolute right-2 top-2"
+                    >
                       <button
                         type="button"
                         onClick={() => {
                           setYtsQuery("");
                           setYtsSubmitted("");
                         }}
-                        className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                        className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -1411,7 +1466,7 @@ export function App() {
                   Search
                 </Button>
               </form>
-            ) : tab === "discover" && selectedId === null ? (
+            ) : tab === "discover" && selectedId === null && !discoverDetailTarget ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -1428,14 +1483,18 @@ export function App() {
                     className={discoverQuery ? "pl-9 pr-8" : "pl-9"}
                   />
                   {discoverQuery && (
-                    <Tooltip content="Clear search" side="bottom">
+                    <Tooltip
+                      content="Clear search"
+                      side="bottom"
+                      className="absolute right-2 top-2"
+                    >
                       <button
                         type="button"
                         onClick={() => {
                           setDiscoverQuery("");
                           setDiscoverSubmitted("");
                         }}
-                        className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                        className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -1446,7 +1505,7 @@ export function App() {
                   Search
                 </Button>
               </form>
-            ) : tab === "wishlist" && selectedId === null ? (
+            ) : tab === "wishlist" && selectedId === null && !discoverDetailTarget ? (
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
                 <Input
@@ -1456,11 +1515,15 @@ export function App() {
                   className={wishlistSearch ? "pl-9 pr-8" : "pl-9"}
                 />
                 {wishlistSearch && (
-                  <Tooltip content="Clear search" side="bottom">
+                  <Tooltip
+                    content="Clear search"
+                    side="bottom"
+                    className="absolute right-2 top-2"
+                  >
                     <button
                       type="button"
                       onClick={() => setWishlistSearch("")}
-                      className="absolute right-2 top-2 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                      className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -1498,6 +1561,138 @@ export function App() {
               )}
               {scanning ? "Scanning" : "Scan"}
             </Button>
+            <div ref={notifRef} className="relative">
+              <Tooltip content="Release Notifications" side="bottom">
+                <Button
+                  variant={notifOpen ? "secondary" : "outline"}
+                  size="icon"
+                  onClick={() => setNotifOpen((v) => !v)}
+                  aria-label="Release Notifications"
+                  className="relative"
+                >
+                  <Bell className="h-4 w-4" strokeWidth={1.5} />
+                  {unreadNotifications.length > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-500 px-1 text-[10px] font-bold text-zinc-950">
+                      {unreadNotifications.length > 9 ? "9+" : unreadNotifications.length}
+                    </span>
+                  )}
+                </Button>
+              </Tooltip>
+
+              {notifOpen && (
+                <div className="absolute right-0 top-11 z-50 w-80 overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--popover))] shadow-2xl">
+                  <div className="flex items-center justify-between border-b border-[hsl(var(--border))] px-3.5 py-2.5">
+                    <span className="text-xs font-semibold text-[hsl(var(--foreground))]">
+                      Notifications
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={checkingNotifications}
+                        onClick={async () => {
+                          setCheckingNotifications(true);
+                          try {
+                            const updated = await api.refreshWishlistAvailability();
+                            queryClient.setQueryData(["want-to-download"], updated);
+                          } finally {
+                            setCheckingNotifications(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-100 disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={cn("h-3 w-3", checkingNotifications && "animate-spin")}
+                        />
+                        Check
+                      </button>
+                      {unreadNotifications.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.markWishlistNotificationRead();
+                            await queryClient.invalidateQueries({
+                              queryKey: ["want-to-download"],
+                            });
+                          }}
+                          className="text-[11px] text-emerald-400 hover:text-emerald-300"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-[hsl(var(--border))]">
+                    {availableNotifications.length === 0 ? (
+                      <div className="px-4 py-8 text-center text-xs text-[hsl(var(--muted-foreground))]">
+                        No available releases yet. Titles in Want to Download will appear here when torrents are found.
+                      </div>
+                    ) : (
+                      availableNotifications.map((item) => {
+                        const posterSrc = localImageUrl(item.poster_local_path);
+                        return (
+                          <button
+                            key={`${item.tmdb_id}-${item.media_type}`}
+                            type="button"
+                            onClick={async () => {
+                              setNotifOpen(false);
+                              if (!item.notified_read) {
+                                await api.markWishlistNotificationRead(
+                                  item.tmdb_id,
+                                  item.media_type,
+                                );
+                                queryClient.invalidateQueries({
+                                  queryKey: ["want-to-download"],
+                                });
+                              }
+                              setSelectedId(null);
+                              setDiscoverDetailTarget({
+                                tmdbId: item.tmdb_id,
+                                mediaType: item.media_type === "tv" ? "tv" : "movie",
+                                title: item.title,
+                                year: item.year,
+                                posterSrc,
+                                overview: item.overview,
+                              });
+                            }}
+                            className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition hover:bg-white/[0.05]"
+                          >
+                            <div className="h-12 w-8 shrink-0 overflow-hidden rounded bg-zinc-900">
+                              {posterSrc ? (
+                                <img
+                                  src={posterSrc}
+                                  alt={item.title}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                                  <Film className="h-4 w-4" />
+                                </div>
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-xs font-semibold text-zinc-100">
+                                  {item.title}
+                                </span>
+                                {!item.notified_read && (
+                                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                                )}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-emerald-400">
+                                Available to download
+                                {item.year ? ` · ${item.year}` : ""}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <Tooltip content="AI Companion" side="bottom">
               <Button
                 variant={aiOpen ? "secondary" : "outline"}
@@ -1531,6 +1726,12 @@ export function App() {
               onFilterByDirector={openDirectorFilter}
               onFilterByGenre={openGenreFilter}
             />
+          ) : discoverDetailTarget !== null ? (
+            <DiscoverDetailView
+              target={discoverDetailTarget}
+              onBack={() => setDiscoverDetailTarget(null)}
+              onOpenLibraryItem={(id) => openDetail(id)}
+            />
           ) : tab === "discover" ? (
             <DiscoverView
               submittedQuery={discoverSubmitted}
@@ -1539,17 +1740,13 @@ export function App() {
                 switchTab("settings");
               }}
               onOpenMedia={(id) => openDetail(id)}
+              onOpenDiscoverDetail={(target) => setDiscoverDetailTarget(target)}
             />
           ) : tab === "wishlist" ? (
             <WantToDownloadView
               searchText={wishlistSearch}
-              libraryItems={allItems}
-              onOpenSettings={() => {
-                setSettingsSection("yts");
-                switchTab("settings");
-              }}
-              onOpenMedia={(id) => openDetail(id)}
-              onOpenDiscover={() => switchTab("discover")}
+              onOpenDetail={(id) => openDetail(id)}
+              onOpenDiscoverDetail={(target) => setDiscoverDetailTarget(target)}
             />
           ) : tab === "downloads" ? (
             <DownloadsView
