@@ -13,6 +13,8 @@ Watchflow indexes your local movie and TV show folders, enriches them with poste
 - **Windows Folder Icons**: Optionally applies downloaded posters as Windows folder icons (`poster.ico` + `desktop.ini`).
 - **Device-Agnostic Playback**: Automatically detects installed players (VLC, PotPlayer, mpv, MPC-HC, MPC-BE) or opens files with your system default video player.
 - **Watch Tracking**: Track *Watched*, *Up Next*, and *To Rewatch* across movies and individual TV episodes.
+- **Downloads (qBittorrent)**: Monitor active, paused, queued, and completed torrents as poster cards with TMDB metadata, durations, and automatic library sync on completion.
+- **YTS Film Search**: Search YTS directly with genre, year, and relevance filters, inspect `.torrent` contents before downloading, and see which titles or qualities are already in your library.
 - **AI Companion Sidebar**: Optional Gemini-powered assistant that recommends what to watch from your local library based on your mood (plus one-click *Copy Prompt* for any external AI).
 - **In-App Updates**: Checks GitHub Releases via Tauri's updater plugin.
 
@@ -22,7 +24,8 @@ Watchflow indexes your local movie and TV show folders, enriches them with poste
 2. **TMDB API Key** *(recommended)*: Paste a free [TMDB v3 API key](https://www.themoviedb.org/settings/api) in Settings to fetch posters and metadata.
 3. **Video Player**: Leave as **System Default** or pick any detected player in Settings.
 4. **AI Companion** *(optional)*: Paste a Gemini API key in Settings to enable in-app AI recommendations.
-5. **Video Thumbnails** *(optional)*: Having `ffmpeg` available on your `PATH` enables automatic frame thumbnails for local video files.
+5. **qBittorrent & YTS** *(optional)*: Enable Web User Interface in qBittorrent (`Tools → Options → Web UI`), then configure your WebUI URL and YTS mirror in Settings.
+6. **Video Thumbnails** *(optional)*: Having `ffmpeg` available on your `PATH` enables automatic frame thumbnails for local video files.
 
 ## Development
 
