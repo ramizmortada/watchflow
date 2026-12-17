@@ -1021,10 +1021,127 @@ fn compute_highest_tv_release(options: &[UnifiedTorrentOption]) -> Option<(i32, 
     best
 }
 
+#[cfg(windows)]
+fn win_startup_reg_get() -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    };
+
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
+        .encode_utf16()
+        .collect();
+    let value_name: Vec<u16> = "Watchflow\0".encode_utf16().collect();
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let res = RegQueryValueExW(
+            hkey,
+            PCWSTR(value_name.as_ptr()),
+            None,
+            None,
+            None,
+            None,
+        );
+        let _ = RegCloseKey(hkey);
+        res.is_ok()
+    }
+}
+
+#[cfg(windows)]
+fn win_startup_reg_set(enabled: bool) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_WRITE, REG_SZ,
+    };
+
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
+        .encode_utf16()
+        .collect();
+    let value_name: Vec<u16> = "Watchflow\0".encode_utf16().collect();
+
+    unsafe {
+        let mut hkey = HKEY::default();
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            0,
+            KEY_WRITE,
+            &mut hkey,
+        )
+        .ok()
+        .map_err(|e| format!("Failed to open Windows Run registry key: {}", e))?;
+
+        let result = if enabled {
+            let exe_path = std::env::current_exe()
+                .map_err(|e| format!("Failed to resolve executable path: {}", e))?;
+            let cmd = format!("\"{}\"", exe_path.to_string_lossy());
+            let wide: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
+            let bytes =
+                std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
+            RegSetValueExW(
+                hkey,
+                PCWSTR(value_name.as_ptr()),
+                0,
+                REG_SZ,
+                Some(bytes),
+            )
+            .ok()
+            .map_err(|e| format!("Failed to enable startup entry: {}", e))
+        } else {
+            let _ = RegDeleteValueW(hkey, PCWSTR(value_name.as_ptr()));
+            Ok(())
+        };
+
+        let _ = RegCloseKey(hkey);
+        result
+    }
+}
+
+#[tauri::command]
+fn get_launch_at_startup() -> bool {
+    #[cfg(windows)]
+    {
+        win_startup_reg_get()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[tauri::command]
+fn set_launch_at_startup(enabled: bool) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        win_startup_reg_set(enabled)?;
+        Ok(win_startup_reg_get())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        Ok(false)
+    }
+}
+
 #[tauri::command]
 async fn refresh_wishlist_availability(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<WantToDownloadItem>, String> {
+    use tauri_plugin_notification::NotificationExt;
+
     let items = state.db.list_want_to_download()?;
     let movie_inputs: Vec<AvailabilityCheckInput> = items
         .iter()
@@ -1078,7 +1195,54 @@ async fn refresh_wishlist_availability(
         }
     }
 
-    state.db.list_want_to_download()
+    let updated = state.db.list_want_to_download()?;
+
+    // Fire Windows desktop notification for items that newly became available or got a new TV episode/pack
+    let mut newly_ready: Vec<String> = Vec::new();
+    for u in &updated {
+        if !u.is_available || u.notified_read {
+            continue;
+        }
+        let prev = items
+            .iter()
+            .find(|p| p.tmdb_id == u.tmdb_id && p.media_type == u.media_type);
+        let changed = match prev {
+            Some(p) => {
+                !p.is_available
+                    || (u.media_type == "tv" && u.latest_release_label != p.latest_release_label)
+            }
+            None => true,
+        };
+        if changed {
+            if u.media_type == "tv" {
+                if let Some(lbl) = &u.latest_release_label {
+                    newly_ready.push(format!("{} ({})", u.title, lbl));
+                    continue;
+                }
+            }
+            newly_ready.push(u.title.clone());
+        }
+    }
+
+    if !newly_ready.is_empty() {
+        let body = if newly_ready.len() == 1 {
+            format!("{} is now available to download.", newly_ready[0])
+        } else {
+            format!(
+                "{} new releases available: {}",
+                newly_ready.len(),
+                newly_ready.join(", ")
+            )
+        };
+        let _ = app
+            .notification()
+            .builder()
+            .title("Watchflow")
+            .body(&body)
+            .show();
+    }
+
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -1218,6 +1382,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -1313,6 +1478,8 @@ pub fn run() {
             search_torrents_for_title,
             get_tmdb_tv_seasons,
             get_tmdb_tv_season_episodes,
+            get_launch_at_startup,
+            set_launch_at_startup,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

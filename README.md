@@ -14,7 +14,9 @@ Watchflow indexes your local movie and TV show folders, enriches them with poste
 - **Device-Agnostic Playback**: Automatically detects installed players (VLC, PotPlayer, mpv, MPC-HC, MPC-BE) or opens files with your system default video player.
 - **Watch Tracking**: Track *Watched*, *Up Next*, and *To Rewatch* across movies and individual TV episodes.
 - **Downloads (qBittorrent)**: Monitor active, paused, queued, and completed torrents as poster cards with TMDB metadata, durations, and automatic library sync on completion.
-- **YTS Film Search**: Search YTS directly with genre, year, and relevance filters, inspect `.torrent` contents before downloading, and see which titles or qualities are already in your library.
+- **YTS, EZTV & qBittorrent Search**: Search YTS for films and EZTV plus enabled qBittorrent search plugins for TV episodes and season packs, with provider, season, episode, genre, and year filters.
+- **Discover & Unified Title Pages**: Browse TMDB movies and TV shows, view full season episode lists (with **Play** for episodes on disk and **Download** for missing ones), and send releases straight to qBittorrent.
+- **Want to Download & Release Alerts**: Track unreleased movies or ongoing TV shows and get notified in the header notification bell when a movie becomes available or a new episode/season pack arrives.
 - **AI Companion Sidebar**: Optional Gemini-powered assistant that recommends what to watch from your local library based on your mood (plus one-click *Copy Prompt* for any external AI).
 - **In-App Updates**: Checks GitHub Releases via Tauri's updater plugin.
 

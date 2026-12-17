@@ -60,6 +60,12 @@ export function SettingsView({
     queryFn: api.detectVideoPlayers,
   });
 
+  const { data: launchAtStartup = false } = useQuery({
+    queryKey: ["launch-at-startup"],
+    queryFn: api.getLaunchAtStartup,
+  });
+  const [togglingStartup, setTogglingStartup] = useState(false);
+
   const [tmdbKey, setTmdbKey] = useState("");
   const [playerPath, setPlayerPath] = useState("");
   const [autoApplyFolderPosters, setAutoApplyFolderPosters] = useState(false);
@@ -530,13 +536,19 @@ export function SettingsView({
           </p>
         </div>
 
-        <label className="flex items-start gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={autoApplyFolderPosters}
-            onChange={(e) => setAutoApplyFolderPosters(e.target.checked)}
-            className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))] cursor-pointer"
-          />
+        <div
+          role="switch"
+          aria-checked={autoApplyFolderPosters}
+          tabIndex={0}
+          onClick={() => setAutoApplyFolderPosters((v) => !v)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setAutoApplyFolderPosters((v) => !v);
+            }
+          }}
+          className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 cursor-pointer"
+        >
           <div className="space-y-0.5">
             <div className="text-sm font-medium">
               Automatically apply TMDB posters to Windows folders
@@ -545,7 +557,79 @@ export function SettingsView({
               During scanning, matching, or changing a poster, saves an HD poster.jpg and renders up to 1024px folder thumbnails in Windows Explorer (falling back to a 256×256 poster.ico if needed).
             </p>
           </div>
-        </label>
+          <span
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+              autoApplyFolderPosters
+                ? "bg-[hsl(var(--primary))]"
+                : "bg-zinc-700"
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                autoApplyFolderPosters ? "translate-x-4" : "translate-x-0.5"
+              }`}
+            />
+          </span>
+        </div>
+
+        <div
+          role="switch"
+          aria-checked={launchAtStartup}
+          tabIndex={0}
+          onClick={async () => {
+            if (togglingStartup) return;
+            const next = !launchAtStartup;
+            setTogglingStartup(true);
+            try {
+              await api.setLaunchAtStartup(next);
+              await queryClient.invalidateQueries({
+                queryKey: ["launch-at-startup"],
+              });
+            } catch (err) {
+              setMessage(String(err));
+            } finally {
+              setTogglingStartup(false);
+            }
+          }}
+          onKeyDown={async (e) => {
+            if ((e.key === "Enter" || e.key === " ") && !togglingStartup) {
+              e.preventDefault();
+              const next = !launchAtStartup;
+              setTogglingStartup(true);
+              try {
+                await api.setLaunchAtStartup(next);
+                await queryClient.invalidateQueries({
+                  queryKey: ["launch-at-startup"],
+                });
+              } catch (err) {
+                setMessage(String(err));
+              } finally {
+                setTogglingStartup(false);
+              }
+            }
+          }}
+          className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 cursor-pointer"
+        >
+          <div className="space-y-0.5">
+            <div className="text-sm font-medium">
+              Open Watchflow at Windows startup
+            </div>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Automatically start Watchflow when you sign in to Windows so background release checks can send desktop notifications.
+            </p>
+          </div>
+          <span
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+              launchAtStartup ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
+            } ${togglingStartup ? "opacity-50" : ""}`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                launchAtStartup ? "translate-x-4" : "translate-x-0.5"
+              }`}
+            />
+          </span>
+        </div>
         </div>
 
         {/* AI Companion */}

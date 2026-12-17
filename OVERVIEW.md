@@ -10,12 +10,12 @@ Watchflow is a local-first Windows desktop media explorer built with Tauri v2, R
 - **Search & Playback**: Instant `Ctrl+K` command search across titles, cast, and directors, plus one-click playback in VLC, PotPlayer, mpv, MPC-HC, MPC-BE, or the Windows default player.
 - **Windows Folder Icons**: Optionally writes `poster.jpg` and renders HD folder thumbnails (`poster.ico` + `desktop.ini`) in Explorer.
 - **qBittorrent Downloads**: Displays qBittorrent transfers as poster cards with TMDB metadata, durations, status/type filters (Movies, TV Shows, Games, Programs), right-click type overrides, granular removal, and automatic indexing into *Untracked* when downloads reach 100%.
-- **YTS Film Search**: Searches YTS by title, genre, year, and relevance, highlights movies and exact qualities already in your library or queue, previews `.torrent` files before adding, and sends `.torrent` files directly to qBittorrent.
+- **Discover, YTS & TV Show Search**: Browse trending or search Movies and TV Shows via TMDB, view unified **Episodes** (with **Play** for local files and **Download** for missing episodes), and fetch torrents from YTS, EZTV, and all enabled qBittorrent search plugins with provider, season, and episode filters.
+- **Want to Download & Release Notifications**: Save upcoming movies or ongoing TV shows to **Want to Download**, track new releases and new TV episodes/season packs (`SxxExx` / `Sxx Complete`), and receive alerts in the header notification bell.
 - **AI Companion**: Optional Gemini-powered sidebar for mood-based recommendations from your local library.
 
 ## What's Next
 
-- **Release Alerts & Watchlist Notifications**: Search for specific upcoming or missing Movies and TV Shows, save them to a watch list, and notify when they become available to download on YTS (or configured indexers).
-- **TV Show Torrent Search**: Extend in-app torrent search beyond YTS movies to support TV series and season packs (e.g., via qBittorrent search plugins or indexer feeds).
+- **Windows Desktop Notifications**: Fire native Windows toast notifications when background availability checks find a newly released movie or TV episode.
 - **Game & Program Metadata**: Fetch cover art and metadata for downloaded games and software (similar to TMDB enrichment for films and TV shows).
-- **Subtitle Lookup**: Check and download matching subtitles for library titles directly from the detail view.
+- **Subtitle Lookup**: Search and download matching `.srt` subtitles for library titles directly from the detail view.

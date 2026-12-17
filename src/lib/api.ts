@@ -253,4 +253,7 @@ export const api = {
       tmdbId,
       seasonNumber,
     }),
+  getLaunchAtStartup: () => invoke<boolean>("get_launch_at_startup"),
+  setLaunchAtStartup: (enabled: boolean) =>
+    invoke<boolean>("set_launch_at_startup", { enabled }),
 };

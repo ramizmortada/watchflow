@@ -319,9 +319,8 @@ export function MediaDetailView({
     }
   }, [folders, mediaType]);
 
-  // Torrent search options (show-wide + targeted episode/season search when needed)
-  const shouldFetchTorrents =
-    !isInLibrary || mediaType === "tv" || showDownloadOptions;
+  // Torrent search options (auto-open for non-library items; triggered on demand for library items)
+  const shouldFetchTorrents = !isInLibrary || showDownloadOptions;
 
   const {
     data: baseOptions = [],
@@ -688,16 +687,33 @@ export function MediaDetailView({
                   Fix Match
                 </Button>
               )}
-              {isInLibrary && mediaType === "movie" && (
-                <Button
-                  variant={showDownloadOptions ? "secondary" : "outline"}
-                  size="sm"
-                  onClick={() => setShowDownloadOptions((v) => !v)}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Download Options
-                </Button>
-              )}
+              <Button
+                variant={isInLibrary && showDownloadOptions ? "secondary" : "outline"}
+                size="sm"
+                onClick={() => {
+                  if (!isInLibrary) {
+                    downloadSectionRef.current?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "start",
+                    });
+                    return;
+                  }
+                  if (!showDownloadOptions) {
+                    setShowDownloadOptions(true);
+                    setTimeout(() => {
+                      downloadSectionRef.current?.scrollIntoView({
+                        behavior: "smooth",
+                        block: "start",
+                      });
+                    }, 50);
+                  } else {
+                    setShowDownloadOptions(false);
+                  }
+                }}
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Options
+              </Button>
             </div>
           </div>
 
