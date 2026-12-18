@@ -242,6 +242,7 @@ export const api = {
     year?: number | null;
     season?: number | null;
     episode?: number | null;
+    customQuery?: string | null;
   }) =>
     invoke<UnifiedTorrentOption[]>("search_torrents_for_title", {
       tmdbId: params.tmdbId,
@@ -250,6 +251,7 @@ export const api = {
       year: params.year ?? null,
       season: params.season ?? null,
       episode: params.episode ?? null,
+      customQuery: params.customQuery ?? null,
     }),
   getTmdbTvSeasons: (tmdbId: number) =>
     invoke<TmdbTvSeason[]>("get_tmdb_tv_seasons", { tmdbId }),

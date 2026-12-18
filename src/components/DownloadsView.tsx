@@ -240,6 +240,9 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
   } | null>(null);
   const [streamStatus, setStreamStatus] = useState<StreamBufferStatus | null>(null);
   const [startingStreamHash, setStartingStreamHash] = useState<string | null>(null);
+  const [togglingTorrents, setTogglingTorrents] = useState<
+    Record<string, "pausing" | "resuming">
+  >({});
   const streamLaunchedRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -430,10 +433,37 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
     };
   }, [ctxMenu]);
 
+  useEffect(() => {
+    setTogglingTorrents((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length === 0) return prev;
+      let changed = false;
+      const next = { ...prev };
+      for (const hash of keys) {
+        const torrent = torrents.find((t) => t.hash === hash);
+        if (!torrent) {
+          delete next[hash];
+          changed = true;
+          continue;
+        }
+        const paused = isPausedState(torrent.state);
+        if ((prev[hash] === "pausing" && paused) || (prev[hash] === "resuming" && !paused)) {
+          delete next[hash];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [torrents]);
+
   async function handlePauseResume(item: TorrentItem) {
+    if (togglingTorrents[item.hash]) return;
     setActionError(null);
+    const paused = isPausedState(item.state);
+    const action: "pausing" | "resuming" = paused ? "resuming" : "pausing";
+    setTogglingTorrents((prev) => ({ ...prev, [item.hash]: action }));
     try {
-      if (isPausedState(item.state)) {
+      if (paused) {
         const path = item.content_path || item.save_path;
         await api.qbtResumeTorrents([item.hash], path ? [path] : undefined);
         if (item.is_media && item.progress >= 1 && item.media_item_id === null) {
@@ -445,8 +475,24 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
       } else {
         await api.qbtPauseTorrents([item.hash]);
       }
-      await refetchTorrents();
+      setTimeout(() => {
+        void refetchTorrents();
+      }, 600);
+      setTimeout(() => {
+        setTogglingTorrents((prev) => {
+          if (!prev[item.hash]) return prev;
+          const next = { ...prev };
+          delete next[item.hash];
+          return next;
+        });
+      }, 4000);
     } catch (err) {
+      setTogglingTorrents((prev) => {
+        if (!prev[item.hash]) return prev;
+        const next = { ...prev };
+        delete next[item.hash];
+        return next;
+      });
       setActionError(String(err));
     }
   }
@@ -1106,9 +1152,12 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                             size="sm"
                             variant="ghost"
                             className="h-7 px-2"
+                            disabled={Boolean(togglingTorrents[item.hash])}
                             onClick={() => handlePauseResume(item)}
                           >
-                            {paused ? (
+                            {togglingTorrents[item.hash] ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : paused ? (
                               <Play className="h-3.5 w-3.5" />
                             ) : (
                               <Pause className="h-3.5 w-3.5" />

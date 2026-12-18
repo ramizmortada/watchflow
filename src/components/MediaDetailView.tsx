@@ -24,6 +24,7 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
+  Search,
   Star,
   Subtitles,
   Sun,
@@ -31,6 +32,7 @@ import {
   Tv,
   Users,
   Wrench,
+  X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
 import type {
@@ -45,6 +47,13 @@ import type {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { Input } from "@/components/ui/input";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
@@ -208,7 +217,27 @@ export function MediaDetailView({
   onFilterByGenre,
 }: MediaDetailViewProps) {
   const queryClient = useQueryClient();
-  const effectiveMediaId = mediaId ?? discoverTarget?.inLibraryId ?? null;
+  const { data: qbtTorrents = [] } = useQuery({
+    queryKey: ["qbt-torrents"],
+    queryFn: api.qbtListTorrents,
+    refetchInterval: 2500,
+    retry: false,
+  });
+  const torrentLibraryId = useMemo(() => {
+    if (!discoverTarget) return null;
+    const match = qbtTorrents.find(
+      (t) =>
+        t.is_media &&
+        t.media_item_id !== null &&
+        ((discoverTarget.tmdbId > 0 &&
+          t.tmdb_id === discoverTarget.tmdbId &&
+          t.media_type === discoverTarget.mediaType) ||
+          (t.media_type === discoverTarget.mediaType &&
+            t.title.trim().toLowerCase() === discoverTarget.title.trim().toLowerCase())),
+    );
+    return match?.media_item_id ?? null;
+  }, [qbtTorrents, discoverTarget]);
+  const effectiveMediaId = mediaId ?? discoverTarget?.inLibraryId ?? torrentLibraryId ?? null;
   const downloadSectionRef = useRef<HTMLDivElement>(null);
 
   const [fixMatchOpen, setFixMatchOpen] = useState(false);
@@ -229,11 +258,13 @@ export function MediaDetailView({
 
   // Download options state
   const [selectedProvider, setSelectedProvider] = useState<"all" | "yts" | "eztv" | "qbt">("all");
+  const [selectedQuality, setSelectedQuality] = useState<string>("all");
+  const [customTorrentQuery, setCustomTorrentQuery] = useState("");
+  const [submittedTorrentQuery, setSubmittedTorrentQuery] = useState("");
   const [torrentSeasonFilter, setTorrentSeasonFilter] = useState<string>("all");
   const [torrentEpisodeFilter, setTorrentEpisodeFilter] = useState<string>("all");
   const [selectedOption, setSelectedOption] = useState<UnifiedTorrentOption | null>(null);
   const [savePath, setSavePath] = useState("");
-  const [adding, setAdding] = useState<"paused" | "start" | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
   const [streamSession, setStreamSession] = useState<{
     session: StreamSession;
@@ -242,6 +273,9 @@ export function MediaDetailView({
   } | null>(null);
   const [streamStatus, setStreamStatus] = useState<StreamBufferStatus | null>(null);
   const [startingStreamKey, setStartingStreamKey] = useState<string | null>(null);
+  const [togglingTorrents, setTogglingTorrents] = useState<
+    Record<string, "pausing" | "resuming">
+  >({});
   const [streamError, setStreamError] = useState<string | null>(null);
   const streamLaunchedRef = useRef<string | null>(null);
   const [deleteTorrentTarget, setDeleteTorrentTarget] = useState<TorrentItem | null>(null);
@@ -311,6 +345,9 @@ export function MediaDetailView({
   useEffect(() => {
     setActiveSeason(null);
     setSelectedProvider("all");
+    setSelectedQuality("all");
+    setCustomTorrentQuery("");
+    setSubmittedTorrentQuery("");
     setTorrentSeasonFilter("all");
     setTorrentEpisodeFilter("all");
     setSelectedOption(null);
@@ -417,24 +454,41 @@ export function MediaDetailView({
 
   useEffect(() => {
     if (folders.length === 0) return;
-    const desiredHint = mediaType === "tv" ? "tv" : "movies";
+    // If TV show already has files in library, default to that show's folder
+    if (mediaType === "tv" && files.length > 0) {
+      const samplePath = files[0].file_path;
+      const sep = samplePath.includes("\\") ? "\\" : "/";
+      const parts = samplePath.split(/[\\/]/);
+      parts.pop(); // remove filename
+      const parent = parts[parts.length - 1] ?? "";
+      if (/^(season\s*\d+|s\d{1,2})$/i.test(parent.trim())) {
+        parts.pop();
+      }
+      const existingShowDir = parts.join(sep);
+      if (existingShowDir) {
+        setSavePath((prev) => prev || existingShowDir);
+        return;
+      }
+    }
+    const desiredHint = mediaType === "tv" ? "tv" : "movie";
     const matched = folders.find((f) => f.media_hint === desiredHint) ?? folders[0];
     if (matched) {
-      setSavePath((prev) => prev || matched.path);
+      if (mediaType === "tv" && title.trim()) {
+        const cleanTitle = title.replace(/[<>:"/\\|?*]+/g, "").trim();
+        const sep = matched.path.includes("\\") ? "\\" : "/";
+        const folderName = year ? `${cleanTitle} (${year})` : cleanTitle;
+        const base = matched.path.replace(/[\\/]+$/, "");
+        setSavePath((prev) => prev || `${base}${sep}${folderName}`);
+      } else {
+        setSavePath((prev) => prev || matched.path);
+      }
     }
-  }, [folders, mediaType]);
+  }, [folders, mediaType, files, title, year]);
 
   const { data: appSettings } = useQuery({
     queryKey: ["settings"],
     queryFn: api.getSettings,
     staleTime: 60_000,
-  });
-
-  const { data: qbtTorrents = [] } = useQuery({
-    queryKey: ["qbt-torrents"],
-    queryFn: api.qbtListTorrents,
-    refetchInterval: 2500,
-    retry: false,
   });
 
   const matchingTorrents = useMemo(() => {
@@ -453,9 +507,14 @@ export function MediaDetailView({
     return matches.sort((a, b) => Number(a.progress >= 1) - Number(b.progress >= 1));
   }, [qbtTorrents, tmdbId, mediaType, title, year]);
 
-  const activeTorrent = useMemo(
-    () => matchingTorrents.find((t) => t.progress < 1) ?? matchingTorrents[0] ?? null,
+  const inProgressTorrents = useMemo(
+    () => matchingTorrents.filter((t) => t.progress < 1),
     [matchingTorrents],
+  );
+
+  const activeTorrent = useMemo(
+    () => inProgressTorrents[0] ?? null,
+    [inProgressTorrents],
   );
 
   const matchingTorrentHashSet = useMemo(
@@ -468,9 +527,35 @@ export function MediaDetailView({
     return isTorrentPaused(activeTorrent.state);
   }, [activeTorrent]);
 
+  useEffect(() => {
+    setTogglingTorrents((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length === 0) return prev;
+      let changed = false;
+      const next = { ...prev };
+      for (const hash of keys) {
+        const torrent = qbtTorrents.find((t) => t.hash === hash);
+        if (!torrent) {
+          delete next[hash];
+          changed = true;
+          continue;
+        }
+        const paused = isTorrentPaused(torrent.state);
+        if ((prev[hash] === "pausing" && paused) || (prev[hash] === "resuming" && !paused)) {
+          delete next[hash];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [qbtTorrents]);
+
   async function handleToggleActiveTorrent(torrent = activeTorrent) {
     if (!torrent) return;
+    if (togglingTorrents[torrent.hash]) return;
     const isPaused = isTorrentPaused(torrent.state);
+    const action: "pausing" | "resuming" = isPaused ? "resuming" : "pausing";
+    setTogglingTorrents((prev) => ({ ...prev, [torrent.hash]: action }));
     try {
       if (isPaused) {
         await api.qbtResumeTorrents([torrent.hash]);
@@ -479,8 +564,24 @@ export function MediaDetailView({
         await api.qbtPauseTorrents([torrent.hash]);
         showToast("Paused download");
       }
-      queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+      setTimeout(() => {
+        queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+      }, 600);
+      setTimeout(() => {
+        setTogglingTorrents((prev) => {
+          if (!prev[torrent.hash]) return prev;
+          const next = { ...prev };
+          delete next[torrent.hash];
+          return next;
+        });
+      }, 4000);
     } catch (e) {
+      setTogglingTorrents((prev) => {
+        if (!prev[torrent.hash]) return prev;
+        const next = { ...prev };
+        delete next[torrent.hash];
+        return next;
+      });
       showToast(e instanceof Error ? e.message : String(e));
     }
   }
@@ -627,16 +728,27 @@ export function MediaDetailView({
     error: torrentErrorObj,
     refetch: refetchBaseTorrents,
   } = useQuery({
-    queryKey: ["torrent-search-detail", tmdbId ?? 0, mediaType, title, year],
+    queryKey: [
+      "torrent-search-detail",
+      tmdbId ?? 0,
+      mediaType,
+      title,
+      year,
+      submittedTorrentQuery,
+    ],
     queryFn: () =>
       api.searchTorrentsForTitle({
         tmdbId: tmdbId ?? 0,
         mediaType,
         title,
         year,
+        customQuery: submittedTorrentQuery.trim() || null,
       }),
     enabled: shouldFetchTorrents && title.trim().length > 0,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30 * 60 * 1000,
+    gcTime: 60 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    refetchOnMount: false,
   });
 
   const targetSeasonNum =
@@ -674,7 +786,10 @@ export function MediaDetailView({
       mediaType === "tv" &&
       title.trim().length > 0 &&
       targetSeasonNum !== null,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30 * 60 * 1000,
+    gcTime: 60 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    refetchOnMount: false,
   });
 
   const options = useMemo(() => {
@@ -698,15 +813,26 @@ export function MediaDetailView({
     if (targetSeasonNum !== null) refetchTargetedTorrents();
   };
 
+  const maxTmdbSeason = useMemo(() => {
+    const nums = tmdbSeasons.map((s) => s.season_number).filter((n) => n > 0);
+    return nums.length > 0 ? Math.max(...nums) : null;
+  }, [tmdbSeasons]);
+
   const torrentSeasons = useMemo(() => {
     if (mediaType !== "tv") return [];
     const set = new Set<number>();
     for (const s of seasons) set.add(s);
     for (const o of options) {
-      if (o.season != null) set.add(o.season);
+      if (
+        o.season != null &&
+        o.season > 0 &&
+        (maxTmdbSeason === null || o.season <= maxTmdbSeason)
+      ) {
+        set.add(o.season);
+      }
     }
     return Array.from(set).sort((a, b) => a - b);
-  }, [options, seasons, mediaType]);
+  }, [options, seasons, mediaType, maxTmdbSeason]);
 
   const torrentEpisodes = useMemo(() => {
     if (mediaType !== "tv") return [];
@@ -785,18 +911,42 @@ export function MediaDetailView({
     return counts;
   }, [seasonEpisodeFiltered]);
 
+  const qualityCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const o of seasonEpisodeFiltered) {
+      const q = o.quality?.trim();
+      if (!q) continue;
+      counts.set(q, (counts.get(q) ?? 0) + 1);
+    }
+    const order = ["2160p", "4k", "1080p", "720p", "480p", "360p"];
+    return Array.from(counts.entries()).sort((a, b) => {
+      const ia = order.indexOf(a[0].toLowerCase());
+      const ib = order.indexOf(b[0].toLowerCase());
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return b[1] - a[1];
+    });
+  }, [seasonEpisodeFiltered]);
+
   const filteredOptions = useMemo(() => {
-    const base = seasonEpisodeFiltered.filter(
+    let base = seasonEpisodeFiltered.filter(
       (o) => !o.hash || !matchingTorrentHashSet.has(o.hash.toLowerCase()),
     );
-    if (selectedProvider === "all") return base;
-    return base.filter(
-      (o) => o.source.toLowerCase() === selectedProvider,
-    );
-  }, [seasonEpisodeFiltered, selectedProvider, matchingTorrentHashSet]);
+    if (selectedProvider !== "all") {
+      base = base.filter((o) => o.source.toLowerCase() === selectedProvider);
+    }
+    if (selectedQuality !== "all") {
+      base = base.filter(
+        (o) => o.quality.trim().toLowerCase() === selectedQuality.toLowerCase(),
+      );
+    }
+    return base;
+  }, [seasonEpisodeFiltered, selectedProvider, selectedQuality, matchingTorrentHashSet]);
 
   const hasActiveTorrentFilters =
     selectedProvider !== "all" ||
+    selectedQuality !== "all" ||
     torrentSeasonFilter !== "all" ||
     torrentEpisodeFilter !== "all";
 
@@ -892,41 +1042,78 @@ export function MediaDetailView({
 
   async function handleAddTorrent(paused: boolean) {
     if (!selectedOption) return;
-    setAdding(paused ? "paused" : "start");
+    const option = selectedOption;
+    const targetSavePath = savePath.trim() || undefined;
+    const optimisticHash = (option.hash || `pending-${Date.now()}`).toLowerCase();
+
+    // Optimistic update: close modal, show Active Download card, and toast immediately
+    const previousTorrents = queryClient.getQueryData<TorrentItem[]>(["qbt-torrents"]);
+    const optimisticItem: TorrentItem = {
+      hash: optimisticHash,
+      name: option.title,
+      size: 0,
+      progress: 0,
+      dlspeed: 0,
+      upspeed: 0,
+      eta: 8640000,
+      state: paused ? "pausedDL" : "metaDL",
+      num_seeds: option.seeds,
+      num_leechs: option.peers,
+      save_path: targetSavePath ?? "",
+      content_path: "",
+      added_on: Math.floor(Date.now() / 1000),
+      category: mediaType === "tv" ? "tv" : "movies",
+      title,
+      year,
+      director,
+      genres,
+      media_type: mediaType,
+      tmdb_id: tmdbId,
+      poster_local_path: null,
+      rating,
+      runtime,
+      resolution: option.quality || null,
+      is_media: true,
+      media_item_id: item?.id ?? null,
+    };
+
+    queryClient.setQueryData<TorrentItem[]>(["qbt-torrents"], (old = []) => {
+      if (old.some((t) => t.hash.toLowerCase() === optimisticHash)) return old;
+      return [optimisticItem, ...old];
+    });
+    setSelectedOption(null);
     setAddError(null);
+    showToast(
+      paused
+        ? `Added "${title}" (Paused) to qBittorrent`
+        : `Started downloading "${title}"`,
+    );
+
     try {
-      await api.qbtAddMagnet(
-        selectedOption.magnet,
-        savePath.trim() || undefined,
-        paused,
-        {
-          category: mediaType === "tv" ? "tv" : "movies",
-          torrentUrl: selectedOption.torrent_url ?? undefined,
-          hash: selectedOption.hash ?? undefined,
-          title,
-          year: year ?? undefined,
-          resolution: selectedOption.quality ?? undefined,
-          tmdbId: tmdbId ?? undefined,
-          mediaType,
-        },
-      );
+      await api.qbtAddMagnet(option.magnet, targetSavePath, paused, {
+        category: mediaType === "tv" ? "tv" : "movies",
+        torrentUrl: option.torrent_url ?? undefined,
+        hash: option.hash ?? undefined,
+        title,
+        year: year ?? undefined,
+        resolution: option.quality ?? undefined,
+        tmdbId: tmdbId ?? undefined,
+        mediaType,
+      });
       if (mediaType === "movie" && isInWishlist && tmdbId) {
-        await api.removeWantToDownload(tmdbId, "movie");
+        api.removeWantToDownload(tmdbId, "movie").catch(() => {});
       }
-      await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-      await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
-      await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
-      await queryClient.invalidateQueries({ queryKey: ["discover-media"] });
-      setSelectedOption(null);
-      showToast(
-        paused
-          ? `Added "${title}" (Paused) to qBittorrent`
-          : `Started downloading "${title}"`,
-      );
+      queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+      queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
+      queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+      queryClient.invalidateQueries({ queryKey: ["discover-media"] });
     } catch (err) {
-      setAddError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAdding(null);
+      if (previousTorrents) {
+        queryClient.setQueryData(["qbt-torrents"], previousTorrents);
+      } else {
+        queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+      }
+      showToast(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -935,13 +1122,30 @@ export function MediaDetailView({
       ? files.filter((f) => (f.season ?? 1) === currentSeason)
       : files;
 
+  const resolutionRank = (res: string | null) => {
+    if (!res) return 0;
+    const r = res.toLowerCase();
+    if (r === "4k" || r === "2160p" || r === "uhd") return 4;
+    if (r === "1080p") return 3;
+    if (r === "720p") return 2;
+    if (r === "480p") return 1;
+    return 0;
+  };
+
   const matchedFileIds = new Set<number>();
-  const mergedEpisodes = tmdbEpisodes.map((ep) => {
-    const file = seasonFiles.find((f) => f.episode === ep.episode_number) ?? null;
-    if (file) matchedFileIds.add(file.id);
-    return { ep, file };
+  const mergedEpisodes = tmdbEpisodes.flatMap((ep) => {
+    const epFiles = seasonFiles
+      .filter((f) => f.episode === ep.episode_number)
+      .sort((a, b) => resolutionRank(b.resolution) - resolutionRank(a.resolution));
+    if (epFiles.length === 0) {
+      return [{ ep, file: null as MediaFile | null }];
+    }
+    epFiles.forEach((f) => matchedFileIds.add(f.id));
+    return epFiles.map((file) => ({ ep, file }));
   });
-  const extraLocalFiles = seasonFiles.filter((f) => !matchedFileIds.has(f.id));
+  const extraLocalFiles = seasonFiles
+    .filter((f) => !matchedFileIds.has(f.id))
+    .sort((a, b) => (a.episode ?? 9999) - (b.episode ?? 9999));
 
   return (
     <div className="space-y-6 pb-12">
@@ -1245,9 +1449,17 @@ export function MediaDetailView({
                       variant="outline"
                       size="default"
                       className="h-9 px-4"
+                      disabled={Boolean(togglingTorrents[activeTorrent.hash])}
                       onClick={() => handleToggleActiveTorrent(activeTorrent)}
                     >
-                      {activeTorrentPaused ? (
+                      {togglingTorrents[activeTorrent.hash] ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          {togglingTorrents[activeTorrent.hash] === "resuming"
+                            ? "Resuming..."
+                            : "Pausing..."}
+                        </>
+                      ) : activeTorrentPaused ? (
                         <>
                           <Download className="h-4 w-4" />
                           Resume Download ({Math.round(activeTorrent.progress * 100)}%)
@@ -1556,9 +1768,17 @@ export function MediaDetailView({
                       variant="outline"
                       size="default"
                       className="h-9 px-4"
+                      disabled={Boolean(togglingTorrents[activeTorrent.hash])}
                       onClick={() => handleToggleActiveTorrent(activeTorrent)}
                     >
-                      {activeTorrentPaused ? (
+                      {togglingTorrents[activeTorrent.hash] ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          {togglingTorrents[activeTorrent.hash] === "resuming"
+                            ? "Resuming..."
+                            : "Pausing..."}
+                        </>
+                      ) : activeTorrentPaused ? (
                         <>
                           <Download className="h-4 w-4" />
                           Resume Download ({Math.round(activeTorrent.progress * 100)}%)
@@ -1789,13 +2009,11 @@ export function MediaDetailView({
       )}
 
       {/* Active Download Section (no outer border / no nested boxes) */}
-      {matchingTorrents.length > 0 && (
+      {inProgressTorrents.length > 0 && (
         <div className="space-y-3">
           <div>
             <h2 className="text-base font-medium text-[hsl(var(--foreground))]">
-              {matchingTorrents.some((t) => t.progress < 1)
-                ? "Active Download"
-                : "Downloaded Torrent"}
+              Active Download
             </h2>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
               Manage the file currently in qBittorrent or stream it directly.
@@ -1803,7 +2021,7 @@ export function MediaDetailView({
           </div>
 
           <div className="space-y-3">
-            {matchingTorrents.map((t) => {
+            {inProgressTorrents.map((t) => {
               const pct = Math.round(t.progress * 100);
               const isPaused = isTorrentPaused(t.state);
               const isStreamingThis = streamSession?.key === `qbt-${t.hash}`;
@@ -1899,9 +2117,17 @@ export function MediaDetailView({
                             type="button"
                             size="sm"
                             variant="outline"
+                            disabled={Boolean(togglingTorrents[t.hash])}
                             onClick={() => handleToggleActiveTorrent(t)}
                           >
-                            {isPaused ? (
+                            {togglingTorrents[t.hash] ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                {togglingTorrents[t.hash] === "resuming"
+                                  ? "Resuming..."
+                                  : "Pausing..."}
+                              </>
+                            ) : isPaused ? (
                               <>
                                 <Download className="h-3.5 w-3.5" />
                                 Resume
@@ -1992,20 +2218,58 @@ export function MediaDetailView({
                 Select a release below to choose a destination folder and add it to qBittorrent.
               </p>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => refetchTorrents()}
-              disabled={loadingTorrents}
-            >
-              {loadingTorrents ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              Refresh Sources
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setSubmittedTorrentQuery(customTorrentQuery.trim());
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <div className="relative w-56">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
+                  <Input
+                    value={customTorrentQuery}
+                    onChange={(e) => setCustomTorrentQuery(e.target.value)}
+                    placeholder={`Search "${title}"...`}
+                    className={cn(
+                      "h-8 text-xs",
+                      customTorrentQuery ? "pl-8 pr-7" : "pl-8",
+                    )}
+                  />
+                  {customTorrentQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomTorrentQuery("");
+                        setSubmittedTorrentQuery("");
+                      }}
+                      className="absolute right-1.5 top-1.5 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                      aria-label="Clear custom search"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <Button type="submit" size="sm" variant="secondary" className="h-8">
+                  Search
+                </Button>
+              </form>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => refetchTorrents()}
+                disabled={loadingTorrents}
+              >
+                {loadingTorrents ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                Refresh Sources
+              </Button>
+            </div>
           </div>
 
           {(!loadingTorrents || targetSeasonNum !== null) && (options.length > 0 || mediaType === "tv") && (
@@ -2033,6 +2297,22 @@ export function MediaDetailView({
                       </option>
                     ))}
                 </Select>
+
+                {qualityCounts.length > 0 && (
+                  <Select
+                    size="sm"
+                    value={selectedQuality}
+                    onChange={(e) => setSelectedQuality(e.target.value)}
+                    className="w-40"
+                  >
+                    <option value="all">All Qualities</option>
+                    {qualityCounts.map(([q, count]) => (
+                      <option key={q} value={q}>
+                        {q} ({count})
+                      </option>
+                    ))}
+                  </Select>
+                )}
 
                 {mediaType === "tv" && torrentSeasons.length > 0 && (
                   <Select
@@ -2084,6 +2364,7 @@ export function MediaDetailView({
                   variant="ghost"
                   onClick={() => {
                     setSelectedProvider("all");
+                    setSelectedQuality("all");
                     setTorrentSeasonFilter("all");
                     setTorrentEpisodeFilter("all");
                   }}
@@ -2105,115 +2386,6 @@ export function MediaDetailView({
               >
                 Dismiss
               </Button>
-            </div>
-          )}
-
-          {selectedOption && (
-            <div className="mt-4 space-y-3 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.06] p-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-xs font-medium uppercase tracking-wider text-emerald-300">
-                    Ready to Add to qBittorrent
-                  </div>
-                  <div className="mt-0.5 truncate text-sm font-semibold text-[hsl(var(--foreground))]">
-                    {selectedOption.title}
-                  </div>
-                  <div className="mt-0.5 text-xs text-[hsl(var(--muted-foreground))]">
-                    {[
-                      providerLabel(selectedOption.source),
-                      selectedOption.quality,
-                      selectedOption.torrent_type,
-                      selectedOption.size,
-                      `${selectedOption.seeds} seeds`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setSelectedOption(null)}
-                >
-                  Cancel
-                </Button>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-[hsl(var(--foreground))]">
-                  Download Folder
-                </label>
-                {folders.length > 0 && (
-                  <div className="mb-2 flex flex-wrap gap-1.5">
-                    {folders.map((f) => {
-                      const active = savePath === f.path;
-                      return (
-                        <Button
-                          key={f.id}
-                          type="button"
-                          size="sm"
-                          variant={active ? "secondary" : "outline"}
-                          onClick={() => setSavePath(f.path)}
-                        >
-                          <FolderOpen className="h-3.5 w-3.5" />
-                          {f.path}
-                        </Button>
-                      );
-                    })}
-                  </div>
-                )}
-                <div className="flex gap-2">
-                  <Input
-                    type="text"
-                    value={savePath}
-                    onChange={(e) => setSavePath(e.target.value)}
-                    placeholder="Default qBittorrent save path"
-                    className="flex-1"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={handleBrowseFolder}
-                  >
-                    Browse...
-                  </Button>
-                </div>
-              </div>
-
-              {addError && (
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-                  {addError}
-                </div>
-              )}
-
-              <div className="flex flex-wrap justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={adding !== null}
-                  onClick={() => handleAddTorrent(true)}
-                >
-                  {adding === "paused" ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Pause className="h-3.5 w-3.5" />
-                  )}
-                  Add Paused
-                </Button>
-                <Button
-                  type="button"
-                  disabled={adding !== null}
-                  onClick={() => handleAddTorrent(false)}
-                >
-                  {adding === "start" ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Play className="h-3.5 w-3.5" />
-                  )}
-                  Add &amp; Start Download
-                </Button>
-              </div>
             </div>
           )}
 
@@ -2383,12 +2555,20 @@ export function MediaDetailView({
                               type="button"
                               size="sm"
                               variant="secondary"
+                              disabled={Boolean(togglingTorrents[matchedTorrent.hash])}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleToggleActiveTorrent(matchedTorrent);
                               }}
                             >
-                              {matchedPaused ? (
+                              {togglingTorrents[matchedTorrent.hash] ? (
+                                <>
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />{" "}
+                                  {togglingTorrents[matchedTorrent.hash] === "resuming"
+                                    ? "Resuming..."
+                                    : "Pausing..."}
+                                </>
+                              ) : matchedPaused ? (
                                 <>
                                   <Download className="h-3.5 w-3.5" /> Resume
                                 </>
@@ -2407,22 +2587,14 @@ export function MediaDetailView({
                           <Button
                             type="button"
                             size="sm"
-                            variant={isSelected ? "default" : "outline"}
+                            variant="outline"
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelectedOption(opt);
                               setAddError(null);
                             }}
                           >
-                            {isSelected ? (
-                              <>
-                                <Check className="h-3.5 w-3.5" /> Selected
-                              </>
-                            ) : (
-                              <>
-                                <Download className="h-3.5 w-3.5" /> Download
-                              </>
-                            )}
+                            <Download className="h-3.5 w-3.5" /> Download
                           </Button>
                         )}
                       </div>
@@ -2664,6 +2836,115 @@ export function MediaDetailView({
           }
         }}
       />
+
+      <Dialog
+        open={Boolean(selectedOption)}
+        onOpenChange={(o) => !o && setSelectedOption(null)}
+      >
+        <DialogContent
+          className="max-w-lg p-6"
+          onClose={() => setSelectedOption(null)}
+        >
+          <DialogHeader>
+            <DialogTitle>Add to qBittorrent</DialogTitle>
+            <DialogDescription>
+              Choose a destination folder and how to start this download.
+            </DialogDescription>
+          </DialogHeader>
+          {selectedOption && (
+            <div className="mt-4 space-y-4">
+              <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 space-y-1">
+                <div className="text-sm font-medium text-[hsl(var(--foreground))]">
+                  {selectedOption.title}
+                </div>
+                <div className="text-xs text-[hsl(var(--muted-foreground))]">
+                  {[
+                    providerLabel(selectedOption.source),
+                    selectedOption.quality,
+                    selectedOption.torrent_type,
+                    selectedOption.size,
+                    `${selectedOption.seeds} seeds`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[hsl(var(--foreground))]">
+                  Download Folder
+                </label>
+                {folders.length > 0 && (
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {folders.map((f) => {
+                      const active = savePath === f.path;
+                      return (
+                        <Button
+                          key={f.id}
+                          type="button"
+                          size="sm"
+                          variant={active ? "secondary" : "outline"}
+                          onClick={() => setSavePath(f.path)}
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                          {f.path}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <Input
+                    type="text"
+                    value={savePath}
+                    onChange={(e) => setSavePath(e.target.value)}
+                    placeholder="Default qBittorrent save path"
+                    className="flex-1"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleBrowseFolder}
+                  >
+                    Browse...
+                  </Button>
+                </div>
+              </div>
+
+              {addError && (
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                  {addError}
+                </div>
+              )}
+
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setSelectedOption(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => handleAddTorrent(true)}
+                >
+                  <Pause className="h-3.5 w-3.5" />
+                  Add Paused
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => handleAddTorrent(false)}
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  Add &amp; Start Download
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Toast message={toastMessage} />
     </div>

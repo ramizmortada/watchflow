@@ -442,9 +442,32 @@ export function App() {
     return () => window.removeEventListener("mousedown", onMouseDown);
   }, [notifOpen]);
 
+  const autoScannedCompletedHashesRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let shouldScan = false;
+    for (const t of qbtTorrents) {
+      if (!t.is_media || t.progress < 1 || t.media_item_id !== null) continue;
+      const hash = t.hash.toLowerCase();
+      if (!autoScannedCompletedHashesRef.current.has(hash)) {
+        autoScannedCompletedHashesRef.current.add(hash);
+        shouldScan = true;
+      }
+    }
+    if (shouldScan) {
+      handleScan(undefined, { silent: true })
+        .then(() => {
+          queryClient.invalidateQueries({ queryKey: ["media-detail"] });
+          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+        })
+        .catch(() => {});
+    }
+  }, [qbtTorrents, queryClient]);
+
   useEffect(() => {
     const unlistenSync = listen("qbt-library-synced", () => {
       queryClient.invalidateQueries({ queryKey: ["media-list"] });
+      queryClient.invalidateQueries({ queryKey: ["media-detail"] });
       queryClient.invalidateQueries({ queryKey: ["filter-options"] });
     });
     return () => {
@@ -584,6 +607,21 @@ export function App() {
     let dismissTimer: ReturnType<typeof setTimeout> | null = null;
     const unlistenPromise = listen<ScanProgress>("scan-progress", (event) => {
       const p = event.payload;
+      if (silentScanRef.current) {
+        if (p.stage === "scanning") {
+          return;
+        }
+        if (p.stage === "done") {
+          queryClient.invalidateQueries({ queryKey: ["media-list"] });
+          queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+          const nothingChanged =
+            p.total === 0 && p.message.includes("(0 new, 0 matched on TMDB)");
+          if (nothingChanged) {
+            setScanProgress(null);
+            return;
+          }
+        }
+      }
       setScanProgress(p);
       if (p.stage === "matching" && (p.current === 0 || p.current % 4 === 0)) {
         queryClient.invalidateQueries({ queryKey: ["media-list"] });
@@ -605,6 +643,7 @@ export function App() {
   }, [queryClient]);
 
   const hasAutoScannedRef = useRef(false);
+  const silentScanRef = useRef(false);
 
   // Fetch app version, track window maximize state, and silently check for updates once on startup
   useEffect(() => {
@@ -633,7 +672,7 @@ export function App() {
   useEffect(() => {
     if (!hasAutoScannedRef.current && folders.length > 0) {
       hasAutoScannedRef.current = true;
-      handleScan();
+      handleScan(undefined, { silent: true });
     }
   }, [folders.length]);
 
@@ -643,7 +682,7 @@ export function App() {
     const unlistenPromise = listen("library-fs-changed", () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
-        handleScan();
+        handleScan(undefined, { silent: true });
       }, 2000);
     });
     return () => {
@@ -769,20 +808,27 @@ export function App() {
     }
   }
 
-  async function handleScan(mediaType?: "movie" | "tv"): Promise<ScanResult | null> {
+  async function handleScan(
+    mediaType?: "movie" | "tv",
+    options?: { silent?: boolean }
+  ): Promise<ScanResult | null> {
     if (scanning) return null;
+    const silent = Boolean(options?.silent);
+    silentScanRef.current = silent;
     setScanTarget(mediaType ?? "all");
-    setScanProgress({
-      stage: "scanning",
-      message:
-        mediaType === "movie"
-          ? "Scanning movie folders..."
-          : mediaType === "tv"
-            ? "Scanning TV show folders..."
-            : "Starting library scan...",
-      current: 0,
-      total: 0,
-    });
+    if (!silent) {
+      setScanProgress({
+        stage: "scanning",
+        message:
+          mediaType === "movie"
+            ? "Scanning movie folders..."
+            : mediaType === "tv"
+              ? "Scanning TV show folders..."
+              : "Starting library scan...",
+        current: 0,
+        total: 0,
+      });
+    }
     try {
       const res = await api.scanLibrary(mediaType);
       await queryClient.invalidateQueries({ queryKey: ["media-list"] });
@@ -797,6 +843,7 @@ export function App() {
       });
       return null;
     } finally {
+      silentScanRef.current = false;
       setScanTarget(null);
     }
   }

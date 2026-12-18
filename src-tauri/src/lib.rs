@@ -28,7 +28,9 @@ use tauri::{Emitter, Manager, State};
 
 pub struct AppState {
     pub db: Arc<Database>,
+    pub data_dir: PathBuf,
     pub cache_dir: PathBuf,
+    pub started_at: std::time::Instant,
     pub watcher: Mutex<Option<RecommendedWatcher>>,
     pub is_scanning: AtomicBool,
     pub cancel_requested: Arc<AtomicBool>,
@@ -856,25 +858,31 @@ async fn add_torrent_and_cache_match(
     }
 
     if let Some(h) = hash.filter(|s| !s.trim().is_empty()) {
-        let t_str = title.unwrap_or_default();
-        let mt = media_type.unwrap_or("movie");
-        if (!t_str.trim().is_empty() || tmdb_id.is_some())
-            && !settings.tmdb_api_key.trim().is_empty()
-        {
-            if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
-                &settings.tmdb_api_key,
-                &state.cache_dir,
-                h,
-                t_str,
-                mt,
-                year,
-                resolution,
-                tmdb_id,
-            )
-            .await
-            {
-                let _ = state.db.upsert_torrent_match(&m);
-            }
+        let h_owned = h.to_string();
+        let t_str = title.unwrap_or_default().to_string();
+        let mt = media_type.unwrap_or("movie").to_string();
+        let db_c = state.db.clone();
+        let cache_c = state.cache_dir.clone();
+        let qbt_c = state.qbt_client.clone();
+        let tmdb_key = settings.tmdb_api_key.clone();
+
+        if (!t_str.trim().is_empty() || tmdb_id.is_some()) && !tmdb_key.trim().is_empty() {
+            tauri::async_runtime::spawn(async move {
+                if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
+                    &tmdb_key,
+                    &cache_c,
+                    &h_owned,
+                    &t_str,
+                    &mt,
+                    year,
+                    resolution,
+                    tmdb_id,
+                )
+                .await
+                {
+                    let _ = db_c.upsert_torrent_match(&m);
+                }
+            });
         }
         if !paused {
             spawn_auto_subtitles_for_torrent(
@@ -882,9 +890,10 @@ async fn add_torrent_and_cache_match(
                 state.qbt_client.clone(),
                 h.to_string(),
                 tmdb_id,
-                Some(mt.to_string()),
+                Some(media_type.unwrap_or("movie").to_string()),
             );
         }
+        let _ = qbt_c;
     }
     Ok(())
 }
@@ -1079,6 +1088,7 @@ async fn add_want_to_download(
             item.year,
             None,
             None,
+            None,
         )
         .await
         {
@@ -1185,6 +1195,11 @@ fn qbt_release_matches(
         if media_type == "tv" { "tv" } else { "movie" },
     );
 
+    let parsed_title_norm = normalize_match_str(&parsed.title);
+    if !parsed_title_norm.is_empty() && parsed_title_norm != target_norm {
+        return false;
+    }
+
     if media_type == "movie" {
         if parsed.season.is_some() || parsed.episode.is_some() {
             return false;
@@ -1196,6 +1211,12 @@ fn qbt_release_matches(
             }
         }
     } else {
+        if let Some(target_year) = year {
+            let years = extract_release_years(file_name);
+            if !years.is_empty() && years.iter().all(|y| *y < target_year - 1) {
+                return false;
+            }
+        }
         if let Some(s) = season {
             if parsed.season != Some(s) {
                 return false;
@@ -1481,6 +1502,7 @@ async fn refresh_wishlist_availability(
             i.year,
             None,
             None,
+            None,
         )
         .await
         {
@@ -1687,35 +1709,48 @@ async fn search_torrents_for_title(
     year: Option<i32>,
     season: Option<i32>,
     episode: Option<i32>,
+    custom_query: Option<String>,
 ) -> Result<Vec<UnifiedTorrentOption>, String> {
     let settings = state.db.get_settings()?;
+    let override_q = custom_query
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     if media_type == "tv" {
         let mut results = Vec::new();
-        if let Some(imdb_id) = tmdb::get_imdb_id(&settings.tmdb_api_key, tmdb_id, "tv").await {
-            if let Ok(mut eztv_res) =
-                tv_search::search_eztv(&settings.eztv_base_url, &imdb_id).await
-            {
-                if let Some(s) = season {
-                    eztv_res.retain(|o| o.season == Some(s));
+        if override_q.is_none() {
+            if let Some(imdb_id) = tmdb::get_imdb_id(&settings.tmdb_api_key, tmdb_id, "tv").await {
+                if let Ok(mut eztv_res) =
+                    tv_search::search_eztv(&settings.eztv_base_url, &imdb_id).await
+                {
+                    if let Some(s) = season {
+                        eztv_res.retain(|o| o.season == Some(s));
+                    }
+                    if let Some(e) = episode {
+                        eztv_res.retain(|o| o.episode == Some(e));
+                    }
+                    results.append(&mut eztv_res);
                 }
-                if let Some(e) = episode {
-                    eztv_res.retain(|o| o.episode == Some(e));
-                }
-                results.append(&mut eztv_res);
             }
         }
-        let qbt_query = match (season, episode) {
-            (Some(s), Some(e)) => format!("{} S{:02}E{:02}", title, s, e),
-            (Some(s), None) => format!("{} S{:02}", title, s),
-            _ => title.clone(),
+        let qbt_query = if let Some(ref cq) = override_q {
+            cq.clone()
+        } else {
+            match (season, episode) {
+                (Some(s), Some(e)) => format!("{} S{:02}E{:02}", title, s, e),
+                (Some(s), None) => format!("{} S{:02}", title, s),
+                _ => title.clone(),
+            }
         };
         let target_norm = normalize_match_str(&title);
         if let Ok(mut qbt_res) =
             tv_search::search_qbt_plugins(&state.qbt_client, &settings, &qbt_query).await
         {
-            qbt_res.retain(|o| {
-                qbt_release_matches(&o.title, &target_norm, "tv", year, season, episode)
-            });
+            if override_q.is_none() {
+                qbt_res.retain(|o| {
+                    qbt_release_matches(&o.title, &target_norm, "tv", year, season, episode)
+                });
+            }
             results.append(&mut qbt_res);
         }
         results.retain(|o| !is_cam_or_ts_release(&o.title, &o.torrent_type, &o.quality));
@@ -1725,9 +1760,10 @@ async fn search_torrents_for_title(
 
     // Movie -> YTS + enabled qBittorrent search plugins
     let mut out = Vec::new();
+    let yts_query = override_q.as_deref().unwrap_or(&title);
     if let Ok(movies) = yts::search_movies(
         &settings.yts_base_url,
-        &title,
+        yts_query,
         None,
         Some("relevance"),
         Some(20),
@@ -1771,16 +1807,22 @@ async fn search_torrents_for_title(
     }
 
     let target_norm = normalize_match_str(&title);
-    let qbt_query = match year {
-        Some(y) => format!("{} {}", title, y),
-        None => title.clone(),
+    let qbt_query = if let Some(ref cq) = override_q {
+        cq.clone()
+    } else {
+        match year {
+            Some(y) => format!("{} {}", title, y),
+            None => title.clone(),
+        }
     };
     if let Ok(mut qbt_res) =
         tv_search::search_qbt_plugins(&state.qbt_client, &settings, &qbt_query).await
     {
-        qbt_res.retain(|o| {
-            qbt_release_matches(&o.title, &target_norm, "movie", year, None, None)
-        });
+        if override_q.is_none() {
+            qbt_res.retain(|o| {
+                qbt_release_matches(&o.title, &target_norm, "movie", year, None, None)
+            });
+        }
         out.append(&mut qbt_res);
     }
 
@@ -2202,7 +2244,9 @@ pub fn run() {
             .expect("failed to start local stream server");
             let state = AppState {
                 db,
+                data_dir: data_dir.clone(),
                 cache_dir,
+                started_at: std::time::Instant::now(),
                 watcher: Mutex::new(None),
                 is_scanning: AtomicBool::new(false),
                 cancel_requested: Arc::new(AtomicBool::new(false)),
@@ -2214,8 +2258,14 @@ pub fn run() {
             };
             let _ = refresh_watchers(app.handle(), &state);
             let _ = folder_icon::ensure_thumb_provider_registered();
+            let was_maximized = std::fs::read_to_string(data_dir.join("window_maximized"))
+                .map(|s| s.trim() == "true")
+                .unwrap_or(false);
             if let Some(win) = app.get_webview_window("main") {
-                if let Ok(Some(monitor)) = win.current_monitor() {
+                let _ = win.unminimize();
+                if was_maximized {
+                    let _ = win.maximize();
+                } else if let Ok(Some(monitor)) = win.current_monitor() {
                     let work = monitor.work_area();
                     if let Ok(size) = win.outer_size() {
                         let w = size.width.min(work.size.width);
@@ -2226,9 +2276,41 @@ pub fn run() {
                         }
                     }
                 }
+                let _ = win.show();
+                let _ = win.set_focus();
             }
             app.manage(state);
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            let persist_maximized = |w: &tauri::Window| {
+                if !w.is_minimized().unwrap_or(false) {
+                    if let Some(state) = w.try_state::<AppState>() {
+                        let val = if w.is_maximized().unwrap_or(false) {
+                            "true"
+                        } else {
+                            "false"
+                        };
+                        let _ = std::fs::write(state.data_dir.join("window_maximized"), val);
+                    }
+                }
+            };
+            match event {
+                tauri::WindowEvent::Resized(_) => {
+                    if let Some(state) = window.try_state::<AppState>() {
+                        if state.started_at.elapsed().as_millis() > 1000 {
+                            persist_maximized(window);
+                        }
+                    }
+                }
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    persist_maximized(window);
+                }
+                _ => {}
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,
