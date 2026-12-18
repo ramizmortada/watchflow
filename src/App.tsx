@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   CheckSquare,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleDashed,
   CloudRain,
@@ -61,7 +62,6 @@ import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Tooltip } from "@/components/ui/tooltip";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
-import { DirectorSelect } from "@/components/ui/director-select";
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
 import { MediaCard } from "@/components/MediaCard";
 import {
@@ -81,6 +81,7 @@ import { AiAdvisorSidebar } from "@/components/AiAdvisorSidebar";
 import { DownloadsView } from "@/components/DownloadsView";
 import { YtsSearchView } from "@/components/YtsSearchView";
 import { DiscoverView } from "@/components/DiscoverView";
+import { DirectorView } from "@/components/DirectorView";
 import { WantToDownloadView } from "@/components/WantToDownloadView";
 import { cn } from "@/lib/utils";
 
@@ -152,17 +153,85 @@ function loadSavedFilters(): SavedFilters {
   }
 }
 
+type NavEntry = {
+  tab: NavTab;
+  selectedId: number | null;
+  discoverDetailTarget: DiscoverDetailTarget | null;
+  directorTarget: string | null;
+  scrollTop?: number;
+};
+
+const LAST_PAGE_KEY = "watchflow_last_page_v1";
+
+function loadLastPage(fallbackTab: NavTab): NavEntry {
+  try {
+    const raw = localStorage.getItem(LAST_PAGE_KEY);
+    if (!raw) {
+      return { tab: fallbackTab, selectedId: null, discoverDetailTarget: null, directorTarget: null };
+    }
+    const parsed = JSON.parse(raw) as Partial<NavEntry>;
+    const validTabs: NavTab[] = ["home", "library", "discover", "wishlist", "downloads", "yts", "settings"];
+    const tab = parsed.tab && validTabs.includes(parsed.tab) ? parsed.tab : fallbackTab;
+    const selectedId = typeof parsed.selectedId === "number" ? parsed.selectedId : null;
+    const directorTarget = typeof parsed.directorTarget === "string" && parsed.directorTarget.trim() ? parsed.directorTarget : null;
+    const discoverDetailTarget =
+      parsed.discoverDetailTarget &&
+      typeof parsed.discoverDetailTarget.tmdbId === "number" &&
+      (parsed.discoverDetailTarget.mediaType === "movie" || parsed.discoverDetailTarget.mediaType === "tv") &&
+      typeof parsed.discoverDetailTarget.title === "string"
+        ? parsed.discoverDetailTarget
+        : null;
+    return {
+      tab,
+      selectedId,
+      discoverDetailTarget,
+      directorTarget,
+      scrollTop: typeof parsed.scrollTop === "number" ? parsed.scrollTop : 0,
+    };
+  } catch {
+    return { tab: fallbackTab, selectedId: null, discoverDetailTarget: null, directorTarget: null };
+  }
+}
+
 export function App() {
   const queryClient = useQueryClient();
   const initialFilters = useMemo(() => loadSavedFilters(), []);
+  const initialPage = useMemo(() => loadLastPage(initialFilters.tab), [initialFilters.tab]);
 
-  const [tab, setTab] = useState<NavTab>(initialFilters.tab);
+  const [tab, setTab] = useState<NavTab>(initialPage.tab);
   const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>(
     initialFilters.mediaTypeFilter,
   );
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(initialPage.selectedId);
   const [discoverDetailTarget, setDiscoverDetailTarget] =
-    useState<DiscoverDetailTarget | null>(null);
+    useState<DiscoverDetailTarget | null>(initialPage.discoverDetailTarget);
+  const [directorTarget, setDirectorTarget] = useState<string | null>(initialPage.directorTarget);
+  const [navHistory, setNavHistory] = useState<NavEntry[]>(() => {
+    if (
+      initialPage.selectedId !== null ||
+      initialPage.discoverDetailTarget !== null ||
+      initialPage.directorTarget !== null
+    ) {
+      return [
+        {
+          tab: initialPage.tab,
+          selectedId: null,
+          discoverDetailTarget: null,
+          directorTarget: null,
+          scrollTop: 0,
+        },
+        initialPage,
+      ];
+    }
+    return [initialPage];
+  });
+  const [navIndex, setNavIndex] = useState(() =>
+    initialPage.selectedId !== null ||
+    initialPage.discoverDetailTarget !== null ||
+    initialPage.directorTarget !== null
+      ? 1
+      : 0,
+  );
   const [notifOpen, setNotifOpen] = useState(false);
   const [checkingNotifications, setCheckingNotifications] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
@@ -272,7 +341,6 @@ export function App() {
   // Filters
   const [search, setSearch] = useState(initialFilters.search);
   const [genres, setGenres] = useState<string[]>(initialFilters.genres);
-  const [director, setDirector] = useState(initialFilters.director);
   const [year, setYear] = useState<string>(initialFilters.year);
   const [watchStatus, setWatchStatus] = useState(initialFilters.watchStatus);
   const [mood, setMood] = useState(initialFilters.mood);
@@ -295,7 +363,7 @@ export function App() {
       mediaTypeFilter,
       search,
       genres,
-      director,
+      director: "all",
       year,
       watchStatus,
       mood,
@@ -306,7 +374,7 @@ export function App() {
     } catch {
       // ignore storage quota errors
     }
-  }, [tab, mediaTypeFilter, search, genres, director, year, watchStatus, mood, sortBy]);
+  }, [tab, mediaTypeFilter, search, genres, year, watchStatus, mood, sortBy]);
 
   const [sortField, sortDir] = sortBy.split(":") as [SortField, SortDirection];
 
@@ -317,14 +385,13 @@ export function App() {
       media_type: tab === "library" ? mediaTypeFilter : "all",
       search: search.trim() || undefined,
       genres: genres.length > 0 ? genres : undefined,
-      director: director !== "all" ? director : undefined,
       year: isSingleYear ? Number(year) : undefined,
       decade: isDecade ? Number(year.slice(0, 4)) : undefined,
       watch_status: watchStatus !== "all" ? watchStatus : undefined,
       mood: mood !== "all" ? mood : undefined,
       sort_by: "added_desc",
     };
-  }, [tab, mediaTypeFilter, search, genres, director, year, watchStatus, mood]);
+  }, [tab, mediaTypeFilter, search, genres, year, watchStatus, mood]);
 
   const { data: allItems = [] } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
@@ -465,7 +532,7 @@ export function App() {
 
     const matchesOthers = (
       item: MediaItem,
-      exclude: "genre" | "year" | "director",
+      exclude: "genre" | "year",
     ) => {
       if (
         exclude !== "genre" &&
@@ -484,22 +551,11 @@ export function App() {
           return false;
         }
       }
-      if (
-        exclude !== "director" &&
-        director !== "all" &&
-        !(item.director
-          ?.split(",")
-          .map((d) => d.trim())
-          .includes(director) ?? false)
-      ) {
-        return false;
-      }
       return true;
     };
 
     const genreCounts = new Map<string, number>();
     const yearSet = new Set<number>();
-    const directorCounts = new Map<string, number>();
 
     for (const item of basePool) {
       if (
@@ -513,19 +569,6 @@ export function App() {
       if (matchesOthers(item, "year") && item.year !== null) {
         yearSet.add(item.year);
       }
-      if (matchesOthers(item, "director") && item.director) {
-        const dirs = Array.from(
-          new Set(
-            item.director
-              .split(",")
-              .map((d) => d.trim())
-              .filter(Boolean),
-          ),
-        );
-        for (const d of dirs) {
-          directorCounts.set(d, (directorCounts.get(d) ?? 0) + 1);
-        }
-      }
     }
 
     return {
@@ -533,11 +576,8 @@ export function App() {
         .map(([name, count]) => ({ name, count }))
         .sort((a, b) => a.name.localeCompare(b.name)),
       years: Array.from(yearSet).sort((a, b) => b - a),
-      directors: Array.from(directorCounts.entries())
-        .map(([name, count]) => ({ name, count }))
-        .sort((a, b) => a.name.localeCompare(b.name)),
     };
-  }, [allItems, tab, mediaTypeFilter, watchStatus, mood, search, genres, year, director]);
+  }, [allItems, tab, mediaTypeFilter, watchStatus, mood, search, genres, year]);
 
   // Listen for live scan progress events across all tabs
   useEffect(() => {
@@ -696,14 +736,12 @@ export function App() {
   const hasActiveFilters =
     search !== "" ||
     genres.length > 0 ||
-    director !== "all" ||
     year !== "all" ||
     (mood !== "all" && watchStatus !== "all");
 
   function clearFilters() {
     setSearch("");
     setGenres([]);
-    setDirector("all");
     setYear("all");
     if (mood !== "all") {
       setWatchStatus("all");
@@ -872,43 +910,156 @@ export function App() {
     openDetail(pick.id);
   }
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        LAST_PAGE_KEY,
+        JSON.stringify({
+          tab,
+          selectedId,
+          discoverDetailTarget,
+          directorTarget,
+        }),
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [tab, selectedId, discoverDetailTarget, directorTarget]);
+
+  function pushNav(next: NavEntry) {
+    const currentScroll = mainRef.current?.scrollTop ?? 0;
+    setSelectedId(next.selectedId);
+    setDiscoverDetailTarget(next.discoverDetailTarget);
+    setDirectorTarget(next.directorTarget);
+    setTab(next.tab);
+    setNavHistory((prev) => {
+      const cur = prev[navIndex];
+      if (
+        cur &&
+        cur.tab === next.tab &&
+        cur.selectedId === next.selectedId &&
+        cur.directorTarget === next.directorTarget &&
+        cur.discoverDetailTarget?.tmdbId === next.discoverDetailTarget?.tmdbId &&
+        cur.discoverDetailTarget?.mediaType === next.discoverDetailTarget?.mediaType
+      ) {
+        return prev;
+      }
+      const trimmed = prev.slice(0, navIndex + 1).map((entry, idx) =>
+        idx === navIndex ? { ...entry, scrollTop: currentScroll } : entry,
+      );
+      trimmed.push({ ...next, scrollTop: next.scrollTop ?? 0 });
+      if (trimmed.length > 50) trimmed.shift();
+      setNavIndex(trimmed.length - 1);
+      return trimmed;
+    });
+  }
+
+  function applyNavEntry(entry: NavEntry) {
+    setSelectedId(entry.selectedId);
+    setDiscoverDetailTarget(entry.discoverDetailTarget);
+    setDirectorTarget(entry.directorTarget);
+    setTab(entry.tab);
+    const targetScroll = entry.scrollTop ?? 0;
+    requestAnimationFrame(() => {
+      if (mainRef.current) mainRef.current.scrollTop = targetScroll;
+      setTimeout(() => {
+        if (mainRef.current && targetScroll > 0) {
+          mainRef.current.scrollTop = targetScroll;
+        }
+      }, 40);
+    });
+  }
+
+  function goBack() {
+    if (navIndex > 0) {
+      const currentScroll = mainRef.current?.scrollTop ?? 0;
+      const nextIdx = navIndex - 1;
+      const targetEntry = navHistory[nextIdx];
+      setNavHistory((prev) =>
+        prev.map((entry, idx) =>
+          idx === navIndex ? { ...entry, scrollTop: currentScroll } : entry,
+        ),
+      );
+      setNavIndex(nextIdx);
+      applyNavEntry(targetEntry);
+      return;
+    }
+    if (selectedId !== null || discoverDetailTarget !== null || directorTarget !== null) {
+      setSelectedId(null);
+      setDiscoverDetailTarget(null);
+      setDirectorTarget(null);
+    }
+  }
+
+  function goForward() {
+    if (navIndex < navHistory.length - 1) {
+      const currentScroll = mainRef.current?.scrollTop ?? 0;
+      const nextIdx = navIndex + 1;
+      const targetEntry = navHistory[nextIdx];
+      setNavHistory((prev) =>
+        prev.map((entry, idx) =>
+          idx === navIndex ? { ...entry, scrollTop: currentScroll } : entry,
+        ),
+      );
+      setNavIndex(nextIdx);
+      applyNavEntry(targetEntry);
+    }
+  }
+
   function openDetail(id: number) {
     if (mainRef.current) {
       const key = `${tab}:${mediaTypeFilter}:${watchStatus}`;
       scrollPositionsRef.current[key] = mainRef.current.scrollTop;
     }
-    window.history.pushState({ mediaId: id }, "");
-    setDiscoverDetailTarget(null);
-    setSelectedId(id);
+    pushNav({
+      tab,
+      selectedId: id,
+      discoverDetailTarget: null,
+      directorTarget: null,
+    });
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = 0;
     });
   }
 
-  function closeDetail(fromPopState = false) {
-    if (!fromPopState && window.history.state?.mediaId !== undefined) {
-      window.history.back();
-      return;
-    }
-    setSelectedId(null);
-    const key = `${tab}:${mediaTypeFilter}:${watchStatus}`;
-    const saved = scrollPositionsRef.current[key] ?? 0;
+  function openDiscoverDetail(target: DiscoverDetailTarget) {
+    pushNav({
+      tab,
+      selectedId: null,
+      discoverDetailTarget: target,
+      directorTarget: null,
+    });
     requestAnimationFrame(() => {
-      if (mainRef.current) mainRef.current.scrollTop = saved;
+      if (mainRef.current) mainRef.current.scrollTop = 0;
+    });
+  }
+
+  function openDirectorPage(dir: string) {
+    pushNav({
+      tab,
+      selectedId: null,
+      discoverDetailTarget: null,
+      directorTarget: dir,
+    });
+    requestAnimationFrame(() => {
+      if (mainRef.current) mainRef.current.scrollTop = 0;
     });
   }
 
   function switchTab(nextTab: NavTab, nextStatus?: string, nextMood?: string) {
-    if (mainRef.current && selectedId === null) {
+    if (mainRef.current && selectedId === null && !discoverDetailTarget && !directorTarget) {
       const prevKey = `${tab}:${mediaTypeFilter}:${watchStatus}:${mood}`;
       scrollPositionsRef.current[prevKey] = mainRef.current.scrollTop;
     }
     if (selectionMode || selectedIds.size > 0) {
       clearSelection();
     }
-    setSelectedId(null);
-    setDiscoverDetailTarget(null);
-    setTab(nextTab);
+    pushNav({
+      tab: nextTab,
+      selectedId: null,
+      discoverDetailTarget: null,
+      directorTarget: null,
+    });
     if (nextStatus !== undefined) {
       setWatchStatus(nextStatus);
       if (nextStatus === "watched" && watchStatus !== "watched") {
@@ -932,17 +1083,16 @@ export function App() {
     });
   }
 
-  // Support Windows Mouse Back button (button 3), Alt+Left, and browser popstate
+  // Support Alt+Left / Alt+Right and selection shortcuts
   useEffect(() => {
-    const onPopState = () => {
-      if (selectedId !== null) {
-        closeDetail(true);
-      }
-    };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.altKey && e.key === "ArrowLeft" && selectedId !== null) {
+      if (e.altKey && e.key === "ArrowLeft") {
         e.preventDefault();
-        closeDetail();
+        goBack();
+      }
+      if (e.altKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        goForward();
       }
       if (e.key === "Escape" && selectionMode) {
         clearSelection();
@@ -971,20 +1121,21 @@ export function App() {
       }
     };
     const onMouseUp = (e: MouseEvent) => {
-      if (e.button === 3 && selectedId !== null) {
+      if (e.button === 3) {
         e.preventDefault();
-        closeDetail();
+        goBack();
+      } else if (e.button === 4) {
+        e.preventDefault();
+        goForward();
       }
     };
-    window.addEventListener("popstate", onPopState);
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("mouseup", onMouseUp);
     return () => {
-      window.removeEventListener("popstate", onPopState);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("mouseup", onMouseUp);
     };
-  }, [selectedId, tab, watchStatus, selectionMode, filteredItems]);
+  }, [selectedId, tab, watchStatus, selectionMode, filteredItems, navIndex, navHistory]);
 
   function filterByYear(y: number) {
     setSelectedId(null);
@@ -997,13 +1148,67 @@ export function App() {
   }
 
   function filterByDirector(dir: string) {
-    setSelectedId(null);
-    if (tab !== "library") {
-      setTab("library");
-      setMediaTypeFilter("all");
-      setWatchStatus("all");
+    openDirectorPage(dir);
+  }
+
+  const [refreshingPage, setRefreshingPage] = useState(false);
+
+  async function handleRefreshPage() {
+    if (refreshingPage) return;
+    setRefreshingPage(true);
+    try {
+      if (selectedId !== null) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["media-detail", selectedId] }),
+          queryClient.invalidateQueries({ queryKey: ["torrents"] }),
+          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
+        ]);
+      } else if (discoverDetailTarget !== null) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["discover-detail"] }),
+          queryClient.invalidateQueries({ queryKey: ["torrents"] }),
+          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
+        ]);
+      } else if (directorTarget !== null) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["tmdb-person", directorTarget] }),
+          queryClient.invalidateQueries({ queryKey: ["director-availability", directorTarget] }),
+          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
+          queryClient.invalidateQueries({ queryKey: ["want-to-download"] }),
+        ]);
+      } else if (tab === "discover") {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["discover-media"] }),
+          queryClient.invalidateQueries({ queryKey: ["discover-availability"] }),
+          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
+          queryClient.invalidateQueries({ queryKey: ["want-to-download"] }),
+        ]);
+      } else if (tab === "wishlist") {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["want-to-download"] }),
+          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
+        ]);
+      } else if (tab === "downloads") {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
+          queryClient.invalidateQueries({ queryKey: ["qbt-status"] }),
+        ]);
+      } else if (tab === "yts") {
+        await queryClient.invalidateQueries({ queryKey: ["yts-search"] });
+      } else if (tab === "settings") {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["settings"] }),
+          queryClient.invalidateQueries({ queryKey: ["qbt-status"] }),
+        ]);
+      } else {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["media-list"] }),
+          queryClient.invalidateQueries({ queryKey: ["filter-options"] }),
+        ]);
+      }
+    } finally {
+      setRefreshingPage(false);
     }
-    setDirector(dir);
   }
 
   function filterByGenre(g: string) {
@@ -1014,14 +1219,6 @@ export function App() {
       setWatchStatus("all");
     }
     setGenres([g]);
-  }
-
-  function openDirectorFilter(dir: string) {
-    setSelectedId(null);
-    setTab("library");
-    setMediaTypeFilter("all");
-    setWatchStatus("all");
-    setDirector(dir);
   }
 
   function openGenreFilter(g: string) {
@@ -1293,7 +1490,7 @@ export function App() {
                   >
                     <span className="flex items-center gap-2.5">
                       <Bell className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                      <span>Want to Download</span>
+                      <span>Notifying</span>
                     </span>
                     <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
                       {wishlistItems.length}
@@ -1364,169 +1561,72 @@ export function App() {
       <div className="flex flex-1 flex-col overflow-hidden">
         {/* Top Bar */}
         <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-[hsl(var(--border))] px-6">
-          <div className="w-full max-w-md">
-            {(tab === "home" || tab === "library") && selectedId === null && !discoverDetailTarget ? (
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
-                <Input
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    if (tab === "home") {
-                      setTab("library");
-                      setMediaTypeFilter("all");
-                      setWatchStatus("all");
-                      setSelectedId(null);
-                    }
-                  }}
-                  placeholder="Filter library"
-                  className={search ? "pl-9 pr-8" : "pl-9"}
-                />
-                {search && (
-                  <Tooltip
-                    content="Clear search"
-                    side="bottom"
-                    className="absolute right-2 top-2"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setSearch("")}
-                      className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </Tooltip>
-                )}
-              </div>
-            ) : tab === "downloads" && selectedId === null && !discoverDetailTarget ? (
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
-                <Input
-                  value={downloadsSearch}
-                  onChange={(e) => setDownloadsSearch(e.target.value)}
-                  placeholder="Filter downloads"
-                  className={downloadsSearch ? "pl-9 pr-8" : "pl-9"}
-                />
-                {downloadsSearch && (
-                  <Tooltip
-                    content="Clear search"
-                    side="bottom"
-                    className="absolute right-2 top-2"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setDownloadsSearch("")}
-                      className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </Tooltip>
-                )}
-              </div>
-            ) : tab === "yts" && selectedId === null && !discoverDetailTarget ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setYtsSubmitted(ytsQuery.trim());
-                }}
-                className="flex items-center gap-2"
-              >
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
-                  <Input
-                    value={ytsQuery}
-                    onChange={(e) => setYtsQuery(e.target.value)}
-                    placeholder="Search YTS films"
-                    className={ytsQuery ? "pl-9 pr-8" : "pl-9"}
-                  />
-                  {ytsQuery && (
-                    <Tooltip
-                      content="Clear search"
-                      side="bottom"
-                      className="absolute right-2 top-2"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setYtsQuery("");
-                          setYtsSubmitted("");
-                        }}
-                        className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </Tooltip>
-                  )}
-                </div>
-                <Button type="submit" variant="secondary">
-                  Search
+          <div className="flex flex-1 min-w-0 items-center gap-3">
+            <div className="flex shrink-0 items-center gap-1">
+              <Tooltip content="Back" side="bottom">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  disabled={navIndex <= 0}
+                  onClick={goBack}
+                  aria-label="Back"
+                >
+                  <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
                 </Button>
-              </form>
-            ) : tab === "discover" && selectedId === null && !discoverDetailTarget ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setDiscoverSubmitted(discoverQuery.trim());
-                }}
-                className="flex items-center gap-2"
-              >
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
-                  <Input
-                    value={discoverQuery}
-                    onChange={(e) => setDiscoverQuery(e.target.value)}
-                    placeholder="Search movies & TV shows"
-                    className={discoverQuery ? "pl-9 pr-8" : "pl-9"}
-                  />
-                  {discoverQuery && (
-                    <Tooltip
-                      content="Clear search"
-                      side="bottom"
-                      className="absolute right-2 top-2"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDiscoverQuery("");
-                          setDiscoverSubmitted("");
-                        }}
-                        className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </Tooltip>
-                  )}
-                </div>
-                <Button type="submit" variant="secondary">
-                  Search
+              </Tooltip>
+              <Tooltip content="Forward" side="bottom">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  disabled={navIndex >= navHistory.length - 1}
+                  onClick={goForward}
+                  aria-label="Forward"
+                >
+                  <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
                 </Button>
-              </form>
-            ) : tab === "wishlist" && selectedId === null && !discoverDetailTarget ? (
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
-                <Input
-                  value={wishlistSearch}
-                  onChange={(e) => setWishlistSearch(e.target.value)}
-                  placeholder="Filter want to download"
-                  className={wishlistSearch ? "pl-9 pr-8" : "pl-9"}
+              </Tooltip>
+              <Tooltip content="Refresh current page" side="bottom">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  disabled={refreshingPage}
+                  onClick={handleRefreshPage}
+                  aria-label="Refresh current page"
+                >
+                  <RefreshCw
+                    className={cn("h-4 w-4", refreshingPage && "animate-spin")}
+                    strokeWidth={1.5}
+                  />
+                </Button>
+              </Tooltip>
+            </div>
+            {selectedId === null &&
+              !discoverDetailTarget &&
+              tab !== "settings" &&
+              tab !== "yts" && (
+                <SegmentedTabs
+                  ariaLabel="Media type"
+                  value={mediaTypeFilter}
+                  onChange={setMediaTypeFilter}
+                  className="shrink-0"
+                  items={
+                    tab === "home" || tab === "library"
+                      ? [
+                          { id: "all", label: "All", Icon: Library, count: mediaTypeCounts.all },
+                          { id: "movie", label: "Movies", Icon: Film, count: mediaTypeCounts.movie },
+                          { id: "tv", label: "TV Shows", Icon: Tv, count: mediaTypeCounts.tv },
+                        ]
+                      : [
+                          { id: "all", label: "All", Icon: Library },
+                          { id: "movie", label: "Movies", Icon: Film },
+                          { id: "tv", label: "TV Shows", Icon: Tv },
+                        ]
+                  }
                 />
-                {wishlistSearch && (
-                  <Tooltip
-                    content="Clear search"
-                    side="bottom"
-                    className="absolute right-2 top-2"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setWishlistSearch("")}
-                      className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </Tooltip>
-                )}
-              </div>
-            ) : null}
+              )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -1544,6 +1644,25 @@ export function App() {
                 <Shuffle className="h-4 w-4" strokeWidth={1.5} />
                 Pick Something
               </Button>
+            )}
+            {(moodCounts.uncategorized > 0 || mood !== "all") && (
+              <Tooltip
+                content="Auto-categorize unlocked titles using genre and TMDB keyword rules"
+                side="bottom"
+              >
+                <Button
+                  variant={mood === "uncategorized" ? "default" : "outline"}
+                  disabled={categorizingMoods}
+                  onClick={handleAutoCategorizeMoods}
+                >
+                  {categorizingMoods ? (
+                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
+                  ) : (
+                    <Sparkles className="h-4 w-4" strokeWidth={1.5} />
+                  )}
+                  Auto-Categorize
+                </Button>
+              </Tooltip>
             )}
             <Button
               variant="secondary"
@@ -1621,7 +1740,7 @@ export function App() {
                   <div className="max-h-80 overflow-y-auto divide-y divide-[hsl(var(--border))]">
                     {availableNotifications.length === 0 ? (
                       <div className="px-4 py-8 text-center text-xs text-[hsl(var(--muted-foreground))]">
-                        No available releases yet. Titles in Want to Download will appear here when torrents are found.
+                        No available releases yet. Titles in Notifying will appear here when torrents are found.
                       </div>
                     ) : (
                       availableNotifications.map((item) => {
@@ -1641,8 +1760,7 @@ export function App() {
                                   queryKey: ["want-to-download"],
                                 });
                               }
-                              setSelectedId(null);
-                              setDiscoverDetailTarget({
+                              openDiscoverDetail({
                                 tmdbId: item.tmdb_id,
                                 mediaType: item.media_type === "tv" ? "tv" : "movie",
                                 title: item.title,
@@ -1721,45 +1839,61 @@ export function App() {
             <MediaDetailView
               mediaId={selectedId}
               discoverTarget={discoverDetailTarget}
-              onBack={() => {
-                if (selectedId !== null) {
-                  closeDetail();
-                } else {
-                  setDiscoverDetailTarget(null);
-                }
-              }}
-              onFilterByDirector={openDirectorFilter}
+              onBack={goBack}
+              onFilterByDirector={openDirectorPage}
               onFilterByGenre={openGenreFilter}
+            />
+          ) : directorTarget !== null ? (
+            <DirectorView
+              directorName={directorTarget}
+              mediaType={mediaTypeFilter}
+              onBack={goBack}
+              onOpenMedia={(id) => openDetail(id)}
+              onOpenDiscoverDetail={openDiscoverDetail}
             />
           ) : tab === "discover" ? (
             <DiscoverView
+              mediaType={mediaTypeFilter}
+              query={discoverQuery}
+              onQueryChange={setDiscoverQuery}
               submittedQuery={discoverSubmitted}
+              onSubmitQuery={(q) => setDiscoverSubmitted(q)}
               onOpenSettings={() => {
                 setSettingsSection("yts");
                 switchTab("settings");
               }}
               onOpenMedia={(id) => openDetail(id)}
-              onOpenDiscoverDetail={(target) => setDiscoverDetailTarget(target)}
+              onOpenDiscoverDetail={openDiscoverDetail}
+              onOpenDirector={openDirectorPage}
             />
           ) : tab === "wishlist" ? (
             <WantToDownloadView
+              mediaType={mediaTypeFilter}
               searchText={wishlistSearch}
+              onSearchChange={setWishlistSearch}
               onOpenDetail={(id) => openDetail(id)}
-              onOpenDiscoverDetail={(target) => setDiscoverDetailTarget(target)}
+              onOpenDiscoverDetail={openDiscoverDetail}
+              onOpenDirector={openDirectorPage}
             />
           ) : tab === "downloads" ? (
             <DownloadsView
+              mediaType={mediaTypeFilter}
               searchText={downloadsSearch}
+              onSearchChange={setDownloadsSearch}
               onOpenSettings={() => {
                 setSettingsSection("qbt");
                 switchTab("settings");
               }}
               onOpenMedia={(id) => openDetail(id)}
               onOpenYts={() => switchTab("yts")}
+              onOpenDirector={openDirectorPage}
             />
           ) : tab === "yts" ? (
             <YtsSearchView
+              query={ytsQuery}
+              onQueryChange={setYtsQuery}
               submittedQuery={ytsSubmitted}
+              onSubmitQuery={(q) => setYtsSubmitted(q)}
               libraryItems={allItems}
               onOpenSettings={() => {
                 setSettingsSection("yts");
@@ -2019,42 +2153,35 @@ export function App() {
                   : "space-y-5 pb-12",
               )}
             >
-              <div className="flex items-center justify-between gap-2">
-                {/* Media Type Tabs */}
-                <SegmentedTabs
-                  ariaLabel="Media type"
-                  value={mediaTypeFilter}
-                  onChange={setMediaTypeFilter}
-                  className="shrink-0"
-                  items={[
-                    { id: "all", label: "All", Icon: Library, count: mediaTypeCounts.all },
-                    { id: "movie", label: "Movies", Icon: Film, count: mediaTypeCounts.movie },
-                    { id: "tv", label: "TV Shows", Icon: Tv, count: mediaTypeCounts.tv },
-                  ]}
-                />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Contextual Library Search */}
+                <div className="relative w-64 shrink-0">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Filter library"
+                    className={cn("h-8 text-xs", search ? "pl-8 pr-7" : "pl-8")}
+                  />
+                  {search && (
+                    <Tooltip
+                      content="Clear search"
+                      side="bottom"
+                      className="absolute right-1.5 top-1.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSearch("")}
+                        className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </Tooltip>
+                  )}
+                </div>
 
                 {/* Filter Bar */}
                 <div className="flex items-center gap-1.5 min-w-0">
-                  {(moodCounts.uncategorized > 0 || mood !== "all") && (
-                    <Tooltip
-                      content="Auto-categorize unlocked titles using genre and TMDB keyword rules"
-                      side="bottom"
-                    >
-                      <Button
-                        variant={mood === "uncategorized" ? "default" : "outline"}
-                        size="sm"
-                        disabled={categorizingMoods}
-                        onClick={handleAutoCategorizeMoods}
-                      >
-                        {categorizingMoods ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Sparkles className="h-3.5 w-3.5" />
-                        )}
-                        Auto-Categorize
-                      </Button>
-                    </Tooltip>
-                  )}
                   {hasActiveFilters && (
                     <Button variant="ghost" size="sm" onClick={clearFilters}>
                       <X className="h-3.5 w-3.5" />
@@ -2148,11 +2275,6 @@ export function App() {
                       onChange={setYear}
                       availableYears={filterOptions.years}
                     />
-                    <DirectorSelect
-                      value={director}
-                      onChange={setDirector}
-                      options={filterOptions.directors}
-                    />
                   </div>
 
                   <Select
@@ -2193,8 +2315,7 @@ export function App() {
                     const collapsedFilterCount =
                       (watchStatus !== "all" ? 1 : 0) +
                       (genres.length > 0 ? 1 : 0) +
-                      (year !== "all" ? 1 : 0) +
-                      (director !== "all" ? 1 : 0);
+                      (year !== "all" ? 1 : 0);
                     return (
                       <div
                         ref={filtersPopoverRef}
@@ -2259,15 +2380,6 @@ export function App() {
                                 value={year}
                                 onChange={setYear}
                                 availableYears={filterOptions.years}
-                                className="w-full"
-                              />
-                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                                Director
-                              </span>
-                              <DirectorSelect
-                                value={director}
-                                onChange={setDirector}
-                                options={filterOptions.directors}
                                 className="w-full"
                               />
                             </div>

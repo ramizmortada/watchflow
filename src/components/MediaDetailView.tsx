@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
-  ArrowLeft,
   Bell,
   BellRing,
   Bookmark,
@@ -198,7 +197,6 @@ const DETAIL_MOOD_TABS = [
 export function MediaDetailView({
   mediaId,
   discoverTarget,
-  onBack,
   onFilterByDirector,
   onFilterByGenre,
 }: MediaDetailViewProps) {
@@ -675,7 +673,7 @@ export function MediaDetailView({
     try {
       if (isInWishlist) {
         await api.removeWantToDownload(tmdbId, mediaType);
-        showToast("Removed from Want to Download");
+        showToast("Removed from Notifying");
       } else {
         await api.addWantToDownload({
           tmdbId,
@@ -686,8 +684,8 @@ export function MediaDetailView({
         });
         showToast(
           mediaType === "tv"
-            ? "Added to Want to Download — you will be notified for new episodes"
-            : "Added to Want to Download — you will be notified when available",
+            ? "Added to Notifying — you will be notified for new episodes"
+            : "Added to Notifying — you will be notified when available",
         );
       }
       await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
@@ -789,12 +787,7 @@ export function MediaDetailView({
         </div>
 
         <div className="relative z-10 p-6 md:p-8">
-          <div className="mb-6 flex items-center justify-between gap-3">
-            <Button variant="secondary" size="sm" onClick={onBack}>
-              <ArrowLeft className="h-4 w-4" />
-              {isInLibrary ? "Back to Library" : "Back"}
-            </Button>
-            <div className="flex items-center gap-2">
+          <div className="mb-6 flex items-center justify-end gap-2">
               {isInLibrary && playTarget && (
                 <Button
                   variant="outline"
@@ -868,7 +861,6 @@ export function MediaDetailView({
                 <Download className="h-3.5 w-3.5" />
                 Download Options
               </Button>
-            </div>
           </div>
 
           <div className="flex flex-col gap-6 md:flex-row">
@@ -942,20 +934,24 @@ export function MediaDetailView({
                   </span>
                 )}
                 {director && (
-                  <span>
-                    Director:{" "}
-                    {isInLibrary ? (
-                      <button
-                        onClick={() => onFilterByDirector(director)}
-                        className="font-medium text-[hsl(var(--foreground))] hover:text-[hsl(var(--primary))] underline-offset-4 hover:underline cursor-pointer"
-                      >
-                        {director}
-                      </button>
-                    ) : (
-                      <span className="font-medium text-[hsl(var(--foreground))]">
-                        {director}
-                      </span>
-                    )}
+                  <span className="inline-flex flex-wrap items-center gap-1">
+                    <span>Director:</span>
+                    {director
+                      .split(",")
+                      .map((d) => d.trim())
+                      .filter(Boolean)
+                      .map((dir, i) => (
+                        <span key={dir} className="inline-flex items-center">
+                          {i > 0 && <span className="mr-1">,</span>}
+                          <button
+                            type="button"
+                            onClick={() => onFilterByDirector(dir)}
+                            className="font-medium text-[hsl(var(--foreground))] hover:text-[hsl(var(--primary))] underline-offset-4 hover:underline cursor-pointer"
+                          >
+                            {dir}
+                          </button>
+                        </span>
+                      ))}
                   </span>
                 )}
               </div>

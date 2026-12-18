@@ -13,8 +13,8 @@ mod yts;
 use db::Database;
 use models::{
     AiChatMessage, AiChatResponse, AppSettings, DiscoverItem, FilterOptions, MediaDetail,
-    MediaItem, MediaQuery, ScanProgress, ScanResult, SubtitleOption, TmdbPosterOption, TmdbSearchCandidate,
-    TmdbTvEpisode, TmdbTvSeason, TorrentItem, TorrentMetadataPreview, UnifiedTorrentOption,
+    MediaItem, MediaQuery, ScanProgress, ScanResult, SubtitleOption, TmdbPersonProfile,
+    TmdbPosterOption, TmdbSearchCandidate, TmdbTvEpisode, TmdbTvSeason, TorrentItem, TorrentMetadataPreview, UnifiedTorrentOption,
     WantToDownloadItem, WatchedFolder, YtsMovie,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -33,6 +33,7 @@ pub struct AppState {
     pub ai_cancel: Arc<tokio::sync::Notify>,
     pub qbt_client: reqwest::Client,
     pub qbt_matching: Arc<AtomicBool>,
+    pub qbt_search_sem: Arc<tokio::sync::Semaphore>,
 }
 
 struct ScanGuard<'a>(&'a AtomicBool);
@@ -950,21 +951,122 @@ struct AvailabilityCheckInput {
     year: Option<i32>,
 }
 
-#[tauri::command]
-async fn check_discover_availability(
+fn is_cam_or_ts_release(title: &str, torrent_type: &str, quality: &str) -> bool {
+    let combined = format!("{} {} {}", title, torrent_type, quality).to_lowercase();
+    combined
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| {
+            matches!(
+                tok,
+                "cam"
+                    | "camrip"
+                    | "hdcam"
+                    | "ts"
+                    | "hdts"
+                    | "telesync"
+                    | "tc"
+                    | "telecine"
+                    | "scr"
+                    | "screener"
+                    | "dvdscr"
+                    | "wp"
+                    | "workprint"
+                    | "r5"
+            )
+        })
+}
+
+fn normalize_match_str(s: &str) -> String {
+    s.to_lowercase()
+        .replace(['\'', '’'], "")
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn extract_release_years(s: &str) -> Vec<i32> {
+    s.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter_map(|tok| {
+            if tok.len() == 4 {
+                tok.parse::<i32>().ok().filter(|y| (1900..=2099).contains(y))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn qbt_release_matches(
+    file_name: &str,
+    target_norm: &str,
+    media_type: &str,
+    year: Option<i32>,
+    season: Option<i32>,
+    episode: Option<i32>,
+) -> bool {
+    if target_norm.is_empty() || is_cam_or_ts_release(file_name, "", "") {
+        return false;
+    }
+    let o_norm = normalize_match_str(file_name);
+    let padded_o = format!(" {} ", o_norm);
+    let padded_target = format!(" {} ", target_norm);
+    if !padded_o.contains(&padded_target) {
+        return false;
+    }
+
+    let parsed = parser::parse_media_path(
+        std::path::Path::new(&format!("{}.mkv", file_name)),
+        std::path::Path::new(""),
+        if media_type == "tv" { "tv" } else { "movie" },
+    );
+
+    if media_type == "movie" {
+        if parsed.season.is_some() || parsed.episode.is_some() {
+            return false;
+        }
+        if let Some(target_year) = year {
+            let years = extract_release_years(file_name);
+            if !years.is_empty() && !years.iter().any(|y| (y - target_year).abs() <= 1) {
+                return false;
+            }
+        }
+    } else {
+        if let Some(s) = season {
+            if parsed.season != Some(s) {
+                return false;
+            }
+        }
+        if let Some(e) = episode {
+            if parsed.episode != Some(e) {
+                return false;
+            }
+        }
+    }
+
+    true
+}
+
+async fn check_availability_internal(
     state: State<'_, AppState>,
     items: Vec<AvailabilityCheckInput>,
+    include_qbt_plugins: bool,
 ) -> Result<std::collections::HashMap<String, bool>, String> {
     let settings = state.db.get_settings()?;
     let mut join_set = tokio::task::JoinSet::new();
+    let qbt_sem = state.qbt_search_sem.clone();
 
-    for item in items.into_iter().take(30) {
+    for item in items {
         let yts_base = settings.yts_base_url.clone();
         let eztv_base = settings.eztv_base_url.clone();
         let tmdb_key = settings.tmdb_api_key.clone();
+        let qbt_client = state.qbt_client.clone();
+        let settings_clone = settings.clone();
+        let sem = qbt_sem.clone();
         join_set.spawn(async move {
             let key = format!("{}-{}", item.media_type, item.tmdb_id);
-            let available = if item.media_type == "tv" {
+            let target_norm = normalize_match_str(&item.title);
+            let mut available = if item.media_type == "tv" {
                 if let Some(imdb_id) = tmdb::get_imdb_id(&tmdb_key, item.tmdb_id, "tv").await {
                     tv_search::search_eztv(&eztv_base, &imdb_id)
                         .await
@@ -974,19 +1076,50 @@ async fn check_discover_availability(
                     false
                 }
             } else {
-                let target_lc = item.title.trim().to_lowercase();
                 yts::search_movies(&yts_base, &item.title, None, Some("relevance"), Some(6))
                     .await
                     .map(|movies| {
                         movies.into_iter().any(|m| {
-                            let t_ok = m.title.to_lowercase().contains(&target_lc)
-                                || target_lc.contains(&m.title.to_lowercase());
+                            let m_norm = normalize_match_str(&m.title);
+                            let t_ok = (!target_norm.is_empty() && m_norm.contains(&target_norm))
+                                || (!m_norm.is_empty() && target_norm.contains(&m_norm));
                             let y_ok = item.year.map(|y| (m.year - y).abs() <= 1).unwrap_or(true);
-                            t_ok && y_ok && !m.torrents.is_empty()
+                            let has_good_torrent = m
+                                .torrents
+                                .iter()
+                                .any(|t| !is_cam_or_ts_release(&m.title, &t.torrent_type, &t.quality));
+                            t_ok && y_ok && has_good_torrent
                         })
                     })
                     .unwrap_or(false)
             };
+
+            if include_qbt_plugins && !available && !target_norm.is_empty() {
+                let _permit = sem.acquire().await;
+                let qbt_query = match item.year {
+                    Some(y) if item.media_type == "movie" => format!("{} {}", item.title, y),
+                    _ => item.title.clone(),
+                };
+                let target_norm_ref = target_norm.clone();
+                let media_type_ref = item.media_type.clone();
+                let year_val = item.year;
+                available = tv_search::has_qbt_plugin_match(
+                    &qbt_client,
+                    &settings_clone,
+                    &qbt_query,
+                    |file_name| {
+                        qbt_release_matches(
+                            file_name,
+                            &target_norm_ref,
+                            &media_type_ref,
+                            year_val,
+                            None,
+                            None,
+                        )
+                    },
+                )
+                .await;
+            }
             (key, available)
         });
     }
@@ -998,6 +1131,14 @@ async fn check_discover_availability(
         }
     }
     Ok(out)
+}
+
+#[tauri::command]
+async fn check_discover_availability(
+    state: State<'_, AppState>,
+    items: Vec<AvailabilityCheckInput>,
+) -> Result<std::collections::HashMap<String, bool>, String> {
+    check_availability_internal(state, items, true).await
 }
 
 fn compute_highest_tv_release(options: &[UnifiedTorrentOption]) -> Option<(i32, i32, String)> {
@@ -1156,7 +1297,7 @@ async fn refresh_wishlist_availability(
         .collect();
 
     if !movie_inputs.is_empty() {
-        let map = check_discover_availability(state.clone(), movie_inputs).await?;
+        let map = check_availability_internal(state.clone(), movie_inputs, false).await?;
         for i in items.iter().filter(|i| i.media_type != "tv") {
             let key = format!("{}-{}", i.media_type, i.tmdb_id);
             if let Some(&avail) = map.get(&key) {
@@ -1255,6 +1396,15 @@ fn mark_wishlist_notification_read(
     state
         .db
         .mark_wishlist_notification_read(tmdb_id, media_type.as_deref())
+}
+
+#[tauri::command]
+async fn get_tmdb_person_filmography(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<TmdbPersonProfile, String> {
+    let settings = state.db.get_settings()?;
+    tmdb::fetch_person_filmography(&state.db, &settings.tmdb_api_key, &name).await
 }
 
 #[tauri::command]
@@ -1379,60 +1529,83 @@ async fn search_torrents_for_title(
             (Some(s), None) => format!("{} S{:02}", title, s),
             _ => title.clone(),
         };
+        let target_norm = normalize_match_str(&title);
         if let Ok(mut qbt_res) =
             tv_search::search_qbt_plugins(&state.qbt_client, &settings, &qbt_query).await
         {
+            qbt_res.retain(|o| {
+                qbt_release_matches(&o.title, &target_norm, "tv", year, season, episode)
+            });
             results.append(&mut qbt_res);
         }
+        results.retain(|o| !is_cam_or_ts_release(&o.title, &o.torrent_type, &o.quality));
         results.sort_by(|a, b| b.seeds.cmp(&a.seeds));
         return Ok(results);
     }
 
-    // Movie -> YTS
-    let movies = yts::search_movies(
+    // Movie -> YTS + enabled qBittorrent search plugins
+    let mut out = Vec::new();
+    if let Ok(movies) = yts::search_movies(
         &settings.yts_base_url,
         &title,
         None,
         Some("relevance"),
         Some(20),
     )
-    .await?;
+    .await
+    {
+        let target_lc = title.trim().to_lowercase();
+        let matched_movies: Vec<_> = movies
+            .into_iter()
+            .filter(|m| {
+                let title_ok = m.title.to_lowercase().contains(&target_lc)
+                    || target_lc.contains(&m.title.to_lowercase());
+                let year_ok = year.map(|y| (m.year - y).abs() <= 1).unwrap_or(true);
+                title_ok && year_ok
+            })
+            .take(3)
+            .collect();
 
-    let target_lc = title.trim().to_lowercase();
-    let matched_movies: Vec<_> = movies
-        .into_iter()
-        .filter(|m| {
-            let title_ok = m.title.to_lowercase().contains(&target_lc)
-                || target_lc.contains(&m.title.to_lowercase());
-            let year_ok = year.map(|y| (m.year - y).abs() <= 1).unwrap_or(true);
-            title_ok && year_ok
-        })
-        .take(3)
-        .collect();
-
-    let mut out = Vec::new();
-    for m in matched_movies {
-        for t in m.torrents {
-            out.push(UnifiedTorrentOption {
-                title: format!("{} ({})", m.title, m.year),
-                quality: t.quality,
-                torrent_type: t.torrent_type,
-                size: t.size,
-                seeds: t.seeds,
-                peers: t.peers,
-                magnet: t.magnet,
-                torrent_url: if t.torrent_url.trim().is_empty() {
-                    None
-                } else {
-                    Some(t.torrent_url)
-                },
-                hash: t.hash,
-                season: None,
-                episode: None,
-                source: "yts".to_string(),
-            });
+        for m in matched_movies {
+            for t in m.torrents {
+                out.push(UnifiedTorrentOption {
+                    title: format!("{} ({})", m.title, m.year),
+                    quality: t.quality,
+                    torrent_type: t.torrent_type,
+                    size: t.size,
+                    seeds: t.seeds,
+                    peers: t.peers,
+                    magnet: t.magnet,
+                    torrent_url: if t.torrent_url.trim().is_empty() {
+                        None
+                    } else {
+                        Some(t.torrent_url)
+                    },
+                    hash: t.hash,
+                    season: None,
+                    episode: None,
+                    source: "yts".to_string(),
+                });
+            }
         }
     }
+
+    let target_norm = normalize_match_str(&title);
+    let qbt_query = match year {
+        Some(y) => format!("{} {}", title, y),
+        None => title.clone(),
+    };
+    if let Ok(mut qbt_res) =
+        tv_search::search_qbt_plugins(&state.qbt_client, &settings, &qbt_query).await
+    {
+        qbt_res.retain(|o| {
+            qbt_release_matches(&o.title, &target_norm, "movie", year, None, None)
+        });
+        out.append(&mut qbt_res);
+    }
+
+    out.retain(|o| !is_cam_or_ts_release(&o.title, &o.torrent_type, &o.quality));
+    out.sort_by(|a, b| b.seeds.cmp(&a.seeds));
     Ok(out)
 }
 
@@ -1473,6 +1646,7 @@ pub fn run() {
                 ai_cancel: Arc::new(tokio::sync::Notify::new()),
                 qbt_client,
                 qbt_matching: Arc::new(AtomicBool::new(false)),
+                qbt_search_sem: Arc::new(tokio::sync::Semaphore::new(2)),
             };
             let _ = refresh_watchers(app.handle(), &state);
             let _ = folder_icon::ensure_thumb_provider_registered();
@@ -1546,6 +1720,7 @@ pub fn run() {
             search_torrents_for_title,
             get_tmdb_tv_seasons,
             get_tmdb_tv_season_episodes,
+            get_tmdb_person_filmography,
             get_launch_at_startup,
             set_launch_at_startup,
             search_subtitles,

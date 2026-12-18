@@ -869,6 +869,71 @@ pub async fn discover_search(
         });
     }
 
+    // Populate directors/creators concurrently for Discover cards
+    if !out.is_empty() {
+        let mut join_set: tokio::task::JoinSet<(usize, Option<String>)> = tokio::task::JoinSet::new();
+        for (idx, d) in out.iter().enumerate() {
+            let client = client.clone();
+            let key = api_key.to_string();
+            let tmdb_id = d.tmdb_id;
+            let mt = d.media_type.clone();
+            join_set.spawn(async move {
+                let director = if mt == "tv" {
+                    let url = format!("{}/tv/{}", TMDB_BASE, tmdb_id);
+                    if let Ok(resp) = client.get(&url).query(&[("api_key", key.as_str())]).send().await {
+                        if let Ok(detail) = resp.json::<DetailResponse>().await {
+                            let creators: Vec<String> = detail
+                                .created_by
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|c| c.name)
+                                .collect();
+                            if creators.is_empty() {
+                                None
+                            } else {
+                                Some(creators.join(", "))
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    let url = format!("{}/movie/{}/credits", TMDB_BASE, tmdb_id);
+                    if let Ok(resp) = client.get(&url).query(&[("api_key", key.as_str())]).send().await {
+                        if let Ok(credits) = resp.json::<Credits>().await {
+                            let dirs: Vec<String> = credits
+                                .crew
+                                .unwrap_or_default()
+                                .into_iter()
+                                .filter(|c| c.job == "Director")
+                                .map(|c| c.name)
+                                .collect();
+                            if dirs.is_empty() {
+                                None
+                            } else {
+                                Some(dirs.join(", "))
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                };
+                (idx, director)
+            });
+        }
+        while let Some(res) = join_set.join_next().await {
+            if let Ok((idx, Some(dir))) = res {
+                if let Some(item) = out.get_mut(idx) {
+                    item.director = Some(dir);
+                }
+            }
+        }
+    }
+
     Ok(out)
 }
 
@@ -1002,4 +1067,252 @@ pub async fn fetch_tv_season_episodes(
         .collect();
     out.sort_by_key(|e| e.episode_number);
     Ok(out)
+}
+
+#[derive(Deserialize)]
+struct PersonSearchResp {
+    #[serde(default)]
+    results: Vec<PersonSearchRaw>,
+}
+
+#[derive(Deserialize)]
+struct PersonSearchRaw {
+    id: i64,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct PersonDetailResp {
+    id: i64,
+    name: String,
+    biography: Option<String>,
+    birthday: Option<String>,
+    place_of_birth: Option<String>,
+    profile_path: Option<String>,
+    combined_credits: Option<PersonCombinedCredits>,
+}
+
+#[derive(Deserialize)]
+struct PersonCombinedCredits {
+    #[serde(default)]
+    crew: Vec<PersonCrewCredit>,
+    #[serde(default)]
+    cast: Vec<PersonCastCredit>,
+}
+
+#[derive(Deserialize)]
+struct PersonCrewCredit {
+    id: i64,
+    media_type: Option<String>,
+    title: Option<String>,
+    name: Option<String>,
+    release_date: Option<String>,
+    first_air_date: Option<String>,
+    overview: Option<String>,
+    poster_path: Option<String>,
+    #[serde(default)]
+    genre_ids: Vec<i64>,
+    job: Option<String>,
+    popularity: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct PersonCastCredit {
+    id: i64,
+    media_type: Option<String>,
+    title: Option<String>,
+    name: Option<String>,
+    release_date: Option<String>,
+    first_air_date: Option<String>,
+    overview: Option<String>,
+    poster_path: Option<String>,
+    #[serde(default)]
+    genre_ids: Vec<i64>,
+    popularity: Option<f64>,
+}
+
+pub async fn fetch_person_filmography(
+    db: &Database,
+    api_key: &str,
+    person_name: &str,
+) -> Result<crate::models::TmdbPersonProfile, String> {
+    if api_key.trim().is_empty() {
+        return Err("Add a TMDB API key in Settings to view director pages.".to_string());
+    }
+    let client = http_client()?;
+    let search_resp = client
+        .get(format!("{}/search/person", TMDB_BASE))
+        .query(&[("api_key", api_key), ("query", person_name.trim())])
+        .send()
+        .await
+        .map_err(|e| format!("TMDB person search failed: {}", e))?;
+
+    if !search_resp.status().is_success() {
+        return Err(format!("TMDB returned status {}", search_resp.status()));
+    }
+    let search_parsed: PersonSearchResp = search_resp.json().await.map_err(|e| e.to_string())?;
+    let person_id = search_parsed
+        .results
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case(person_name.trim()))
+        .or_else(|| search_parsed.results.first())
+        .map(|p| p.id)
+        .ok_or_else(|| format!("Director \"{}\" not found on TMDB", person_name))?;
+
+    let detail_resp = client
+        .get(format!("{}/person/{}", TMDB_BASE, person_id))
+        .query(&[
+            ("api_key", api_key),
+            ("append_to_response", "combined_credits"),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("TMDB person detail failed: {}", e))?;
+
+    if !detail_resp.status().is_success() {
+        return Err(format!("TMDB returned status {}", detail_resp.status()));
+    }
+
+    let detail: PersonDetailResp = detail_resp.json().await.map_err(|e| e.to_string())?;
+    let credits = detail.combined_credits.unwrap_or(PersonCombinedCredits {
+        crew: vec![],
+        cast: vec![],
+    });
+
+    let mut directed: Vec<PersonCrewCredit> = credits
+        .crew
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.job.as_deref(),
+                Some("Director" | "Creator" | "Series Director" | "Executive Producer")
+            )
+        })
+        .map(|c| PersonCrewCredit {
+            id: c.id,
+            media_type: c.media_type.clone(),
+            title: c.title.clone(),
+            name: c.name.clone(),
+            release_date: c.release_date.clone(),
+            first_air_date: c.first_air_date.clone(),
+            overview: c.overview.clone(),
+            poster_path: c.poster_path.clone(),
+            genre_ids: c.genre_ids.clone(),
+            job: c.job.clone(),
+            popularity: c.popularity,
+        })
+        .collect();
+
+    if directed.is_empty() {
+        directed = credits.crew;
+    }
+
+    directed.sort_by(|a, b| {
+        let ya = parse_year(a.release_date.as_deref().or(a.first_air_date.as_deref())).unwrap_or(0);
+        let yb = parse_year(b.release_date.as_deref().or(b.first_air_date.as_deref())).unwrap_or(0);
+        yb.cmp(&ya).then_with(|| {
+            b.popularity
+                .unwrap_or(0.0)
+                .partial_cmp(&a.popularity.unwrap_or(0.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    });
+
+    let mut seen = std::collections::HashSet::new();
+    let mut filmography = Vec::new();
+    for c in directed {
+        let mt = match c.media_type.as_deref() {
+            Some("movie") => "movie",
+            Some("tv") => "tv",
+            _ => continue,
+        };
+        if !seen.insert((mt.to_string(), c.id)) {
+            continue;
+        }
+        let title = match c.title.or(c.name) {
+            Some(t) if !t.trim().is_empty() => t,
+            _ => continue,
+        };
+        let year = parse_year(c.release_date.as_deref().or(c.first_air_date.as_deref()));
+        let genres = c
+            .genre_ids
+            .into_iter()
+            .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
+            .collect();
+        let poster_url = c
+            .poster_path
+            .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
+        let in_library_id = db.find_library_id_by_tmdb(c.id, mt);
+        let in_wishlist = db.is_in_want_to_download(c.id, mt);
+
+        filmography.push(crate::models::DiscoverItem {
+            tmdb_id: c.id,
+            media_type: mt.to_string(),
+            title,
+            year,
+            director: Some(detail.name.clone()),
+            genres,
+            runtime: None,
+            overview: c.overview,
+            poster_url,
+            imdb_id: None,
+            in_library_id,
+            in_wishlist,
+        });
+    }
+
+    if filmography.is_empty() {
+        for c in credits.cast {
+            let mt = match c.media_type.as_deref() {
+                Some("movie") => "movie",
+                Some("tv") => "tv",
+                _ => continue,
+            };
+            if !seen.insert((mt.to_string(), c.id)) {
+                continue;
+            }
+            let title = match c.title.or(c.name) {
+                Some(t) if !t.trim().is_empty() => t,
+                _ => continue,
+            };
+            let year = parse_year(c.release_date.as_deref().or(c.first_air_date.as_deref()));
+            let genres = c
+                .genre_ids
+                .into_iter()
+                .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
+                .collect();
+            let poster_url = c
+                .poster_path
+                .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
+            let in_library_id = db.find_library_id_by_tmdb(c.id, mt);
+            let in_wishlist = db.is_in_want_to_download(c.id, mt);
+
+            filmography.push(crate::models::DiscoverItem {
+                tmdb_id: c.id,
+                media_type: mt.to_string(),
+                title,
+                year,
+                director: None,
+                genres,
+                runtime: None,
+                overview: c.overview,
+                poster_url,
+                imdb_id: None,
+                in_library_id,
+                in_wishlist,
+            });
+        }
+    }
+
+    Ok(crate::models::TmdbPersonProfile {
+        id: detail.id,
+        name: detail.name,
+        biography: detail.biography.filter(|b| !b.trim().is_empty()),
+        birthday: detail.birthday.filter(|b| !b.trim().is_empty()),
+        place_of_birth: detail.place_of_birth.filter(|p| !p.trim().is_empty()),
+        profile_url: detail
+            .profile_path
+            .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p)),
+        filmography,
+    })
 }

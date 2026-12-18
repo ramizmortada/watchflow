@@ -14,7 +14,9 @@ import {
   Loader2,
   Pause,
   Play,
+  Search,
   Settings,
+  X,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { MediaItem, YtsMovie, YtsTorrentVariant } from "@/types";
@@ -24,6 +26,7 @@ import { Select } from "@/components/ui/select";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { Toast } from "@/components/ui/toast";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatDuration } from "@/lib/utils";
 import {
   Dialog,
@@ -89,7 +92,10 @@ const YTS_GENRES = [
 ] as const;
 
 interface YtsSearchViewProps {
+  query: string;
+  onQueryChange: (q: string) => void;
   submittedQuery: string;
+  onSubmitQuery: (q: string) => void;
   libraryItems: MediaItem[];
   onOpenSettings: () => void;
   onOpenMedia: (mediaId: number) => void;
@@ -137,7 +143,10 @@ function detectPathSourceType(filePath: string | null | undefined): "bluray" | "
 }
 
 export function YtsSearchView({
+  query,
+  onQueryChange,
   submittedQuery,
+  onSubmitQuery,
   libraryItems,
   onOpenSettings,
   onOpenMedia,
@@ -354,6 +363,45 @@ export function YtsSearchView({
       {/* Filter Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSubmitQuery(query.trim());
+            }}
+            className="flex items-center gap-1.5"
+          >
+            <div className="relative w-60">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+              <Input
+                value={query}
+                onChange={(e) => onQueryChange(e.target.value)}
+                placeholder="Search YTS films"
+                className={cn("h-8 text-xs", query ? "pl-8 pr-7" : "pl-8")}
+              />
+              {query && (
+                <Tooltip
+                  content="Clear search"
+                  side="bottom"
+                  className="absolute right-1.5 top-1.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onQueryChange("");
+                      onSubmitQuery("");
+                    }}
+                    className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+              )}
+            </div>
+            <Button type="submit" size="sm" variant="secondary" className="h-8">
+              Search
+            </Button>
+          </form>
+
           <Select
             size="sm"
             value={ytsStatus}

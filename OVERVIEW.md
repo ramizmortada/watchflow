@@ -10,12 +10,12 @@ Watchflow is a local-first Windows desktop media explorer built with Tauri v2, R
 - **Search & Playback**: Instant `Ctrl+K` command search across titles, cast, and directors, plus one-click playback in VLC, PotPlayer, mpv, MPC-HC, MPC-BE, or the Windows default player.
 - **Windows Folder Icons**: Optionally writes `poster.jpg` and renders HD folder thumbnails (`poster.ico` + `desktop.ini`) in Explorer.
 - **qBittorrent Downloads**: Displays qBittorrent transfers as poster cards with TMDB metadata, durations, status/type filters (Movies, TV Shows, Games, Programs), right-click type overrides, granular removal, and automatic indexing into *Untracked* when downloads reach 100%.
-- **Discover, YTS & TV Show Search**: Browse trending or search Movies and TV Shows via TMDB, view unified **Episodes** (with **Play** for local files and **Download** for missing episodes), and fetch torrents from YTS, EZTV, and all enabled qBittorrent search plugins with provider, season, and episode filters.
-- **Want to Download & Release Notifications**: Save upcoming movies or ongoing TV shows to **Want to Download**, track new releases and new TV episodes/season packs (`SxxExx` / `Sxx Complete`), and receive alerts in the header notification bell.
+- **Discover, YTS & TV Show Search**: Browse trending or search Movies and TV Shows via TMDB, open dedicated **Director** filmography pages, view unified **Episodes** (with **Play** for local files and **Download** for missing episodes), and fetch non-CAM/TS torrents from YTS, EZTV, and all enabled qBittorrent search plugins with provider, season, and episode filters.
+- **Notifying & Release Alerts**: Track unreleased movies or ongoing TV shows, check availability progressively across YTS, EZTV, and qBittorrent plugins, receive alerts in the header notification bell and Windows toast notifications, and optionally launch Watchflow at Windows startup.
+- **SubDL Subtitle Lookup**: Search and download subtitles per movie or episode directly from the title page using configurable subtitle languages.
+- **Navigation & Session State**: Header Back, Forward, and Refresh controls with per-page scroll restoration and last-page memory across restarts.
 - **AI Companion**: Optional Gemini-powered sidebar for mood-based recommendations from your local library.
 
 ## What's Next
 
-- **Windows Desktop Notifications**: Fire native Windows toast notifications when background availability checks find a newly released movie or TV episode.
 - **Game & Program Metadata**: Fetch cover art and metadata for downloaded games and software (similar to TMDB enrichment for films and TV shows).
-- **Subtitle Lookup**: Search and download matching `.srt` subtitles for library titles directly from the detail view.

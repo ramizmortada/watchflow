@@ -18,16 +18,19 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Search,
   Settings,
   Sparkles,
   Trash2,
   Tv,
+  X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
 import type { TorrentItem, TmdbSearchCandidate } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { Tooltip } from "@/components/ui/tooltip";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
@@ -42,10 +45,13 @@ import {
 import { cn, formatDuration } from "@/lib/utils";
 
 interface DownloadsViewProps {
+  mediaType?: "all" | "movie" | "tv";
   searchText: string;
+  onSearchChange?: (q: string) => void;
   onOpenSettings: () => void;
   onOpenMedia?: (mediaId: number) => void;
   onOpenYts?: () => void;
+  onOpenDirector?: (director: string) => void;
 }
 
 type StateFilter = "all" | "downloading" | "paused" | "queued" | "completed";
@@ -189,24 +195,37 @@ class DownloadsErrorBoundary extends Component<
   }
 }
 
-export function DownloadsView({ searchText, onOpenSettings, onOpenMedia, onOpenYts }: DownloadsViewProps) {
+export function DownloadsView({ mediaType = "all", searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenYts, onOpenDirector }: DownloadsViewProps) {
   return (
     <DownloadsErrorBoundary>
       <DownloadsViewInner
+        mediaType={mediaType}
         searchText={searchText}
+        onSearchChange={onSearchChange}
         onOpenSettings={onOpenSettings}
         onOpenMedia={onOpenMedia}
         onOpenYts={onOpenYts}
+        onOpenDirector={onOpenDirector}
       />
     </DownloadsErrorBoundary>
   );
 }
 
-function DownloadsViewInner({ searchText, onOpenSettings, onOpenMedia, onOpenYts }: DownloadsViewProps) {
+function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenYts, onOpenDirector }: DownloadsViewProps) {
   const queryClient = useQueryClient();
   const [initialFilters] = useState<SavedDownloadsFilters>(() => loadSavedDownloadsFilters());
   const [stateFilter, setStateFilter] = useState<StateFilter>(initialFilters.stateFilter);
   const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>(initialFilters.mediaTypeFilter);
+
+  useEffect(() => {
+    if (mediaType === "movie") {
+      setMediaTypeFilter("movie");
+    } else if (mediaType === "tv") {
+      setMediaTypeFilter("tv");
+    } else if (mediaType === "all" && (mediaTypeFilter === "movie" || mediaTypeFilter === "tv")) {
+      setMediaTypeFilter("everything");
+    }
+  }, [mediaType]);
   const [selectedGenres, setSelectedGenres] = useState<string[]>(initialFilters.genres);
   const [selectedYear, setSelectedYear] = useState<string>(initialFilters.year);
   const [sortBy, setSortBy] = useState<SortOption>(initialFilters.sortBy);
@@ -628,6 +647,33 @@ function DownloadsViewInner({ searchText, onOpenSettings, onOpenMedia, onOpenYts
           {/* Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
+              {onSearchChange && (
+                <div className="relative w-56">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+                  <Input
+                    value={searchText}
+                    onChange={(e) => onSearchChange(e.target.value)}
+                    placeholder="Filter downloads"
+                    className={cn("h-8 text-xs", searchText ? "pl-8 pr-7" : "pl-8")}
+                  />
+                  {searchText && (
+                    <Tooltip
+                      content="Clear search"
+                      side="bottom"
+                      className="absolute right-1.5 top-1.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSearchChange("")}
+                        className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </Tooltip>
+                  )}
+                </div>
+              )}
+
               <Select
                 size="sm"
                 value={stateFilter}
@@ -900,14 +946,50 @@ function DownloadsViewInner({ searchText, onOpenSettings, onOpenMedia, onOpenYts
                           {item.year !== null || item.director ? (
                             <>
                               {item.year !== null && (
-                                <span className="shrink-0">{item.year}</span>
+                                <Tooltip content={`Filter by ${item.year}`} side="top">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedYear(String(item.year));
+                                    }}
+                                    className="shrink-0 hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                                  >
+                                    {item.year}
+                                  </button>
+                                </Tooltip>
                               )}
                               {item.year !== null && item.director && (
                                 <span className="shrink-0">·</span>
                               )}
-                              {item.director && (
-                                <span className="min-w-0 truncate">{item.director}</span>
-                              )}
+                              {item.director &&
+                                (onOpenDirector ? (
+                                  <span className="flex min-w-0 items-center truncate">
+                                    {item.director
+                                      .split(",")
+                                      .map((d) => d.trim())
+                                      .filter(Boolean)
+                                      .map((dir, i) => (
+                                        <span key={dir} className="inline-flex min-w-0 items-center">
+                                          {i > 0 && <span className="mr-1 shrink-0">,</span>}
+                                          <Tooltip content={`View ${dir}`} side="top" className="min-w-0">
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                onOpenDirector(dir);
+                                              }}
+                                              className="truncate text-left hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                                            >
+                                              {dir}
+                                            </button>
+                                          </Tooltip>
+                                        </span>
+                                      ))}
+                                  </span>
+                                ) : (
+                                  <span className="min-w-0 truncate">{item.director}</span>
+                                ))}
                             </>
                           ) : (
                             <span className="truncate">
@@ -918,89 +1000,112 @@ function DownloadsViewInner({ searchText, onOpenSettings, onOpenMedia, onOpenYts
                         {item.genres.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1">
                             {item.genres.slice(0, 3).map((g) => (
-                              <span
-                                key={g}
-                                className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
-                              >
-                                {g}
-                              </span>
+                              <Tooltip key={g} content={`Filter by ${g}`} side="top">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedGenres((prev) =>
+                                      prev.includes(g)
+                                        ? prev.filter((x) => x !== g)
+                                        : [...prev, g],
+                                    );
+                                  }}
+                                  className={cn(
+                                    "rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer",
+                                    selectedGenres.includes(g)
+                                      ? "border-[hsl(var(--primary))]/60 bg-[hsl(var(--primary))]/15 text-[hsl(var(--primary))]"
+                                      : "border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                                  )}
+                                >
+                                  {g}
+                                </button>
+                              </Tooltip>
                             ))}
                           </div>
                         )}
                       </div>
 
                       <div className="flex items-center justify-between gap-1 border-t border-[hsl(var(--border))] pt-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 px-2"
-                          onClick={() => handlePauseResume(item)}
-                          title={
+                        <Tooltip
+                          content={
                             isNotStarted(item)
                               ? "Start Download"
                               : paused
                                 ? "Resume Download"
                                 : "Pause Download"
                           }
+                          side="top"
                         >
-                          {paused ? (
-                            <Play className="h-3.5 w-3.5" />
-                          ) : (
-                            <Pause className="h-3.5 w-3.5" />
-                          )}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 px-2"
-                          onClick={() =>
-                            api.openInExplorer(item.content_path || item.save_path)
-                          }
-                          title="Open Folder"
-                        >
-                          <FolderOpen className="h-3.5 w-3.5" />
-                        </Button>
-                        {item.is_media && (
                           <Button
                             type="button"
                             size="sm"
                             variant="ghost"
                             className="h-7 px-2"
-                            onClick={() => openFixMatch(item)}
-                            title="Fix TMDB Match"
+                            onClick={() => handlePauseResume(item)}
                           >
-                            <Sparkles className="h-3.5 w-3.5" />
+                            {paused ? (
+                              <Play className="h-3.5 w-3.5" />
+                            ) : (
+                              <Pause className="h-3.5 w-3.5" />
+                            )}
                           </Button>
-                        )}
-                        {item.media_item_id && onOpenMedia && (
+                        </Tooltip>
+                        <Tooltip content="Open Folder" side="top">
                           <Button
                             type="button"
                             size="sm"
                             variant="ghost"
-                            className="h-7 px-2 text-emerald-400 hover:text-emerald-300"
-                            onClick={() => onOpenMedia(item.media_item_id!)}
-                            title="Open in Library"
+                            className="h-7 px-2"
+                            onClick={() =>
+                              api.openInExplorer(item.content_path || item.save_path)
+                            }
                           >
-                            <Library className="h-3.5 w-3.5" />
+                            <FolderOpen className="h-3.5 w-3.5" />
                           </Button>
+                        </Tooltip>
+                        {item.is_media && (
+                          <Tooltip content="Fix TMDB Match" side="top">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2"
+                              onClick={() => openFixMatch(item)}
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                            </Button>
+                          </Tooltip>
                         )}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 px-2 text-red-400 hover:text-red-300"
-                          onClick={() => {
-                            setRemoveFromQbt(true);
-                            setRemoveFromLibrary(false);
-                            setDeleteFiles(false);
-                            setDeleteTarget(item);
-                          }}
-                          title="Remove Torrent"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                        {item.media_item_id && onOpenMedia && (
+                          <Tooltip content="Open in Library" side="top">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-emerald-400 hover:text-emerald-300"
+                              onClick={() => onOpenMedia(item.media_item_id!)}
+                            >
+                              <Library className="h-3.5 w-3.5" />
+                            </Button>
+                          </Tooltip>
+                        )}
+                        <Tooltip content="Remove Torrent" side="top">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-red-400 hover:text-red-300"
+                            onClick={() => {
+                              setRemoveFromQbt(true);
+                              setRemoveFromLibrary(false);
+                              setDeleteFiles(false);
+                              setDeleteTarget(item);
+                            }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </Tooltip>
                       </div>
                     </div>
                   </div>

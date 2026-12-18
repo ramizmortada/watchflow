@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
   BellRing,
@@ -9,24 +9,33 @@ import {
   Layers,
   Library,
   Loader2,
+  Search,
   Settings,
   Tv,
+  X,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { Toast } from "@/components/ui/toast";
+import { Tooltip } from "@/components/ui/tooltip";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { cn } from "@/lib/utils";
 
 interface DiscoverViewProps {
+  mediaType: "all" | "movie" | "tv";
+  query: string;
+  onQueryChange: (q: string) => void;
   submittedQuery: string;
+  onSubmitQuery: (q: string) => void;
   onOpenSettings: () => void;
   onOpenMedia: (id: number) => void;
   onOpenDiscoverDetail: (target: DiscoverDetailTarget) => void;
+  onOpenDirector?: (director: string) => void;
 }
 
 const DISCOVER_FILTERS_KEY = "watchflow_discover_filters";
@@ -61,14 +70,18 @@ function loadSavedDiscoverFilters(): SavedDiscoverFilters {
 }
 
 export function DiscoverView({
+  mediaType,
+  query,
+  onQueryChange,
   submittedQuery,
+  onSubmitQuery,
   onOpenSettings,
   onOpenMedia,
   onOpenDiscoverDetail,
+  onOpenDirector,
 }: DiscoverViewProps) {
   const queryClient = useQueryClient();
   const [initialFilters] = useState<SavedDiscoverFilters>(() => loadSavedDiscoverFilters());
-  const [mediaType, setMediaType] = useState<"all" | "movie" | "tv">(initialFilters.mediaType);
   const [statusFilter, setStatusFilter] = useState<
     "all" | "not_added" | "library" | "downloads" | "wishlist"
   >(initialFilters.statusFilter);
@@ -133,15 +146,36 @@ export function DiscoverView({
     [items],
   );
 
-  const { data: availabilityMap = {} } = useQuery({
-    queryKey: [
-      "discover-availability",
-      checkCandidates.map((c) => `${c.media_type}-${c.tmdb_id}`).join(","),
-    ],
-    queryFn: () => api.checkDiscoverAvailability(checkCandidates),
-    enabled: checkCandidates.length > 0,
-    retry: false,
+  const checkChunks = useMemo(() => {
+    const chunks: typeof checkCandidates[] = [];
+    for (let i = 0; i < checkCandidates.length; i += 4) {
+      chunks.push(checkCandidates.slice(i, i + 4));
+    }
+    return chunks;
+  }, [checkCandidates]);
+
+  const availabilityQueries = useQueries({
+    queries: checkChunks.map((chunk) => {
+      const chunkKey = chunk.map((c) => `${c.media_type}-${c.tmdb_id}`).join(",");
+      return {
+        queryKey: ["discover-availability", chunkKey],
+        queryFn: () => api.checkDiscoverAvailability(chunk),
+        staleTime: 30 * 60 * 1000,
+        gcTime: 60 * 60 * 1000,
+        refetchOnWindowFocus: false,
+        refetchOnMount: false,
+        retry: false,
+      };
+    }),
   });
+
+  const availabilityMap = useMemo(() => {
+    const merged: Record<string, boolean> = {};
+    for (const q of availabilityQueries) {
+      if (q.data) Object.assign(merged, q.data);
+    }
+    return merged;
+  }, [availabilityQueries]);
 
   function findInDownloads(item: DiscoverItem): TorrentItem | undefined {
     const titleLc = item.title.trim().toLowerCase();
@@ -217,7 +251,7 @@ export function DiscoverView({
     try {
       if (item.in_wishlist) {
         await api.removeWantToDownload(item.tmdb_id, item.media_type);
-        showToast(`Removed "${item.title}" from Want to Download`);
+        showToast(`Removed "${item.title}" from Notifying`);
       } else {
         await api.addWantToDownload({
           tmdbId: item.tmdb_id,
@@ -226,7 +260,7 @@ export function DiscoverView({
           year: item.year,
           overview: item.overview,
         });
-        showToast(`Added "${item.title}" to Want to Download`);
+        showToast(`Added "${item.title}" to Notifying`);
       }
       queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
       queryClient.invalidateQueries({ queryKey: ["discover-media"] });
@@ -242,21 +276,44 @@ export function DiscoverView({
       {/* Filter Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Select
-            size="sm"
-            value={mediaType}
-            onChange={(e) => setMediaType(e.target.value as "all" | "movie" | "tv")}
-            className="w-40"
-            icons={{
-              all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-              movie: <Film className="h-3.5 w-3.5 text-amber-400" />,
-              tv: <Tv className="h-3.5 w-3.5 text-sky-400" />,
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSubmitQuery(query.trim());
             }}
+            className="flex items-center gap-1.5"
           >
-            <option value="all">All Types</option>
-            <option value="movie">Movies</option>
-            <option value="tv">TV Shows</option>
-          </Select>
+            <div className="relative w-60">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+              <Input
+                value={query}
+                onChange={(e) => onQueryChange(e.target.value)}
+                placeholder="Search movies & TV shows"
+                className={cn("h-8 text-xs", query ? "pl-8 pr-7" : "pl-8")}
+              />
+              {query && (
+                <Tooltip
+                  content="Clear search"
+                  side="bottom"
+                  className="absolute right-1.5 top-1.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onQueryChange("");
+                      onSubmitQuery("");
+                    }}
+                    className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+              )}
+            </div>
+            <Button type="submit" size="sm" variant="secondary" className="h-8">
+              Search
+            </Button>
+          </form>
 
           <Select
             size="sm"
@@ -374,44 +431,46 @@ export function DiscoverView({
                     />
 
                     {item.in_library_id ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenMedia(item.in_library_id!);
-                        }}
-                        className="inline-flex h-5 items-center gap-1 rounded bg-emerald-500 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-950 hover:bg-emerald-400 cursor-pointer"
-                        title="Open in Library"
-                      >
-                        <Library className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                        <span className="leading-none">In Library</span>
-                      </button>
+                      <Tooltip content="Open in Library" side="top">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenMedia(item.in_library_id!);
+                          }}
+                          className="inline-flex h-5 items-center gap-1 rounded bg-emerald-500 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+                        >
+                          <Library className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                          <span className="leading-none">In Library</span>
+                        </button>
+                      </Tooltip>
                     ) : (() => {
                       const dl = findInDownloads(item);
                       if (dl) {
                         const pct = Math.round(dl.progress * 100);
                         return (
-                          <span
-                            className={cn(
-                              "inline-flex h-5 items-center gap-1 rounded px-1.5 font-mono text-[10px] font-medium leading-none tabular-nums",
-                              dl.progress >= 1
-                                ? "bg-emerald-500 text-zinc-950"
-                                : "bg-sky-500 text-zinc-950",
-                            )}
-                            title={`In Downloads (${pct}%)`}
-                          >
-                            <Download className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                            <span className="leading-none">
-                              {dl.progress >= 1 ? "Downloaded" : `In Downloads ${pct}%`}
+                          <Tooltip content={`In Downloads (${pct}%)`} side="top">
+                            <span
+                              className={cn(
+                                "inline-flex h-5 items-center gap-1 rounded px-1.5 font-mono text-[10px] font-medium leading-none tabular-nums",
+                                dl.progress >= 1
+                                  ? "bg-emerald-500 text-zinc-950"
+                                  : "bg-sky-500 text-zinc-950",
+                              )}
+                            >
+                              <Download className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                              <span className="leading-none">
+                                {dl.progress >= 1 ? "Downloaded" : `In Downloads ${pct}%`}
+                              </span>
                             </span>
-                          </span>
+                          </Tooltip>
                         );
                       }
                       if (item.in_wishlist) {
                         return (
                           <span className="inline-flex h-5 items-center gap-1 rounded bg-sky-500 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-950">
                             <BellRing className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                            <span className="leading-none">Notify On</span>
+                            <span className="leading-none">Notifying</span>
                           </span>
                         );
                       }
@@ -428,18 +487,80 @@ export function DiscoverView({
                     >
                       {item.title}
                     </h3>
-                    <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                      {item.year ?? "Upcoming"}
+                    <p className="mt-1 flex items-center gap-1 text-xs text-[hsl(var(--muted-foreground))] truncate tabular-nums">
+                      {item.year !== null ? (
+                        <Tooltip content={`Filter by ${item.year}`} side="top">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedYear(String(item.year));
+                            }}
+                            className="shrink-0 hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                          >
+                            {item.year}
+                          </button>
+                        </Tooltip>
+                      ) : (
+                        <span>Upcoming</span>
+                      )}
+                      {item.director && (
+                        <>
+                          <span className="shrink-0">·</span>
+                          {onOpenDirector ? (
+                            <span className="flex min-w-0 items-center truncate">
+                              {item.director
+                                .split(",")
+                                .map((d) => d.trim())
+                                .filter(Boolean)
+                                .map((dir, i) => (
+                                  <span key={dir} className="inline-flex min-w-0 items-center">
+                                    {i > 0 && <span className="mr-1 shrink-0">,</span>}
+                                    <Tooltip content={`View ${dir}`} side="top" className="min-w-0">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenDirector(dir);
+                                        }}
+                                        className="truncate text-left hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                                      >
+                                        {dir}
+                                      </button>
+                                    </Tooltip>
+                                  </span>
+                                ))}
+                            </span>
+                          ) : (
+                            <span className="min-w-0 truncate">{item.director}</span>
+                          )}
+                        </>
+                      )}
                     </p>
                     {item.genres.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1">
                         {item.genres.slice(0, 3).map((g) => (
-                          <span
-                            key={g}
-                            className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
-                          >
-                            {g}
-                          </span>
+                          <Tooltip key={g} content={`Filter by ${g}`} side="top">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedGenres((prev) =>
+                                  prev.includes(g)
+                                    ? prev.filter((x) => x !== g)
+                                    : [...prev, g],
+                                );
+                              }}
+                              className={cn(
+                                "rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer",
+                                selectedGenres.includes(g)
+                                  ? "border-[hsl(var(--primary))]/60 bg-[hsl(var(--primary))]/15 text-[hsl(var(--primary))]"
+                                  : "border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                              )}
+                            >
+                              {g}
+                            </button>
+                          </Tooltip>
                         ))}
                       </div>
                     )}

@@ -399,3 +399,14 @@ pub struct SubtitleOption {
     pub is_hi: bool,
     pub match_score: i32,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbPersonProfile {
+    pub id: i64,
+    pub name: String,
+    pub biography: Option<String>,
+    pub birthday: Option<String>,
+    pub place_of_birth: Option<String>,
+    pub profile_url: Option<String>,
+    pub filmography: Vec<DiscoverItem>,
+}

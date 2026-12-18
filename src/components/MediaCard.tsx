@@ -184,18 +184,19 @@ export function MediaCard({
               <>
                 {item.year !== null &&
                   (!selectionMode && onFilterByYear ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        if (e.ctrlKey || e.metaKey) return;
-                        e.stopPropagation();
-                        onFilterByYear(item.year!);
-                      }}
-                      title={`Filter by ${item.year}`}
-                      className="shrink-0 hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
-                    >
-                      {item.year}
-                    </button>
+                    <Tooltip content={`Filter by ${item.year}`} side="top">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          if (e.ctrlKey || e.metaKey) return;
+                          e.stopPropagation();
+                          onFilterByYear(item.year!);
+                        }}
+                        className="shrink-0 hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                      >
+                        {item.year}
+                      </button>
+                    </Tooltip>
                   ) : (
                     <span className="shrink-0">{item.year}</span>
                   ))}
@@ -204,18 +205,30 @@ export function MediaCard({
                 )}
                 {item.director &&
                   (!selectionMode && onFilterByDirector ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        if (e.ctrlKey || e.metaKey) return;
-                        e.stopPropagation();
-                        onFilterByDirector(item.director!);
-                      }}
-                      title={`Filter by ${item.director}`}
-                      className="min-w-0 truncate text-left hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
-                    >
-                      {item.director}
-                    </button>
+                    <span className="flex min-w-0 items-center gap-1 truncate">
+                      {item.director
+                        .split(",")
+                        .map((d) => d.trim())
+                        .filter(Boolean)
+                        .map((dir, i) => (
+                          <span key={dir} className="inline-flex min-w-0 items-center">
+                            {i > 0 && <span className="mr-1 shrink-0 text-[hsl(var(--muted-foreground))]">,</span>}
+                            <Tooltip content={`View ${dir}`} side="top" className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  if (e.ctrlKey || e.metaKey) return;
+                                  e.stopPropagation();
+                                  onFilterByDirector(dir);
+                                }}
+                                className="truncate text-left hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                              >
+                                {dir}
+                              </button>
+                            </Tooltip>
+                          </span>
+                        ))}
+                    </span>
                   ) : (
                     <span className="min-w-0 truncate">{item.director}</span>
                   ))}

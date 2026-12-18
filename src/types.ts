@@ -310,6 +310,16 @@ export interface SubtitleOption {
   match_score: number;
 }
 
+export interface TmdbPersonProfile {
+  id: number;
+  name: string;
+  biography: string | null;
+  birthday: string | null;
+  place_of_birth: string | null;
+  profile_url: string | null;
+  filmography: DiscoverItem[];
+}
+
 export interface DiscoverDetailTarget {
   tmdbId: number;
   mediaType: "movie" | "tv";

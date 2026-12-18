@@ -14,6 +14,7 @@ import type {
   MoodUpdateItem,
   ScanResult,
   SubtitleOption,
+  TmdbPersonProfile,
   TmdbPosterOption,
   TmdbSearchCandidate,
   TmdbTvEpisode,
@@ -254,6 +255,8 @@ export const api = {
       tmdbId,
       seasonNumber,
     }),
+  getTmdbPersonFilmography: (name: string) =>
+    invoke<TmdbPersonProfile>("get_tmdb_person_filmography", { name }),
   getLaunchAtStartup: () => invoke<boolean>("get_launch_at_startup"),
   setLaunchAtStartup: (enabled: boolean) =>
     invoke<boolean>("set_launch_at_startup", { enabled }),

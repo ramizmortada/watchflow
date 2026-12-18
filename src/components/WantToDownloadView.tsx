@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BellOff,
@@ -6,39 +6,28 @@ import {
   Clock,
   Download,
   Film,
-  Layers,
   Loader2,
   RefreshCw,
+  Search,
   Tv,
+  X,
 } from "lucide-react";
 import { api, localImageUrl } from "../lib/api";
 import type { DiscoverDetailTarget, WantToDownloadItem } from "../types";
 import { Button } from "./ui/button";
+import { Input } from "./ui/input";
 import { MediaTypeBadge } from "./ui/media-type-badge";
-import { Select } from "./ui/select";
 import { Toast } from "./ui/toast";
+import { Tooltip } from "./ui/tooltip";
+import { cn } from "../lib/utils";
 
 interface WantToDownloadViewProps {
+  mediaType: "all" | "movie" | "tv";
   searchText: string;
+  onSearchChange: (q: string) => void;
   onOpenDetail?: (id: number) => void;
   onOpenDiscoverDetail: (target: DiscoverDetailTarget) => void;
-}
-
-const WISHLIST_FILTERS_KEY = "watchflow_wishlist_filters";
-
-function loadWishlistMediaType(): "all" | "movie" | "tv" {
-  try {
-    const raw = localStorage.getItem(WISHLIST_FILTERS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed.mediaType === "movie" || parsed.mediaType === "tv") {
-        return parsed.mediaType;
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return "all";
+  onOpenDirector?: (director: string) => void;
 }
 
 function toDetailTarget(item: WantToDownloadItem): DiscoverDetailTarget {
@@ -49,17 +38,20 @@ function toDetailTarget(item: WantToDownloadItem): DiscoverDetailTarget {
     year: item.year,
     posterSrc: localImageUrl(item.poster_local_path),
     overview: item.overview,
+    director: item.director,
+    genres: item.genres,
+    runtime: item.runtime,
   };
 }
 
 export function WantToDownloadView({
+  mediaType,
   searchText,
+  onSearchChange,
   onOpenDiscoverDetail,
+  onOpenDirector,
 }: WantToDownloadViewProps) {
   const queryClient = useQueryClient();
-  const [mediaType, setMediaType] = useState<"all" | "movie" | "tv">(
-    loadWishlistMediaType
-  );
   const [checking, setChecking] = useState(false);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -70,17 +62,6 @@ export function WantToDownloadView({
       setToastMessage((prev) => (prev === msg ? null : prev));
     }, 3000);
   };
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        WISHLIST_FILTERS_KEY,
-        JSON.stringify({ mediaType })
-      );
-    } catch {
-      // ignore storage errors
-    }
-  }, [mediaType]);
 
   const {
     data: items = [],
@@ -132,7 +113,7 @@ export function WantToDownloadView({
       await api.removeWantToDownload(item.tmdb_id, item.media_type);
       await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
       await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
-      showToast(`Removed "${item.title}" from Want to Download`);
+      showToast(`Removed "${item.title}" from Notifying`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
@@ -144,28 +125,31 @@ export function WantToDownloadView({
 
   return (
     <div className="space-y-5 pb-12">
-      {/* Filter Toolbar (consistent with Discover & Downloads) */}
+      {/* Filter Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            size="sm"
-            value={mediaType}
-            onChange={(e) =>
-              setMediaType(e.target.value as "all" | "movie" | "tv")
-            }
-            className="w-40"
-            icons={{
-              all: (
-                <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
-              ),
-              movie: <Film className="h-3.5 w-3.5 text-amber-400" />,
-              tv: <Tv className="h-3.5 w-3.5 text-sky-400" />,
-            }}
-          >
-            <option value="all">All Types</option>
-            <option value="movie">Movies</option>
-            <option value="tv">TV Shows</option>
-          </Select>
+        <div className="relative w-64">
+          <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+          <Input
+            value={searchText}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Filter notifying"
+            className={cn("h-8 text-xs", searchText ? "pl-8 pr-7" : "pl-8")}
+          />
+          {searchText && (
+            <Tooltip
+              content="Clear search"
+              side="bottom"
+              className="absolute right-1.5 top-1.5"
+            >
+              <button
+                type="button"
+                onClick={() => onSearchChange("")}
+                className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
@@ -196,7 +180,7 @@ export function WantToDownloadView({
       {isLoading ? (
         <div className="flex items-center justify-center gap-2 py-20 text-sm text-zinc-400">
           <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
-          Loading Want to Download list...
+          Loading Notifying list...
         </div>
       ) : isError ? (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
@@ -207,8 +191,8 @@ export function WantToDownloadView({
         <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-12 text-center">
           <p className="text-sm font-medium text-zinc-300">
             {items.length === 0
-              ? "Your Want to Download list is empty"
-              : "No matching titles in Want to Download"}
+              ? "Your Notifying list is empty"
+              : "No matching titles in Notifying"}
           </p>
           <p className="mt-1 text-xs text-zinc-500">
             {items.length === 0
@@ -288,10 +272,55 @@ export function WantToDownloadView({
                     >
                       {item.title}
                     </h3>
-                    {item.year && (
-                      <p className="mt-0.5 text-xs text-zinc-400 tabular-nums">
-                        {item.year}
+                    {(item.year !== null || item.director) && (
+                      <p className="mt-1 flex items-center gap-1 text-xs text-[hsl(var(--muted-foreground))] truncate tabular-nums">
+                        {item.year !== null && (
+                          <span className="shrink-0">{item.year}</span>
+                        )}
+                        {item.year !== null && item.director && (
+                          <span className="shrink-0">·</span>
+                        )}
+                        {item.director &&
+                          (onOpenDirector ? (
+                            <span className="flex min-w-0 items-center truncate">
+                              {item.director
+                                .split(",")
+                                .map((d) => d.trim())
+                                .filter(Boolean)
+                                .map((dir, i) => (
+                                  <span key={dir} className="inline-flex min-w-0 items-center">
+                                    {i > 0 && <span className="mr-1 shrink-0">,</span>}
+                                    <Tooltip content={`View ${dir}`} side="top" className="min-w-0">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenDirector(dir);
+                                        }}
+                                        className="truncate text-left hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                                      >
+                                        {dir}
+                                      </button>
+                                    </Tooltip>
+                                  </span>
+                                ))}
+                            </span>
+                          ) : (
+                            <span className="min-w-0 truncate">{item.director}</span>
+                          ))}
                       </p>
+                    )}
+                    {item.genres && item.genres.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {item.genres.slice(0, 3).map((g) => (
+                          <span
+                            key={g}
+                            className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
+                          >
+                            {g}
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </div>
 
@@ -314,22 +343,23 @@ export function WantToDownloadView({
                         Not on YTS/EZTV yet
                       </span>
                     )}
-                    <button
-                      type="button"
-                      disabled={isRemoving}
-                      title="Remove from Want to Download"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRemove(item);
-                      }}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-zinc-400 transition hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-300 disabled:opacity-50"
-                    >
-                      {isRemoving ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <BellOff className="h-3.5 w-3.5" />
-                      )}
-                    </button>
+                    <Tooltip content="Remove from Notifying" side="top">
+                      <button
+                        type="button"
+                        disabled={isRemoving}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemove(item);
+                        }}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-zinc-400 transition hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-300 disabled:opacity-50 cursor-pointer"
+                      >
+                        {isRemoving ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <BellOff className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </Tooltip>
                   </div>
                 </div>
               </div>

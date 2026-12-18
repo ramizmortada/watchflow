@@ -202,10 +202,122 @@ pub async fn search_eztv(
     Ok(out)
 }
 
+pub async fn has_qbt_plugin_match<F>(
+    client: &reqwest::Client,
+    settings: &AppSettings,
+    query: &str,
+    mut predicate: F,
+) -> bool
+where
+    F: FnMut(&str) -> bool,
+{
+    let base = settings.qbt_url.trim().trim_end_matches('/');
+    let base = if base.is_empty() { "http://127.0.0.1:8080" } else { base };
+    let start_url = format!("{}/api/v2/search/start", base);
+
+    let mut start_resp = match client
+        .post(&start_url)
+        .form(&[
+            ("pattern", query.trim()),
+            ("plugins", "enabled"),
+            ("category", "all"),
+        ])
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => return false,
+    };
+
+    if start_resp.status() == StatusCode::FORBIDDEN {
+        if qbittorrent::login(client, settings).await.is_err() {
+            return false;
+        }
+        start_resp = match client
+            .post(&start_url)
+            .form(&[
+                ("pattern", query.trim()),
+                ("plugins", "enabled"),
+                ("category", "all"),
+            ])
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(_) => return false,
+        };
+    }
+
+    if !start_resp.status().is_success() {
+        return false;
+    }
+
+    let Ok(started) = start_resp.json::<QbtSearchStartResp>().await else {
+        return false;
+    };
+    let search_id = started.id.to_string();
+    let mut found = false;
+
+    // Poll every 500ms up to 8s, exiting immediately as soon as a match is found
+    for _ in 0..16 {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+        if let Ok(res_resp) = client
+            .get(format!("{}/api/v2/search/results", base))
+            .query(&[("id", search_id.as_str()), ("limit", "30")])
+            .send()
+            .await
+        {
+            if res_resp.status().is_success() {
+                if let Ok(parsed) = res_resp.json::<QbtSearchResultsResp>().await {
+                    if parsed
+                        .results
+                        .iter()
+                        .any(|r| !r.file_url.trim().is_empty() && predicate(&r.file_name))
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if let Ok(st_resp) = client
+            .get(format!("{}/api/v2/search/status", base))
+            .query(&[("id", search_id.as_str())])
+            .send()
+            .await
+        {
+            if let Ok(items) = st_resp.json::<Vec<QbtSearchStatusItem>>().await {
+                if items.first().map(|s| s.status == "Stopped").unwrap_or(false) {
+                    break;
+                }
+            }
+        }
+    }
+
+    let _ = client
+        .post(format!("{}/api/v2/search/delete", base))
+        .form(&[("id", search_id.as_str())])
+        .send()
+        .await;
+
+    found
+}
+
 pub async fn search_qbt_plugins(
     client: &reqwest::Client,
     settings: &AppSettings,
     query: &str,
+) -> Result<Vec<UnifiedTorrentOption>, String> {
+    search_qbt_plugins_with_polls(client, settings, query, 12).await
+}
+
+pub async fn search_qbt_plugins_with_polls(
+    client: &reqwest::Client,
+    settings: &AppSettings,
+    query: &str,
+    max_polls: usize,
 ) -> Result<Vec<UnifiedTorrentOption>, String> {
     let base = settings.qbt_url.trim().trim_end_matches('/');
     let base = if base.is_empty() { "http://127.0.0.1:8080" } else { base };
@@ -243,8 +355,8 @@ pub async fn search_qbt_plugins(
     let started: QbtSearchStartResp = start_resp.json().await.map_err(|e| e.to_string())?;
     let search_id = started.id.to_string();
 
-    // Poll briefly up to ~6s for search plugins to return results
-    for _ in 0..12 {
+    // Poll up to max_polls * 500ms for search plugins to return results
+    for _ in 0..max_polls {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         if let Ok(st_resp) = client
             .get(format!("{}/api/v2/search/status", base))
