@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import type { MediaItem, YtsMovie, YtsTorrentVariant } from "@/types";
+import type { DiscoverDetailTarget, MediaItem, YtsMovie, YtsTorrentVariant } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -99,6 +99,7 @@ interface YtsSearchViewProps {
   libraryItems: MediaItem[];
   onOpenSettings: () => void;
   onOpenMedia: (mediaId: number) => void;
+  onOpenDiscoverDetail: (target: DiscoverDetailTarget) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -116,30 +117,11 @@ function normalizeTitle(s: string): string {
     .trim();
 }
 
-function normalizeQuality(q: string | null | undefined): string {
-  if (!q) return "";
-  const lc = q.trim().toLowerCase();
-  if (lc === "4k" || lc === "uhd" || lc === "2160p") return "2160p";
-  return lc;
-}
-
 function formatTorrentType(t: string): string {
   const lc = t.trim().toLowerCase();
   if (lc === "bluray") return "BluRay";
   if (lc === "web") return "WEB";
   return t;
-}
-
-function detectPathSourceType(filePath: string | null | undefined): "bluray" | "web" | null {
-  if (!filePath) return null;
-  const lc = filePath.toLowerCase();
-  if (lc.includes("bluray") || lc.includes("blu-ray") || lc.includes("bdrip") || lc.includes("brrip")) {
-    return "bluray";
-  }
-  if (lc.includes("web-dl") || lc.includes("webdl") || lc.includes("webrip") || lc.includes(".web.")) {
-    return "web";
-  }
-  return null;
 }
 
 export function YtsSearchView({
@@ -150,6 +132,7 @@ export function YtsSearchView({
   libraryItems,
   onOpenSettings,
   onOpenMedia,
+  onOpenDiscoverDetail,
 }: YtsSearchViewProps) {
   const queryClient = useQueryClient();
   const [initial] = useState<SavedYtsFilters>(() => loadSavedYtsFilters());
@@ -157,9 +140,41 @@ export function YtsSearchView({
   const [ytsGenres, setYtsGenres] = useState<string[]>(initial.genres);
   const [ytsYear, setYtsYear] = useState(initial.year);
   const [ytsSort, setYtsSort] = useState(initial.sort);
-  const [addingHash, setAddingHash] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [openingMovieId, setOpeningMovieId] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  async function openYtsTitlePage(movie: YtsMovie, libMatch?: MediaItem) {
+    if (libMatch) {
+      onOpenMedia(libMatch.id);
+      return;
+    }
+    setOpeningMovieId(movie.id);
+    try {
+      let resolvedTmdbId: number | null = null;
+      try {
+        resolvedTmdbId = await api.resolveTmdbMovieByImdb({
+          imdbId: movie.imdb_code,
+          title: movie.title,
+          year: movie.year,
+        });
+      } catch {
+        // fallback to YTS id if TMDB lookup fails
+      }
+      onOpenDiscoverDetail({
+        tmdbId: resolvedTmdbId ?? movie.id,
+        mediaType: "movie",
+        title: movie.title,
+        year: movie.year,
+        posterSrc: movie.poster_url || null,
+        overview: movie.summary || null,
+        genres: movie.genres,
+        runtime: movie.runtime > 0 ? movie.runtime : null,
+      });
+    } finally {
+      setOpeningMovieId(null);
+    }
+  }
 
   // Add download dialog state
   const [pendingDownload, setPendingDownload] = useState<{
@@ -189,8 +204,6 @@ export function YtsSearchView({
   });
 
   const movieFolders = folders.filter((f) => f.media_hint === "movie");
-  const defaultMovieSavePath =
-    movieFolders[0]?.path ?? folders[0]?.path ?? "";
 
   const {
     data: torrentPreview,
@@ -202,11 +215,6 @@ export function YtsSearchView({
     enabled: Boolean(pendingDownload?.variant.torrent_url),
     retry: false,
   });
-
-  function openAddDialog(movie: YtsMovie, variant: YtsTorrentVariant) {
-    setSavePathInput(defaultMovieSavePath);
-    setPendingDownload({ movie, variant });
-  }
 
   async function handleBrowseSavePath() {
     const selected = await openDialog({
@@ -223,7 +231,6 @@ export function YtsSearchView({
     if (!pendingDownload) return;
     const { movie, variant } = pendingDownload;
     setSubmittingDownload(true);
-    setAddingHash(variant.hash);
     setActionError(null);
     try {
       await api.qbtAddMagnet(
@@ -249,7 +256,6 @@ export function YtsSearchView({
       setActionError(String(err));
     } finally {
       setSubmittingDownload(false);
-      setAddingHash(null);
     }
   }
 
@@ -510,9 +516,6 @@ export function YtsSearchView({
               titleTorrentMatch !== undefined &&
               titleTorrentMatch.progress < 1;
 
-            const libQualityNorm = normalizeQuality(libMatch?.resolution);
-            const libSourceType = detectPathSourceType(libMatch?.primary_file_path);
-
             return (
               <div
                 key={movie.id}
@@ -523,7 +526,10 @@ export function YtsSearchView({
                     : "border-[hsl(var(--border))] bg-[hsl(var(--card))] hover:border-white/20",
                 )}
               >
-                <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-900">
+                <div
+                  className="relative aspect-[2/3] w-full cursor-pointer overflow-hidden bg-zinc-900"
+                  onClick={() => openYtsTitlePage(movie, libMatch)}
+                >
                   {movie.poster_url ? (
                     <img
                       src={movie.poster_url}
@@ -578,76 +584,99 @@ export function YtsSearchView({
 
                 <div className="flex flex-1 flex-col justify-between p-3 space-y-2.5">
                   <div>
-                    <h3 className="line-clamp-1 text-sm font-medium leading-tight" title={movie.title}>
+                    <h3
+                      className="line-clamp-1 cursor-pointer text-sm font-medium leading-tight hover:text-[hsl(var(--primary))]"
+                      title={movie.title}
+                      onClick={() => openYtsTitlePage(movie, libMatch)}
+                    >
                       {movie.title}
                     </h3>
-                    <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                      {movie.year}
-                    </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                      {movie.year > 0 && (
+                        <Tooltip content={`Filter by ${movie.year}`} side="top">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setYtsYear((prev) =>
+                                prev === String(movie.year) ? "all" : String(movie.year),
+                              );
+                            }}
+                            className={cn(
+                              "cursor-pointer transition-colors hover:text-[hsl(var(--foreground))]",
+                              ytsYear === String(movie.year) &&
+                                "font-medium text-[hsl(var(--primary))]",
+                            )}
+                          >
+                            {movie.year}
+                          </button>
+                        </Tooltip>
+                      )}
+                    </div>
                     {movie.genres.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1">
                         {movie.genres.slice(0, 3).map((g) => (
-                          <span
-                            key={g}
-                            className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
-                          >
-                            {g}
-                          </span>
+                          <Tooltip key={g} content={`Filter by ${g}`} side="top">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setYtsGenres((prev) =>
+                                  prev.includes(g)
+                                    ? prev.filter((x) => x !== g)
+                                    : [...prev, g],
+                                );
+                              }}
+                              className={cn(
+                                "rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer",
+                                ytsGenres.includes(g)
+                                  ? "border-[hsl(var(--primary))]/60 bg-[hsl(var(--primary))]/15 text-[hsl(var(--primary))]"
+                                  : "border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                              )}
+                            >
+                              {g}
+                            </button>
+                          </Tooltip>
                         ))}
                       </div>
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-1 border-t border-[hsl(var(--border))] pt-2">
-                    {movie.torrents.map((t) => {
-                      const matchedQbt = torrents.find(
-                        (q) => q.hash.toLowerCase() === t.hash.toLowerCase(),
-                      );
-                      const alreadyQueued = Boolean(matchedQbt);
-                      const variantSource = t.torrent_type.trim().toLowerCase();
-                      const sourceMatches =
-                        libSourceType === null ||
-                        variantSource === "" ||
-                        variantSource === libSourceType;
-                      const inLibraryQuality =
-                        Boolean(libMatch) &&
-                        libQualityNorm !== "" &&
-                        normalizeQuality(t.quality) === libQualityNorm &&
-                        sourceMatches;
-                      const typeLabel = formatTorrentType(t.torrent_type);
-                      return (
-                        <Button
-                          key={t.hash}
-                          type="button"
-                          size="sm"
-                          variant={alreadyQueued ? "secondary" : "outline"}
-                          disabled={addingHash === t.hash || alreadyQueued}
-                          onClick={() => openAddDialog(movie, t)}
-                          className={
-                            inLibraryQuality
-                              ? "h-6 px-1.5 text-[10px] border-emerald-500/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
-                              : "h-6 px-1.5 text-[10px]"
-                          }
-                          title={
-                            alreadyQueued
-                              ? `Already in qBittorrent (${Math.round((matchedQbt?.progress ?? 0) * 100)}%)`
-                              : inLibraryQuality
-                                ? `In your library (${libMatch?.resolution}${typeLabel ? ` ${typeLabel}` : ""}) · ${t.size} · ${t.seeds} seeds`
-                                : `${t.quality} ${typeLabel} · ${t.size} · ${t.seeds} seeds`
-                          }
-                        >
-                          {addingHash === t.hash ? (
-                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                          ) : alreadyQueued || inLibraryQuality ? (
-                            <CheckCircle2 className="h-2.5 w-2.5 text-emerald-400" />
-                          ) : (
-                            <Download className="h-2.5 w-2.5" />
-                          )}
-                          <span>{t.quality}</span>
-                          {typeLabel && <span className="opacity-75">{typeLabel}</span>}
-                        </Button>
-                      );
-                    })}
+                  <div className="flex items-center border-t border-[hsl(var(--border))] pt-2">
+                    {libMatch ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 w-full border-emerald-500/40 px-2 text-[11px] text-emerald-300"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenMedia(libMatch.id);
+                        }}
+                      >
+                        <Library className="h-3 w-3" />
+                        Open in Library
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={openingMovieId === movie.id}
+                        className="h-7 w-full px-2 text-[11px]"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openYtsTitlePage(movie, libMatch);
+                        }}
+                      >
+                        {openingMovieId === movie.id ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Download className="h-3 w-3" />
+                        )}
+                        Download
+                      </Button>
+                    )}
                   </div>
                 </div>
               </div>

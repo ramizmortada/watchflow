@@ -21,11 +21,13 @@ import {
   Loader2,
   Pause,
   Play,
+  Radio,
   RefreshCw,
   RotateCcw,
   Star,
   Subtitles,
   Sun,
+  Trash2,
   Tv,
   Users,
   Wrench,
@@ -34,11 +36,21 @@ import { api, localImageUrl } from "@/lib/api";
 import type {
   DiscoverDetailTarget,
   MediaFile,
+  StreamBufferStatus,
+  StreamSession,
   SubtitleOption,
+  TorrentItem,
   UnifiedTorrentOption,
 } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { Input } from "@/components/ui/input";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
@@ -46,6 +58,13 @@ import { Select } from "@/components/ui/select";
 import { Toast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatDuration } from "@/lib/utils";
+
+function formatStreamBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0 MB";
+  const mb = bytes / (1024 * 1024);
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
 
 function formatFileDuration(secs: number | null): string {
   if (!secs || secs <= 0) return "";
@@ -197,6 +216,7 @@ const DETAIL_MOOD_TABS = [
 export function MediaDetailView({
   mediaId,
   discoverTarget,
+  onBack,
   onFilterByDirector,
   onFilterByGenre,
 }: MediaDetailViewProps) {
@@ -228,6 +248,19 @@ export function MediaDetailView({
   const [savePath, setSavePath] = useState("");
   const [adding, setAdding] = useState<"paused" | "start" | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
+  const [streamSession, setStreamSession] = useState<{
+    session: StreamSession;
+    title: string;
+    key: string;
+  } | null>(null);
+  const [streamStatus, setStreamStatus] = useState<StreamBufferStatus | null>(null);
+  const [startingStreamKey, setStartingStreamKey] = useState<string | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const streamLaunchedRef = useRef<string | null>(null);
+  const [deleteTorrentTarget, setDeleteTorrentTarget] = useState<TorrentItem | null>(null);
+  const [deletingTorrent, setDeletingTorrent] = useState(false);
+  const [deleteLibraryOpen, setDeleteLibraryOpen] = useState(false);
+  const [deletingLibrary, setDeletingLibrary] = useState(false);
   const [togglingNotify, setTogglingNotify] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -237,6 +270,63 @@ export function MediaDetailView({
       setToastMessage((prev) => (prev === msg ? null : prev));
     }, 3000);
   };
+
+  useEffect(() => {
+    if (!streamSession) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const st = await api.getStreamBufferStatus(streamSession.session.hash);
+        if (cancelled) return;
+        setStreamStatus(st);
+        if (st.ready && streamLaunchedRef.current !== streamSession.session.hash) {
+          streamLaunchedRef.current = streamSession.session.hash;
+          try {
+            await api.launchStreamPlayer(streamSession.session.stream_url, st.file_path);
+            showToast("Stream ready — launched player");
+          } catch (e) {
+            setStreamError(e instanceof Error ? e.message : String(e));
+          }
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setStreamError(e instanceof Error ? e.message : String(e));
+        }
+      }
+    };
+    poll();
+    const timer = setInterval(poll, 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [streamSession]);
+
+  async function handleStreamOption(opt: UnifiedTorrentOption, key: string) {
+    setStreamError(null);
+    setStartingStreamKey(key);
+    try {
+      const session = await api.startTorrentStream({
+        magnet: opt.magnet,
+        savePath: savePath.trim() ? savePath.trim() : null,
+        torrentUrl: opt.torrent_url,
+        hash: opt.hash,
+        title: title || opt.title,
+        year,
+        resolution: opt.quality || null,
+        tmdbId,
+        mediaType,
+      });
+      streamLaunchedRef.current = null;
+      setStreamStatus(null);
+      setStreamSession({ session, title: opt.title, key });
+      queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+    } catch (e) {
+      setStreamError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStartingStreamKey(null);
+    }
+  }
 
   useEffect(() => {
     setActiveSeason(null);
@@ -342,18 +432,99 @@ export function MediaDetailView({
     staleTime: 60_000,
   });
 
+  const { data: qbtTorrents = [] } = useQuery({
+    queryKey: ["qbt-torrents"],
+    queryFn: api.qbtListTorrents,
+    refetchInterval: 2500,
+    retry: false,
+  });
+
+  const matchingTorrents = useMemo(() => {
+    if (qbtTorrents.length === 0) return [];
+    const matches = qbtTorrents.filter((t) => {
+      if (!t.is_media) return false;
+      if (tmdbId !== null && t.tmdb_id === tmdbId && t.media_type === mediaType) {
+        return true;
+      }
+      return (
+        t.media_type === mediaType &&
+        t.title.trim().toLowerCase() === title.trim().toLowerCase() &&
+        (year === null || t.year === null || t.year === year)
+      );
+    });
+    return matches.sort((a, b) => Number(a.progress >= 1) - Number(b.progress >= 1));
+  }, [qbtTorrents, tmdbId, mediaType, title, year]);
+
+  const activeTorrent = useMemo(
+    () => matchingTorrents.find((t) => t.progress < 1) ?? matchingTorrents[0] ?? null,
+    [matchingTorrents],
+  );
+
+  const matchingTorrentHashSet = useMemo(
+    () => new Set(matchingTorrents.map((t) => t.hash.toLowerCase())),
+    [matchingTorrents],
+  );
+
+  const activeTorrentPaused = useMemo(() => {
+    if (!activeTorrent) return false;
+    const s = activeTorrent.state.toLowerCase();
+    return s === "pauseddl" || s === "pausedup" || s === "stoppeddl" || s === "stoppedup";
+  }, [activeTorrent]);
+
+  async function handleToggleActiveTorrent(torrent = activeTorrent) {
+    if (!torrent) return;
+    const s = torrent.state.toLowerCase();
+    const isPaused = s === "pauseddl" || s === "pausedup" || s === "stoppeddl" || s === "stoppedup";
+    try {
+      if (isPaused) {
+        await api.qbtResumeTorrents([torrent.hash]);
+        showToast("Resumed download");
+      } else {
+        await api.qbtPauseTorrents([torrent.hash]);
+        showToast("Paused download");
+      }
+      queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function handleStreamActiveTorrent(torrent = activeTorrent) {
+    if (!torrent) return;
+    setStreamError(null);
+    const key = `qbt-${torrent.hash}`;
+    setStartingStreamKey(key);
+    try {
+      const session = await api.streamExistingTorrent(
+        torrent.hash,
+        tmdbId ?? torrent.tmdb_id,
+        mediaType,
+      );
+      streamLaunchedRef.current = null;
+      setStreamStatus(null);
+      setStreamSession({ session, title: torrent.title || torrent.name, key });
+      queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+    } catch (e) {
+      setStreamError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStartingStreamKey(null);
+    }
+  }
+
   const configuredSubLanguages = useMemo(() => {
-    const raw = appSettings?.subtitle_language || "English,Arabic";
+    const raw = appSettings?.subtitle_language || "Arabic,English";
     const list = raw
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    return list.length > 0 ? list : ["English", "Arabic"];
+    return list.length > 0 ? list : ["Arabic", "English"];
   }, [appSettings?.subtitle_language]);
 
   const effectiveSubLanguagesCsv = configuredSubLanguages.join(",");
+  const activeTorrentSubPath = activeTorrent?.content_path || activeTorrent?.save_path || null;
   const activeSubFilePath =
-    subtitleTarget?.filePath ?? (mediaType === "movie" ? playTarget : null);
+    subtitleTarget?.filePath ??
+    (mediaType === "movie" ? (playTarget ?? activeTorrentSubPath) : null);
 
   const {
     data: subtitleOptions = [],
@@ -364,7 +535,9 @@ export function MediaDetailView({
   } = useQuery({
     queryKey: [
       "subtitles-search",
-      item?.id,
+      item?.id ?? null,
+      tmdbId,
+      mediaType,
       activeSubFilePath,
       subtitleTarget?.season ?? null,
       subtitleTarget?.episode ?? null,
@@ -372,17 +545,20 @@ export function MediaDetailView({
     ],
     queryFn: () =>
       api.searchSubtitles({
-        mediaId: item!.id,
+        mediaId: item?.id ?? null,
+        tmdbId,
+        mediaType,
         filePath: activeSubFilePath!,
         season: subtitleTarget?.season ?? null,
         episode: subtitleTarget?.episode ?? null,
         language: effectiveSubLanguagesCsv,
       }),
     enabled:
-      Boolean(item && activeSubFilePath && (item.tmdb_id || mediaType === "movie")) &&
+      Boolean(activeSubFilePath && (tmdbId !== null || item?.tmdb_id || mediaType === "movie")) &&
       (showSubtitlesPicker ||
         Boolean(
-          mediaType === "movie" &&
+          item &&
+            mediaType === "movie" &&
             appSettings?.auto_download_subtitles &&
             !item?.has_subtitles,
         )),
@@ -614,11 +790,14 @@ export function MediaDetailView({
   }, [seasonEpisodeFiltered]);
 
   const filteredOptions = useMemo(() => {
-    if (selectedProvider === "all") return seasonEpisodeFiltered;
-    return seasonEpisodeFiltered.filter(
+    const base = seasonEpisodeFiltered.filter(
+      (o) => !o.hash || !matchingTorrentHashSet.has(o.hash.toLowerCase()),
+    );
+    if (selectedProvider === "all") return base;
+    return base.filter(
       (o) => o.source.toLowerCase() === selectedProvider,
     );
-  }, [seasonEpisodeFiltered, selectedProvider]);
+  }, [seasonEpisodeFiltered, selectedProvider, matchingTorrentHashSet]);
 
   const hasActiveTorrentFilters =
     selectedProvider !== "all" ||
@@ -787,82 +966,6 @@ export function MediaDetailView({
         </div>
 
         <div className="relative z-10 p-6 md:p-8">
-          <div className="mb-6 flex items-center justify-end gap-2">
-              {isInLibrary && playTarget && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => api.openInExplorer(playTarget)}
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  Show in Explorer
-                </Button>
-              )}
-              {isInLibrary && item && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setFixMatchOpen(true)}
-                >
-                  <Wrench className="h-3.5 w-3.5" />
-                  Fix Match
-                </Button>
-              )}
-              {isInLibrary && mediaType === "movie" && playTarget && (
-                <Button
-                  variant={showSubtitlesPicker ? "secondary" : "outline"}
-                  size="sm"
-                  onClick={() => {
-                    if (!showSubtitlesPicker) {
-                      setSubtitleTarget({
-                        filePath: playTarget,
-                        label: title,
-                      });
-                      setShowSubtitlesPicker(true);
-                      setTimeout(() => {
-                        subtitleSectionRef.current?.scrollIntoView({
-                          behavior: "smooth",
-                          block: "start",
-                        });
-                      }, 50);
-                    } else {
-                      setShowSubtitlesPicker(false);
-                    }
-                  }}
-                >
-                  <Subtitles className="h-3.5 w-3.5" />
-                  Subtitles
-                </Button>
-              )}
-              <Button
-                variant={isInLibrary && showDownloadOptions ? "secondary" : "outline"}
-                size="sm"
-                onClick={() => {
-                  if (!isInLibrary) {
-                    downloadSectionRef.current?.scrollIntoView({
-                      behavior: "smooth",
-                      block: "start",
-                    });
-                    return;
-                  }
-                  if (!showDownloadOptions) {
-                    setShowDownloadOptions(true);
-                    setTimeout(() => {
-                      downloadSectionRef.current?.scrollIntoView({
-                        behavior: "smooth",
-                        block: "start",
-                      });
-                    }, 50);
-                  } else {
-                    setShowDownloadOptions(false);
-                  }
-                }}
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download Options
-              </Button>
-          </div>
-
           <div className="flex flex-col gap-6 md:flex-row">
             {/* Poster */}
             <div className="aspect-[2/3] w-44 shrink-0 self-start overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-zinc-900 shadow-2xl">
@@ -886,28 +989,118 @@ export function MediaDetailView({
             {/* Metadata */}
             <div className="flex-1 space-y-4">
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="secondary">
-                    {mediaType === "tv" ? "TV Series" : "Movie"}
-                  </Badge>
-                  {item?.resolution && (
-                    <Badge variant="secondary">{item.resolution}</Badge>
-                  )}
-                  {item?.has_subtitles && (
-                    <Badge variant="success">
-                      <Subtitles className="h-3 w-3" /> Subtitles
-                    </Badge>
-                  )}
-                  {item?.watch_status === "watched" && (
-                    <Badge variant="success">
-                      <Eye className="h-3.5 w-3.5" /> Watched
-                    </Badge>
-                  )}
-                  {item?.watch_status === "rewatch" && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="secondary">
-                      <RotateCcw className="h-3 w-3" /> To Rewatch
+                      {mediaType === "tv" ? "TV Series" : "Movie"}
                     </Badge>
-                  )}
+                    {item?.resolution && (
+                      <Badge variant="secondary">{item.resolution}</Badge>
+                    )}
+                    {item?.has_subtitles && (
+                      <Badge variant="success">
+                        <Subtitles className="h-3 w-3" /> Subtitles
+                      </Badge>
+                    )}
+                    {item?.watch_status === "watched" && (
+                      <Badge variant="success">
+                        <Eye className="h-3.5 w-3.5" /> Watched
+                      </Badge>
+                    )}
+                    {item?.watch_status === "rewatch" && (
+                      <Badge variant="secondary">
+                        <RotateCcw className="h-3 w-3" /> To Rewatch
+                      </Badge>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isInLibrary && playTarget && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => api.openInExplorer(playTarget)}
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        Show in Explorer
+                      </Button>
+                    )}
+                    {isInLibrary && item && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setFixMatchOpen(true)}
+                      >
+                        <Wrench className="h-3.5 w-3.5" />
+                        Fix Match
+                      </Button>
+                    )}
+                    {(playTarget || activeTorrentSubPath) && mediaType === "movie" && (
+                      <Button
+                        variant={showSubtitlesPicker ? "secondary" : "outline"}
+                        size="sm"
+                        onClick={() => {
+                          const subFile = playTarget ?? activeTorrentSubPath!;
+                          if (!showSubtitlesPicker) {
+                            setSubtitleTarget({
+                              filePath: subFile,
+                              label: title,
+                            });
+                            setShowSubtitlesPicker(true);
+                            setTimeout(() => {
+                              subtitleSectionRef.current?.scrollIntoView({
+                                behavior: "smooth",
+                                block: "start",
+                              });
+                            }, 50);
+                          } else {
+                            setShowSubtitlesPicker(false);
+                          }
+                        }}
+                      >
+                        <Subtitles className="h-3.5 w-3.5" />
+                        Subtitles
+                      </Button>
+                    )}
+                    <Button
+                      variant={isInLibrary && showDownloadOptions ? "secondary" : "outline"}
+                      size="sm"
+                      onClick={() => {
+                        if (!isInLibrary) {
+                          downloadSectionRef.current?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "start",
+                          });
+                          return;
+                        }
+                        if (!showDownloadOptions) {
+                          setShowDownloadOptions(true);
+                          setTimeout(() => {
+                            downloadSectionRef.current?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "start",
+                            });
+                          }, 50);
+                        } else {
+                          setShowDownloadOptions(false);
+                        }
+                      }}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {!item && !playTarget ? "Stream / Download" : "Download Options"}
+                    </Button>
+                    {isInLibrary && item && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-red-400 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
+                        onClick={() => setDeleteLibraryOpen(true)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </Button>
+                    )}
+                  </div>
                 </div>
 
                 <h1 className="mt-3 text-3xl font-medium tracking-tight tabular-nums">
@@ -1007,6 +1200,64 @@ export function MediaDetailView({
                         ? `Play (${item.next_episode_label})`
                         : "Play"}
                   </Button>
+                )}
+
+                {!playTarget && activeTorrent && activeTorrent.progress < 1 && (
+                  <>
+                    <Button
+                      size="default"
+                      className="h-9 px-4"
+                      disabled={startingStreamKey === `qbt-${activeTorrent.hash}`}
+                      onClick={() => {
+                        if (
+                          streamSession?.key === `qbt-${activeTorrent.hash}` &&
+                          streamStatus?.ready
+                        ) {
+                          api
+                            .launchStreamPlayer(
+                              streamSession.session.stream_url,
+                              streamStatus.file_path,
+                            )
+                            .catch((e) =>
+                              setStreamError(e instanceof Error ? e.message : String(e)),
+                            );
+                        } else {
+                          handleStreamActiveTorrent(activeTorrent);
+                        }
+                      }}
+                    >
+                      {startingStreamKey === `qbt-${activeTorrent.hash}` ||
+                      (streamSession?.key === `qbt-${activeTorrent.hash}` &&
+                        !streamStatus?.ready) ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Play className="h-4 w-4 fill-current" />
+                      )}
+                      {streamSession?.key === `qbt-${activeTorrent.hash}`
+                        ? streamStatus?.ready
+                          ? "Open Stream Player"
+                          : `Buffering (${Math.round(streamStatus?.progress_pct ?? 0)}%)`
+                        : "Stream"}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="default"
+                      className="h-9 px-4"
+                      onClick={() => handleToggleActiveTorrent(activeTorrent)}
+                    >
+                      {activeTorrentPaused ? (
+                        <>
+                          <Download className="h-4 w-4" />
+                          Resume Download ({Math.round(activeTorrent.progress * 100)}%)
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="h-4 w-4" />
+                          Pause Download ({Math.round(activeTorrent.progress * 100)}%)
+                        </>
+                      )}
+                    </Button>
+                  </>
                 )}
 
                 {item && (
@@ -1262,7 +1513,65 @@ export function MediaDetailView({
                               </span>
                             )}
                           </div>
-                          {item && (
+                          {!playTarget && activeTorrent && activeTorrent.progress < 1 && (
+                  <>
+                    <Button
+                      size="default"
+                      className="h-9 px-4"
+                      disabled={startingStreamKey === `qbt-${activeTorrent.hash}`}
+                      onClick={() => {
+                        if (
+                          streamSession?.key === `qbt-${activeTorrent.hash}` &&
+                          streamStatus?.ready
+                        ) {
+                          api
+                            .launchStreamPlayer(
+                              streamSession.session.stream_url,
+                              streamStatus.file_path,
+                            )
+                            .catch((e) =>
+                              setStreamError(e instanceof Error ? e.message : String(e)),
+                            );
+                        } else {
+                          handleStreamActiveTorrent(activeTorrent);
+                        }
+                      }}
+                    >
+                      {startingStreamKey === `qbt-${activeTorrent.hash}` ||
+                      (streamSession?.key === `qbt-${activeTorrent.hash}` &&
+                        !streamStatus?.ready) ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Play className="h-4 w-4 fill-current" />
+                      )}
+                      {streamSession?.key === `qbt-${activeTorrent.hash}`
+                        ? streamStatus?.ready
+                          ? "Open Stream Player"
+                          : `Buffering (${Math.round(streamStatus?.progress_pct ?? 0)}%)`
+                        : "Stream"}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="default"
+                      className="h-9 px-4"
+                      onClick={() => handleToggleActiveTorrent(activeTorrent)}
+                    >
+                      {activeTorrentPaused ? (
+                        <>
+                          <Download className="h-4 w-4" />
+                          Resume Download ({Math.round(activeTorrent.progress * 100)}%)
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="h-4 w-4" />
+                          Pause Download ({Math.round(activeTorrent.progress * 100)}%)
+                        </>
+                      )}
+                    </Button>
+                  </>
+                )}
+
+                {item && (
                             <Tooltip content="Find Subtitles" side="top">
                               <button
                                 type="button"
@@ -1477,6 +1786,200 @@ export function MediaDetailView({
         </div>
       )}
 
+      {/* Active Download Section (no outer border / no nested boxes) */}
+      {matchingTorrents.length > 0 && (
+        <div className="space-y-3">
+          <div>
+            <h2 className="text-base font-medium text-[hsl(var(--foreground))]">
+              {matchingTorrents.some((t) => t.progress < 1)
+                ? "Active Download"
+                : "Downloaded Torrent"}
+            </h2>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Manage the file currently in qBittorrent or stream it directly.
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            {matchingTorrents.map((t) => {
+              const pct = Math.round(t.progress * 100);
+              const s = t.state.toLowerCase();
+              const isPaused =
+                s === "pauseddl" ||
+                s === "pausedup" ||
+                s === "stoppeddl" ||
+                s === "stoppedup";
+              const isStreamingThis = streamSession?.key === `qbt-${t.hash}`;
+              const isStartingThis = startingStreamKey === `qbt-${t.hash}`;
+              const fileTarget = t.content_path || t.save_path;
+              return (
+                <div
+                  key={t.hash}
+                  className="space-y-3 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="secondary">
+                          {t.media_type === "tv" ? "TV Show" : "Movie"}
+                        </Badge>
+                        {t.resolution && (
+                          <Badge variant="secondary">{t.resolution}</Badge>
+                        )}
+                        <span
+                          className={cn(
+                            "rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold",
+                            t.progress >= 1
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                              : isPaused
+                                ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                                : "border-sky-500/40 bg-sky-500/15 text-sky-300",
+                          )}
+                        >
+                          {t.progress >= 1
+                            ? "Completed (100%)"
+                            : isPaused
+                              ? `Paused (${pct}%)`
+                              : `Downloading (${pct}%)`}
+                        </span>
+                      </div>
+                      <div
+                        className="truncate text-sm font-medium text-[hsl(var(--foreground))]"
+                        title={t.name}
+                      >
+                        {t.name}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                        {t.size > 0 && <span>{formatStreamBytes(t.size)}</span>}
+                        {t.progress < 1 && t.dlspeed > 0 && (
+                          <span>{formatStreamBytes(t.dlspeed)}/s</span>
+                        )}
+                        {t.progress < 1 && (
+                          <span>
+                            {t.num_seeds} seed{t.num_seeds === 1 ? "" : "s"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {t.progress < 1 && (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={isStartingThis}
+                            onClick={() => {
+                              if (isStreamingThis && streamStatus?.ready && streamSession) {
+                                api
+                                  .launchStreamPlayer(
+                                    streamSession.session.stream_url,
+                                    streamStatus.file_path,
+                                  )
+                                  .catch((e) =>
+                                    setStreamError(e instanceof Error ? e.message : String(e)),
+                                  );
+                              } else {
+                                handleStreamActiveTorrent(t);
+                              }
+                            }}
+                          >
+                            {isStartingThis || (isStreamingThis && !streamStatus?.ready) ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                {isStreamingThis && streamStatus
+                                  ? `Buffering (${Math.round(streamStatus.progress_pct)}%)`
+                                  : "Buffering..."}
+                              </>
+                            ) : (
+                              <>
+                                <Radio className="h-3.5 w-3.5" />
+                                {isStreamingThis ? "Open Stream Player" : "Stream"}
+                              </>
+                            )}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleToggleActiveTorrent(t)}
+                          >
+                            {isPaused ? (
+                              <>
+                                <Download className="h-3.5 w-3.5" />
+                                Resume
+                              </>
+                            ) : (
+                              <>
+                                <Pause className="h-3.5 w-3.5" />
+                                Pause
+                              </>
+                            )}
+                          </Button>
+                        </>
+                      )}
+                      {mediaType === "movie" && fileTarget && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setSubtitleTarget({ filePath: fileTarget, label: title });
+                            setShowSubtitlesPicker(true);
+                            setTimeout(() => {
+                              subtitleSectionRef.current?.scrollIntoView({
+                                behavior: "smooth",
+                                block: "start",
+                              });
+                            }, 50);
+                          }}
+                        >
+                          <Subtitles className="h-3.5 w-3.5" />
+                          Subtitles
+                        </Button>
+                      )}
+                      {fileTarget && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => api.openInExplorer(fileTarget)}
+                          title="Open Folder"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="text-red-400 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
+                        onClick={() => setDeleteTorrentTarget(t)}
+                        title="Delete Download"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+
+                  {t.progress < 1 && (
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className={cn(
+                          "h-full rounded-full transition-all duration-300",
+                          isPaused ? "bg-amber-400" : "bg-sky-400",
+                        )}
+                        style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Unified Download Options Section */}
       {shouldFetchTorrents && (
         <div
@@ -1591,6 +2094,20 @@ export function MediaDetailView({
                   Reset Filters
                 </Button>
               )}
+            </div>
+          )}
+
+          {streamError && (
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-300">
+              <span>{streamError}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setStreamError(null)}
+              >
+                Dismiss
+              </Button>
             </div>
           )}
 
@@ -1751,18 +2268,33 @@ export function MediaDetailView({
                   const isSelected =
                     selectedOption?.magnet === opt.magnet &&
                     selectedOption?.title === opt.title;
+                  const matchedTorrent = opt.hash
+                    ? qbtTorrents.find(
+                        (t) => t.hash.toLowerCase() === opt.hash.toLowerCase(),
+                      )
+                    : undefined;
+                  const matchedPaused = matchedTorrent
+                    ? ["pauseddl", "pausedup", "stoppeddl", "stoppedup"].includes(
+                        matchedTorrent.state.toLowerCase(),
+                      )
+                    : false;
+                  const rowKey = `${opt.source}-${opt.hash ?? idx}-${opt.title}`;
                   return (
                     <div
-                      key={`${opt.source}-${opt.hash ?? idx}-${opt.title}`}
+                      key={rowKey}
                       onClick={() => {
+                        if (matchedTorrent) return;
                         setSelectedOption(opt);
                         setAddError(null);
                       }}
                       className={cn(
-                        "flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 transition",
-                        isSelected
-                          ? "border-emerald-500/50 bg-emerald-500/10"
-                          : "border-[hsl(var(--border))] bg-[hsl(var(--background))]/40 hover:border-white/20 hover:bg-white/[0.04]",
+                        "flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 transition",
+                        !matchedTorrent && "cursor-pointer",
+                        matchedTorrent
+                          ? "border-sky-500/40 bg-sky-500/[0.06]"
+                          : isSelected
+                            ? "border-emerald-500/50 bg-emerald-500/10"
+                            : "border-[hsl(var(--border))] bg-[hsl(var(--background))]/40 hover:border-white/20 hover:bg-white/[0.04]",
                       )}
                     >
                       <div className="min-w-0 flex-1 space-y-1">
@@ -1791,6 +2323,15 @@ export function MediaDetailView({
                                 : " Complete"}
                             </Badge>
                           )}
+                          {matchedTorrent && (
+                            <span className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
+                              {matchedTorrent.progress >= 1
+                                ? "Downloaded"
+                                : matchedPaused
+                                  ? `Paused ${Math.round(matchedTorrent.progress * 100)}%`
+                                  : `Downloading ${Math.round(matchedTorrent.progress * 100)}%`}
+                            </span>
+                          )}
                         </div>
                         <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
                           {opt.title}
@@ -1811,23 +2352,82 @@ export function MediaDetailView({
                         <Button
                           type="button"
                           size="sm"
-                          variant={isSelected ? "default" : "outline"}
+                          variant="outline"
+                          disabled={startingStreamKey === rowKey}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelectedOption(opt);
-                            setAddError(null);
+                            if (matchedTorrent) {
+                              handleStreamActiveTorrent(matchedTorrent);
+                            } else {
+                              handleStreamOption(opt, rowKey);
+                            }
                           }}
                         >
-                          {isSelected ? (
+                          {startingStreamKey === rowKey ||
+                          streamSession?.key === rowKey ||
+                          (matchedTorrent &&
+                            streamSession?.key === `qbt-${matchedTorrent.hash}`) ? (
                             <>
-                              <Check className="h-3.5 w-3.5" /> Selected
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              {streamLaunchedRef.current ===
+                              streamSession?.session.hash
+                                ? "Streaming"
+                                : "Buffering"}
                             </>
                           ) : (
                             <>
-                              <Download className="h-3.5 w-3.5" /> Download
+                              <Play className="h-3.5 w-3.5" /> Stream
                             </>
                           )}
                         </Button>
+                        {matchedTorrent ? (
+                          matchedTorrent.progress < 1 ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleActiveTorrent(matchedTorrent);
+                              }}
+                            >
+                              {matchedPaused ? (
+                                <>
+                                  <Download className="h-3.5 w-3.5" /> Resume
+                                </>
+                              ) : (
+                                <>
+                                  <Pause className="h-3.5 w-3.5" /> Pause
+                                </>
+                              )}
+                            </Button>
+                          ) : (
+                            <Button type="button" size="sm" variant="secondary" disabled>
+                              <Check className="h-3.5 w-3.5" /> Downloaded
+                            </Button>
+                          )
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={isSelected ? "default" : "outline"}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedOption(opt);
+                              setAddError(null);
+                            }}
+                          >
+                            {isSelected ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" /> Selected
+                              </>
+                            ) : (
+                              <>
+                                <Download className="h-3.5 w-3.5" /> Download
+                              </>
+                            )}
+                          </Button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1838,7 +2438,7 @@ export function MediaDetailView({
         </div>
       )}
 
-      {item && showSubtitlesPicker && activeSubFilePath && (
+      {showSubtitlesPicker && activeSubFilePath && (
         <div
           ref={subtitleSectionRef}
           className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6"
@@ -1932,7 +2532,7 @@ export function MediaDetailView({
                         setDownloadingSubId(sub.id);
                         try {
                           const saved = await api.downloadSubtitle({
-                            mediaId: item.id,
+                            mediaId: item?.id ?? null,
                             filePath: activeSubFilePath,
                             downloadUrl: sub.download_url,
                             language: sub.language,
@@ -1974,6 +2574,153 @@ export function MediaDetailView({
           onMatched={refresh}
         />
       )}
+
+      {/* Delete Active Download Dialog */}
+      <Dialog
+        open={Boolean(deleteTorrentTarget)}
+        onOpenChange={(o) => !o && !deletingTorrent && setDeleteTorrentTarget(null)}
+      >
+        <DialogContent
+          className="max-w-md p-6"
+          onClose={() => !deletingTorrent && setDeleteTorrentTarget(null)}
+        >
+          <DialogHeader>
+            <DialogTitle>Remove Download</DialogTitle>
+            <DialogDescription>
+              Choose what to remove for{" "}
+              <span className="font-medium text-[hsl(var(--foreground))]">
+                {deleteTorrentTarget?.name}
+              </span>
+              .
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-4 flex flex-col gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deletingTorrent}
+              onClick={async () => {
+                if (!deleteTorrentTarget) return;
+                setDeletingTorrent(true);
+                try {
+                  await api.qbtDeleteTorrents([deleteTorrentTarget.hash], false);
+                  if (streamSession?.session.hash === deleteTorrentTarget.hash.toLowerCase()) {
+                    setStreamSession(null);
+                    setStreamStatus(null);
+                  }
+                  setDeleteTorrentTarget(null);
+                  queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+                  showToast("Removed from qBittorrent (files kept)");
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setDeletingTorrent(false);
+                }
+              }}
+            >
+              Remove from qBittorrent Only (Keep Files)
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deletingTorrent}
+              onClick={async () => {
+                if (!deleteTorrentTarget) return;
+                setDeletingTorrent(true);
+                try {
+                  await api.qbtDeleteTorrents([deleteTorrentTarget.hash], true);
+                  if (streamSession?.session.hash === deleteTorrentTarget.hash.toLowerCase()) {
+                    setStreamSession(null);
+                    setStreamStatus(null);
+                  }
+                  setDeleteTorrentTarget(null);
+                  queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+                  showToast("Deleted torrent and downloaded files");
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setDeletingTorrent(false);
+                }
+              }}
+            >
+              {deletingTorrent ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+              Delete Torrent &amp; Files from Disk
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Library Title Dialog */}
+      <Dialog
+        open={deleteLibraryOpen}
+        onOpenChange={(o) => !o && !deletingLibrary && setDeleteLibraryOpen(false)}
+      >
+        <DialogContent
+          className="max-w-md p-6"
+          onClose={() => !deletingLibrary && setDeleteLibraryOpen(false)}
+        >
+          <DialogHeader>
+            <DialogTitle>Remove &ldquo;{title}&rdquo;</DialogTitle>
+            <DialogDescription>
+              Choose whether to remove this title from your Watchflow library only or also delete its files from disk.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-4 flex flex-col gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deletingLibrary}
+              onClick={async () => {
+                if (!item) return;
+                setDeletingLibrary(true);
+                try {
+                  await api.removeMediaItems([item.id], true);
+                  await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+                  await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+                  setDeleteLibraryOpen(false);
+                  onBack();
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setDeletingLibrary(false);
+                }
+              }}
+            >
+              Remove from Library Only (Keep Files)
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deletingLibrary}
+              onClick={async () => {
+                if (!item) return;
+                setDeletingLibrary(true);
+                try {
+                  if (matchingTorrents.length > 0) {
+                    await api.qbtDeleteTorrents(
+                      matchingTorrents.map((t) => t.hash),
+                      true,
+                    );
+                  }
+                  await api.removeMediaItems([item.id], false);
+                  await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+                  await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+                  await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+                  setDeleteLibraryOpen(false);
+                  onBack();
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setDeletingLibrary(false);
+                }
+              }}
+            >
+              {deletingLibrary ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+              Delete Files from Disk &amp; Library
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Toast message={toastMessage} />
     </div>

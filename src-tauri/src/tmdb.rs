@@ -1316,3 +1316,32 @@ pub async fn fetch_person_filmography(
         filmography,
     })
 }
+
+#[derive(Deserialize)]
+struct FindByImdbResp {
+    #[serde(default)]
+    movie_results: Vec<FindMovieResult>,
+}
+
+#[derive(Deserialize)]
+struct FindMovieResult {
+    id: i64,
+}
+
+pub async fn find_movie_id_by_imdb(api_key: &str, imdb_id: &str) -> Option<i64> {
+    if api_key.trim().is_empty() || imdb_id.trim().is_empty() {
+        return None;
+    }
+    let client = http_client().ok()?;
+    let resp = client
+        .get(format!("{}/find/{}", TMDB_BASE, imdb_id.trim()))
+        .query(&[("api_key", api_key), ("external_source", "imdb_id")])
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let parsed: FindByImdbResp = resp.json().await.ok()?;
+    parsed.movie_results.into_iter().next().map(|m| m.id)
+}

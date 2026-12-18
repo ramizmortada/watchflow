@@ -23,8 +23,8 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { ScanResult } from "@/types";
 
@@ -76,8 +76,9 @@ export function SettingsView({
   const [qbtPassword, setQbtPassword] = useState("");
   const [ytsBaseUrl, setYtsBaseUrl] = useState("https://yts.pw");
   const [eztvBaseUrl, setEztvBaseUrl] = useState("https://eztvx.to");
-  const [subtitleLanguage, setSubtitleLanguage] = useState("English,Arabic");
+  const [subtitleLanguage, setSubtitleLanguage] = useState("Arabic,English");
   const [autoDownloadSubtitles, setAutoDownloadSubtitles] = useState(false);
+  const [subtitleDownloadMode, setSubtitleDownloadMode] = useState<"both" | "fallback">("both");
   const [subdlApiKey, setSubdlApiKey] = useState("");
   const [qbtTesting, setQbtTesting] = useState(false);
   const [qbtTestStatus, setQbtTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -116,8 +117,9 @@ export function SettingsView({
       setQbtPassword(settings.qbt_password || "");
       setYtsBaseUrl(settings.yts_base_url || "https://yts.pw");
       setEztvBaseUrl(settings.eztv_base_url || "https://eztvx.to");
-      setSubtitleLanguage(settings.subtitle_language || "English,Arabic");
+      setSubtitleLanguage(settings.subtitle_language || "Arabic,English");
       setAutoDownloadSubtitles(Boolean(settings.auto_download_subtitles));
+      setSubtitleDownloadMode(settings.subtitle_download_mode === "fallback" ? "fallback" : "both");
       setSubdlApiKey(settings.subdl_api_key || "");
     }
   }, [settings]);
@@ -145,6 +147,7 @@ export function SettingsView({
         eztv_base_url: eztvBaseUrl,
         subtitle_language: subtitleLanguage,
         auto_download_subtitles: autoDownloadSubtitles,
+        subtitle_download_mode: subtitleDownloadMode,
         subdl_api_key: subdlApiKey,
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
@@ -172,6 +175,7 @@ export function SettingsView({
         eztv_base_url: eztvBaseUrl,
         subtitle_language: subtitleLanguage,
         auto_download_subtitles: autoDownloadSubtitles,
+        subtitle_download_mode: subtitleDownloadMode,
         subdl_api_key: subdlApiKey,
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
@@ -642,42 +646,96 @@ export function SettingsView({
           </span>
         </div>
         <div className="space-y-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-medium">
-                Subtitles (SubDL)
-              </div>
-              <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Select the languages to display in the subtitle picker for Movies and TV Episodes.
-              </p>
+          <div>
+            <div className="text-sm font-medium">
+              Subtitles (SubDL)
             </div>
-            <GenreMultiSelect
-              title="Subtitle Languages"
-              allLabel="All Languages"
-              emptyLabel="No languages"
-              hideCounts
-              icon={<Globe className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />}
-              align="right"
-              selected={subtitleLanguage
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean)}
-              onChange={(next) =>
-                setSubtitleLanguage(next.length > 0 ? next.join(",") : "English,Arabic")
-              }
-              options={[
-                "English",
-                "Arabic",
-                "Spanish",
-                "French",
-                "German",
-                "Italian",
-                "Portuguese",
-                "Turkish",
-                "Dutch",
-              ].map((name) => ({ name, count: 0 }))}
-            />
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Set your Primary and Secondary subtitle languages. Streams automatically load Primary first (falling back to Secondary).
+            </p>
           </div>
+
+          {(() => {
+            const parts = subtitleLanguage
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+            const primaryLang = parts[0] || "Arabic";
+            const secondaryLang = parts[1] || "";
+            const langChoices = [
+              "Arabic",
+              "English",
+              "Spanish",
+              "French",
+              "German",
+              "Italian",
+              "Portuguese",
+              "Turkish",
+              "Dutch",
+              "Russian",
+              "Japanese",
+              "Korean",
+              "Chinese",
+            ];
+            const updateLangs = (nextPrimary: string, nextSecondary: string) => {
+              const list = [nextPrimary];
+              if (nextSecondary && nextSecondary !== nextPrimary) {
+                list.push(nextSecondary);
+              }
+              setSubtitleLanguage(list.join(","));
+            };
+            return (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium">Primary Language</label>
+                  <Select
+                    size="sm"
+                    value={primaryLang}
+                    onChange={(e) => updateLangs(e.target.value, secondaryLang)}
+                    className="w-full"
+                  >
+                    {langChoices.map((lang) => (
+                      <option key={lang} value={lang}>
+                        {lang}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium">Secondary Language</label>
+                  <Select
+                    size="sm"
+                    value={secondaryLang}
+                    onChange={(e) => updateLangs(primaryLang, e.target.value)}
+                    className="w-full"
+                  >
+                    <option value="">None</option>
+                    {langChoices
+                      .filter((l) => l !== primaryLang)
+                      .map((lang) => (
+                        <option key={lang} value={lang}>
+                          {lang}
+                        </option>
+                      ))}
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium">Auto-Download Mode</label>
+                  <Select
+                    size="sm"
+                    value={subtitleDownloadMode}
+                    onChange={(e) =>
+                      setSubtitleDownloadMode(e.target.value as "both" | "fallback")
+                    }
+                    className="w-full"
+                  >
+                    <option value="both">Download Both Languages</option>
+                    <option value="fallback">Primary, Fallback to Secondary</option>
+                  </Select>
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="space-y-1">
             <div className="flex items-center justify-between text-xs">
@@ -713,10 +771,10 @@ export function SettingsView({
           >
             <div className="space-y-0.5">
               <div className="text-xs font-medium">
-                Auto-download best matching subtitle when missing
+                Auto-download subtitles on download, stream, or open
               </div>
               <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                When opening a library movie without subtitles, automatically download the top match in your preferred language.
+                Automatically fetch matching subtitles in your Primary/Secondary languages when starting a download, streaming, or opening a library movie without subtitles.
               </p>
             </div>
             <span

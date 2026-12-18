@@ -26,6 +26,8 @@ pub struct AppSettings {
     pub subtitle_language: String,
     #[serde(default)]
     pub auto_download_subtitles: bool,
+    #[serde(default = "default_subtitle_download_mode")]
+    pub subtitle_download_mode: String, // "both" | "fallback"
     #[serde(default)]
     pub subdl_api_key: String,
 }
@@ -51,7 +53,11 @@ fn default_eztv_base_url() -> String {
 }
 
 fn default_subtitle_language() -> String {
-    "English,Arabic".to_string()
+    "Arabic,English".to_string()
+}
+
+fn default_subtitle_download_mode() -> String {
+    "both".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -409,4 +415,21 @@ pub struct TmdbPersonProfile {
     pub place_of_birth: Option<String>,
     pub profile_url: Option<String>,
     pub filmography: Vec<DiscoverItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StreamSession {
+    pub hash: String,
+    pub stream_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StreamBufferStatus {
+    pub ready: bool,
+    pub state: String,
+    pub progress_pct: f64,
+    pub downloaded_bytes: u64,
+    pub target_buffer_bytes: u64,
+    pub download_speed: u64,
+    pub file_path: Option<String>,
 }

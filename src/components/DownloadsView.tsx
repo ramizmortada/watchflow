@@ -1,4 +1,4 @@
-import { Component, type ReactNode, useEffect, useState } from "react";
+import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -17,6 +17,7 @@ import {
   Loader2,
   Pause,
   Play,
+  Radio,
   RefreshCw,
   Search,
   Settings,
@@ -26,7 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import type { TorrentItem, TmdbSearchCandidate } from "@/types";
+import type { DiscoverDetailTarget, StreamBufferStatus, StreamSession, TorrentItem, TmdbSearchCandidate } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -50,6 +51,7 @@ interface DownloadsViewProps {
   onSearchChange?: (q: string) => void;
   onOpenSettings: () => void;
   onOpenMedia?: (mediaId: number) => void;
+  onOpenDiscoverDetail?: (target: DiscoverDetailTarget) => void;
   onOpenYts?: () => void;
   onOpenDirector?: (director: string) => void;
 }
@@ -195,7 +197,7 @@ class DownloadsErrorBoundary extends Component<
   }
 }
 
-export function DownloadsView({ mediaType = "all", searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenYts, onOpenDirector }: DownloadsViewProps) {
+export function DownloadsView({ mediaType = "all", searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenDiscoverDetail, onOpenYts, onOpenDirector }: DownloadsViewProps) {
   return (
     <DownloadsErrorBoundary>
       <DownloadsViewInner
@@ -204,6 +206,7 @@ export function DownloadsView({ mediaType = "all", searchText, onSearchChange, o
         onSearchChange={onSearchChange}
         onOpenSettings={onOpenSettings}
         onOpenMedia={onOpenMedia}
+        onOpenDiscoverDetail={onOpenDiscoverDetail}
         onOpenYts={onOpenYts}
         onOpenDirector={onOpenDirector}
       />
@@ -211,7 +214,7 @@ export function DownloadsView({ mediaType = "all", searchText, onSearchChange, o
   );
 }
 
-function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenYts, onOpenDirector }: DownloadsViewProps) {
+function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenDiscoverDetail, onOpenYts, onOpenDirector }: DownloadsViewProps) {
   const queryClient = useQueryClient();
   const [initialFilters] = useState<SavedDownloadsFilters>(() => loadSavedDownloadsFilters());
   const [stateFilter, setStateFilter] = useState<StateFilter>(initialFilters.stateFilter);
@@ -246,6 +249,85 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
   }, [stateFilter, mediaTypeFilter, selectedGenres, selectedYear, sortBy]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [streamSession, setStreamSession] = useState<{
+    session: StreamSession;
+    title: string;
+  } | null>(null);
+  const [streamStatus, setStreamStatus] = useState<StreamBufferStatus | null>(null);
+  const [startingStreamHash, setStartingStreamHash] = useState<string | null>(null);
+  const streamLaunchedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!streamSession) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const st = await api.getStreamBufferStatus(streamSession.session.hash);
+        if (cancelled) return;
+        setStreamStatus(st);
+        if (st.ready && streamLaunchedRef.current !== streamSession.session.hash) {
+          streamLaunchedRef.current = streamSession.session.hash;
+          try {
+            await api.launchStreamPlayer(streamSession.session.stream_url, st.file_path);
+            setToast("Stream ready — launched player");
+          } catch (e) {
+            setToast(e instanceof Error ? e.message : String(e));
+          }
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setToast(e instanceof Error ? e.message : String(e));
+        }
+      }
+    };
+    poll();
+    const timer = setInterval(poll, 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [streamSession]);
+
+  async function handleStreamCard(item: TorrentItem) {
+    setStartingStreamHash(item.hash);
+    try {
+      const session = await api.streamExistingTorrent(
+        item.hash,
+        item.tmdb_id,
+        item.media_type,
+      );
+      streamLaunchedRef.current = null;
+      setStreamStatus(null);
+      setStreamSession({ session, title: item.title || item.name });
+      setToast(`Buffering stream for "${item.title || item.name}"...`);
+      refetchTorrents();
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStartingStreamHash(null);
+    }
+  }
+
+  function openTorrentTitlePage(item: TorrentItem) {
+    if (item.media_item_id && onOpenMedia) {
+      onOpenMedia(item.media_item_id);
+      return;
+    }
+    if (item.is_media && item.tmdb_id && onOpenDiscoverDetail) {
+      onOpenDiscoverDetail({
+        tmdbId: item.tmdb_id,
+        mediaType: item.media_type === "tv" ? "tv" : "movie",
+        title: item.title,
+        year: item.year,
+        posterSrc: localImageUrl(item.poster_local_path) ?? null,
+        overview: null,
+        director: item.director,
+        genres: item.genres,
+        runtime: item.runtime,
+        inLibraryId: item.media_item_id,
+      });
+    }
+  }
 
   // Magnet dialog
   const [magnetOpen, setMagnetOpen] = useState(false);
@@ -838,14 +920,12 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                   >
                     {/* Poster */}
                     <div
-                      onClick={() => {
-                        if (item.media_item_id && onOpenMedia) {
-                          onOpenMedia(item.media_item_id);
-                        }
-                      }}
+                      onClick={() => openTorrentTitlePage(item)}
                       className={cn(
                         "relative aspect-[2/3] w-full overflow-hidden bg-zinc-900",
-                        item.media_item_id && onOpenMedia && "cursor-pointer",
+                        ((item.media_item_id && onOpenMedia) ||
+                          (item.is_media && item.tmdb_id && onOpenDiscoverDetail)) &&
+                          "cursor-pointer",
                       )}
                     >
                       {posterSrc ? (
@@ -937,7 +1017,13 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                     <div className="flex flex-1 flex-col justify-between p-3 space-y-2.5">
                       <div>
                         <h3
-                          className="text-sm font-medium leading-tight text-[hsl(var(--foreground))] line-clamp-1"
+                          onClick={() => openTorrentTitlePage(item)}
+                          className={cn(
+                            "text-sm font-medium leading-tight text-[hsl(var(--foreground))] line-clamp-1",
+                            ((item.media_item_id && onOpenMedia) ||
+                              (item.is_media && item.tmdb_id && onOpenDiscoverDetail)) &&
+                              "cursor-pointer hover:text-[hsl(var(--primary))]",
+                          )}
                           title={item.name}
                         >
                           {item.title}
@@ -1051,6 +1137,59 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                             )}
                           </Button>
                         </Tooltip>
+                        {item.is_media && item.progress < 1 && (
+                          <Tooltip
+                            content={
+                              streamSession?.session.hash === item.hash.toLowerCase()
+                                ? streamLaunchedRef.current === streamSession.session.hash
+                                  ? "Open Player Again"
+                                  : `Buffering (${Math.round(streamStatus?.progress_pct ?? 0)}%)`
+                                : "Stream in Player"
+                            }
+                            side="top"
+                          >
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={
+                                streamSession?.session.hash === item.hash.toLowerCase()
+                                  ? "secondary"
+                                  : "ghost"
+                              }
+                              className="h-7 gap-1 px-2 text-sky-400 hover:text-sky-300"
+                              disabled={startingStreamHash === item.hash}
+                              onClick={() => {
+                                if (
+                                  streamSession?.session.hash === item.hash.toLowerCase() &&
+                                  streamStatus?.ready
+                                ) {
+                                  api.launchStreamPlayer(
+                                    streamSession.session.stream_url,
+                                    streamStatus.file_path,
+                                  );
+                                } else {
+                                  handleStreamCard(item);
+                                }
+                              }}
+                            >
+                              {startingStreamHash === item.hash ||
+                              (streamSession?.session.hash === item.hash.toLowerCase() &&
+                                !streamStatus?.ready) ? (
+                                <>
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  {streamSession?.session.hash === item.hash.toLowerCase() &&
+                                    streamStatus && (
+                                      <span className="font-mono text-[10px] tabular-nums">
+                                        {Math.round(streamStatus.progress_pct)}%
+                                      </span>
+                                    )}
+                                </>
+                              ) : (
+                                <Radio className="h-3.5 w-3.5" />
+                              )}
+                            </Button>
+                          </Tooltip>
+                        )}
                         <Tooltip content="Open Folder" side="top">
                           <Button
                             type="button"

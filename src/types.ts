@@ -12,6 +12,7 @@ export interface AppSettings {
   eztv_base_url: string;
   subtitle_language: string;
   auto_download_subtitles: boolean;
+  subtitle_download_mode: "both" | "fallback";
   subdl_api_key: string;
 }
 
@@ -331,4 +332,19 @@ export interface DiscoverDetailTarget {
   genres?: string[];
   runtime?: number | null;
   inLibraryId?: number | null;
+}
+
+export interface StreamSession {
+  hash: string;
+  stream_url: string;
+}
+
+export interface StreamBufferStatus {
+  ready: boolean;
+  state: string;
+  progress_pct: number;
+  downloaded_bytes: number;
+  target_buffer_bytes: number;
+  download_speed: number;
+  file_path: string | null;
 }

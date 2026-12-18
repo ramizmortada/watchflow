@@ -285,13 +285,22 @@ pub async fn download_subdl_subtitle(
     write_subtitle_next_to_video(video_file_path, language, &chosen_ext, &sub_bytes)
 }
 
+fn clean_video_path_str(video_file_path: &str) -> &str {
+    if video_file_path.to_lowercase().ends_with(".!qb") && video_file_path.len() > 4 {
+        &video_file_path[..video_file_path.len() - 4]
+    } else {
+        video_file_path
+    }
+}
+
 fn write_subtitle_next_to_video(
     video_file_path: &str,
     language: &str,
     ext: &str,
     bytes: &[u8],
 ) -> Result<String, String> {
-    let video_path = Path::new(video_file_path);
+    let cleaned = clean_video_path_str(video_file_path);
+    let video_path = Path::new(cleaned);
     let parent = video_path
         .parent()
         .ok_or_else(|| "Invalid video file path".to_string())?;
@@ -304,8 +313,118 @@ fn write_subtitle_next_to_video(
     let out_name = format!("{}.{}.{}", stem, code, ext);
     let out_path = parent.join(out_name);
 
+    let _ = std::fs::create_dir_all(parent);
     std::fs::write(&out_path, bytes)
         .map_err(|e| format!("Failed to write subtitle file: {}", e))?;
 
     Ok(out_path.to_string_lossy().to_string())
+}
+
+pub fn find_preferred_subtitle_on_disk(
+    video_file_path: &str,
+    subtitle_language: &str,
+) -> Option<String> {
+    let cleaned = clean_video_path_str(video_file_path);
+    let video_path = Path::new(cleaned);
+    let parent = video_path.parent()?;
+    let stem = video_path.file_stem()?.to_str()?;
+
+    for lang in subtitle_language.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let code = lang_code(lang);
+        for ext in ["srt", "ass", "vtt"] {
+            let candidate = parent.join(format!("{}.{}.{}", stem, code, ext));
+            if candidate.exists() {
+                return Some(candidate.to_string_lossy().to_string());
+            }
+        }
+    }
+    None
+}
+
+pub async fn auto_download_for_file(
+    subdl_api_key: &str,
+    subtitle_language: &str,
+    download_mode: &str,
+    tmdb_id: Option<i64>,
+    imdb_id: Option<&str>,
+    media_type: &str,
+    video_file_path: &str,
+    season: Option<i32>,
+    episode: Option<i32>,
+) -> Vec<String> {
+    if subdl_api_key.trim().is_empty() || (tmdb_id.is_none() && imdb_id.is_none()) {
+        return Vec::new();
+    }
+    let cleaned = clean_video_path_str(video_file_path);
+    let video_path = Path::new(cleaned);
+    let Some(parent) = video_path.parent() else {
+        return Vec::new();
+    };
+    let Some(stem) = video_path.file_stem().and_then(|s| s.to_str()) else {
+        return Vec::new();
+    };
+    let file_name = video_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(stem);
+
+    let langs: Vec<String> = subtitle_language
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .take(2)
+        .collect();
+    if langs.is_empty() {
+        return Vec::new();
+    }
+
+    let mut saved_paths = Vec::new();
+    for lang in langs {
+        let code = lang_code(&lang);
+        let existing = ["srt", "ass", "vtt"]
+            .iter()
+            .map(|ext| parent.join(format!("{}.{}.{}", stem, code, ext)))
+            .find(|p| p.exists());
+        if let Some(p) = existing {
+            saved_paths.push(p.to_string_lossy().to_string());
+            if download_mode == "fallback" {
+                break;
+            }
+            continue;
+        }
+
+        let Ok(mut list) = search_subdl(
+            subdl_api_key,
+            tmdb_id,
+            imdb_id,
+            media_type,
+            season,
+            episode,
+            &lang,
+            file_name,
+        )
+        .await
+        else {
+            continue;
+        };
+
+        list.sort_by(|a, b| {
+            b.match_score
+                .cmp(&a.match_score)
+                .then_with(|| b.rating.cmp(&a.rating))
+        });
+
+        if let Some(best) = list.into_iter().next() {
+            if let Ok(saved) =
+                download_subdl_subtitle(&best.download_url, cleaned, &lang, season, episode).await
+            {
+                saved_paths.push(saved);
+                if download_mode == "fallback" {
+                    break;
+                }
+            }
+        }
+    }
+
+    saved_paths
 }

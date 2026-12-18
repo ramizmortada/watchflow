@@ -13,6 +13,8 @@ import type {
   MediaQuery,
   MoodUpdateItem,
   ScanResult,
+  StreamBufferStatus,
+  StreamSession,
   SubtitleOption,
   TmdbPersonProfile,
   TmdbPosterOption,
@@ -261,21 +263,25 @@ export const api = {
   setLaunchAtStartup: (enabled: boolean) =>
     invoke<boolean>("set_launch_at_startup", { enabled }),
   searchSubtitles: (params: {
-    mediaId: number;
+    mediaId?: number | null;
+    tmdbId?: number | null;
+    mediaType?: string | null;
     filePath: string;
     season?: number | null;
     episode?: number | null;
     language?: string | null;
   }) =>
     invoke<SubtitleOption[]>("search_subtitles", {
-      mediaId: params.mediaId,
+      mediaId: params.mediaId ?? null,
+      tmdbId: params.tmdbId ?? null,
+      mediaType: params.mediaType ?? null,
       filePath: params.filePath,
       season: params.season ?? null,
       episode: params.episode ?? null,
       language: params.language ?? null,
     }),
   downloadSubtitle: (params: {
-    mediaId: number;
+    mediaId?: number | null;
     filePath: string;
     downloadUrl: string;
     language: string;
@@ -283,11 +289,60 @@ export const api = {
     episode?: number | null;
   }) =>
     invoke<string>("download_subtitle", {
-      mediaId: params.mediaId,
+      mediaId: params.mediaId ?? null,
       filePath: params.filePath,
       downloadUrl: params.downloadUrl,
       language: params.language,
       season: params.season ?? null,
       episode: params.episode ?? null,
+    }),
+  resolveTmdbMovieByImdb: (params: {
+    imdbId: string;
+    title: string;
+    year?: number | null;
+  }) =>
+    invoke<number | null>("resolve_tmdb_movie_by_imdb", {
+      imdbId: params.imdbId,
+      title: params.title,
+      year: params.year ?? null,
+    }),
+  startTorrentStream: (params: {
+    magnet: string;
+    savePath?: string | null;
+    torrentUrl?: string | null;
+    hash?: string | null;
+    title?: string | null;
+    year?: number | null;
+    resolution?: string | null;
+    tmdbId?: number | null;
+    mediaType?: string | null;
+  }) =>
+    invoke<StreamSession>("start_torrent_stream", {
+      magnet: params.magnet,
+      savePath: params.savePath ?? null,
+      torrentUrl: params.torrentUrl ?? null,
+      hash: params.hash ?? null,
+      title: params.title ?? null,
+      year: params.year ?? null,
+      resolution: params.resolution ?? null,
+      tmdbId: params.tmdbId ?? null,
+      mediaType: params.mediaType ?? null,
+    }),
+  getStreamBufferStatus: (hash: string) =>
+    invoke<StreamBufferStatus>("get_stream_buffer_status", { hash }),
+  streamExistingTorrent: (
+    hash: string,
+    tmdbId?: number | null,
+    mediaType?: string | null,
+  ) =>
+    invoke<StreamSession>("stream_existing_torrent", {
+      hash,
+      tmdbId: tmdbId ?? null,
+      mediaType: mediaType ?? null,
+    }),
+  launchStreamPlayer: (streamUrl: string, filePath?: string | null) =>
+    invoke<void>("launch_stream_player", {
+      streamUrl,
+      filePath: filePath ?? null,
     }),
 };

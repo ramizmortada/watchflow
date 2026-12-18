@@ -649,7 +649,7 @@ impl Database {
             .optional()
             .map_err(|e| e.to_string())?
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "English,Arabic".to_string());
+            .unwrap_or_else(|| "Arabic,English".to_string());
 
         let auto_download_subtitles = conn
             .query_row(
@@ -660,7 +660,18 @@ impl Database {
             .optional()
             .map_err(|e| e.to_string())?
             .map(|v| v == "true")
-            .unwrap_or(false);
+            .unwrap_or(true);
+
+        let subtitle_download_mode = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'subtitle_download_mode'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .filter(|s| s == "both" || s == "fallback")
+            .unwrap_or_else(|| "both".to_string());
 
         let subdl_api_key = conn
             .query_row(
@@ -686,6 +697,7 @@ impl Database {
             eztv_base_url,
             subtitle_language,
             auto_download_subtitles,
+            subtitle_download_mode,
             subdl_api_key,
         })
     }
@@ -768,6 +780,12 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('auto_download_subtitles', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![if settings.auto_download_subtitles { "true" } else { "false" }],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('subtitle_download_mode', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.subtitle_download_mode.trim()],
         )
         .map_err(|e| e.to_string())?;
         conn.execute(

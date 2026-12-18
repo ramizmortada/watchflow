@@ -5,6 +5,7 @@ mod models;
 mod parser;
 mod qbittorrent;
 mod scanner;
+mod stream;
 mod subtitles;
 mod tmdb;
 mod tv_search;
@@ -13,9 +14,10 @@ mod yts;
 use db::Database;
 use models::{
     AiChatMessage, AiChatResponse, AppSettings, DiscoverItem, FilterOptions, MediaDetail,
-    MediaItem, MediaQuery, ScanProgress, ScanResult, SubtitleOption, TmdbPersonProfile,
-    TmdbPosterOption, TmdbSearchCandidate, TmdbTvEpisode, TmdbTvSeason, TorrentItem, TorrentMetadataPreview, UnifiedTorrentOption,
-    WantToDownloadItem, WatchedFolder, YtsMovie,
+    MediaItem, MediaQuery, ScanProgress, ScanResult, StreamBufferStatus, StreamSession,
+    SubtitleOption, TmdbPersonProfile, TmdbPosterOption, TmdbSearchCandidate, TmdbTvEpisode,
+    TmdbTvSeason, TorrentItem, TorrentMetadataPreview, UnifiedTorrentOption, WantToDownloadItem,
+    WatchedFolder, YtsMovie,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::PathBuf;
@@ -34,6 +36,7 @@ pub struct AppState {
     pub qbt_client: reqwest::Client,
     pub qbt_matching: Arc<AtomicBool>,
     pub qbt_search_sem: Arc<tokio::sync::Semaphore>,
+    pub stream_port: u16,
 }
 
 struct ScanGuard<'a>(&'a AtomicBool);
@@ -592,19 +595,115 @@ struct DetectedPlayer {
     path: String,
 }
 
+#[cfg(windows)]
+fn detect_registry_video_player() -> Option<DetectedPlayer> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER,
+        KEY_READ, REG_SZ, REG_VALUE_TYPE,
+    };
+
+    unsafe fn read_reg_sz(root: HKEY, subkey: &str, value_name: Option<&str>) -> Option<String> {
+        let sub_w: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+        let val_w: Vec<u16> = value_name
+            .unwrap_or("")
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(root, PCWSTR(sub_w.as_ptr()), 0, KEY_READ, &mut hkey).is_err() {
+            return None;
+        }
+        let mut dtype = REG_VALUE_TYPE::default();
+        let mut buf_bytes = vec![0u8; 1024];
+        let mut cb_data = buf_bytes.len() as u32;
+        let val_ptr = if value_name.is_some() {
+            PCWSTR(val_w.as_ptr())
+        } else {
+            PCWSTR::null()
+        };
+        let ok = RegQueryValueExW(
+            hkey,
+            val_ptr,
+            None,
+            Some(&mut dtype),
+            Some(buf_bytes.as_mut_ptr()),
+            Some(&mut cb_data),
+        )
+        .is_ok();
+        let _ = RegCloseKey(hkey);
+        if !ok || dtype != REG_SZ || cb_data < 2 {
+            return None;
+        }
+        let u16_slice = std::slice::from_raw_parts(
+            buf_bytes.as_ptr() as *const u16,
+            (cb_data as usize) / 2,
+        );
+        let s = String::from_utf16_lossy(u16_slice)
+            .trim_end_matches('\0')
+            .trim()
+            .to_string();
+        if s.is_empty() { None } else { Some(s) }
+    }
+
+    for ext in [".mp4", ".mkv"] {
+        let choice_key = format!(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\{}\\UserChoice",
+            ext
+        );
+        let Some(prog_id) = (unsafe { read_reg_sz(HKEY_CURRENT_USER, &choice_key, Some("ProgId")) })
+        else {
+            continue;
+        };
+        let cmd_key = format!("{}\\shell\\open\\command", prog_id);
+        let Some(cmd) = (unsafe { read_reg_sz(HKEY_CLASSES_ROOT, &cmd_key, None) }) else {
+            continue;
+        };
+        let exe = if let Some(rest) = cmd.strip_prefix('"') {
+            rest.split('"').next().unwrap_or("").trim().to_string()
+        } else {
+            cmd.split_whitespace().next().unwrap_or("").trim().to_string()
+        };
+        if !exe.is_empty()
+            && exe.to_lowercase().ends_with(".exe")
+            && !exe.to_lowercase().contains("rundll32")
+            && PathBuf::from(&exe).exists()
+        {
+            let name = PathBuf::from(&exe)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Default Player")
+                .to_string();
+            return Some(DetectedPlayer { name, path: exe });
+        }
+    }
+    None
+}
+
 #[tauri::command]
 fn detect_video_players() -> Vec<DetectedPlayer> {
     let mut found = Vec::new();
-    let mut candidates: Vec<(&str, PathBuf)> = vec![
-        ("PotPlayer (64-bit)", PathBuf::from(r"C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe")),
-        ("PotPlayer (32-bit)", PathBuf::from(r"C:\Program Files (x86)\DAUM\PotPlayer\PotPlayerMini.exe")),
-        ("VLC Media Player", PathBuf::from(r"C:\Program Files\VideoLAN\VLC\vlc.exe")),
-        ("VLC Media Player (32-bit)", PathBuf::from(r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe")),
-        ("mpv", PathBuf::from(r"C:\Program Files\mpv\mpv.exe")),
-        ("MPC-HC", PathBuf::from(r"C:\Program Files\MPC-HC\mpc-hc64.exe")),
-        ("MPC-HC (K-Lite)", PathBuf::from(r"C:\Program Files\K-Lite Codec Pack\MPC-HC64\mpc-hc64.exe")),
-        ("MPC-BE", PathBuf::from(r"C:\Program Files\MPC-BE x64\mpc-be64.exe")),
-    ];
+    let mut seen_paths = std::collections::HashSet::new();
+
+    #[cfg(windows)]
+    if let Some(reg_player) = detect_registry_video_player() {
+        seen_paths.insert(reg_player.path.to_lowercase());
+        found.push(reg_player);
+    }
+
+    let mut candidates: Vec<(&str, PathBuf)> = Vec::new();
+    for drive in ["C:", "D:"] {
+        candidates.push(("PotPlayer (64-bit)", PathBuf::from(format!(r"{}\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe", drive))));
+        candidates.push(("PotPlayer (64-bit)", PathBuf::from(format!(r"{}\Program Files\PotPlayer\PotPlayerMini64.exe", drive))));
+        candidates.push(("PotPlayer (32-bit)", PathBuf::from(format!(r"{}\Program Files (x86)\DAUM\PotPlayer\PotPlayerMini.exe", drive))));
+        candidates.push(("PotPlayer (32-bit)", PathBuf::from(format!(r"{}\Program Files (x86)\PotPlayer\PotPlayerMini.exe", drive))));
+        candidates.push(("VLC Media Player", PathBuf::from(format!(r"{}\Program Files\VideoLAN\VLC\vlc.exe", drive))));
+        candidates.push(("VLC Media Player (32-bit)", PathBuf::from(format!(r"{}\Program Files (x86)\VideoLAN\VLC\vlc.exe", drive))));
+        candidates.push(("mpv", PathBuf::from(format!(r"{}\Program Files\mpv\mpv.exe", drive))));
+        candidates.push(("MPC-HC", PathBuf::from(format!(r"{}\Program Files\MPC-HC\mpc-hc64.exe", drive))));
+        candidates.push(("MPC-HC (K-Lite)", PathBuf::from(format!(r"{}\Program Files\K-Lite Codec Pack\MPC-HC64\mpc-hc64.exe", drive))));
+        candidates.push(("MPC-BE", PathBuf::from(format!(r"{}\Program Files\MPC-BE x64\mpc-be64.exe", drive))));
+    }
 
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         let base = PathBuf::from(local_app_data);
@@ -614,10 +713,13 @@ fn detect_video_players() -> Vec<DetectedPlayer> {
 
     for (name, path) in candidates {
         if path.exists() {
-            found.push(DetectedPlayer {
-                name: name.to_string(),
-                path: path.to_string_lossy().to_string(),
-            });
+            let p_str = path.to_string_lossy().to_string();
+            if seen_paths.insert(p_str.to_lowercase()) {
+                found.push(DetectedPlayer {
+                    name: name.to_string(),
+                    path: p_str,
+                });
+            }
         }
     }
     found
@@ -740,7 +842,7 @@ async fn qbt_add_magnet(
             && (!t_str.trim().is_empty() || tmdb_id.is_some())
             && !settings.tmdb_api_key.trim().is_empty()
         {
-            if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
+        if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
                 &settings.tmdb_api_key,
                 &state.cache_dir,
                 &h,
@@ -754,6 +856,15 @@ async fn qbt_add_magnet(
             {
                 let _ = state.db.upsert_torrent_match(&m);
             }
+        }
+        if !is_paused && !h.trim().is_empty() {
+            spawn_auto_subtitles_for_torrent(
+                state.db.clone(),
+                state.qbt_client.clone(),
+                h,
+                tmdb_id,
+                Some(mt.to_string()),
+            );
         }
     }
 
@@ -1429,7 +1540,9 @@ async fn get_tmdb_tv_season_episodes(
 #[tauri::command]
 async fn search_subtitles(
     state: State<'_, AppState>,
-    media_id: i64,
+    media_id: Option<i64>,
+    tmdb_id: Option<i64>,
+    media_type: Option<String>,
     file_path: String,
     season: Option<i32>,
     episode: Option<i32>,
@@ -1440,16 +1553,28 @@ async fn search_subtitles(
         return Err("Add a SubDL API key in Settings to search subtitles.".to_string());
     }
 
-    let detail = state.db.get_media_detail(media_id)?;
-    let tmdb_id = detail.item.tmdb_id;
-    let media_type = detail.item.media_type.as_str();
-    let imdb_id = if let Some(tid) = tmdb_id {
-        tmdb::get_imdb_id(&settings.tmdb_api_key, tid, media_type).await
+    let (resolved_tmdb_id, resolved_mt, fallback_title) = if let Some(mid) = media_id {
+        let detail = state.db.get_media_detail(mid)?;
+        (
+            detail.item.tmdb_id.or(tmdb_id),
+            detail.item.media_type,
+            detail.item.title,
+        )
+    } else {
+        (
+            tmdb_id,
+            media_type.unwrap_or_else(|| "movie".to_string()),
+            String::new(),
+        )
+    };
+
+    let imdb_id = if let Some(tid) = resolved_tmdb_id {
+        tmdb::get_imdb_id(&settings.tmdb_api_key, tid, &resolved_mt).await
     } else {
         None
     };
 
-    if tmdb_id.is_none() && imdb_id.is_none() {
+    if resolved_tmdb_id.is_none() && imdb_id.is_none() {
         return Err("Title has no TMDB match yet. Use Fix Match first.".to_string());
     }
 
@@ -1459,13 +1584,13 @@ async fn search_subtitles(
     let file_name = std::path::Path::new(&file_path)
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or(&detail.item.title);
+        .unwrap_or(&fallback_title);
 
     let mut list = subtitles::search_subdl(
         &settings.subdl_api_key,
-        tmdb_id,
+        resolved_tmdb_id,
         imdb_id.as_deref(),
-        media_type,
+        &resolved_mt,
         season,
         episode,
         &lang,
@@ -1484,7 +1609,7 @@ async fn search_subtitles(
 #[tauri::command]
 async fn download_subtitle(
     state: State<'_, AppState>,
-    media_id: i64,
+    media_id: Option<i64>,
     file_path: String,
     download_url: String,
     language: String,
@@ -1494,7 +1619,9 @@ async fn download_subtitle(
     let saved_path =
         subtitles::download_subdl_subtitle(&download_url, &file_path, &language, season, episode)
             .await?;
-    state.db.mark_file_has_subtitles(media_id, &file_path)?;
+    if let Some(mid) = media_id {
+        let _ = state.db.mark_file_has_subtitles(mid, &file_path);
+    }
     Ok(saved_path)
 }
 
@@ -1609,6 +1736,421 @@ async fn search_torrents_for_title(
     Ok(out)
 }
 
+fn extract_magnet_btih(magnet: &str) -> Option<String> {
+    let lower = magnet.to_lowercase();
+    let idx = lower.find("xt=urn:btih:")?;
+    let rest = &lower[idx + "xt=urn:btih:".len()..];
+    let hash: String = rest.chars().take_while(|c| *c != '&').collect();
+    if hash.is_empty() { None } else { Some(hash) }
+}
+
+#[tauri::command]
+async fn resolve_tmdb_movie_by_imdb(
+    state: State<'_, AppState>,
+    imdb_id: String,
+    title: String,
+    year: Option<i32>,
+) -> Result<Option<i64>, String> {
+    let settings = state.db.get_settings()?;
+    if let Some(id) = tmdb::find_movie_id_by_imdb(&settings.tmdb_api_key, &imdb_id).await {
+        return Ok(Some(id));
+    }
+    if !title.trim().is_empty() && !settings.tmdb_api_key.trim().is_empty() {
+        if let Ok(candidates) =
+            tmdb::search_candidates(&settings.tmdb_api_key, &title, "movie", year).await
+        {
+            return Ok(candidates.into_iter().next().map(|c| c.tmdb_id));
+        }
+    }
+    Ok(None)
+}
+
+fn spawn_auto_subtitles_for_torrent(
+    db: Arc<Database>,
+    qbt_client: reqwest::Client,
+    hash: String,
+    tmdb_id_hint: Option<i64>,
+    media_type_hint: Option<String>,
+) {
+    let hash_lc = hash.trim().to_lowercase();
+    if hash_lc.is_empty() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let Ok(settings) = db.get_settings() else {
+            return;
+        };
+        if !settings.auto_download_subtitles || settings.subdl_api_key.trim().is_empty() {
+            return;
+        }
+
+        // Wait up to 30s for qBittorrent to resolve the main video file path
+        let mut resolved_file = None;
+        for _ in 0..20 {
+            if let Ok(r) = stream::resolve_main_video_file(&qbt_client, &db, &hash_lc).await {
+                if r.file_path.parent().map(|p| p.exists()).unwrap_or(false) {
+                    resolved_file = Some(r);
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        }
+
+        let Some(resolved) = resolved_file else {
+            return;
+        };
+        let file_path_str = resolved.file_path.to_string_lossy().to_string();
+
+        let cached_match = db.get_torrent_match(&hash_lc).ok().flatten();
+        let tmdb_id = tmdb_id_hint.or_else(|| cached_match.as_ref().and_then(|m| m.tmdb_id));
+        let media_type = media_type_hint
+            .or_else(|| cached_match.as_ref().map(|m| m.media_type.clone()))
+            .unwrap_or_else(|| "movie".to_string());
+
+        let parsed = parser::parse_media_path(
+            &resolved.file_path,
+            std::path::Path::new(""),
+            if media_type == "tv" { "tv" } else { "movie" },
+        );
+        let imdb_id = if let Some(tid) = tmdb_id {
+            tmdb::get_imdb_id(&settings.tmdb_api_key, tid, &media_type).await
+        } else {
+            None
+        };
+
+        let _ = subtitles::auto_download_for_file(
+            &settings.subdl_api_key,
+            &settings.subtitle_language,
+            &settings.subtitle_download_mode,
+            tmdb_id,
+            imdb_id.as_deref(),
+            &media_type,
+            &file_path_str,
+            parsed.season,
+            parsed.episode,
+        )
+        .await;
+    });
+}
+
+#[tauri::command]
+async fn start_torrent_stream(
+    state: State<'_, AppState>,
+    magnet: String,
+    save_path: Option<String>,
+    torrent_url: Option<String>,
+    hash: Option<String>,
+    title: Option<String>,
+    year: Option<i32>,
+    resolution: Option<String>,
+    tmdb_id: Option<i64>,
+    media_type: Option<String>,
+) -> Result<StreamSession, String> {
+    let settings = state.db.get_settings()?;
+    let mt = media_type.as_deref().unwrap_or("movie");
+
+    let resolved_hash = hash
+        .filter(|h| !h.trim().is_empty())
+        .or_else(|| extract_magnet_btih(&magnet))
+        .ok_or_else(|| "Could not determine torrent info-hash for streaming.".to_string())?
+        .to_lowercase();
+
+    let effective_save_path = match save_path.filter(|s| !s.trim().is_empty()) {
+        Some(sp) => Some(sp),
+        None => {
+            let folders = state.db.list_folders().unwrap_or_default();
+            folders
+                .into_iter()
+                .find(|f| f.media_hint == mt)
+                .map(|f| f.path)
+        }
+    };
+
+    let mut added_via_torrent = false;
+    if let Some(ref t_url) = torrent_url {
+        if !t_url.trim().is_empty() {
+            if let Ok(bytes) = yts::download_torrent_bytes(t_url).await {
+                let fname = format!("{}.torrent", resolved_hash);
+                if qbittorrent::add_torrent_bytes_ext(
+                    &state.qbt_client,
+                    &settings,
+                    bytes,
+                    &fname,
+                    effective_save_path.as_deref(),
+                    false,
+                    true,
+                )
+                .await
+                .is_ok()
+                {
+                    added_via_torrent = true;
+                }
+            }
+        }
+    }
+
+    if !added_via_torrent {
+        qbittorrent::add_magnet_ext(
+            &state.qbt_client,
+            &settings,
+            &magnet,
+            effective_save_path.as_deref(),
+            false,
+            None,
+            true,
+        )
+        .await?;
+    }
+
+    // Ensure sequential + first/last piece priority & active state if torrent already existed
+    let _ = qbittorrent::ensure_sequential_download(&state.qbt_client, &settings, &resolved_hash)
+        .await;
+    let _ = qbittorrent::resume_torrents(
+        &state.qbt_client,
+        &settings,
+        &[resolved_hash.clone()],
+    )
+    .await;
+
+    if let Some(t_str) = title {
+        if !t_str.trim().is_empty() || tmdb_id.is_some() {
+            if !settings.tmdb_api_key.trim().is_empty() {
+                if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
+                    &settings.tmdb_api_key,
+                    &state.cache_dir,
+                    &resolved_hash,
+                    &t_str,
+                    mt,
+                    year,
+                    resolution,
+                    tmdb_id,
+                )
+                .await
+                {
+                    let _ = state.db.upsert_torrent_match(&m);
+                }
+            }
+        }
+    }
+
+    spawn_auto_subtitles_for_torrent(
+        state.db.clone(),
+        state.qbt_client.clone(),
+        resolved_hash.clone(),
+        tmdb_id,
+        Some(mt.to_string()),
+    );
+
+    Ok(StreamSession {
+        stream_url: format!("http://127.0.0.1:{}/stream/{}", state.stream_port, resolved_hash),
+        hash: resolved_hash,
+    })
+}
+
+#[tauri::command]
+async fn stream_existing_torrent(
+    state: State<'_, AppState>,
+    hash: String,
+    tmdb_id: Option<i64>,
+    media_type: Option<String>,
+) -> Result<StreamSession, String> {
+    let settings = state.db.get_settings()?;
+    let hash_lc = hash.trim().to_lowercase();
+    if hash_lc.is_empty() {
+        return Err("Missing torrent hash.".to_string());
+    }
+    let _ = qbittorrent::ensure_sequential_download(&state.qbt_client, &settings, &hash_lc).await;
+    qbittorrent::resume_torrents(&state.qbt_client, &settings, &[hash_lc.clone()]).await?;
+    spawn_auto_subtitles_for_torrent(
+        state.db.clone(),
+        state.qbt_client.clone(),
+        hash_lc.clone(),
+        tmdb_id,
+        media_type,
+    );
+    Ok(StreamSession {
+        stream_url: format!("http://127.0.0.1:{}/stream/{}", state.stream_port, hash_lc),
+        hash: hash_lc,
+    })
+}
+
+#[tauri::command]
+async fn get_stream_buffer_status(
+    state: State<'_, AppState>,
+    hash: String,
+) -> Result<StreamBufferStatus, String> {
+    let settings = state.db.get_settings()?;
+    let hash_lc = hash.trim().to_lowercase();
+    let (qbt_state, dl_speed) =
+        qbittorrent::get_torrent_basic_state(&state.qbt_client, &settings, &hash_lc)
+            .await
+            .unwrap_or_else(|_| ("connecting".to_string(), 0));
+
+    let Ok(resolved) = stream::resolve_main_video_file(&state.qbt_client, &state.db, &hash_lc).await
+    else {
+        return Ok(StreamBufferStatus {
+            ready: false,
+            state: qbt_state,
+            progress_pct: 0.0,
+            downloaded_bytes: 0,
+            target_buffer_bytes: 20 * 1024 * 1024,
+            download_speed: dl_speed,
+            file_path: None,
+        });
+    };
+
+    let target_buffer_bytes = (resolved.file_size / 33)
+        .clamp(8 * 1024 * 1024, 20 * 1024 * 1024)
+        .min(resolved.file_size);
+    let downloaded_bytes =
+        ((resolved.file_progress.clamp(0.0, 1.0)) * resolved.file_size as f64) as u64;
+
+    let mut head_ready = resolved.file_progress >= 0.99;
+    if !head_ready {
+        if let Ok(pieces) =
+            qbittorrent::get_torrent_piece_states(&state.qbt_client, &settings, &hash_lc).await
+        {
+            if !pieces.is_empty() {
+                let first_piece = (resolved.file_offset / resolved.piece_size) as usize;
+                let last_piece =
+                    ((resolved.file_offset + resolved.file_size.saturating_sub(1)) / resolved.piece_size)
+                        as usize;
+                let head_end = (first_piece + 2).min(last_piece);
+                head_ready = (first_piece..=head_end)
+                    .all(|idx| pieces.get(idx).copied().unwrap_or(0) == 2);
+            } else {
+                head_ready = true;
+            }
+        } else {
+            head_ready = true;
+        }
+    }
+
+    let ready = resolved.file_path.exists()
+        && ((downloaded_bytes >= target_buffer_bytes && head_ready)
+            || resolved.file_progress >= 0.99);
+    let progress_pct = if target_buffer_bytes == 0 {
+        100.0
+    } else {
+        ((downloaded_bytes as f64 / target_buffer_bytes as f64) * 100.0).min(100.0)
+    };
+
+    Ok(StreamBufferStatus {
+        ready,
+        state: qbt_state,
+        progress_pct,
+        downloaded_bytes,
+        target_buffer_bytes,
+        download_speed: dl_speed,
+        file_path: Some(resolved.file_path.to_string_lossy().to_string()),
+    })
+}
+
+fn spawn_player_with_optional_sub(
+    player_exe: &str,
+    stream_url: &str,
+    sub_path: Option<&str>,
+) -> Result<(), String> {
+    let mut cmd = Command::new(player_exe);
+    cmd.arg(stream_url);
+    if let Some(sub) = sub_path {
+        let exe_lc = player_exe.to_lowercase();
+        if exe_lc.contains("potplayer") {
+            cmd.arg(format!("/sub={}", sub));
+        } else if exe_lc.contains("mpc-") {
+            cmd.arg("/sub").arg(sub);
+        } else if exe_lc.contains("vlc") || exe_lc.contains("mpv") {
+            cmd.arg(format!("--sub-file={}", sub));
+        }
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Failed to launch player '{}': {}", player_exe, e))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn launch_stream_player(
+    state: State<'_, AppState>,
+    stream_url: String,
+    file_path: Option<String>,
+) -> Result<(), String> {
+    let settings = state.db.get_settings()?;
+    let configured = settings.player_path.trim().to_string();
+    let mut sub_path = file_path
+        .as_deref()
+        .and_then(|fp| subtitles::find_preferred_subtitle_on_disk(fp, &settings.subtitle_language));
+
+    if sub_path.is_none()
+        && settings.auto_download_subtitles
+        && !settings.subdl_api_key.trim().is_empty()
+    {
+        if let Some(ref fp) = file_path {
+            let hash_from_url = stream_url
+                .rsplit('/')
+                .next()
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty());
+            let cached_match = hash_from_url
+                .as_deref()
+                .and_then(|h| state.db.get_torrent_match(h).ok().flatten());
+            let tmdb_id = cached_match.as_ref().and_then(|m| m.tmdb_id);
+            let media_type = cached_match
+                .as_ref()
+                .map(|m| m.media_type.clone())
+                .unwrap_or_else(|| "movie".to_string());
+            let parsed = parser::parse_media_path(
+                std::path::Path::new(fp),
+                std::path::Path::new(""),
+                if media_type == "tv" { "tv" } else { "movie" },
+            );
+            let imdb_id = if let Some(tid) = tmdb_id {
+                tmdb::get_imdb_id(&settings.tmdb_api_key, tid, &media_type).await
+            } else {
+                None
+            };
+            let downloaded = subtitles::auto_download_for_file(
+                &settings.subdl_api_key,
+                &settings.subtitle_language,
+                &settings.subtitle_download_mode,
+                tmdb_id,
+                imdb_id.as_deref(),
+                &media_type,
+                fp,
+                parsed.season,
+                parsed.episode,
+            )
+            .await;
+            sub_path = downloaded.into_iter().next();
+        }
+    }
+
+    if !configured.is_empty() && PathBuf::from(&configured).exists() {
+        return spawn_player_with_optional_sub(&configured, &stream_url, sub_path.as_deref());
+    }
+
+    // If System Default is selected, try detected media players first because HTTP URLs otherwise open in a browser
+    for candidate in detect_video_players() {
+        if PathBuf::from(&candidate.path).exists() {
+            return spawn_player_with_optional_sub(
+                &candidate.path,
+                &stream_url,
+                sub_path.as_deref(),
+            );
+        }
+    }
+
+    if let Some(fp) = file_path {
+        #[cfg(target_os = "windows")]
+        Command::new("cmd")
+            .args(["/C", "start", "", &fp])
+            .spawn()
+            .map_err(|e| format!("Failed to open file: {}", e))?;
+        return Ok(());
+    }
+
+    Err("No external video player found. Configure VLC, mpv, or PotPlayer in Settings to stream.".to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1637,6 +2179,11 @@ pub fn run() {
 
             let db = Arc::new(Database::init(db_path).expect("failed to initialize sqlite db"));
             let qbt_client = qbittorrent::build_client().expect("failed to build qbt http client");
+            let stream_server = tauri::async_runtime::block_on(stream::start_server(
+                db.clone(),
+                qbt_client.clone(),
+            ))
+            .expect("failed to start local stream server");
             let state = AppState {
                 db,
                 cache_dir,
@@ -1647,6 +2194,7 @@ pub fn run() {
                 qbt_client,
                 qbt_matching: Arc::new(AtomicBool::new(false)),
                 qbt_search_sem: Arc::new(tokio::sync::Semaphore::new(2)),
+                stream_port: stream_server.port,
             };
             let _ = refresh_watchers(app.handle(), &state);
             let _ = folder_icon::ensure_thumb_provider_registered();
@@ -1725,6 +2273,11 @@ pub fn run() {
             set_launch_at_startup,
             search_subtitles,
             download_subtitle,
+            start_torrent_stream,
+            stream_existing_torrent,
+            get_stream_buffer_status,
+            launch_stream_player,
+            resolve_tmdb_movie_by_imdb,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

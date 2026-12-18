@@ -254,7 +254,8 @@ async fn check_torrent_files_is_media(
 pub fn build_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .cookie_store(true)
-        .timeout(std::time::Duration::from_secs(10))
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {}", e))
 }
@@ -269,7 +270,12 @@ fn base_url(settings: &AppSettings) -> String {
 }
 
 fn friendly_connect_err(url: &str, err: reqwest::Error) -> String {
-    if err.is_connect() || err.is_timeout() {
+    if err.is_timeout() {
+        format!(
+            "qBittorrent at {} timed out responding. Try again in a moment.",
+            url
+        )
+    } else if err.is_connect() {
         format!(
             "Could not connect to qBittorrent at {}. Make sure qBittorrent is running and WebUI is enabled in Tools -> Options -> Web UI.",
             url
@@ -432,20 +438,36 @@ pub async fn list_torrents_enriched(
             }
             if m.is_media && m.runtime.is_none() && pending_jobs.len() < 25 {
                 if let Some(tid) = m.tmdb_id {
-                    pending_jobs.push(PendingMatchJob {
-                        hash: raw.hash.clone(),
-                        name: raw.name.clone(),
-                        category: raw.category.clone(),
-                        parsed_title: m.title.clone(),
-                        parsed_media_type: m.media_type.clone(),
-                        parsed_year: m.year,
-                        parsed_resolution: m.resolution.clone(),
-                        reclassify_only: false,
-                        backfill_tmdb: Some((tid, m.media_type.clone())),
+                    static BACKFILL_ATTEMPTED: std::sync::OnceLock<
+                        std::sync::Mutex<std::collections::HashSet<String>>,
+                    > = std::sync::OnceLock::new();
+                    let set = BACKFILL_ATTEMPTED.get_or_init(|| {
+                        std::sync::Mutex::new(std::collections::HashSet::new())
                     });
+                    let should_try = set
+                        .lock()
+                        .map(|mut g| g.insert(raw.hash.to_lowercase()))
+                        .unwrap_or(false);
+                    if should_try {
+                        pending_jobs.push(PendingMatchJob {
+                            hash: raw.hash.clone(),
+                            name: raw.name.clone(),
+                            category: raw.category.clone(),
+                            parsed_title: m.title.clone(),
+                            parsed_media_type: m.media_type.clone(),
+                            parsed_year: m.year,
+                            parsed_resolution: m.resolution.clone(),
+                            reclassify_only: false,
+                            backfill_tmdb: Some((tid, m.media_type.clone())),
+                        });
+                    }
                 }
             }
-            if !m.files_checked && m.media_item_id.is_none() && pending_jobs.len() < 25 {
+            if !m.files_checked
+                && m.media_item_id.is_none()
+                && m.tmdb_id.is_none()
+                && pending_jobs.len() < 25
+            {
                 if is_likely_non_media_name(&raw.name, &raw.category) {
                     m.is_media = false;
                 }
@@ -806,6 +828,18 @@ pub async fn add_magnet(
     paused: bool,
     category: Option<&str>,
 ) -> Result<(), String> {
+    add_magnet_ext(client, settings, magnet, save_path, paused, category, false).await
+}
+
+pub async fn add_magnet_ext(
+    client: &reqwest::Client,
+    settings: &AppSettings,
+    magnet: &str,
+    save_path: Option<&str>,
+    paused: bool,
+    category: Option<&str>,
+    sequential: bool,
+) -> Result<(), String> {
     let url = base_url(settings);
     let endpoint = format!("{}/api/v2/torrents/add", url);
     let paused_str = if paused { "true" } else { "false" };
@@ -815,6 +849,11 @@ pub async fn add_magnet(
             .text("urls", magnet.to_string())
             .text("paused", paused_str.to_string())
             .text("stopped", paused_str.to_string());
+        if sequential {
+            form = form
+                .text("sequentialDownload", "true".to_string())
+                .text("firstLastPiecePrio", "true".to_string());
+        }
         if let Some(sp) = save_path {
             if !sp.trim().is_empty() {
                 form = form.text("savepath", sp.trim().to_string());
@@ -853,6 +892,27 @@ pub async fn add_torrent_bytes(
     save_path: Option<&str>,
     paused: bool,
 ) -> Result<(), String> {
+    add_torrent_bytes_ext(
+        client,
+        settings,
+        torrent_bytes,
+        filename,
+        save_path,
+        paused,
+        false,
+    )
+    .await
+}
+
+pub async fn add_torrent_bytes_ext(
+    client: &reqwest::Client,
+    settings: &AppSettings,
+    torrent_bytes: Vec<u8>,
+    filename: &str,
+    save_path: Option<&str>,
+    paused: bool,
+    sequential: bool,
+) -> Result<(), String> {
     let url = base_url(settings);
     let endpoint = format!("{}/api/v2/torrents/add", url);
     let paused_str = if paused { "true" } else { "false" };
@@ -866,6 +926,11 @@ pub async fn add_torrent_bytes(
             .part("torrents", part)
             .text("paused", paused_str.to_string())
             .text("stopped", paused_str.to_string());
+        if sequential {
+            form = form
+                .text("sequentialDownload", "true".to_string())
+                .text("firstLastPiecePrio", "true".to_string());
+        }
         if let Some(sp) = save_path {
             if !sp.trim().is_empty() {
                 form = form.text("savepath", sp.trim().to_string());
@@ -887,6 +952,163 @@ pub async fn add_torrent_bytes(
 
     if !resp.status().is_success() {
         return Err(format!("Failed to add .torrent file ({})", resp.status()));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct QbtStreamFile {
+    #[serde(default)]
+    pub index: i32,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub progress: f64,
+    #[serde(default)]
+    pub priority: i32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct QbtTorrentProperties {
+    #[serde(default)]
+    pub save_path: String,
+    #[serde(default)]
+    pub piece_size: u64,
+    #[serde(default)]
+    pub pieces_num: usize,
+    #[serde(default)]
+    pub total_size: u64,
+    #[serde(default)]
+    pub dl_speed: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct QbtTorrentInfoFlags {
+    #[serde(default)]
+    seq_dl: bool,
+    #[serde(default)]
+    f_l_piece_prio: bool,
+    #[serde(default)]
+    dlspeed: u64,
+    #[serde(default)]
+    state: String,
+}
+
+async fn get_authed_json<T: serde::de::DeserializeOwned>(
+    client: &reqwest::Client,
+    settings: &AppSettings,
+    endpoint: &str,
+    query: &[(&str, &str)],
+) -> Result<T, String> {
+    let url = base_url(settings);
+    let full = format!("{}{}", url, endpoint);
+    let mut resp = client
+        .get(&full)
+        .query(query)
+        .send()
+        .await
+        .map_err(|e| friendly_connect_err(&url, e))?;
+    if resp.status() == StatusCode::FORBIDDEN {
+        login(client, settings).await?;
+        resp = client
+            .get(&full)
+            .query(query)
+            .send()
+            .await
+            .map_err(|e| friendly_connect_err(&url, e))?;
+    }
+    if !resp.status().is_success() {
+        return Err(format!("qBittorrent API {} returned {}", endpoint, resp.status()));
+    }
+    resp.json::<T>().await.map_err(|e| e.to_string())
+}
+
+pub async fn get_torrent_files(
+    client: &reqwest::Client,
+    settings: &AppSettings,
+    hash: &str,
+) -> Result<Vec<QbtStreamFile>, String> {
+    get_authed_json(client, settings, "/api/v2/torrents/files", &[("hash", hash)]).await
+}
+
+pub async fn get_torrent_properties(
+    client: &reqwest::Client,
+    settings: &AppSettings,
+    hash: &str,
+) -> Result<QbtTorrentProperties, String> {
+    get_authed_json(
+        client,
+        settings,
+        "/api/v2/torrents/properties",
+        &[("hash", hash)],
+    )
+    .await
+}
+
+pub async fn get_torrent_piece_states(
+    client: &reqwest::Client,
+    settings: &AppSettings,
+    hash: &str,
+) -> Result<Vec<i32>, String> {
+    get_authed_json(
+        client,
+        settings,
+        "/api/v2/torrents/pieceStates",
+        &[("hash", hash)],
+    )
+    .await
+}
+
+pub async fn get_torrent_basic_state(
+    client: &reqwest::Client,
+    settings: &AppSettings,
+    hash: &str,
+) -> Result<(String, u64), String> {
+    let list: Vec<QbtTorrentInfoFlags> = get_authed_json(
+        client,
+        settings,
+        "/api/v2/torrents/info",
+        &[("hashes", hash)],
+    )
+    .await?;
+    Ok(list
+        .into_iter()
+        .next()
+        .map(|i| (i.state, i.dlspeed))
+        .unwrap_or_else(|| ("unknown".to_string(), 0)))
+}
+
+pub async fn ensure_sequential_download(
+    client: &reqwest::Client,
+    settings: &AppSettings,
+    hash: &str,
+) -> Result<(), String> {
+    let list: Vec<QbtTorrentInfoFlags> = get_authed_json(
+        client,
+        settings,
+        "/api/v2/torrents/info",
+        &[("hashes", hash)],
+    )
+    .await?;
+    let Some(info) = list.into_iter().next() else {
+        return Ok(());
+    };
+    let url = base_url(settings);
+    if !info.seq_dl {
+        let _ = client
+            .post(format!("{}/api/v2/torrents/toggleSequentialDownload", url))
+            .form(&[("hashes", hash)])
+            .send()
+            .await;
+    }
+    if !info.f_l_piece_prio {
+        let _ = client
+            .post(format!("{}/api/v2/torrents/toggleFirstLastPiecePrio", url))
+            .form(&[("hashes", hash)])
+            .send()
+            .await;
     }
     Ok(())
 }

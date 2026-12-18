@@ -1885,6 +1885,7 @@ export function App() {
                 switchTab("settings");
               }}
               onOpenMedia={(id) => openDetail(id)}
+              onOpenDiscoverDetail={openDiscoverDetail}
               onOpenYts={() => switchTab("yts")}
               onOpenDirector={openDirectorPage}
             />
@@ -1900,6 +1901,7 @@ export function App() {
                 switchTab("settings");
               }}
               onOpenMedia={(id) => openDetail(id)}
+              onOpenDiscoverDetail={openDiscoverDetail}
             />
           ) : tab === "settings" ? (
             <SettingsView
