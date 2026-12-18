@@ -546,6 +546,30 @@ export function MediaDetailView({
     [matchingTorrents],
   );
 
+  const activeTorrentSeasons = useMemo(() => {
+    const set = new Set<number>();
+    for (const t of inProgressTorrents) {
+      const { season } = parseTorrentSeasonEpisode(t.name);
+      if (season !== null) set.add(season);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [inProgressTorrents]);
+
+  const filteredInProgressTorrents = useMemo(() => {
+    const q = activeSearchQuery.trim().toLowerCase();
+    return inProgressTorrents.filter((t) => {
+      const paused = isTorrentPaused(t.state);
+      if (activeStatusFilter === "downloading" && paused) return false;
+      if (activeStatusFilter === "paused" && !paused) return false;
+      if (activeSeasonFilter !== "all") {
+        const { season } = parseTorrentSeasonEpisode(t.name);
+        if (String(season ?? "") !== activeSeasonFilter) return false;
+      }
+      if (q && !t.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [inProgressTorrents, activeStatusFilter, activeSeasonFilter, activeSearchQuery]);
+
   const activeTorrent = useMemo(
     () => inProgressTorrents[0] ?? null,
     [inProgressTorrents],
@@ -1183,30 +1207,6 @@ export function MediaDetailView({
   const extraLocalFiles = seasonFiles
     .filter((f) => !matchedFileIds.has(f.id))
     .sort((a, b) => (a.episode ?? 9999) - (b.episode ?? 9999));
-
-  const activeTorrentSeasons = useMemo(() => {
-    const set = new Set<number>();
-    for (const t of inProgressTorrents) {
-      const { season } = parseTorrentSeasonEpisode(t.name);
-      if (season !== null) set.add(season);
-    }
-    return Array.from(set).sort((a, b) => a - b);
-  }, [inProgressTorrents]);
-
-  const filteredInProgressTorrents = useMemo(() => {
-    const q = activeSearchQuery.trim().toLowerCase();
-    return inProgressTorrents.filter((t) => {
-      const paused = isTorrentPaused(t.state);
-      if (activeStatusFilter === "downloading" && paused) return false;
-      if (activeStatusFilter === "paused" && !paused) return false;
-      if (activeSeasonFilter !== "all") {
-        const { season } = parseTorrentSeasonEpisode(t.name);
-        if (String(season ?? "") !== activeSeasonFilter) return false;
-      }
-      if (q && !t.name.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [inProgressTorrents, activeStatusFilter, activeSeasonFilter, activeSearchQuery]);
 
   const hasEpisodesTab = mediaType === "tv" || (isInLibrary && files.length > 0);
   const resolvedSectionTab: "episodes" | "active" | "downloads" =
