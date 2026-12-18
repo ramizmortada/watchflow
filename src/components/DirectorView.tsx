@@ -16,6 +16,7 @@ import {
 import { api } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { DiscoverMediaCard } from "@/components/DiscoverMediaCard";
+import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
@@ -32,6 +33,7 @@ interface DirectorViewProps {
   onBack: () => void;
   onOpenMedia: (id: number) => void;
   onOpenDiscoverDetail: (target: DiscoverDetailTarget) => void;
+  onLibraryContextMenu?: (e: React.MouseEvent, mediaId: number) => void;
 }
 
 export function DirectorView({
@@ -40,6 +42,7 @@ export function DirectorView({
   onBack,
   onOpenMedia,
   onOpenDiscoverDetail,
+  onLibraryContextMenu,
 }: DirectorViewProps) {
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<
@@ -49,6 +52,11 @@ export function DirectorView({
   const [selectedYear, setSelectedYear] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    item: DiscoverItem;
+  } | null>(null);
   const { toast, showToast } = useToast(2600);
 
   const {
@@ -399,10 +407,31 @@ export function DirectorView({
                 )
               }
               onToggleWishlist={() => toggleWishlist(item)}
+              onContextMenu={(e) => {
+                if (item.in_library_id && onLibraryContextMenu) {
+                  onLibraryContextMenu(e, item.in_library_id);
+                } else {
+                  setContextMenu({ x: e.clientX, y: e.clientY, item });
+                }
+              }}
             />
           );
         })}
       </div>
+
+      {contextMenu && (
+        <DiscoverContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.item.title}
+          inLibraryId={contextMenu.item.in_library_id}
+          inWishlist={contextMenu.item.in_wishlist}
+          onClose={() => setContextMenu(null)}
+          onOpenDetail={() => openDiscoverItem(contextMenu.item)}
+          onOpenLibrary={onOpenMedia}
+          onToggleWishlist={() => toggleWishlist(contextMenu.item)}
+        />
+      )}
     </div>
   );
 }

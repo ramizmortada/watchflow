@@ -14,6 +14,7 @@ import {
 import { api } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, MediaItem, YtsMovie } from "@/types";
 import { DiscoverMediaCard } from "@/components/DiscoverMediaCard";
+import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -86,6 +87,7 @@ interface YtsSearchViewProps {
   onOpenSettings: () => void;
   onOpenMedia: (mediaId: number) => void;
   onOpenDiscoverDetail: (target: DiscoverDetailTarget) => void;
+  onLibraryContextMenu?: (e: React.MouseEvent, mediaId: number) => void;
 }
 
 function normalizeTitle(s: string): string {
@@ -104,6 +106,7 @@ export function YtsSearchView({
   onOpenSettings,
   onOpenMedia,
   onOpenDiscoverDetail,
+  onLibraryContextMenu,
 }: YtsSearchViewProps) {
   const [initial] = useState<SavedYtsFilters>(() => loadSavedYtsFilters());
   const [ytsStatus, setYtsStatus] = useState<YtsStatusFilter>(initial.status);
@@ -111,6 +114,12 @@ export function YtsSearchView({
   const [ytsYear, setYtsYear] = useState(initial.year);
   const [ytsSort, setYtsSort] = useState(initial.sort);
   const [openingMovieId, setOpeningMovieId] = useState<number | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    movie: YtsMovie;
+    libMatch: MediaItem | undefined;
+  } | null>(null);
 
   async function openYtsTitlePage(movie: YtsMovie, libMatch?: MediaItem) {
     if (libMatch) {
@@ -426,10 +435,29 @@ export function YtsSearchView({
                     prev.includes(g) ? prev.filter((x) => x !== g) : [...prev, g],
                   )
                 }
+                onContextMenu={(e) => {
+                  if (libMatch && onLibraryContextMenu) {
+                    onLibraryContextMenu(e, libMatch.id);
+                  } else {
+                    setContextMenu({ x: e.clientX, y: e.clientY, movie, libMatch });
+                  }
+                }}
               />
             );
           })}
         </div>
+      )}
+
+      {contextMenu && (
+        <DiscoverContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.movie.title}
+          inLibraryId={contextMenu.libMatch?.id ?? null}
+          onClose={() => setContextMenu(null)}
+          onOpenDetail={() => openYtsTitlePage(contextMenu.movie, contextMenu.libMatch)}
+          onOpenLibrary={onOpenMedia}
+        />
       )}
     </div>
   );

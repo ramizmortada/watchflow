@@ -19,6 +19,7 @@ import { Input } from "./ui/input";
 import { MediaTypeBadge } from "./ui/media-type-badge";
 import { Toast, useToast } from "./ui/toast";
 import { Tooltip } from "./ui/tooltip";
+import { DiscoverContextMenu } from "./DiscoverContextMenu";
 import { cn } from "../lib/utils";
 
 interface WantToDownloadViewProps {
@@ -28,6 +29,11 @@ interface WantToDownloadViewProps {
   onOpenDetail?: (id: number) => void;
   onOpenDiscoverDetail: (target: DiscoverDetailTarget) => void;
   onOpenDirector?: (director: string) => void;
+  onLibraryContextMenu?: (
+    e: React.MouseEvent,
+    tmdbId: number,
+    mediaType: "movie" | "tv",
+  ) => boolean;
 }
 
 function toDetailTarget(item: WantToDownloadItem): DiscoverDetailTarget {
@@ -50,10 +56,16 @@ export function WantToDownloadView({
   onSearchChange,
   onOpenDiscoverDetail,
   onOpenDirector,
+  onLibraryContextMenu,
 }: WantToDownloadViewProps) {
   const queryClient = useQueryClient();
   const [checking, setChecking] = useState(false);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    item: WantToDownloadItem;
+  } | null>(null);
   const { toast: toastMessage, showToast } = useToast(3000);
 
   const {
@@ -208,6 +220,13 @@ export function WantToDownloadView({
               <div
                 key={key}
                 onClick={() => onOpenDiscoverDetail(toDetailTarget(item))}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  if (onLibraryContextMenu?.(e, item.tmdb_id, item.media_type)) {
+                    return;
+                  }
+                  setContextMenu({ x: e.clientX, y: e.clientY, item });
+                }}
                 className={`group flex cursor-pointer flex-col overflow-hidden rounded-xl border transition ${
                   item.is_available
                     ? "border-emerald-500/35 bg-emerald-500/[0.04] hover:border-emerald-400/60"
@@ -359,6 +378,21 @@ export function WantToDownloadView({
             );
           })}
         </div>
+      )}
+
+      {contextMenu && (
+        <DiscoverContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.item.title}
+          director={contextMenu.item.director}
+          inWishlist={true}
+          wishlistLabel="Remove from Notifying"
+          onClose={() => setContextMenu(null)}
+          onOpenDetail={() => onOpenDiscoverDetail(toDetailTarget(contextMenu.item))}
+          onOpenDirector={onOpenDirector}
+          onToggleWishlist={() => handleRemove(contextMenu.item)}
+        />
       )}
 
       <Toast message={toastMessage} />

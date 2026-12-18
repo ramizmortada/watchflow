@@ -17,6 +17,7 @@ import {
   Flame,
   FolderOpen,
   HardDrive,
+  Image as ImageIcon,
   Layers,
   Loader2,
   Pause,
@@ -55,6 +56,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
+import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 import { Input } from "@/components/ui/input";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Select } from "@/components/ui/select";
@@ -268,6 +270,7 @@ export function MediaDetailView({
   const [activeSearchQuery, setActiveSearchQuery] = useState("");
 
   const [fixMatchOpen, setFixMatchOpen] = useState(false);
+  const [changePosterOpen, setChangePosterOpen] = useState(false);
   const [activeSeason, setActiveSeason] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [showDownloadOptions, setShowDownloadOptions] = useState(false);
@@ -1302,14 +1305,24 @@ export function MediaDetailView({
                       </Button>
                     )}
                     {isInLibrary && item && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setFixMatchOpen(true)}
-                      >
-                        <Wrench className="h-3.5 w-3.5" />
-                        Fix Match
-                      </Button>
+                      <>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setFixMatchOpen(true)}
+                        >
+                          <Wrench className="h-3.5 w-3.5" />
+                          Fix Match
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setChangePosterOpen(true)}
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          Change Poster
+                        </Button>
+                      </>
                     )}
                     {(playTarget || activeTorrentSubPath) && mediaType === "movie" && (
                       <Button
@@ -2918,15 +2931,23 @@ export function MediaDetailView({
       )}
 
       {item && (
-        <FixMatchDialog
-          open={fixMatchOpen}
-          onOpenChange={setFixMatchOpen}
-          mediaId={item.id}
-          initialTitle={item.title}
-          initialType={item.media_type}
-          initialYear={item.year}
-          onMatched={refresh}
-        />
+        <>
+          <FixMatchDialog
+            open={fixMatchOpen}
+            onOpenChange={setFixMatchOpen}
+            mediaId={item.id}
+            initialTitle={item.title}
+            initialType={item.media_type}
+            initialYear={item.year}
+            onMatched={refresh}
+          />
+          <ChangePosterDialog
+            item={item}
+            open={changePosterOpen}
+            onOpenChange={setChangePosterOpen}
+            onUpdated={refresh}
+          />
+        </>
       )}
 
       <DeleteConfirmDialog

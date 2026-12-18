@@ -27,6 +27,7 @@ export interface DiscoverMediaCardProps {
   onSelectYear?: (year: number) => void;
   onToggleGenre?: (genre: string) => void;
   onToggleWishlist?: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
 }
 
 export function DiscoverMediaCard({
@@ -43,9 +44,16 @@ export function DiscoverMediaCard({
   onSelectYear,
   onToggleGenre,
   onToggleWishlist,
+  onContextMenu,
 }: DiscoverMediaCardProps) {
   return (
     <div
+      onContextMenu={(e) => {
+        if (onContextMenu) {
+          e.preventDefault();
+          onContextMenu(e);
+        }
+      }}
       className={cn(
         "group flex flex-col overflow-hidden rounded-xl border transition-colors",
         item.in_library_id

@@ -44,6 +44,7 @@ import {
   Table2,
   Trash2,
   Tv,
+  User,
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
@@ -99,6 +100,7 @@ interface SavedFilters {
   director: string;
   year: string;
   watchStatus: string;
+  moodWatchStatus: string;
   mood: string;
   sortBy: `${SortField}:${SortDirection}`;
 }
@@ -112,6 +114,7 @@ function loadSavedFilters(): SavedFilters {
     director: "all",
     year: "all",
     watchStatus: "all",
+    moodWatchStatus: "all",
     mood: "all",
     sortBy: "added_at:desc",
   };
@@ -126,6 +129,8 @@ function loadSavedFilters(): SavedFilters {
         : "all";
     const rawStatus = typeof parsed.watchStatus === "string" ? parsed.watchStatus : "all";
     const watchStatus = rawStatus === "up_next" ? "to_watch" : rawStatus;
+    const moodWatchStatus =
+      typeof parsed.moodWatchStatus === "string" ? parsed.moodWatchStatus : "all";
     const sortBy =
       typeof parsed.sortBy === "string" && parsed.sortBy.includes(":")
         ? (parsed.sortBy as `${SortField}:${SortDirection}`)
@@ -145,6 +150,7 @@ function loadSavedFilters(): SavedFilters {
       director: typeof parsed.director === "string" ? parsed.director : "all",
       year: typeof parsed.year === "string" ? parsed.year : "all",
       watchStatus,
+      moodWatchStatus,
       mood: typeof parsed.mood === "string" ? parsed.mood : "all",
       sortBy,
     };
@@ -343,7 +349,9 @@ export function App() {
   const [genres, setGenres] = useState<string[]>(initialFilters.genres);
   const [year, setYear] = useState<string>(initialFilters.year);
   const [watchStatus, setWatchStatus] = useState(initialFilters.watchStatus);
+  const [moodWatchStatus, setMoodWatchStatus] = useState(initialFilters.moodWatchStatus);
   const [mood, setMood] = useState(initialFilters.mood);
+  const effectiveWatchStatus = mood !== "all" ? moodWatchStatus : watchStatus;
   const [moodsOpen, setMoodsOpen] = useState(true);
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [discoverOpen, setDiscoverOpen] = useState(true);
@@ -366,6 +374,7 @@ export function App() {
       director: "all",
       year,
       watchStatus,
+      moodWatchStatus,
       mood,
       sortBy,
     };
@@ -374,7 +383,7 @@ export function App() {
     } catch {
       // ignore storage quota errors
     }
-  }, [tab, mediaTypeFilter, search, genres, year, watchStatus, mood, sortBy]);
+  }, [tab, mediaTypeFilter, search, genres, year, watchStatus, moodWatchStatus, mood, sortBy]);
 
   const [sortField, sortDir] = sortBy.split(":") as [SortField, SortDirection];
 
@@ -387,11 +396,11 @@ export function App() {
       genres: genres.length > 0 ? genres : undefined,
       year: isSingleYear ? Number(year) : undefined,
       decade: isDecade ? Number(year.slice(0, 4)) : undefined,
-      watch_status: watchStatus !== "all" ? watchStatus : undefined,
+      watch_status: effectiveWatchStatus !== "all" ? effectiveWatchStatus : undefined,
       mood: mood !== "all" ? mood : undefined,
       sort_by: "added_desc",
     };
-  }, [tab, mediaTypeFilter, search, genres, year, watchStatus, mood]);
+  }, [tab, mediaTypeFilter, search, genres, year, effectiveWatchStatus, mood]);
 
   const { data: allItems = [] } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
@@ -533,7 +542,7 @@ export function App() {
       if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
         return false;
       }
-      if (watchStatus !== "all" && item.watch_status !== watchStatus) {
+      if (effectiveWatchStatus !== "all" && item.watch_status !== effectiveWatchStatus) {
         return false;
       }
       if (mood !== "all" && item.mood !== mood) {
@@ -600,7 +609,7 @@ export function App() {
         .sort((a, b) => a.name.localeCompare(b.name)),
       years: Array.from(yearSet).sort((a, b) => b - a),
     };
-  }, [allItems, tab, mediaTypeFilter, watchStatus, mood, search, genres, year]);
+  }, [allItems, tab, mediaTypeFilter, effectiveWatchStatus, mood, search, genres, year]);
 
   // Listen for live scan progress events across all tabs
   useEffect(() => {
@@ -747,7 +756,6 @@ export function App() {
       if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
         continue;
       }
-      if (watchStatus !== "all" && item.watch_status !== watchStatus) continue;
       counts.all += 1;
       if (item.mood in counts) {
         counts[item.mood as keyof typeof counts] += 1;
@@ -756,34 +764,34 @@ export function App() {
       }
     }
     return counts;
-  }, [allItems, tab, mediaTypeFilter, watchStatus]);
+  }, [allItems, tab, mediaTypeFilter]);
 
   const mediaTypeCounts = useMemo(() => {
     let all = 0;
     let movie = 0;
     let tv = 0;
     for (const item of allItems) {
-      if (watchStatus !== "all" && item.watch_status !== watchStatus) continue;
+      if (effectiveWatchStatus !== "all" && item.watch_status !== effectiveWatchStatus) continue;
       if (mood !== "all" && item.mood !== mood) continue;
       all += 1;
       if (item.media_type === "tv") tv += 1;
       else movie += 1;
     }
     return { all, movie, tv };
-  }, [allItems, watchStatus, mood]);
+  }, [allItems, effectiveWatchStatus, mood]);
 
   const hasActiveFilters =
     search !== "" ||
     genres.length > 0 ||
     year !== "all" ||
-    (mood !== "all" && watchStatus !== "all");
+    (mood !== "all" && moodWatchStatus !== "all");
 
   function clearFilters() {
     setSearch("");
     setGenres([]);
     setYear("all");
     if (mood !== "all") {
-      setWatchStatus("all");
+      setMoodWatchStatus("all");
     }
   }
 
@@ -1674,6 +1682,14 @@ export function App() {
                   }
                 />
               )}
+            {selectedId === null && discoverDetailTarget === null && directorTarget !== null && (
+              <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
+                <User className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" />
+                <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                  {directorTarget}
+                </span>
+              </div>
+            )}
             {(selectedId !== null || discoverDetailTarget !== null) && (() => {
               const detailItem =
                 selectedId !== null ? allItems.find((i) => i.id === selectedId) ?? null : null;
@@ -1723,13 +1739,7 @@ export function App() {
                 side="bottom"
               >
                 <Button
-                  variant={mood === "uncategorized" ? "secondary" : "ghost"}
-                  size="sm"
-                  className={
-                    mood === "uncategorized"
-                      ? undefined
-                      : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
-                  }
+                  variant={mood === "uncategorized" ? "secondary" : "outline"}
                   disabled={categorizingMoods}
                   onClick={handleAutoCategorizeMoods}
                 >
@@ -1930,6 +1940,10 @@ export function App() {
               onBack={goBack}
               onOpenMedia={(id) => openDetail(id)}
               onOpenDiscoverDetail={openDiscoverDetail}
+              onLibraryContextMenu={(e, mediaId) => {
+                const found = allItems.find((i) => i.id === mediaId);
+                if (found) setContextMenu({ x: e.clientX, y: e.clientY, item: found });
+              }}
             />
           ) : tab === "discover" ? (
             <DiscoverView
@@ -1945,6 +1959,10 @@ export function App() {
               onOpenMedia={(id) => openDetail(id)}
               onOpenDiscoverDetail={openDiscoverDetail}
               onOpenDirector={openDirectorPage}
+              onLibraryContextMenu={(e, mediaId) => {
+                const found = allItems.find((i) => i.id === mediaId);
+                if (found) setContextMenu({ x: e.clientX, y: e.clientY, item: found });
+              }}
             />
           ) : tab === "wishlist" ? (
             <WantToDownloadView
@@ -1954,6 +1972,14 @@ export function App() {
               onOpenDetail={(id) => openDetail(id)}
               onOpenDiscoverDetail={openDiscoverDetail}
               onOpenDirector={openDirectorPage}
+              onLibraryContextMenu={(e, tmdbId, mt) => {
+                const found = allItems.find((i) => i.tmdb_id === tmdbId && i.media_type === mt);
+                if (found) {
+                  setContextMenu({ x: e.clientX, y: e.clientY, item: found });
+                  return true;
+                }
+                return false;
+              }}
             />
           ) : tab === "downloads" ? (
             <DownloadsView
@@ -1982,6 +2008,10 @@ export function App() {
               }}
               onOpenMedia={(id) => openDetail(id)}
               onOpenDiscoverDetail={openDiscoverDetail}
+              onLibraryContextMenu={(e, mediaId) => {
+                const found = allItems.find((i) => i.id === mediaId);
+                if (found) setContextMenu({ x: e.clientX, y: e.clientY, item: found });
+              }}
             />
           ) : tab === "settings" ? (
             <SettingsView
@@ -2343,10 +2373,12 @@ export function App() {
                       aiOpen ? "hidden" : "hidden 2xl:flex",
                     )}
                   >
-                    <StatusFilterSelect
-                      value={watchStatus}
-                      onChange={setWatchStatus}
-                    />
+                    {mood !== "all" && (
+                      <StatusFilterSelect
+                        value={moodWatchStatus}
+                        onChange={setMoodWatchStatus}
+                      />
+                    )}
                     <GenreMultiSelect
                       selected={genres}
                       onChange={setGenres}
@@ -2361,6 +2393,8 @@ export function App() {
 
                   <Select
                     size="sm"
+                    align="right"
+                    menuClassName="max-h-none overflow-visible"
                     value={sortBy}
                     onChange={(e) =>
                       setSortBy(e.target.value as `${SortField}:${SortDirection}`)
@@ -2374,14 +2408,14 @@ export function App() {
                     <option value="title:desc">Title (Z–A)</option>
                     <option value="director:asc">Director (A–Z)</option>
                     <option value="director:desc">Director (Z–A)</option>
-                    {watchStatus !== "to_watch" &&
-                      watchStatus !== "untracked" && (
+                    {effectiveWatchStatus !== "to_watch" &&
+                      effectiveWatchStatus !== "untracked" && (
                         <>
                           <option value="last_watched_at:desc">Last Watched (Newest)</option>
                           <option value="last_watched_at:asc">Last Watched (Oldest)</option>
                         </>
                       )}
-                    {watchStatus === "all" && (
+                    {effectiveWatchStatus === "all" && (
                       <option value="watch_status:asc">Status</option>
                     )}
                     {mediaTypeFilter === "all" && (
@@ -2395,7 +2429,7 @@ export function App() {
                   {/* Collapsed Filters Popover on far right when AI sidebar is open or window is narrower */}
                   {(() => {
                     const collapsedFilterCount =
-                      (watchStatus !== "all" ? 1 : 0) +
+                      (mood !== "all" && moodWatchStatus !== "all" ? 1 : 0) +
                       (genres.length > 0 ? 1 : 0) +
                       (year !== "all" ? 1 : 0);
                     return (
@@ -2438,14 +2472,18 @@ export function App() {
                               )}
                             </div>
                             <div className="grid grid-cols-[64px_1fr] items-center gap-2">
-                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                                Status
-                              </span>
-                              <StatusFilterSelect
-                                value={watchStatus}
-                                onChange={setWatchStatus}
-                                className="w-full"
-                              />
+                              {mood !== "all" && (
+                                <>
+                                  <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                                    Status
+                                  </span>
+                                  <StatusFilterSelect
+                                    value={moodWatchStatus}
+                                    onChange={setMoodWatchStatus}
+                                    className="w-full"
+                                  />
+                                </>
+                              )}
                               <span className="text-xs text-[hsl(var(--muted-foreground))]">
                                 Genres
                               </span>
@@ -2507,10 +2545,10 @@ export function App() {
                   selectedIds={selectedIds}
                   onToggleSelect={toggleSelectId}
                   hideTypeColumn={mediaTypeFilter !== "all"}
-                  hideStatusColumn={watchStatus !== "all"}
+                  hideStatusColumn={effectiveWatchStatus !== "all"}
                   hideLastWatchedColumn={
-                    watchStatus === "to_watch" ||
-                    watchStatus === "untracked"
+                    effectiveWatchStatus === "to_watch" ||
+                    effectiveWatchStatus === "untracked"
                   }
                   dimWatched={dimWatched}
                   onSelectMediaType={(type) => setMediaTypeFilter(type)}

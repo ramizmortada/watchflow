@@ -14,6 +14,7 @@ import {
 import { api } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { DiscoverMediaCard } from "@/components/DiscoverMediaCard";
+import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -33,6 +34,7 @@ interface DiscoverViewProps {
   onOpenMedia: (id: number) => void;
   onOpenDiscoverDetail: (target: DiscoverDetailTarget) => void;
   onOpenDirector?: (director: string) => void;
+  onLibraryContextMenu?: (e: React.MouseEvent, mediaId: number) => void;
 }
 
 const DISCOVER_FILTERS_KEY = "watchflow_discover_filters";
@@ -76,6 +78,7 @@ export function DiscoverView({
   onOpenMedia,
   onOpenDiscoverDetail,
   onOpenDirector,
+  onLibraryContextMenu,
 }: DiscoverViewProps) {
   const queryClient = useQueryClient();
   const [initialFilters] = useState<SavedDiscoverFilters>(() => loadSavedDiscoverFilters());
@@ -100,6 +103,11 @@ export function DiscoverView({
   }, [mediaType, statusFilter, selectedGenres, selectedYear]);
   const { toast, showToast } = useToast(3500);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    item: DiscoverItem;
+  } | null>(null);
 
   const openDiscoverItem = (item: DiscoverItem) => {
     onOpenDiscoverDetail({
@@ -399,12 +407,34 @@ export function DiscoverView({
                   )
                 }
                 onToggleWishlist={() => toggleWishlist(item)}
+                onContextMenu={(e) => {
+                  if (item.in_library_id && onLibraryContextMenu) {
+                    onLibraryContextMenu(e, item.in_library_id);
+                  } else {
+                    setContextMenu({ x: e.clientX, y: e.clientY, item });
+                  }
+                }}
               />
             );
           })}
         </div>
       )}
 
+      {contextMenu && (
+        <DiscoverContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.item.title}
+          director={contextMenu.item.director}
+          inLibraryId={contextMenu.item.in_library_id}
+          inWishlist={contextMenu.item.in_wishlist}
+          onClose={() => setContextMenu(null)}
+          onOpenDetail={() => openDiscoverItem(contextMenu.item)}
+          onOpenLibrary={onOpenMedia}
+          onOpenDirector={onOpenDirector}
+          onToggleWishlist={() => toggleWishlist(contextMenu.item)}
+        />
+      )}
     </div>
   );
 }

@@ -1114,6 +1114,8 @@ struct PersonCrewCredit {
     genre_ids: Vec<i64>,
     job: Option<String>,
     popularity: Option<f64>,
+    #[serde(default)]
+    video: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -1128,6 +1130,43 @@ struct PersonCastCredit {
     poster_path: Option<String>,
     #[serde(default)]
     genre_ids: Vec<i64>,
+    #[serde(default)]
+    video: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct FilmographyMovieDetail {
+    runtime: Option<i32>,
+    #[serde(default)]
+    video: Option<bool>,
+    keywords: Option<FilmographyKeywords>,
+}
+
+#[derive(Deserialize)]
+struct FilmographyKeywords {
+    #[serde(default)]
+    keywords: Vec<FilmographyKeyword>,
+}
+
+#[derive(Deserialize)]
+struct FilmographyKeyword {
+    name: String,
+}
+
+fn is_non_feature_keyword(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "music video" | "short film" | "lyric video" | "short"
+    )
+}
+
+fn is_upcoming_release(release_date: Option<&str>) -> bool {
+    let Some(raw) = release_date.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    raw > today.as_str()
 }
 
 pub async fn fetch_person_filmography(
@@ -1199,6 +1238,7 @@ pub async fn fetch_person_filmography(
             genre_ids: c.genre_ids.clone(),
             job: c.job.clone(),
             popularity: c.popularity,
+            video: c.video,
         })
         .collect();
 
@@ -1219,12 +1259,16 @@ pub async fn fetch_person_filmography(
 
     let mut seen = std::collections::HashSet::new();
     let mut filmography = Vec::new();
+    let mut movie_meta: Vec<(usize, i64, bool, bool)> = Vec::new();
     for c in directed {
         let mt = match c.media_type.as_deref() {
             Some("movie") => "movie",
             Some("tv") => "tv",
             _ => continue,
         };
+        if mt == "movie" && c.video == Some(true) {
+            continue;
+        }
         if !seen.insert((mt.to_string(), c.id)) {
             continue;
         }
@@ -1232,6 +1276,8 @@ pub async fn fetch_person_filmography(
             Some(t) if !t.trim().is_empty() => t,
             _ => continue,
         };
+        let is_music_genre = mt == "movie" && c.genre_ids.contains(&10402);
+        let is_upcoming = mt == "movie" && is_upcoming_release(c.release_date.as_deref());
         let year = parse_year(c.release_date.as_deref().or(c.first_air_date.as_deref()));
         let genres = c
             .genre_ids
@@ -1243,6 +1289,11 @@ pub async fn fetch_person_filmography(
             .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
         let in_library_id = db.find_library_id_by_tmdb(c.id, mt);
         let in_wishlist = db.is_in_want_to_download(c.id, mt);
+
+        let idx = filmography.len();
+        if mt == "movie" {
+            movie_meta.push((idx, c.id, is_music_genre, is_upcoming));
+        }
 
         filmography.push(crate::models::DiscoverItem {
             tmdb_id: c.id,
@@ -1267,6 +1318,9 @@ pub async fn fetch_person_filmography(
                 Some("tv") => "tv",
                 _ => continue,
             };
+            if mt == "movie" && c.video == Some(true) {
+                continue;
+            }
             if !seen.insert((mt.to_string(), c.id)) {
                 continue;
             }
@@ -1274,6 +1328,8 @@ pub async fn fetch_person_filmography(
                 Some(t) if !t.trim().is_empty() => t,
                 _ => continue,
             };
+            let is_music_genre = mt == "movie" && c.genre_ids.contains(&10402);
+            let is_upcoming = mt == "movie" && is_upcoming_release(c.release_date.as_deref());
             let year = parse_year(c.release_date.as_deref().or(c.first_air_date.as_deref()));
             let genres = c
                 .genre_ids
@@ -1285,6 +1341,11 @@ pub async fn fetch_person_filmography(
                 .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
             let in_library_id = db.find_library_id_by_tmdb(c.id, mt);
             let in_wishlist = db.is_in_want_to_download(c.id, mt);
+
+            let idx = filmography.len();
+            if mt == "movie" {
+                movie_meta.push((idx, c.id, is_music_genre, is_upcoming));
+            }
 
             filmography.push(crate::models::DiscoverItem {
                 tmdb_id: c.id,
@@ -1301,6 +1362,73 @@ pub async fn fetch_person_filmography(
                 in_wishlist,
             });
         }
+    }
+
+    // Filter out short films (< 40 min) and music videos, and populate movie runtimes.
+    if !movie_meta.is_empty() {
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
+        let mut join_set: tokio::task::JoinSet<(usize, bool, Option<i32>)> =
+            tokio::task::JoinSet::new();
+
+        for (idx, tmdb_id, is_music_genre, is_upcoming) in movie_meta {
+            let client = client.clone();
+            let key = api_key.to_string();
+            let sem = sem.clone();
+            join_set.spawn(async move {
+                let _permit = sem.acquire_owned().await.ok();
+                let url = format!("{}/movie/{}", TMDB_BASE, tmdb_id);
+                let resp = client
+                    .get(&url)
+                    .query(&[
+                        ("api_key", key.as_str()),
+                        ("append_to_response", "keywords"),
+                    ])
+                    .send()
+                    .await;
+
+                let Ok(resp) = resp else {
+                    return (idx, true, None);
+                };
+                if !resp.status().is_success() {
+                    return (idx, true, None);
+                }
+                let Ok(md) = resp.json::<FilmographyMovieDetail>().await else {
+                    return (idx, true, None);
+                };
+
+                let runtime = md.runtime.filter(|&r| r > 0);
+                let is_video = md.video == Some(true);
+                let has_non_feature_keyword = md
+                    .keywords
+                    .map(|kw| kw.keywords.iter().any(|k| is_non_feature_keyword(&k.name)))
+                    .unwrap_or(false);
+                let is_short = runtime.is_some_and(|r| r < 40);
+                let is_unverified_music_video = is_music_genre && !is_upcoming && runtime.is_none();
+
+                let keep = !is_video
+                    && !has_non_feature_keyword
+                    && !is_short
+                    && !is_unverified_music_video;
+                (idx, keep, runtime)
+            });
+        }
+
+        let mut keep_flags = vec![true; filmography.len()];
+        while let Some(res) = join_set.join_next().await {
+            if let Ok((idx, keep, runtime)) = res {
+                keep_flags[idx] = keep;
+                if let Some(r) = runtime {
+                    filmography[idx].runtime = Some(r);
+                }
+            }
+        }
+
+        let mut i = 0;
+        filmography.retain(|_| {
+            let keep = keep_flags[i];
+            i += 1;
+            keep
+        });
     }
 
     Ok(crate::models::TmdbPersonProfile {

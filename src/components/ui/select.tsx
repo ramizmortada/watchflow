@@ -28,9 +28,11 @@ interface SelectProps extends VariantProps<typeof selectTriggerVariants> {
   value?: string;
   onChange?: (e: { target: { value: string } }) => void;
   direction?: "down" | "up";
+  align?: "left" | "right";
   disabled?: boolean;
   icons?: Record<string, React.ReactNode>;
   className?: string;
+  menuClassName?: string;
   children: React.ReactNode;
 }
 
@@ -70,9 +72,11 @@ export function Select({
   onChange,
   size,
   direction = "down",
+  align = "left",
   disabled = false,
   icons,
   className,
+  menuClassName,
   children,
 }: SelectProps) {
   const [open, setOpen] = React.useState(false);
@@ -128,8 +132,10 @@ export function Select({
       {open && (
         <div
           className={cn(
-            "absolute left-0 z-50 min-w-full w-max max-w-64 max-h-72 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.45)]",
+            "absolute z-50 min-w-full w-max max-w-64 max-h-72 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.45)]",
+            align === "right" ? "right-0" : "left-0",
             direction === "up" ? "bottom-full mb-1.5" : "top-full mt-1.5",
+            menuClassName,
           )}
         >
           {options.map((opt) => {
