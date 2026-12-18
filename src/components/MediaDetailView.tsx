@@ -69,6 +69,22 @@ function formatFileDuration(secs: number | null): string {
   return formatDuration(totalMins);
 }
 
+function parseTorrentSeasonEpisode(name: string): { season: number | null; episode: number | null } {
+  const sxxExx = name.match(/S(\d{1,2})\s*E(\d{1,2})/i);
+  if (sxxExx) {
+    return { season: Number(sxxExx[1]), episode: Number(sxxExx[2]) };
+  }
+  const nxn = name.match(/\b(\d{1,2})x(\d{1,2})\b/i);
+  if (nxn) {
+    return { season: Number(nxn[1]), episode: Number(nxn[2]) };
+  }
+  const seasonOnly = name.match(/\b(?:S(\d{1,2})|Season\s*(\d{1,2}))\b/i);
+  if (seasonOnly) {
+    return { season: Number(seasonOnly[1] ?? seasonOnly[2]), episode: null };
+  }
+  return { season: null, episode: null };
+}
+
 function providerBadge(source: string) {
   const s = source.toLowerCase();
   if (s === "yts") return "border-emerald-500/30 bg-emerald-500/15 text-emerald-300";
@@ -239,6 +255,17 @@ export function MediaDetailView({
   }, [qbtTorrents, discoverTarget]);
   const effectiveMediaId = mediaId ?? discoverTarget?.inLibraryId ?? torrentLibraryId ?? null;
   const downloadSectionRef = useRef<HTMLDivElement>(null);
+  const [activeSectionTab, setActiveSectionTab] = useState<"episodes" | "active" | "downloads">(
+    mediaId !== null || discoverTarget?.inLibraryId != null || discoverTarget?.mediaType === "tv"
+      ? "episodes"
+      : "downloads",
+  );
+  const userPickedTabRef = useRef(false);
+  const [activeStatusFilter, setActiveStatusFilter] = useState<"all" | "downloading" | "paused">(
+    "all",
+  );
+  const [activeSeasonFilter, setActiveSeasonFilter] = useState<string>("all");
+  const [activeSearchQuery, setActiveSearchQuery] = useState("");
 
   const [fixMatchOpen, setFixMatchOpen] = useState(false);
   const [activeSeason, setActiveSeason] = useState<number | null>(null);
@@ -356,6 +383,13 @@ export function MediaDetailView({
     setShowSubtitlesPicker(false);
     setSubtitleTarget(null);
     setSubActiveLangTab("all");
+    userPickedTabRef.current = false;
+    setActiveStatusFilter("all");
+    setActiveSeasonFilter("all");
+    setActiveSearchQuery("");
+    setActiveSectionTab(
+      effectiveMediaId !== null || discoverTarget?.mediaType === "tv" ? "episodes" : "downloads",
+    );
   }, [effectiveMediaId, discoverTarget?.tmdbId, discoverTarget?.mediaType]);
 
   const { data, isLoading } = useQuery({
@@ -719,7 +753,8 @@ export function MediaDetailView({
   }, [item, playTarget, mediaType, appSettings?.auto_download_subtitles, subtitleOptions]);
 
   // Torrent search options (auto-open for non-library items; triggered on demand for library items)
-  const shouldFetchTorrents = !isInLibrary || showDownloadOptions;
+  const shouldFetchTorrents =
+    !isInLibrary || showDownloadOptions || activeSectionTab === "downloads";
 
   const {
     data: baseOptions = [],
@@ -1028,6 +1063,8 @@ export function MediaDetailView({
     setTorrentEpisodeFilter(String(episodeNum));
     setSelectedOption(null);
     setShowDownloadOptions(true);
+    userPickedTabRef.current = true;
+    setActiveSectionTab("downloads");
     requestAnimationFrame(() => {
       downloadSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
@@ -1147,10 +1184,49 @@ export function MediaDetailView({
     .filter((f) => !matchedFileIds.has(f.id))
     .sort((a, b) => (a.episode ?? 9999) - (b.episode ?? 9999));
 
+  const activeTorrentSeasons = useMemo(() => {
+    const set = new Set<number>();
+    for (const t of inProgressTorrents) {
+      const { season } = parseTorrentSeasonEpisode(t.name);
+      if (season !== null) set.add(season);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [inProgressTorrents]);
+
+  const filteredInProgressTorrents = useMemo(() => {
+    const q = activeSearchQuery.trim().toLowerCase();
+    return inProgressTorrents.filter((t) => {
+      const paused = isTorrentPaused(t.state);
+      if (activeStatusFilter === "downloading" && paused) return false;
+      if (activeStatusFilter === "paused" && !paused) return false;
+      if (activeSeasonFilter !== "all") {
+        const { season } = parseTorrentSeasonEpisode(t.name);
+        if (String(season ?? "") !== activeSeasonFilter) return false;
+      }
+      if (q && !t.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [inProgressTorrents, activeStatusFilter, activeSeasonFilter, activeSearchQuery]);
+
+  const hasEpisodesTab = mediaType === "tv" || (isInLibrary && files.length > 0);
+  const resolvedSectionTab: "episodes" | "active" | "downloads" =
+    activeSectionTab === "episodes" && !hasEpisodesTab
+      ? inProgressTorrents.length > 0
+        ? "active"
+        : "downloads"
+      : activeSectionTab === "active" && inProgressTorrents.length === 0
+        ? hasEpisodesTab
+          ? "episodes"
+          : "downloads"
+        : activeSectionTab;
+
   return (
-    <div className="space-y-6 pb-12">
+    <div className="pb-12">
       {/* Hero with backdrop */}
-      <div className="relative z-20 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
+      <div className="space-y-6 p-6">
+      <div
+        className="relative z-20 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]"
+      >
         <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
           {backdropUrl && (
             <img
@@ -1263,27 +1339,18 @@ export function MediaDetailView({
                       </Button>
                     )}
                     <Button
-                      variant={isInLibrary && showDownloadOptions ? "secondary" : "outline"}
+                      variant={activeSectionTab === "downloads" ? "secondary" : "outline"}
                       size="sm"
                       onClick={() => {
-                        if (!isInLibrary) {
+                        userPickedTabRef.current = true;
+                        setShowDownloadOptions(true);
+                        setActiveSectionTab("downloads");
+                        setTimeout(() => {
                           downloadSectionRef.current?.scrollIntoView({
                             behavior: "smooth",
                             block: "start",
                           });
-                          return;
-                        }
-                        if (!showDownloadOptions) {
-                          setShowDownloadOptions(true);
-                          setTimeout(() => {
-                            downloadSectionRef.current?.scrollIntoView({
-                              behavior: "smooth",
-                              block: "start",
-                            });
-                          }, 50);
-                        } else {
-                          setShowDownloadOptions(false);
-                        }
+                        }, 50);
                       }}
                     >
                       <Download className="h-3.5 w-3.5" />
@@ -1564,8 +1631,49 @@ export function MediaDetailView({
         </div>
       </div>
 
+      {/* Section Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] pb-3">
+        <SegmentedTabs
+          ariaLabel="Title sections"
+          value={resolvedSectionTab}
+          onChange={(next) => {
+            userPickedTabRef.current = true;
+            if (next === "downloads") setShowDownloadOptions(true);
+            setActiveSectionTab(next);
+          }}
+          items={[
+            ...(hasEpisodesTab
+              ? [
+                  {
+                    id: "episodes" as const,
+                    label: mediaType === "tv" ? "Episodes" : "Local Files",
+                    Icon: mediaType === "tv" ? Tv : Film,
+                    count: files.length > 0 ? files.length : undefined,
+                  },
+                ]
+              : []),
+            ...(inProgressTorrents.length > 0
+              ? [
+                  {
+                    id: "active" as const,
+                    label: "Active Downloads",
+                    Icon: Download,
+                    count: inProgressTorrents.length,
+                  },
+                ]
+              : []),
+            {
+              id: "downloads" as const,
+              label: "Download Options",
+              Icon: Layers,
+              count: options.length > 0 ? options.length : undefined,
+            },
+          ]}
+        />
+      </div>
+
       {/* Episodes (TV Shows — merged TMDB + Local Disk) OR Local Video Files (Library Movies) */}
-      {(mediaType === "tv" || (isInLibrary && files.length > 0)) && (
+      {resolvedSectionTab === "episodes" && hasEpisodesTab && (
         <div className="space-y-4">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -2008,203 +2116,280 @@ export function MediaDetailView({
         </div>
       )}
 
-      {/* Active Download Section (no outer border / no nested boxes) */}
-      {inProgressTorrents.length > 0 && (
-        <div className="space-y-3">
-          <div>
-            <h2 className="text-base font-medium text-[hsl(var(--foreground))]">
-              Active Download
-            </h2>
-            <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Manage the file currently in qBittorrent or stream it directly.
-            </p>
+      {/* Active Downloads Section (Table View with Filters) */}
+      {resolvedSectionTab === "active" && inProgressTorrents.length > 0 && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-medium text-[hsl(var(--foreground))]">
+                Active Downloads ({inProgressTorrents.length})
+              </h2>
+              <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                Manage active qBittorrent transfers or stream directly while downloading.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                size="sm"
+                value={activeStatusFilter}
+                onChange={(e) =>
+                  setActiveStatusFilter(e.target.value as "all" | "downloading" | "paused")
+                }
+                className="w-36"
+              >
+                <option value="all">All Statuses</option>
+                <option value="downloading">Downloading</option>
+                <option value="paused">Paused</option>
+              </Select>
+              {mediaType === "tv" && activeTorrentSeasons.length > 0 && (
+                <Select
+                  size="sm"
+                  value={activeSeasonFilter}
+                  onChange={(e) => setActiveSeasonFilter(e.target.value)}
+                  className="w-36"
+                >
+                  <option value="all">All Seasons</option>
+                  {activeTorrentSeasons.map((s) => (
+                    <option key={s} value={String(s)}>
+                      Season {s}
+                    </option>
+                  ))}
+                </Select>
+              )}
+              <div className="relative w-52">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
+                <Input
+                  value={activeSearchQuery}
+                  onChange={(e) => setActiveSearchQuery(e.target.value)}
+                  placeholder="Filter downloads..."
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+            </div>
           </div>
 
-          <div className="space-y-3">
-            {inProgressTorrents.map((t) => {
-              const pct = Math.round(t.progress * 100);
-              const isPaused = isTorrentPaused(t.state);
-              const isStreamingThis = streamSession?.key === `qbt-${t.hash}`;
-              const isStartingThis = startingStreamKey === `qbt-${t.hash}`;
-              const fileTarget = t.content_path || t.save_path;
-              return (
-                <div
-                  key={t.hash}
-                  className="space-y-3 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="secondary">
-                          {t.media_type === "tv" ? "TV Show" : "Movie"}
-                        </Badge>
-                        {t.resolution && (
-                          <Badge variant="secondary">{t.resolution}</Badge>
-                        )}
-                        <span
-                          className={cn(
-                            "rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold",
-                            t.progress >= 1
-                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                              : isPaused
+          <div className="overflow-x-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 text-xs text-[hsl(var(--muted-foreground))]">
+                <tr>
+                  <th className="px-4 py-2.5 font-medium">Episode / File</th>
+                  <th className="px-3 py-2.5 font-medium">Quality</th>
+                  <th className="px-3 py-2.5 font-medium w-56">Progress</th>
+                  <th className="px-3 py-2.5 font-medium">Status</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[hsl(var(--border))]">
+                {filteredInProgressTorrents.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      className="px-4 py-8 text-center text-xs text-[hsl(var(--muted-foreground))]"
+                    >
+                      No active downloads match the current filters.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredInProgressTorrents.map((t) => {
+                    const pct = Math.round(t.progress * 100);
+                    const isPaused = isTorrentPaused(t.state);
+                    const isStreamingThis = streamSession?.key === `qbt-${t.hash}`;
+                    const isStartingThis = startingStreamKey === `qbt-${t.hash}`;
+                    const fileTarget = t.content_path || t.save_path;
+                    const { season, episode } = parseTorrentSeasonEpisode(t.name);
+                    const epBadge =
+                      season !== null && episode !== null
+                        ? `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`
+                        : season !== null
+                          ? `Season ${season}`
+                          : null;
+                    return (
+                      <tr
+                        key={t.hash}
+                        className="transition-colors hover:bg-[hsl(var(--background))]/40"
+                      >
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            {epBadge && (
+                              <Badge variant="outline" className="shrink-0 tabular-nums">
+                                {epBadge}
+                              </Badge>
+                            )}
+                            <span
+                              className="max-w-md truncate text-xs font-medium text-[hsl(var(--foreground))]"
+                              title={t.name}
+                            >
+                              {t.name}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[hsl(var(--muted-foreground))] tabular-nums">
+                            {formatBytes(t.size)}
+                            {t.num_seeds > 0 ? ` · ${t.num_seeds} seeds` : ""}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3">
+                          {t.resolution ? (
+                            <Badge variant="secondary">{t.resolution}</Badge>
+                          ) : (
+                            <span className="text-xs text-[hsl(var(--muted-foreground))]">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px] tabular-nums">
+                              <span className="font-medium text-[hsl(var(--foreground))]">
+                                {pct}%
+                              </span>
+                              <span className="text-[hsl(var(--muted-foreground))]">
+                                {!isPaused && t.dlspeed > 0
+                                  ? `${formatBytes(t.dlspeed)}/s`
+                                  : isPaused
+                                    ? "Paused"
+                                    : "Stalled"}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                              <div
+                                className={cn(
+                                  "h-full rounded-full transition-all duration-300",
+                                  isPaused ? "bg-amber-400" : "bg-sky-400",
+                                )}
+                                style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                              />
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-3 py-3">
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              isPaused
                                 ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
                                 : "border-sky-500/40 bg-sky-500/15 text-sky-300",
-                          )}
-                        >
-                          {t.progress >= 1
-                            ? "Completed (100%)"
-                            : isPaused
-                              ? `Paused (${pct}%)`
-                              : `Downloading (${pct}%)`}
-                        </span>
-                      </div>
-                      <div
-                        className="truncate text-sm font-medium text-[hsl(var(--foreground))]"
-                        title={t.name}
-                      >
-                        {t.name}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                        {t.size > 0 && <span>{formatBytes(t.size)}</span>}
-                        {t.progress < 1 && t.dlspeed > 0 && (
-                          <span>{formatBytes(t.dlspeed)}/s</span>
-                        )}
-                        {t.progress < 1 && (
-                          <span>
-                            {t.num_seeds} seed{t.num_seeds === 1 ? "" : "s"}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {t.progress < 1 && (
-                        <>
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={isStartingThis}
-                            onClick={() => {
-                              if (isStreamingThis && streamStatus?.ready && streamSession) {
-                                api
-                                  .launchStreamPlayer(
-                                    streamSession.session.stream_url,
-                                    streamStatus.file_path,
-                                  )
-                                  .catch((e) =>
-                                    setStreamError(e instanceof Error ? e.message : String(e)),
-                                  );
-                              } else {
-                                handleStreamActiveTorrent(t);
-                              }
-                            }}
-                          >
-                            {isStartingThis || (isStreamingThis && !streamStatus?.ready) ? (
-                              <>
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                {isStreamingThis && streamStatus
-                                  ? `Buffering (${Math.round(streamStatus.progress_pct)}%)`
-                                  : "Buffering..."}
-                              </>
-                            ) : (
-                              <>
-                                <Radio className="h-3.5 w-3.5" />
-                                {isStreamingThis ? "Open Stream Player" : "Stream"}
-                              </>
                             )}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={Boolean(togglingTorrents[t.hash])}
-                            onClick={() => handleToggleActiveTorrent(t)}
                           >
-                            {togglingTorrents[t.hash] ? (
-                              <>
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                {togglingTorrents[t.hash] === "resuming"
-                                  ? "Resuming..."
-                                  : "Pausing..."}
-                              </>
-                            ) : isPaused ? (
-                              <>
-                                <Download className="h-3.5 w-3.5" />
-                                Resume
-                              </>
-                            ) : (
-                              <>
-                                <Pause className="h-3.5 w-3.5" />
-                                Pause
-                              </>
+                            {isPaused ? "Paused" : "Downloading"}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Tooltip content={isStreamingThis ? "Open Stream Player" : "Stream"} side="top">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={isStartingThis}
+                                onClick={() => {
+                                  if (isStreamingThis && streamStatus?.ready && streamSession) {
+                                    api
+                                      .launchStreamPlayer(
+                                        streamSession.session.stream_url,
+                                        streamStatus.file_path,
+                                      )
+                                      .catch((e) =>
+                                        setStreamError(e instanceof Error ? e.message : String(e)),
+                                      );
+                                  } else {
+                                    handleStreamActiveTorrent(t);
+                                  }
+                                }}
+                              >
+                                {isStartingThis || (isStreamingThis && !streamStatus?.ready) ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Radio className="h-3.5 w-3.5" />
+                                )}
+                                {isStreamingThis && !streamStatus?.ready && streamStatus
+                                  ? `${Math.round(streamStatus.progress_pct)}%`
+                                  : "Stream"}
+                              </Button>
+                            </Tooltip>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={Boolean(togglingTorrents[t.hash])}
+                              onClick={() => handleToggleActiveTorrent(t)}
+                            >
+                              {togglingTorrents[t.hash] ? (
+                                <>
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  {togglingTorrents[t.hash] === "resuming"
+                                    ? "Resuming..."
+                                    : "Pausing..."}
+                                </>
+                              ) : isPaused ? (
+                                <>
+                                  <Download className="h-3.5 w-3.5" />
+                                  Resume
+                                </>
+                              ) : (
+                                <>
+                                  <Pause className="h-3.5 w-3.5" />
+                                  Pause
+                                </>
+                              )}
+                            </Button>
+                            {mediaType === "movie" && fileTarget && (
+                              <Tooltip content="Subtitles" side="top">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setSubtitleTarget({
+                                      filePath: fileTarget,
+                                      label: title,
+                                    });
+                                    setShowSubtitlesPicker(true);
+                                    setTimeout(() => {
+                                      subtitleSectionRef.current?.scrollIntoView({
+                                        behavior: "smooth",
+                                        block: "start",
+                                      });
+                                    }, 50);
+                                  }}
+                                >
+                                  <Subtitles className="h-3.5 w-3.5" />
+                                </Button>
+                              </Tooltip>
                             )}
-                          </Button>
-                        </>
-                      )}
-                      {mediaType === "movie" && fileTarget && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setSubtitleTarget({ filePath: fileTarget, label: title });
-                            setShowSubtitlesPicker(true);
-                            setTimeout(() => {
-                              subtitleSectionRef.current?.scrollIntoView({
-                                behavior: "smooth",
-                                block: "start",
-                              });
-                            }, 50);
-                          }}
-                        >
-                          <Subtitles className="h-3.5 w-3.5" />
-                          Subtitles
-                        </Button>
-                      )}
-                      {fileTarget && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => api.openInExplorer(fileTarget)}
-                          title="Open Folder"
-                        >
-                          <FolderOpen className="h-3.5 w-3.5" />
-                        </Button>
-                      )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="text-red-400 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
-                        onClick={() => setDeleteTorrentTarget(t)}
-                        title="Delete Download"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  {t.progress < 1 && (
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                      <div
-                        className={cn(
-                          "h-full rounded-full transition-all duration-300",
-                          isPaused ? "bg-amber-400" : "bg-sky-400",
-                        )}
-                        style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
-                      />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                            {fileTarget && (
+                              <Tooltip content="Show in Explorer" side="top">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => api.openInExplorer(fileTarget)}
+                                >
+                                  <FolderOpen className="h-3.5 w-3.5" />
+                                </Button>
+                              </Tooltip>
+                            )}
+                            <Tooltip content="Delete Download" side="top">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="text-red-400 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
+                                onClick={() => setDeleteTorrentTarget(t)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </Tooltip>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
 
       {/* Unified Download Options Section */}
-      {shouldFetchTorrents && (
+      {resolvedSectionTab === "downloads" && shouldFetchTorrents && (
         <div
           ref={downloadSectionRef}
           className="space-y-4"
@@ -2946,6 +3131,7 @@ export function MediaDetailView({
         </DialogContent>
       </Dialog>
 
+      </div>
       <Toast message={toastMessage} />
     </div>
   );

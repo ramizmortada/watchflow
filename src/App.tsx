@@ -1674,6 +1674,31 @@ export function App() {
                   }
                 />
               )}
+            {(selectedId !== null || discoverDetailTarget !== null) && (() => {
+              const detailItem =
+                selectedId !== null ? allItems.find((i) => i.id === selectedId) ?? null : null;
+              const detailTitle = detailItem?.title ?? discoverDetailTarget?.title ?? null;
+              const detailYear = detailItem?.year ?? discoverDetailTarget?.year ?? null;
+              const detailType = detailItem?.media_type ?? discoverDetailTarget?.mediaType ?? null;
+              if (!detailTitle) return null;
+              return (
+                <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
+                  {detailType === "tv" ? (
+                    <Tv className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" />
+                  ) : (
+                    <Film className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" />
+                  )}
+                  <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                    {detailTitle}
+                  </span>
+                  {detailYear && (
+                    <span className="shrink-0 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                      ({detailYear})
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="flex items-center gap-2">
@@ -1882,10 +1907,12 @@ export function App() {
             if (selectionMode) clearSelection();
           }}
           className={cn(
-            "relative z-20 flex-1 p-6",
+            "relative z-20 flex-1",
             selectedId === null && tab === "library" && viewMode === "table"
-              ? "flex flex-col overflow-hidden"
-              : "overflow-y-auto scroll-gutter-stable",
+              ? "flex flex-col overflow-hidden p-6"
+              : selectedId !== null || discoverDetailTarget !== null
+                ? "overflow-y-auto scroll-gutter-stable"
+                : "overflow-y-auto scroll-gutter-stable p-6",
           )}
         >
           {selectedId !== null || discoverDetailTarget !== null ? (
