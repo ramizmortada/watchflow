@@ -1,7 +1,22 @@
+import { useCallback, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 
 interface ToastProps {
   message: string | null;
+}
+
+export function useToast(durationMs = 2600) {
+  const [toast, setToast] = useState<string | null>(null);
+  const showToast = useCallback(
+    (msg: string) => {
+      setToast(msg);
+      setTimeout(() => {
+        setToast((prev) => (prev === msg ? null : prev));
+      }, durationMs);
+    },
+    [durationMs],
+  );
+  return { toast, showToast, setToast };
 }
 
 export function Toast({ message }: ToastProps) {

@@ -35,7 +35,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
-import { Toast } from "@/components/ui/toast";
+import { Toast, useToast } from "@/components/ui/toast";
 import {
   Dialog,
   DialogContent,
@@ -43,7 +43,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { cn, formatDuration } from "@/lib/utils";
+import { cn, formatBytes, formatDuration, isTorrentPaused } from "@/lib/utils";
 
 interface DownloadsViewProps {
   mediaType?: "all" | "movie" | "tv";
@@ -98,14 +98,6 @@ function loadSavedDownloadsFilters(): SavedDownloadsFilters {
   }
 }
 
-function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  const val = bytes / Math.pow(1024, i);
-  return `${val.toFixed(i >= 2 ? 1 : 0)} ${units[i]}`;
-}
-
 function formatSpeed(bytesPerSec: number): string {
   if (!bytesPerSec || bytesPerSec <= 0) return "";
   return `${formatBytes(bytesPerSec)}/s`;
@@ -120,14 +112,7 @@ function formatEta(secs: number): string {
   return `${h}h ${m}m`;
 }
 
-function isPausedState(state: string): boolean {
-  return (
-    state === "pausedDL" ||
-    state === "pausedUP" ||
-    state === "stoppedDL" ||
-    state === "stoppedUP"
-  );
-}
+const isPausedState = isTorrentPaused;
 
 function isDownloadingState(state: string): boolean {
   return (
@@ -248,7 +233,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
     }
   }, [stateFilter, mediaTypeFilter, selectedGenres, selectedYear, sortBy]);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const { toast, showToast, setToast } = useToast(3500);
   const [streamSession, setStreamSession] = useState<{
     session: StreamSession;
     title: string;
@@ -444,13 +429,6 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
       window.removeEventListener("keydown", onKey);
     };
   }, [ctxMenu]);
-
-  function showToast(msg: string) {
-    setToast(msg);
-    setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
-    }, 3500);
-  }
 
   async function handlePauseResume(item: TorrentItem) {
     setActionError(null);

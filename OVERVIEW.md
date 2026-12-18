@@ -4,7 +4,7 @@ Watchflow is a local-first Windows desktop media explorer built with Tauri v2, R
 
 ## Current Features
 
-- **Local Library & Watcher**: Recursively indexes Movie and TV Show folders, parses titles, years, seasons, episodes, and resolutions, and watches folders for new or removed files.
+- **Local Library & Watcher**: Recursively indexes Movie and TV Show folders, parses titles, years, seasons, episodes, and resolutions, skips active incomplete qBittorrent transfers, and watches folders for completed files.
 - **TMDB Enrichment**: Fetches posters, backdrops, directors, cast, genres, runtimes, and ratings from TMDB, with manual **Fix Match** and **Change Poster** controls.
 - **Watch & Mood Tracking**: Organizes titles by status (*To Watch*, *To Rewatch*, *Watching*, *Watched*, *Untracked*) and mood (*Light*, *Heavy*, *Intense*, *Curious*) with faceted sidebar and toolbar counts.
 - **Search & Playback**: Instant `Ctrl+K` command search across titles, cast, and directors, plus one-click playback in VLC, PotPlayer, mpv, MPC-HC, MPC-BE, or the Windows default player.

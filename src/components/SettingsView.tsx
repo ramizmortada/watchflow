@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -6,18 +6,21 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
+  Check,
+  Copy,
   Download,
   ExternalLink,
   Film,
   FolderPlus,
   Globe,
+  Heart,
   KeyRound,
   Loader2,
+  Mail,
   MessageSquare,
   PlaySquare,
   RefreshCw,
   RotateCcw,
-  Save,
   Trash2,
   Tv,
 } from "lucide-react";
@@ -25,6 +28,7 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { Toast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { ScanResult } from "@/types";
 
@@ -82,14 +86,15 @@ export function SettingsView({
   const [subdlApiKey, setSubdlApiKey] = useState("");
   const [qbtTesting, setQbtTesting] = useState(false);
   const [qbtTestStatus, setQbtTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [saving, setSaving] = useState(false);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const lastSavedJsonRef = useRef<string | null>(null);
   const [appVersion, setAppVersion] = useState<string>("0.1.0");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
+  const [copiedEmail, setCopiedEmail] = useState(false);
 
   useEffect(() => {
     getVersion()
@@ -121,41 +126,87 @@ export function SettingsView({
       setAutoDownloadSubtitles(Boolean(settings.auto_download_subtitles));
       setSubtitleDownloadMode(settings.subtitle_download_mode === "fallback" ? "fallback" : "both");
       setSubdlApiKey(settings.subdl_api_key || "");
+      lastSavedJsonRef.current = JSON.stringify({
+        tmdb_api_key: settings.tmdb_api_key,
+        player_path: settings.player_path,
+        auto_apply_folder_posters: settings.auto_apply_folder_posters,
+        gemini_api_key: settings.gemini_api_key,
+        gemini_model: "gemini-3.5-flash-lite",
+        qbt_url: settings.qbt_url || "http://127.0.0.1:8080",
+        qbt_username: settings.qbt_username || "",
+        qbt_password: settings.qbt_password || "",
+        yts_base_url: settings.yts_base_url || "https://yts.pw",
+        tv_search_source: "both",
+        eztv_base_url: settings.eztv_base_url || "https://eztvx.to",
+        subtitle_language: settings.subtitle_language || "Arabic,English",
+        auto_download_subtitles: Boolean(settings.auto_download_subtitles),
+        subtitle_download_mode:
+          settings.subtitle_download_mode === "fallback" ? "fallback" : "both",
+        subdl_api_key: settings.subdl_api_key || "",
+      });
     }
   }, [settings]);
+
+  const currentSettingsPayload = useMemo(
+    () => ({
+      tmdb_api_key: tmdbKey,
+      player_path: playerPath,
+      auto_apply_folder_posters: autoApplyFolderPosters,
+      gemini_api_key: geminiKey,
+      gemini_model: "gemini-3.5-flash-lite",
+      qbt_url: qbtUrl,
+      qbt_username: qbtUsername,
+      qbt_password: qbtPassword,
+      yts_base_url: ytsBaseUrl,
+      tv_search_source: "both" as const,
+      eztv_base_url: eztvBaseUrl,
+      subtitle_language: subtitleLanguage,
+      auto_download_subtitles: autoDownloadSubtitles,
+      subtitle_download_mode: subtitleDownloadMode,
+      subdl_api_key: subdlApiKey,
+    }),
+    [
+      tmdbKey,
+      playerPath,
+      autoApplyFolderPosters,
+      geminiKey,
+      qbtUrl,
+      qbtUsername,
+      qbtPassword,
+      ytsBaseUrl,
+      eztvBaseUrl,
+      subtitleLanguage,
+      autoDownloadSubtitles,
+      subtitleDownloadMode,
+      subdlApiKey,
+    ],
+  );
+
+  useEffect(() => {
+    if (lastSavedJsonRef.current === null) return;
+    const serialized = JSON.stringify(currentSettingsPayload);
+    if (serialized === lastSavedJsonRef.current) return;
+
+    const timer = setTimeout(async () => {
+      try {
+        await api.saveSettings(currentSettingsPayload);
+        lastSavedJsonRef.current = serialized;
+        await queryClient.invalidateQueries({ queryKey: ["settings"] });
+        setMessage("Changes saved");
+        setTimeout(() => {
+          setMessage((prev) => (prev === "Changes saved" ? null : prev));
+        }, 2000);
+      } catch {
+        // ignore transient save errors
+      }
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [currentSettingsPayload, queryClient]);
 
   const movieFolders = folders.filter((f) => f.media_hint === "movie");
   const tvFolders = folders.filter((f) => f.media_hint === "tv");
   const legacyAutoFolders = folders.filter((f) => f.media_hint === "auto");
-
-  async function handleSaveSettings(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    setMessage(null);
-    try {
-      await api.saveSettings({
-        tmdb_api_key: tmdbKey,
-        player_path: playerPath,
-        auto_apply_folder_posters: autoApplyFolderPosters,
-        gemini_api_key: geminiKey,
-        gemini_model: "gemini-3.5-flash-lite",
-        qbt_url: qbtUrl,
-        qbt_username: qbtUsername,
-        qbt_password: qbtPassword,
-        yts_base_url: ytsBaseUrl,
-        tv_search_source: "both",
-        eztv_base_url: eztvBaseUrl,
-        subtitle_language: subtitleLanguage,
-        auto_download_subtitles: autoDownloadSubtitles,
-        subtitle_download_mode: subtitleDownloadMode,
-        subdl_api_key: subdlApiKey,
-      });
-      await queryClient.invalidateQueries({ queryKey: ["settings"] });
-      setMessage("Settings saved.");
-    } finally {
-      setSaving(false);
-    }
-  }
 
   async function handleTestQbt() {
     setQbtTesting(true);
@@ -471,10 +522,7 @@ export function SettingsView({
       </div>
 
       {/* Library & Playback */}
-      <form
-        onSubmit={handleSaveSettings}
-        className="space-y-6"
-      >
+      <div className="space-y-6">
         <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-6">
           <div className="space-y-1">
             <h2 className="text-base font-medium">Library &amp; Playback</h2>
@@ -920,14 +968,7 @@ export function SettingsView({
           </div>
         </div>
 
-        <div className="flex items-center gap-3 pt-1">
-          <Button type="submit" variant="secondary" disabled={saving}>
-            <Save className="h-4 w-4" />
-            Save Settings
-          </Button>
-          {message && <span className="text-xs text-emerald-400">{message}</span>}
-        </div>
-      </form>
+      </div>
 
       {/* App Updates */}
       <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-3">
@@ -1005,6 +1046,83 @@ export function SettingsView({
         )}
       </div>
 
+      {/* Support & Donations */}
+      <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-4">
+        <div>
+          <h3 className="text-base font-medium">Support &amp; Donations</h3>
+          <p className="text-xs text-[hsl(var(--muted-foreground))]">
+            Questions, bug reports, suggestions, or want to support Watchflow?
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[hsl(var(--border))] pt-4">
+          <div className="space-y-0.5">
+            <div className="text-xs font-medium">Support &amp; Feedback Email</div>
+            <div className="font-mono text-xs text-[hsl(var(--muted-foreground))]">
+              ramizmortada@gmail.com
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText("ramizmortada@gmail.com");
+                  setCopiedEmail(true);
+                  setTimeout(() => setCopiedEmail(false), 2000);
+                } catch {
+                  // ignore clipboard errors
+                }
+              }}
+            >
+              {copiedEmail ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy Email
+                </>
+              )}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                openUrl("mailto:ramizmortada@gmail.com?subject=Watchflow%20Support")
+              }
+            >
+              <Mail className="h-3.5 w-3.5" />
+              Email
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[hsl(var(--border))] pt-4">
+          <div className="space-y-0.5">
+            <div className="text-xs font-medium">Support the Project</div>
+            <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+              If you enjoy using Watchflow, you can help support ongoing development.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => openUrl("https://paypal.me/RMortada")}
+          >
+            <Heart className="h-3.5 w-3.5 text-rose-400" />
+            Donate via PayPal
+            <ExternalLink className="h-3 w-3 opacity-70" />
+          </Button>
+        </div>
+      </div>
+
       {/* Footer Credit */}
       <div className="pt-2 text-center text-xs text-[hsl(var(--muted-foreground))]">
         Made by{" "}
@@ -1017,6 +1135,7 @@ export function SettingsView({
           <ExternalLink className="h-3 w-3 opacity-70" />
         </button>
       </div>
+      <Toast message={message} />
     </div>
   );
 }

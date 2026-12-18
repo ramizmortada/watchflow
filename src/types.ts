@@ -348,3 +348,16 @@ export interface StreamBufferStatus {
   download_speed: number;
   file_path: string | null;
 }
+
+export interface TmdbTitleDetail {
+  title: string;
+  year: number | null;
+  overview: string | null;
+  rating: number | null;
+  runtime: number | null;
+  director: string | null;
+  genres: string[];
+  cast_members: string[];
+  poster_url: string | null;
+  backdrop_url: string | null;
+}

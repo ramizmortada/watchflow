@@ -820,17 +820,6 @@ pub async fn delete_torrents(
     .await
 }
 
-pub async fn add_magnet(
-    client: &reqwest::Client,
-    settings: &AppSettings,
-    magnet: &str,
-    save_path: Option<&str>,
-    paused: bool,
-    category: Option<&str>,
-) -> Result<(), String> {
-    add_magnet_ext(client, settings, magnet, save_path, paused, category, false).await
-}
-
 pub async fn add_magnet_ext(
     client: &reqwest::Client,
     settings: &AppSettings,
@@ -882,26 +871,6 @@ pub async fn add_magnet_ext(
         return Err(format!("Failed to add torrent ({})", resp.status()));
     }
     Ok(())
-}
-
-pub async fn add_torrent_bytes(
-    client: &reqwest::Client,
-    settings: &AppSettings,
-    torrent_bytes: Vec<u8>,
-    filename: &str,
-    save_path: Option<&str>,
-    paused: bool,
-) -> Result<(), String> {
-    add_torrent_bytes_ext(
-        client,
-        settings,
-        torrent_bytes,
-        filename,
-        save_path,
-        paused,
-        false,
-    )
-    .await
 }
 
 pub async fn add_torrent_bytes_ext(
@@ -959,15 +928,11 @@ pub async fn add_torrent_bytes_ext(
 #[derive(Debug, Clone, Deserialize)]
 pub struct QbtStreamFile {
     #[serde(default)]
-    pub index: i32,
-    #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub size: u64,
     #[serde(default)]
     pub progress: f64,
-    #[serde(default)]
-    pub priority: i32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -976,12 +941,6 @@ pub struct QbtTorrentProperties {
     pub save_path: String,
     #[serde(default)]
     pub piece_size: u64,
-    #[serde(default)]
-    pub pieces_num: usize,
-    #[serde(default)]
-    pub total_size: u64,
-    #[serde(default)]
-    pub dl_speed: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1023,6 +982,27 @@ async fn get_authed_json<T: serde::de::DeserializeOwned>(
         return Err(format!("qBittorrent API {} returned {}", endpoint, resp.status()));
     }
     resp.json::<T>().await.map_err(|e| e.to_string())
+}
+
+pub async fn get_incomplete_torrent_paths(
+    client: &reqwest::Client,
+    settings: &AppSettings,
+) -> Vec<String> {
+    let Ok(list) = get_raw_torrents(client, settings).await else {
+        return Vec::new();
+    };
+    list.into_iter()
+        .filter(|t| t.progress < 1.0)
+        .filter_map(|t| {
+            let p = if !t.content_path.trim().is_empty() {
+                t.content_path
+            } else {
+                t.save_path
+            };
+            let trimmed = p.trim().trim_end_matches(['\\', '/']).to_lowercase();
+            if trimmed.is_empty() { None } else { Some(trimmed) }
+        })
+        .collect()
 }
 
 pub async fn get_torrent_files(

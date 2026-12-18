@@ -433,3 +433,17 @@ pub struct StreamBufferStatus {
     pub download_speed: u64,
     pub file_path: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbTitleDetail {
+    pub title: String,
+    pub year: Option<i32>,
+    pub overview: Option<String>,
+    pub rating: Option<f64>,
+    pub runtime: Option<i32>,
+    pub director: Option<String>,
+    pub genres: Vec<String>,
+    pub cast_members: Vec<String>,
+    pub poster_url: Option<String>,
+    pub backdrop_url: Option<String>,
+}

@@ -87,6 +87,7 @@ pub async fn scan_all_folders(
     cache_dir: &Path,
     media_filter: Option<&str>,
     cancel_requested: &Arc<AtomicBool>,
+    incomplete_qbt_paths: Vec<String>,
 ) -> Result<ScanResult, String> {
     let all_folders = db.list_folders()?;
     let folders: Vec<_> = all_folders
@@ -158,6 +159,14 @@ pub async fn scan_all_folders(
                     }
 
                     let path_str = path.to_string_lossy().to_string();
+                    let path_lc = path_str.to_lowercase();
+                    if incomplete_qbt_paths.iter().any(|inc| {
+                        path_lc == *inc
+                            || path_lc.starts_with(&format!("{}\\", inc))
+                            || path_lc.starts_with(&format!("{}/", inc))
+                    }) {
+                        continue;
+                    }
                     if db_clone.is_path_ignored(&path_str) {
                         continue;
                     }
@@ -199,7 +208,7 @@ pub async fn scan_all_folders(
                     if inserted {
                         new_files += 1;
                     }
-                    if needs_tmdb {
+                    if inserted && needs_tmdb {
                         items_to_enrich.push((item_id, parsed.title, parsed.year, parsed.media_type));
                     }
                 }

@@ -19,6 +19,7 @@ import type {
   TmdbPersonProfile,
   TmdbPosterOption,
   TmdbSearchCandidate,
+  TmdbTitleDetail,
   TmdbTvEpisode,
   TmdbTvSeason,
   TorrentItem,
@@ -306,6 +307,8 @@ export const api = {
       title: params.title,
       year: params.year ?? null,
     }),
+  getTmdbTitleDetail: (tmdbId: number, mediaType: string) =>
+    invoke<TmdbTitleDetail>("get_tmdb_title_detail", { tmdbId, mediaType }),
   startTorrentStream: (params: {
     magnet: string;
     savePath?: string | null;

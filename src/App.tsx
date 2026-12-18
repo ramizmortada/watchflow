@@ -1651,7 +1651,13 @@ export function App() {
                 side="bottom"
               >
                 <Button
-                  variant={mood === "uncategorized" ? "default" : "outline"}
+                  variant={mood === "uncategorized" ? "secondary" : "ghost"}
+                  size="sm"
+                  className={
+                    mood === "uncategorized"
+                      ? undefined
+                      : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
+                  }
                   disabled={categorizingMoods}
                   onClick={handleAutoCategorizeMoods}
                 >

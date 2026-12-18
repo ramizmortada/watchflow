@@ -19,7 +19,7 @@ Watchflow indexes your local movie and TV show folders, enriches them with poste
 - **Notifying, Desktop Alerts & Subtitles**: Track unreleased movies or ongoing TV shows with header bell and Windows toast notifications, configure Primary and Secondary SubDL subtitle languages with auto-download on stream/download, and optionally launch at Windows startup.
 - **Navigation & Session Restore**: Header Back, Forward, and Refresh buttons with scroll-position restoration and last-opened page memory across restarts.
 - **AI Companion Sidebar**: Optional Gemini-powered assistant that recommends what to watch from your local library based on your mood (plus one-click *Copy Prompt* for any external AI).
-- **In-App Updates**: Checks GitHub Releases via Tauri's updater plugin.
+- **In-App Updates & Auto-Save Settings**: Auto-saves configuration changes, checks GitHub Releases via Tauri's updater plugin, and includes support contact and PayPal donation links in Settings.
 
 ## Setup
 

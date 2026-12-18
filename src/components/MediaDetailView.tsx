@@ -44,27 +44,14 @@ import type {
 } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { Input } from "@/components/ui/input";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Select } from "@/components/ui/select";
-import { Toast } from "@/components/ui/toast";
+import { Toast, useToast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
-import { cn, formatDuration } from "@/lib/utils";
-
-function formatStreamBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return "0 MB";
-  const mb = bytes / (1024 * 1024);
-  if (mb < 1024) return `${mb.toFixed(1)} MB`;
-  return `${(mb / 1024).toFixed(2)} GB`;
-}
+import { cn, formatBytes, formatDuration, isTorrentPaused } from "@/lib/utils";
 
 function formatFileDuration(secs: number | null): string {
   if (!secs || secs <= 0) return "";
@@ -262,14 +249,7 @@ export function MediaDetailView({
   const [deleteLibraryOpen, setDeleteLibraryOpen] = useState(false);
   const [deletingLibrary, setDeletingLibrary] = useState(false);
   const [togglingNotify, setTogglingNotify] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3000);
-  };
+  const { toast: toastMessage, showToast } = useToast(3000);
 
   useEffect(() => {
     if (!streamSession) return;
@@ -351,22 +331,40 @@ export function MediaDetailView({
   const files = data?.files ?? [];
 
   const isInLibrary = Boolean(item);
-  const title = item?.title ?? discoverTarget?.title ?? "";
-  const year = item?.year ?? discoverTarget?.year ?? null;
   const mediaType = (item?.media_type ?? discoverTarget?.mediaType ?? "movie") as
     | "movie"
     | "tv";
   const tmdbId = item?.tmdb_id ?? discoverTarget?.tmdbId ?? null;
-  const genres = item?.genres ?? discoverTarget?.genres ?? [];
-  const runtime = item?.runtime ?? discoverTarget?.runtime ?? null;
-  const director = item?.director ?? discoverTarget?.director ?? null;
-  const overview = item?.overview ?? discoverTarget?.overview ?? null;
+
+  const { data: tmdbDetail } = useQuery({
+    queryKey: ["tmdb-title-detail", tmdbId, mediaType],
+    queryFn: () => api.getTmdbTitleDetail(tmdbId!, mediaType),
+    enabled: !isInLibrary && tmdbId !== null && tmdbId > 0,
+    staleTime: 10 * 60 * 1000,
+  });
+
+  const title = item?.title ?? tmdbDetail?.title ?? discoverTarget?.title ?? "";
+  const year = item?.year ?? tmdbDetail?.year ?? discoverTarget?.year ?? null;
+  const genres =
+    item?.genres && item.genres.length > 0
+      ? item.genres
+      : tmdbDetail?.genres && tmdbDetail.genres.length > 0
+        ? tmdbDetail.genres
+        : (discoverTarget?.genres ?? []);
+  const runtime = item?.runtime ?? tmdbDetail?.runtime ?? discoverTarget?.runtime ?? null;
+  const director = item?.director ?? tmdbDetail?.director ?? discoverTarget?.director ?? null;
+  const overview = item?.overview ?? tmdbDetail?.overview ?? discoverTarget?.overview ?? null;
+  const rating = item?.rating ?? tmdbDetail?.rating ?? null;
+  const castMembers =
+    item?.cast_members && item.cast_members.length > 0
+      ? item.cast_members
+      : (tmdbDetail?.cast_members ?? []);
   const backdropUrl = item
     ? localImageUrl(item.backdrop_local_path) ?? localImageUrl(item.poster_local_path)
-    : discoverTarget?.posterSrc ?? null;
+    : tmdbDetail?.backdrop_url ?? discoverTarget?.posterSrc ?? null;
   const posterUrl = item
     ? localImageUrl(item.poster_local_path)
-    : discoverTarget?.posterSrc ?? null;
+    : tmdbDetail?.poster_url ?? discoverTarget?.posterSrc ?? null;
   const playTarget = item
     ? item.media_type === "tv"
       ? item.next_episode_file_path || item.primary_file_path
@@ -467,14 +465,12 @@ export function MediaDetailView({
 
   const activeTorrentPaused = useMemo(() => {
     if (!activeTorrent) return false;
-    const s = activeTorrent.state.toLowerCase();
-    return s === "pauseddl" || s === "pausedup" || s === "stoppeddl" || s === "stoppedup";
+    return isTorrentPaused(activeTorrent.state);
   }, [activeTorrent]);
 
   async function handleToggleActiveTorrent(torrent = activeTorrent) {
     if (!torrent) return;
-    const s = torrent.state.toLowerCase();
-    const isPaused = s === "pauseddl" || s === "pausedup" || s === "stoppeddl" || s === "stoppedup";
+    const isPaused = isTorrentPaused(torrent.state);
     try {
       if (isPaused) {
         await api.qbtResumeTorrents([torrent.hash]);
@@ -1015,11 +1011,11 @@ export function MediaDetailView({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {isInLibrary && playTarget && (
+                    {(playTarget || activeTorrentSubPath) && (
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => api.openInExplorer(playTarget)}
+                        onClick={() => api.openInExplorer((playTarget ?? activeTorrentSubPath)!)}
                       >
                         <FolderOpen className="h-3.5 w-3.5" />
                         Show in Explorer
@@ -1089,17 +1085,23 @@ export function MediaDetailView({
                       <Download className="h-3.5 w-3.5" />
                       {!item && !playTarget ? "Stream / Download" : "Download Options"}
                     </Button>
-                    {isInLibrary && item && (
+                    {(isInLibrary && item) || activeTorrent ? (
                       <Button
                         variant="outline"
                         size="sm"
                         className="text-red-400 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
-                        onClick={() => setDeleteLibraryOpen(true)}
+                        onClick={() => {
+                          if (isInLibrary && item) {
+                            setDeleteLibraryOpen(true);
+                          } else if (activeTorrent) {
+                            setDeleteTorrentTarget(activeTorrent);
+                          }
+                        }}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         Delete
                       </Button>
-                    )}
+                    ) : null}
                   </div>
                 </div>
 
@@ -1114,10 +1116,10 @@ export function MediaDetailView({
               </div>
 
               <div className="flex flex-wrap items-center gap-4 text-sm text-[hsl(var(--muted-foreground))] tabular-nums">
-                {item?.rating && (
+                {rating && (
                   <span className="inline-flex items-center gap-1.5 font-medium text-[hsl(var(--foreground))]">
                     <Star className="h-4 w-4 fill-[hsl(var(--primary))] text-[hsl(var(--primary))]" />
-                    {item.rating.toFixed(1)}
+                    {rating.toFixed(1)}
                   </span>
                 )}
                 {runtime && runtime > 0 && (
@@ -1178,10 +1180,10 @@ export function MediaDetailView({
                 </p>
               )}
 
-              {item && item.cast_members.length > 0 && (
+              {castMembers.length > 0 && (
                 <p className="text-xs text-[hsl(var(--muted-foreground))]">
                   <span className="font-medium text-zinc-300">Cast:</span>{" "}
-                  {item.cast_members.join(", ")}
+                  {castMembers.join(", ")}
                 </p>
               )}
 
@@ -1352,7 +1354,7 @@ export function MediaDetailView({
 
       {/* Episodes (TV Shows — merged TMDB + Local Disk) OR Local Video Files (Library Movies) */}
       {(mediaType === "tv" || (isInLibrary && files.length > 0)) && (
-        <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6">
+        <div className="space-y-4">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <h2 className="text-base font-medium">
@@ -1803,12 +1805,7 @@ export function MediaDetailView({
           <div className="space-y-3">
             {matchingTorrents.map((t) => {
               const pct = Math.round(t.progress * 100);
-              const s = t.state.toLowerCase();
-              const isPaused =
-                s === "pauseddl" ||
-                s === "pausedup" ||
-                s === "stoppeddl" ||
-                s === "stoppedup";
+              const isPaused = isTorrentPaused(t.state);
               const isStreamingThis = streamSession?.key === `qbt-${t.hash}`;
               const isStartingThis = startingStreamKey === `qbt-${t.hash}`;
               const fileTarget = t.content_path || t.save_path;
@@ -1850,9 +1847,9 @@ export function MediaDetailView({
                         {t.name}
                       </div>
                       <div className="flex flex-wrap items-center gap-3 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                        {t.size > 0 && <span>{formatStreamBytes(t.size)}</span>}
+                        {t.size > 0 && <span>{formatBytes(t.size)}</span>}
                         {t.progress < 1 && t.dlspeed > 0 && (
-                          <span>{formatStreamBytes(t.dlspeed)}/s</span>
+                          <span>{formatBytes(t.dlspeed)}/s</span>
                         )}
                         {t.progress < 1 && (
                           <span>
@@ -1984,7 +1981,7 @@ export function MediaDetailView({
       {shouldFetchTorrents && (
         <div
           ref={downloadSectionRef}
-          className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6"
+          className="space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -2441,7 +2438,7 @@ export function MediaDetailView({
       {showSubtitlesPicker && activeSubFilePath && (
         <div
           ref={subtitleSectionRef}
-          className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6"
+          className="space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -2575,152 +2572,98 @@ export function MediaDetailView({
         />
       )}
 
-      {/* Delete Active Download Dialog */}
-      <Dialog
+      <DeleteConfirmDialog
         open={Boolean(deleteTorrentTarget)}
-        onOpenChange={(o) => !o && !deletingTorrent && setDeleteTorrentTarget(null)}
-      >
-        <DialogContent
-          className="max-w-md p-6"
-          onClose={() => !deletingTorrent && setDeleteTorrentTarget(null)}
-        >
-          <DialogHeader>
-            <DialogTitle>Remove Download</DialogTitle>
-            <DialogDescription>
-              Choose what to remove for{" "}
-              <span className="font-medium text-[hsl(var(--foreground))]">
-                {deleteTorrentTarget?.name}
-              </span>
-              .
-            </DialogDescription>
-          </DialogHeader>
-          <div className="mt-4 flex flex-col gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={deletingTorrent}
-              onClick={async () => {
-                if (!deleteTorrentTarget) return;
-                setDeletingTorrent(true);
-                try {
-                  await api.qbtDeleteTorrents([deleteTorrentTarget.hash], false);
-                  if (streamSession?.session.hash === deleteTorrentTarget.hash.toLowerCase()) {
-                    setStreamSession(null);
-                    setStreamStatus(null);
-                  }
-                  setDeleteTorrentTarget(null);
-                  queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-                  showToast("Removed from qBittorrent (files kept)");
-                } catch (err) {
-                  showToast(err instanceof Error ? err.message : String(err));
-                } finally {
-                  setDeletingTorrent(false);
-                }
-              }}
-            >
-              Remove from qBittorrent Only (Keep Files)
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={deletingTorrent}
-              onClick={async () => {
-                if (!deleteTorrentTarget) return;
-                setDeletingTorrent(true);
-                try {
-                  await api.qbtDeleteTorrents([deleteTorrentTarget.hash], true);
-                  if (streamSession?.session.hash === deleteTorrentTarget.hash.toLowerCase()) {
-                    setStreamSession(null);
-                    setStreamStatus(null);
-                  }
-                  setDeleteTorrentTarget(null);
-                  queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-                  showToast("Deleted torrent and downloaded files");
-                } catch (err) {
-                  showToast(err instanceof Error ? err.message : String(err));
-                } finally {
-                  setDeletingTorrent(false);
-                }
-              }}
-            >
-              {deletingTorrent ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-              Delete Torrent &amp; Files from Disk
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+        busy={deletingTorrent}
+        title="Remove Download"
+        description={`Choose what to remove for ${deleteTorrentTarget?.name ?? "this download"}.`}
+        keepFilesLabel="Remove from qBittorrent Only (Keep Files)"
+        deleteFilesLabel="Delete Torrent & Files from Disk"
+        onOpenChange={(o) => !o && setDeleteTorrentTarget(null)}
+        onKeepFiles={async () => {
+          if (!deleteTorrentTarget) return;
+          setDeletingTorrent(true);
+          try {
+            await api.qbtDeleteTorrents([deleteTorrentTarget.hash], false);
+            if (streamSession?.session.hash === deleteTorrentTarget.hash.toLowerCase()) {
+              setStreamSession(null);
+              setStreamStatus(null);
+            }
+            setDeleteTorrentTarget(null);
+            queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+            showToast("Removed from qBittorrent (files kept)");
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : String(err));
+          } finally {
+            setDeletingTorrent(false);
+          }
+        }}
+        onDeleteFiles={async () => {
+          if (!deleteTorrentTarget) return;
+          setDeletingTorrent(true);
+          try {
+            await api.qbtDeleteTorrents([deleteTorrentTarget.hash], true);
+            if (streamSession?.session.hash === deleteTorrentTarget.hash.toLowerCase()) {
+              setStreamSession(null);
+              setStreamStatus(null);
+            }
+            setDeleteTorrentTarget(null);
+            queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+            showToast("Deleted torrent and downloaded files");
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : String(err));
+          } finally {
+            setDeletingTorrent(false);
+          }
+        }}
+      />
 
-      {/* Delete Library Title Dialog */}
-      <Dialog
+      <DeleteConfirmDialog
         open={deleteLibraryOpen}
-        onOpenChange={(o) => !o && !deletingLibrary && setDeleteLibraryOpen(false)}
-      >
-        <DialogContent
-          className="max-w-md p-6"
-          onClose={() => !deletingLibrary && setDeleteLibraryOpen(false)}
-        >
-          <DialogHeader>
-            <DialogTitle>Remove &ldquo;{title}&rdquo;</DialogTitle>
-            <DialogDescription>
-              Choose whether to remove this title from your Watchflow library only or also delete its files from disk.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="mt-4 flex flex-col gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={deletingLibrary}
-              onClick={async () => {
-                if (!item) return;
-                setDeletingLibrary(true);
-                try {
-                  await api.removeMediaItems([item.id], true);
-                  await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-                  await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
-                  setDeleteLibraryOpen(false);
-                  onBack();
-                } catch (err) {
-                  showToast(err instanceof Error ? err.message : String(err));
-                } finally {
-                  setDeletingLibrary(false);
-                }
-              }}
-            >
-              Remove from Library Only (Keep Files)
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={deletingLibrary}
-              onClick={async () => {
-                if (!item) return;
-                setDeletingLibrary(true);
-                try {
-                  if (matchingTorrents.length > 0) {
-                    await api.qbtDeleteTorrents(
-                      matchingTorrents.map((t) => t.hash),
-                      true,
-                    );
-                  }
-                  await api.removeMediaItems([item.id], false);
-                  await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-                  await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
-                  await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-                  setDeleteLibraryOpen(false);
-                  onBack();
-                } catch (err) {
-                  showToast(err instanceof Error ? err.message : String(err));
-                } finally {
-                  setDeletingLibrary(false);
-                }
-              }}
-            >
-              {deletingLibrary ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-              Delete Files from Disk &amp; Library
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+        busy={deletingLibrary}
+        title={`Remove "${title}"`}
+        description="Choose whether to remove this title from your Watchflow library only or also delete its files from disk."
+        keepFilesLabel="Remove from Library Only (Keep Files)"
+        deleteFilesLabel="Delete Files from Disk & Library"
+        onOpenChange={setDeleteLibraryOpen}
+        onKeepFiles={async () => {
+          if (!item) return;
+          setDeletingLibrary(true);
+          try {
+            await api.removeMediaItems([item.id], true);
+            await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+            await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+            setDeleteLibraryOpen(false);
+            onBack();
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : String(err));
+          } finally {
+            setDeletingLibrary(false);
+          }
+        }}
+        onDeleteFiles={async () => {
+          if (!item) return;
+          setDeletingLibrary(true);
+          try {
+            if (matchingTorrents.length > 0) {
+              await api.qbtDeleteTorrents(
+                matchingTorrents.map((t) => t.hash),
+                true,
+              );
+            }
+            await api.removeMediaItems([item.id], false);
+            await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+            await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+            await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+            setDeleteLibraryOpen(false);
+            onBack();
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : String(err));
+          } finally {
+            setDeletingLibrary(false);
+          }
+        }}
+      />
 
       <Toast message={toastMessage} />
     </div>

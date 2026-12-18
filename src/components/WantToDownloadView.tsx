@@ -17,7 +17,7 @@ import type { DiscoverDetailTarget, WantToDownloadItem } from "../types";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { MediaTypeBadge } from "./ui/media-type-badge";
-import { Toast } from "./ui/toast";
+import { Toast, useToast } from "./ui/toast";
 import { Tooltip } from "./ui/tooltip";
 import { cn } from "../lib/utils";
 
@@ -54,14 +54,7 @@ export function WantToDownloadView({
   const queryClient = useQueryClient();
   const [checking, setChecking] = useState(false);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3000);
-  };
+  const { toast: toastMessage, showToast } = useToast(3000);
 
   const {
     data: items = [],
