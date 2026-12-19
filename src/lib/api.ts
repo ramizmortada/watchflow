@@ -268,6 +268,8 @@ export const api = {
       tmdbId,
       seasonNumber,
     }),
+  getDirectorAvatars: (names: string[]) =>
+    invoke<Record<string, string | null>>("get_director_avatars", { names }),
   getTmdbPersonFilmography: (name: string) =>
     invoke<TmdbPersonProfile>("get_tmdb_person_filmography", { name }),
   getLaunchAtStartup: () => invoke<boolean>("get_launch_at_startup"),

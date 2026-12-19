@@ -1115,6 +1115,8 @@ struct PersonSearchResp {
 struct PersonSearchRaw {
     id: i64,
     name: String,
+    #[serde(default)]
+    profile_path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1203,6 +1205,112 @@ fn is_upcoming_release(release_date: Option<&str>) -> bool {
     };
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     raw > today.as_str()
+}
+
+fn sanitize_director_slug(name: &str) -> String {
+    let mut slug: String = name
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    if slug.is_empty() {
+        slug = "director".to_string();
+    }
+    slug
+}
+
+pub async fn fetch_director_avatars(
+    api_key: &str,
+    cache_dir: &Path,
+    names: Vec<String>,
+) -> std::collections::HashMap<String, Option<String>> {
+    use std::collections::HashMap;
+    let mut result: HashMap<String, Option<String>> = HashMap::new();
+    let dir = cache_dir.join("directors");
+    let _ = std::fs::create_dir_all(&dir);
+
+    let mut to_fetch: Vec<(String, PathBuf, PathBuf)> = Vec::new();
+    for raw_name in names {
+        let name = raw_name.trim().to_string();
+        if name.is_empty() || result.contains_key(&name) {
+            continue;
+        }
+        let slug = sanitize_director_slug(&name);
+        let jpg_path = dir.join(format!("{}.jpg", slug));
+        let none_path = dir.join(format!("{}.none", slug));
+        if jpg_path.exists() {
+            result.insert(name, Some(jpg_path.to_string_lossy().to_string()));
+        } else if none_path.exists() {
+            result.insert(name, None);
+        } else {
+            to_fetch.push((name, jpg_path, none_path));
+        }
+    }
+
+    if to_fetch.is_empty() || api_key.trim().is_empty() {
+        return result;
+    }
+
+    let Ok(client) = http_client() else {
+        return result;
+    };
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+    let mut join_set = tokio::task::JoinSet::new();
+
+    for (name, jpg_path, none_path) in to_fetch {
+        let c = client.clone();
+        let key = api_key.to_string();
+        let sem_c = sem.clone();
+        join_set.spawn(async move {
+            let Ok(_permit) = sem_c.acquire().await else {
+                return (name, None);
+            };
+            let resp = c
+                .get(format!("{}/search/person", TMDB_BASE))
+                .query(&[("api_key", key.as_str()), ("query", name.as_str())])
+                .send()
+                .await;
+            let Ok(resp) = resp else {
+                return (name, None);
+            };
+            if !resp.status().is_success() {
+                return (name, None);
+            }
+            let Ok(parsed) = resp.json::<PersonSearchResp>().await else {
+                return (name, None);
+            };
+            let profile_path = parsed
+                .results
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(&name) && p.profile_path.is_some())
+                .or_else(|| parsed.results.iter().find(|p| p.profile_path.is_some()))
+                .and_then(|p| p.profile_path.as_ref());
+
+            if let Some(pp) = profile_path {
+                let url = format!("https://image.tmdb.org/t/p/w342{}", pp);
+                if let Ok(img_resp) = c.get(&url).send().await {
+                    if img_resp.status().is_success() {
+                        if let Ok(bytes) = img_resp.bytes().await {
+                            if std::fs::write(&jpg_path, &bytes).is_ok() {
+                                return (name, Some(jpg_path.to_string_lossy().to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = std::fs::write(&none_path, b"");
+            (name, None)
+        });
+    }
+
+    while let Some(res) = join_set.join_next().await {
+        if let Ok((name, path_opt)) = res {
+            result.insert(name, path_opt);
+        }
+    }
+
+    result
 }
 
 pub async fn fetch_person_filmography(

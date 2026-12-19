@@ -642,11 +642,6 @@ export function MediaDetailView({
     [inProgressTorrents],
   );
 
-  const activeTorrentPaused = useMemo(() => {
-    if (!activeTorrent) return false;
-    return isTorrentPaused(activeTorrent.state);
-  }, [activeTorrent]);
-
   useEffect(() => {
     setTogglingTorrents((prev) => {
       const keys = Object.keys(prev);
@@ -1546,72 +1541,6 @@ export function MediaDetailView({
 
               {/* Actions */}
               <div className="flex flex-wrap items-center gap-3 pt-2">
-                {!playTarget && activeTorrent && activeTorrent.progress < 1 && (
-                  <>
-                    <Button
-                      size="default"
-                      className="h-9 px-4"
-                      disabled={startingStreamKey === `qbt-${activeTorrent.hash}`}
-                      onClick={() => {
-                        if (
-                          streamSession?.key === `qbt-${activeTorrent.hash}` &&
-                          streamStatus?.ready
-                        ) {
-                          api
-                            .launchStreamPlayer(
-                              streamSession.session.stream_url,
-                              streamStatus.file_path,
-                            )
-                            .catch((e) =>
-                              setStreamError(e instanceof Error ? e.message : String(e)),
-                            );
-                        } else {
-                          handleStreamActiveTorrent(activeTorrent);
-                        }
-                      }}
-                    >
-                      {startingStreamKey === `qbt-${activeTorrent.hash}` ||
-                      (streamSession?.key === `qbt-${activeTorrent.hash}` &&
-                        !streamStatus?.ready) ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Play className="h-4 w-4 fill-current" />
-                      )}
-                      {streamSession?.key === `qbt-${activeTorrent.hash}`
-                        ? streamStatus?.ready
-                          ? "Open Stream Player"
-                          : `Buffering (${Math.round(streamStatus?.progress_pct ?? 0)}%)`
-                        : "Stream"}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="default"
-                      className="h-9 px-4"
-                      disabled={Boolean(togglingTorrents[activeTorrent.hash])}
-                      onClick={() => handleToggleActiveTorrent(activeTorrent)}
-                    >
-                      {togglingTorrents[activeTorrent.hash] ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          {togglingTorrents[activeTorrent.hash] === "resuming"
-                            ? "Resuming..."
-                            : "Pausing..."}
-                        </>
-                      ) : activeTorrentPaused ? (
-                        <>
-                          <Download className="h-4 w-4" />
-                          Resume Download ({Math.round(activeTorrent.progress * 100)}%)
-                        </>
-                      ) : (
-                        <>
-                          <Pause className="h-4 w-4" />
-                          Pause Download ({Math.round(activeTorrent.progress * 100)}%)
-                        </>
-                      )}
-                    </Button>
-                  </>
-                )}
-
                 {item && (
                   <div className="flex flex-wrap items-center gap-2">
                     <Select
@@ -1917,73 +1846,7 @@ export function MediaDetailView({
                               </span>
                             )}
                           </div>
-                          {!playTarget && activeTorrent && activeTorrent.progress < 1 && (
-                  <>
-                    <Button
-                      size="default"
-                      className="h-9 px-4"
-                      disabled={startingStreamKey === `qbt-${activeTorrent.hash}`}
-                      onClick={() => {
-                        if (
-                          streamSession?.key === `qbt-${activeTorrent.hash}` &&
-                          streamStatus?.ready
-                        ) {
-                          api
-                            .launchStreamPlayer(
-                              streamSession.session.stream_url,
-                              streamStatus.file_path,
-                            )
-                            .catch((e) =>
-                              setStreamError(e instanceof Error ? e.message : String(e)),
-                            );
-                        } else {
-                          handleStreamActiveTorrent(activeTorrent);
-                        }
-                      }}
-                    >
-                      {startingStreamKey === `qbt-${activeTorrent.hash}` ||
-                      (streamSession?.key === `qbt-${activeTorrent.hash}` &&
-                        !streamStatus?.ready) ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Play className="h-4 w-4 fill-current" />
-                      )}
-                      {streamSession?.key === `qbt-${activeTorrent.hash}`
-                        ? streamStatus?.ready
-                          ? "Open Stream Player"
-                          : `Buffering (${Math.round(streamStatus?.progress_pct ?? 0)}%)`
-                        : "Stream"}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="default"
-                      className="h-9 px-4"
-                      disabled={Boolean(togglingTorrents[activeTorrent.hash])}
-                      onClick={() => handleToggleActiveTorrent(activeTorrent)}
-                    >
-                      {togglingTorrents[activeTorrent.hash] ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          {togglingTorrents[activeTorrent.hash] === "resuming"
-                            ? "Resuming..."
-                            : "Pausing..."}
-                        </>
-                      ) : activeTorrentPaused ? (
-                        <>
-                          <Download className="h-4 w-4" />
-                          Resume Download ({Math.round(activeTorrent.progress * 100)}%)
-                        </>
-                      ) : (
-                        <>
-                          <Pause className="h-4 w-4" />
-                          Pause Download ({Math.round(activeTorrent.progress * 100)}%)
-                        </>
-                      )}
-                    </Button>
-                  </>
-                )}
-
-                {item && (
+                          {item && (
                             <Tooltip content="Find Subtitles" side="top">
                               <button
                                 type="button"

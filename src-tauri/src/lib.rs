@@ -1729,6 +1729,15 @@ fn mark_wishlist_notification_read(
 }
 
 #[tauri::command]
+async fn get_director_avatars(
+    state: State<'_, AppState>,
+    names: Vec<String>,
+) -> Result<std::collections::HashMap<String, Option<String>>, String> {
+    let settings = state.db.get_settings()?;
+    Ok(tmdb::fetch_director_avatars(&settings.tmdb_api_key, &state.cache_dir, names).await)
+}
+
+#[tauri::command]
 async fn get_tmdb_person_filmography(
     state: State<'_, AppState>,
     name: String,
@@ -2830,6 +2839,12 @@ pub fn run() {
             if let Some(ref s) = initial_settings {
                 let (dl, ul) = s.active_speed_limits();
                 builtin_torrent.set_speed_limits(dl, ul);
+                if torrent_engine::use_builtin(s) {
+                    let bt = builtin_torrent.clone();
+                    tauri::async_runtime::spawn(async move {
+                        bt.warmup().await;
+                    });
+                }
             }
             let stream_server = tauri::async_runtime::block_on(stream::start_server(
                 db.clone(),
@@ -3047,6 +3062,7 @@ pub fn run() {
             search_torrents_for_title,
             get_tmdb_tv_seasons,
             get_tmdb_tv_season_episodes,
+            get_director_avatars,
             get_tmdb_person_filmography,
             get_launch_at_startup,
             set_launch_at_startup,

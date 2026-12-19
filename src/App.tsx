@@ -14,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleDashed,
+  Clapperboard,
   CloudRain,
   Compass,
   Copy,
@@ -82,10 +83,11 @@ import { AiAdvisorSidebar } from "@/components/AiAdvisorSidebar";
 import { DownloadsView } from "@/components/DownloadsView";
 import { DiscoverView } from "@/components/DiscoverView";
 import { DirectorView } from "@/components/DirectorView";
+import { DirectorsView } from "@/components/DirectorsView";
 import { WantToDownloadView } from "@/components/WantToDownloadView";
 import { cn } from "@/lib/utils";
 
-type NavTab = "home" | "library" | "discover" | "wishlist" | "downloads" | "settings";
+type NavTab = "home" | "library" | "directors" | "discover" | "wishlist" | "downloads" | "settings";
 type MediaTypeFilter = "all" | "movie" | "tv";
 type ViewMode = "table" | "medium";
 
@@ -175,7 +177,7 @@ function loadLastPage(fallbackTab: NavTab): NavEntry {
       return { tab: fallbackTab, selectedId: null, discoverDetailTarget: null, directorTarget: null };
     }
     const parsed = JSON.parse(raw) as Partial<NavEntry>;
-    const validTabs: NavTab[] = ["home", "library", "discover", "wishlist", "downloads", "settings"];
+    const validTabs: NavTab[] = ["home", "library", "directors", "discover", "wishlist", "downloads", "settings"];
     const tab = parsed.tab && validTabs.includes(parsed.tab) ? parsed.tab : fallbackTab;
     const selectedId = typeof parsed.selectedId === "number" ? parsed.selectedId : null;
     const directorTarget = typeof parsed.directorTarget === "string" && parsed.directorTarget.trim() ? parsed.directorTarget : null;
@@ -333,7 +335,6 @@ export function App() {
   const effectiveWatchStatus = mood !== "all" ? moodWatchStatus : watchStatus;
   const [moodsOpen, setMoodsOpen] = useState(true);
   const [libraryOpen, setLibraryOpen] = useState(true);
-  const [discoverOpen, setDiscoverOpen] = useState(true);
   const [categorizingMoods, setCategorizingMoods] = useState(false);
   const [sortBy, setSortBy] = useState<`${SortField}:${SortDirection}`>(initialFilters.sortBy);
 
@@ -1384,6 +1385,84 @@ export function App() {
                 <HomeIcon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
                 <span>Home</span>
               </button>
+
+              <button
+                onClick={() => switchTab("directors")}
+                className={cn(
+                  "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "directors" && selectedId === null && directorTarget === null
+                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Clapperboard className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                  <span>Directors</span>
+                </span>
+                <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                  {(() => {
+                    const s = new Set<string>();
+                    for (const i of allItems) {
+                      if (mediaTypeFilter !== "all" && i.media_type !== mediaTypeFilter) continue;
+                      if (!i.director) continue;
+                      for (const d of i.director.split(",")) {
+                        const t = d.trim();
+                        if (t) s.add(t);
+                      }
+                    }
+                    return s.size;
+                  })()}
+                </span>
+              </button>
+
+              <button
+                onClick={() => switchTab("discover")}
+                className={cn(
+                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "discover" && selectedId === null
+                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <Search className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                <span>Discover</span>
+              </button>
+
+              <button
+                onClick={() => switchTab("wishlist")}
+                className={cn(
+                  "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "wishlist" && selectedId === null
+                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Bell className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                  <span>Notifying</span>
+                </span>
+                <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                  {wishlistItems.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => switchTab("downloads")}
+                className={cn(
+                  "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "downloads" && selectedId === null
+                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Download className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                  <span>Downloads</span>
+                </span>
+                <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                  {qbtTorrents.length}
+                </span>
+              </button>
             </div>
 
             <div className="space-y-0.5 pt-3">
@@ -1497,74 +1576,6 @@ export function App() {
                     );
                   })}
               </div>
-            </div>
-
-            {/* Discover & Downloads Section */}
-            <div className="space-y-0.5 pt-3">
-              <button
-                type="button"
-                onClick={() => setDiscoverOpen((o) => !o)}
-                className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-              >
-                <span>Discover &amp; Downloads</span>
-                {discoverOpen ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                )}
-              </button>
-              {discoverOpen && (
-                <div className="space-y-0.5">
-                  <button
-                    onClick={() => switchTab("discover")}
-                    className={cn(
-                      "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                      tab === "discover" && selectedId === null
-                        ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                    )}
-                  >
-                    <Search className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                    <span>Discover</span>
-                  </button>
-
-                  <button
-                    onClick={() => switchTab("wishlist")}
-                    className={cn(
-                      "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                      tab === "wishlist" && selectedId === null
-                        ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                    )}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Bell className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                      <span>Notifying</span>
-                    </span>
-                    <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                      {wishlistItems.length}
-                    </span>
-                  </button>
-
-                  <button
-                    onClick={() => switchTab("downloads")}
-                    className={cn(
-                      "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                      tab === "downloads" && selectedId === null
-                        ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                    )}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Download className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                      <span>Downloads</span>
-                    </span>
-                    <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                      {qbtTorrents.length}
-                    </span>
-                  </button>
-                </div>
-              )}
             </div>
           </nav>
 
@@ -1996,6 +2007,12 @@ export function App() {
               onRematchUnmatched={handleRematchUnmatched}
               focusSection={settingsSection}
               onFocusedSection={() => setSettingsSection(null)}
+            />
+          ) : tab === "directors" ? (
+            <DirectorsView
+              items={allItems}
+              mediaType={mediaTypeFilter}
+              onOpenDirector={openDirectorPage}
             />
           ) : tab === "home" ? (
             <div className="space-y-8 pb-12">

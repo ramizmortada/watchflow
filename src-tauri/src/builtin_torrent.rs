@@ -39,6 +39,10 @@ impl BuiltinTorrentEngine {
         }
     }
 
+    pub async fn warmup(&self) {
+        let _ = self.get_session().await;
+    }
+
     pub fn set_speed_limits(&self, dl_kbps: u32, ul_kbps: u32) {
         let dl_bps = kbps_to_nonzero_bps(dl_kbps);
         let ul_bps = kbps_to_nonzero_bps(ul_kbps);
@@ -553,8 +557,14 @@ impl BuiltinTorrentEngine {
     }
 
     pub async fn get_incomplete_torrent_paths(&self) -> Vec<String> {
-        let Some(session) = self.session.get() else {
-            return Vec::new();
+        let session = match tokio::time::timeout(
+            std::time::Duration::from_secs(12),
+            self.get_session(),
+        )
+        .await
+        {
+            Ok(Ok(s)) => s,
+            _ => return Vec::new(),
         };
         session.with_torrents(|iter| {
             let mut out = Vec::new();

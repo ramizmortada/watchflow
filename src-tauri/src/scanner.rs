@@ -226,7 +226,12 @@ pub async fn scan_all_folders(
                 }
             }
 
-            let removed_files = prune_missing_files(&db_clone, &scanned_folder_ids, &seen_paths)?;
+            let removed_files = prune_missing_files(
+                &db_clone,
+                &scanned_folder_ids,
+                &seen_paths,
+                &incomplete_qbt_paths,
+            )?;
             Ok((files_found, new_files, removed_files, items_to_enrich, false))
         })
         .await
@@ -875,6 +880,7 @@ fn prune_missing_files(
     db: &Database,
     scanned_folder_ids: &[i64],
     seen_paths: &HashSet<String>,
+    incomplete_qbt_paths: &[String],
 ) -> Result<usize, String> {
     if scanned_folder_ids.is_empty() {
         return Ok(0);
@@ -897,11 +903,16 @@ fn prune_missing_files(
     for r in rows {
         let (id, folder_id, path) = r.map_err(|e| e.to_string())?;
         if let Some(fid) = folder_id {
-            if scanned_folder_ids.contains(&fid)
-                && !seen_paths.contains(&path)
-                && !PathBuf::from(&path).exists()
-            {
-                to_delete.push(id);
+            if scanned_folder_ids.contains(&fid) && !seen_paths.contains(&path) {
+                let path_lc = path.to_lowercase();
+                let is_incomplete = incomplete_qbt_paths.iter().any(|inc| {
+                    path_lc == *inc
+                        || path_lc.starts_with(&format!("{}\\", inc))
+                        || path_lc.starts_with(&format!("{}/", inc))
+                });
+                if is_incomplete || !PathBuf::from(&path).exists() {
+                    to_delete.push(id);
+                }
             }
         }
     }
