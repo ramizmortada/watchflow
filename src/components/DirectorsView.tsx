@@ -136,18 +136,17 @@ export function DirectorsView({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
           {filtered.map((dir) => {
             const avatarSrc = localImageUrl(avatars[dir.name] ?? null);
-            const topTitle = dir.items[0]?.title;
             return (
               <button
                 key={dir.name}
                 type="button"
                 onClick={() => onOpenDirector(dir.name)}
-                className="group flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] text-left transition-colors hover:border-white/25 cursor-pointer"
+                className="group flex items-center gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-2.5 text-left transition-colors hover:border-white/25 hover:bg-[hsl(var(--accent))]/40 cursor-pointer"
               >
-                <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-900">
+                <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full border border-[hsl(var(--border))] bg-zinc-900">
                   {avatarSrc ? (
                     <img
                       src={avatarSrc}
@@ -156,34 +155,22 @@ export function DirectorsView({
                       loading="lazy"
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center text-zinc-600">
-                      <User className="h-12 w-12" strokeWidth={1.25} />
+                    <div className="flex h-full w-full items-center justify-center text-zinc-500">
+                      <User className="h-5 w-5" strokeWidth={1.5} />
                     </div>
                   )}
-
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
-                  <div className="absolute bottom-2 left-2.5 right-2.5 flex items-center justify-between text-[11px] font-medium text-white">
-                    <span className="rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10px] backdrop-blur-sm tabular-nums">
-                      {dir.items.length} {dir.items.length === 1 ? "title" : "titles"}
-                    </span>
-                  </div>
                 </div>
 
-                <div className="space-y-0.5 p-3">
+                <div className="min-w-0 flex-1 space-y-0.5">
                   <div
                     className="truncate text-sm font-medium text-[hsl(var(--foreground))]"
                     title={dir.name}
                   >
                     {dir.name}
                   </div>
-                  {topTitle && (
-                    <div
-                      className="truncate text-[11px] text-[hsl(var(--muted-foreground))]"
-                      title={topTitle}
-                    >
-                      {topTitle}
-                    </div>
-                  )}
+                  <div className="text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                    {dir.items.length} {dir.items.length === 1 ? "title" : "titles"}
+                  </div>
                 </div>
               </button>
             );

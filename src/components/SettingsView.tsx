@@ -37,7 +37,7 @@ interface SettingsViewProps {
   scanTarget: "movie" | "tv" | "all" | null;
   onStartScan: (mediaType?: "movie" | "tv") => Promise<ScanResult | null>;
   onRematchUnmatched: () => Promise<ScanResult | null>;
-  focusSection?: "qbt" | "yts" | null;
+  focusSection?: "torrents" | "yts" | null;
   onFocusedSection?: () => void;
 }
 
@@ -113,7 +113,6 @@ export function SettingsView({
   const [playerPath, setPlayerPath] = useState("");
   const [autoApplyFolderPosters, setAutoApplyFolderPosters] = useState(false);
   const [geminiKey, setGeminiKey] = useState("");
-  const [torrentEngine, setTorrentEngine] = useState<"builtin" | "qbittorrent">("builtin");
   const [defaultDownloadDir, setDefaultDownloadDir] = useState("");
   const [dlSpeedLimitKbps, setDlSpeedLimitKbps] = useState<number>(0);
   const [ulSpeedLimitKbps, setUlSpeedLimitKbps] = useState<number>(0);
@@ -129,23 +128,13 @@ export function SettingsView({
   const [torznabApiKey, setTorznabApiKey] = useState("");
   const [torznabTesting, setTorznabTesting] = useState(false);
   const [torznabTestStatus, setTorznabTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [qbtUrl, setQbtUrl] = useState("http://127.0.0.1:8080");
-  const [qbtUsername, setQbtUsername] = useState("");
-  const [qbtPassword, setQbtPassword] = useState("");
   const [ytsBaseUrl, setYtsBaseUrl] = useState("https://yts.pw");
   const [eztvBaseUrl, setEztvBaseUrl] = useState("https://eztvx.to");
   const [subtitleLanguage, setSubtitleLanguage] = useState("Arabic,English");
   const [autoDownloadSubtitles, setAutoDownloadSubtitles] = useState(false);
   const [subtitleDownloadMode, setSubtitleDownloadMode] = useState<"both" | "fallback">("both");
   const [subdlApiKey, setSubdlApiKey] = useState("");
-  const [qbtTesting, setQbtTesting] = useState(false);
-  const [qbtTestStatus, setQbtTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [migratingQbt, setMigratingQbt] = useState(false);
-  const [migrationStatus, setMigrationStatus] = useState<{
-    ok: boolean;
-    text: string;
-    details?: string[];
-  } | null>(null);
+  const [activeSection, setActiveSection] = useState<string>("settings-folders");
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const lastSavedJsonRef = useRef<string | null>(null);
@@ -164,7 +153,8 @@ export function SettingsView({
 
   useEffect(() => {
     if (!focusSection) return;
-    const id = focusSection === "qbt" ? "settings-qbt" : "settings-yts";
+    const id = focusSection === "torrents" ? "settings-torrents" : "settings-yts";
+    setActiveSection(id);
     requestAnimationFrame(() => {
       document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
       onFocusedSection?.();
@@ -177,7 +167,6 @@ export function SettingsView({
       setPlayerPath(settings.player_path);
       setAutoApplyFolderPosters(settings.auto_apply_folder_posters);
       setGeminiKey(settings.gemini_api_key);
-      setTorrentEngine(settings.torrent_engine === "qbittorrent" ? "qbittorrent" : "builtin");
       setDefaultDownloadDir(settings.default_download_dir || "");
       setDlSpeedLimitKbps(settings.dl_speed_limit_kbps ?? 0);
       setUlSpeedLimitKbps(settings.ul_speed_limit_kbps ?? 0);
@@ -195,9 +184,6 @@ export function SettingsView({
       setCloseToTray(settings.close_to_tray ?? true);
       setTorznabUrl(settings.torznab_url || "");
       setTorznabApiKey(settings.torznab_api_key || "");
-      setQbtUrl(settings.qbt_url || "http://127.0.0.1:8080");
-      setQbtUsername(settings.qbt_username || "");
-      setQbtPassword(settings.qbt_password || "");
       setYtsBaseUrl(settings.yts_base_url || "https://yts.pw");
       setEztvBaseUrl(settings.eztv_base_url || "https://eztvx.to");
       setSubtitleLanguage(settings.subtitle_language || "Arabic,English");
@@ -210,7 +196,7 @@ export function SettingsView({
         auto_apply_folder_posters: settings.auto_apply_folder_posters,
         gemini_api_key: settings.gemini_api_key,
         gemini_model: "gemini-3.5-flash-lite",
-        torrent_engine: settings.torrent_engine === "qbittorrent" ? "qbittorrent" : "builtin",
+        torrent_engine: "builtin",
         default_download_dir: settings.default_download_dir || "",
         dl_speed_limit_kbps: settings.dl_speed_limit_kbps ?? 0,
         ul_speed_limit_kbps: settings.ul_speed_limit_kbps ?? 0,
@@ -227,9 +213,9 @@ export function SettingsView({
         close_to_tray: settings.close_to_tray ?? true,
         torznab_url: settings.torznab_url || "",
         torznab_api_key: settings.torznab_api_key || "",
-        qbt_url: settings.qbt_url || "http://127.0.0.1:8080",
-        qbt_username: settings.qbt_username || "",
-        qbt_password: settings.qbt_password || "",
+        qbt_url: "",
+        qbt_username: "",
+        qbt_password: "",
         yts_base_url: settings.yts_base_url || "https://yts.pw",
         tv_search_source: "both",
         eztv_base_url: settings.eztv_base_url || "https://eztvx.to",
@@ -249,7 +235,7 @@ export function SettingsView({
       auto_apply_folder_posters: autoApplyFolderPosters,
       gemini_api_key: geminiKey,
       gemini_model: "gemini-3.5-flash-lite",
-      torrent_engine: torrentEngine,
+      torrent_engine: "builtin" as const,
       default_download_dir: defaultDownloadDir,
       dl_speed_limit_kbps: dlSpeedLimitKbps,
       ul_speed_limit_kbps: ulSpeedLimitKbps,
@@ -263,9 +249,9 @@ export function SettingsView({
       close_to_tray: closeToTray,
       torznab_url: torznabUrl,
       torznab_api_key: torznabApiKey,
-      qbt_url: qbtUrl,
-      qbt_username: qbtUsername,
-      qbt_password: qbtPassword,
+      qbt_url: "",
+      qbt_username: "",
+      qbt_password: "",
       yts_base_url: ytsBaseUrl,
       tv_search_source: "both" as const,
       eztv_base_url: eztvBaseUrl,
@@ -279,7 +265,6 @@ export function SettingsView({
       playerPath,
       autoApplyFolderPosters,
       geminiKey,
-      torrentEngine,
       defaultDownloadDir,
       dlSpeedLimitKbps,
       ulSpeedLimitKbps,
@@ -293,9 +278,6 @@ export function SettingsView({
       closeToTray,
       torznabUrl,
       torznabApiKey,
-      qbtUrl,
-      qbtUsername,
-      qbtPassword,
       ytsBaseUrl,
       eztvBaseUrl,
       subtitleLanguage,
@@ -330,51 +312,6 @@ export function SettingsView({
   const movieFolders = folders.filter((f) => f.media_hint === "movie");
   const tvFolders = folders.filter((f) => f.media_hint === "tv");
   const legacyAutoFolders = folders.filter((f) => f.media_hint === "auto");
-
-  async function handleTestQbt() {
-    setQbtTesting(true);
-    setQbtTestStatus(null);
-    try {
-      await api.saveSettings({
-        tmdb_api_key: tmdbKey,
-        player_path: playerPath,
-        auto_apply_folder_posters: autoApplyFolderPosters,
-        gemini_api_key: geminiKey,
-        gemini_model: "gemini-3.5-flash-lite",
-        torrent_engine: torrentEngine,
-        default_download_dir: defaultDownloadDir,
-        dl_speed_limit_kbps: dlSpeedLimitKbps,
-        ul_speed_limit_kbps: ulSpeedLimitKbps,
-        speed_profile: speedProfile,
-        speed_low_dl_kbps: speedLowDlKbps,
-        speed_low_ul_kbps: speedLowUlKbps,
-        speed_medium_dl_kbps: speedMediumDlKbps,
-        speed_medium_ul_kbps: speedMediumUlKbps,
-        speed_high_dl_kbps: speedHighDlKbps,
-        speed_high_ul_kbps: speedHighUlKbps,
-        close_to_tray: closeToTray,
-        torznab_url: torznabUrl,
-        torznab_api_key: torznabApiKey,
-        qbt_url: qbtUrl,
-        qbt_username: qbtUsername,
-        qbt_password: qbtPassword,
-        yts_base_url: ytsBaseUrl,
-        tv_search_source: "both",
-        eztv_base_url: eztvBaseUrl,
-        subtitle_language: subtitleLanguage,
-        auto_download_subtitles: autoDownloadSubtitles,
-        subtitle_download_mode: subtitleDownloadMode,
-        subdl_api_key: subdlApiKey,
-      });
-      await queryClient.invalidateQueries({ queryKey: ["settings"] });
-      const ver = await api.qbtTestConnection();
-      setQbtTestStatus({ ok: true, text: `Connected to qBittorrent ${ver}` });
-    } catch (err) {
-      setQbtTestStatus({ ok: false, text: String(err) });
-    } finally {
-      setQbtTesting(false);
-    }
-  }
 
   async function handleAddFolder(hint: "movie" | "tv") {
     const selected = await openDialog({
@@ -441,26 +378,61 @@ export function SettingsView({
     await handleScan();
   }
 
-  return (
-    <div className="mx-auto max-w-3xl space-y-6 pb-16">
-      <div>
-        <h1 className="text-2xl font-medium tracking-tight">Settings & Folders</h1>
-        <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">
-          Keep Movie and TV Show folders separate for accurate TMDB matching and episode grouping.
-        </p>
-      </div>
+  const settingsNavItems = [
+    { id: "settings-folders", label: "Folders & Scan", icon: FolderPlus },
+    { id: "settings-playback", label: "Library & Playback", icon: PlaySquare },
+    { id: "settings-subtitles", label: "Subtitles", icon: Subtitles },
+    { id: "settings-ai", label: "AI Companion", icon: MessageSquare },
+    { id: "settings-torrents", label: "Downloads", icon: Download },
+    { id: "settings-yts", label: "Search Providers", icon: Globe },
+    { id: "settings-updates", label: "Updates & Support", icon: RefreshCw },
+  ] as const;
 
-      {/* Movie Folders */}
-      <section className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Film className="h-5 w-5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
-            <div>
-              <h2 className="text-base font-medium">Movie Folders</h2>
-              <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                All videos inside these folders are scanned strictly as Movies.
-              </p>
-            </div>
+  const scrollToSettingsSection = (id: string) => {
+    setActiveSection(id);
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  return (
+    <div className="flex h-full w-full overflow-hidden">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-[hsl(var(--border))] px-3 py-4 overflow-y-auto">
+        <nav className="space-y-1">
+          {settingsNavItems.map((sec) => {
+            const Icon = sec.icon;
+            const isActive = activeSection === sec.id;
+            return (
+              <button
+                key={sec.id}
+                type="button"
+                onClick={() => scrollToSettingsSection(sec.id)}
+                className={`flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors cursor-pointer ${
+                  isActive
+                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                <span className="truncate">{sec.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </aside>
+
+      <div className="min-w-0 flex-1 overflow-y-auto px-8 pt-10 pb-16">
+      <div className="mx-auto max-w-3xl space-y-12">
+      {/* Folders & Scan */}
+      <div id="settings-folders" className="scroll-mt-10 space-y-8">
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              <Film className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+              <span>Movie Folders</span>
+            </h2>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              All videos inside these folders are scanned strictly as Movies.
+            </p>
           </div>
           <div className="flex items-center gap-2">
             <Button
@@ -511,16 +483,16 @@ export function SettingsView({
       </section>
 
       {/* TV Show Folders */}
-      <section className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Tv className="h-5 w-5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
-            <div>
-              <h2 className="text-base font-medium">TV Show Folders</h2>
-              <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Episodes inside subfolders are grouped by show name and matched as TV Series.
-              </p>
-            </div>
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              <Tv className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+              <span>TV Show Folders</span>
+            </h2>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Episodes inside subfolders are grouped by show name and matched as TV Series.
+            </p>
           </div>
           <div className="flex items-center gap-2">
             <Button
@@ -572,9 +544,9 @@ export function SettingsView({
 
       {/* Legacy Auto Folders (if any from earlier) */}
       {legacyAutoFolders.length > 0 && (
-        <section className="rounded-2xl border border-amber-500/30 bg-[hsl(var(--card))] p-5 space-y-3">
+        <section className="space-y-3">
           <div>
-            <h2 className="text-sm font-semibold text-amber-400">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-amber-400">
               Unassigned (Auto-detect) Folders
             </h2>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
@@ -604,7 +576,7 @@ export function SettingsView({
       )}
 
       {/* Global Scan & Reset Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="secondary"
@@ -657,12 +629,12 @@ export function SettingsView({
           </span>
         )}
       </div>
+      </div>
 
       {/* Library & Playback */}
-      <div className="space-y-6">
-        <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-6">
+      <div id="settings-playback" className="scroll-mt-6 space-y-6">
           <div className="space-y-1">
-            <h2 className="text-base font-medium">Library &amp; Playback</h2>
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Library &amp; Playback</h2>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
               TMDB metadata matching, folder icons, and default video player.
             </p>
@@ -833,10 +805,10 @@ export function SettingsView({
         </div>
 
         {/* Subtitles (SubDL) */}
-        <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-4">
+        <div id="settings-subtitles" className="scroll-mt-6 space-y-5">
           <div className="space-y-1">
-            <h2 className="flex items-center gap-2 text-base font-medium">
-              <Subtitles className="h-4 w-4 shrink-0 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              <Subtitles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
               Subtitles (SubDL)
             </h2>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
@@ -981,11 +953,11 @@ export function SettingsView({
         </div>
 
         {/* AI Companion */}
-        <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-4">
+        <div id="settings-ai" className="scroll-mt-6 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1">
-              <h2 className="flex items-center gap-2 text-base font-medium">
-                <MessageSquare className="h-4 w-4 shrink-0 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+              <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                <MessageSquare className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
                 AI Companion
               </h2>
               <p className="text-xs text-[hsl(var(--muted-foreground))]">
@@ -1014,305 +986,163 @@ export function SettingsView({
           </div>
         </div>
 
-        {/* Downloads & Torrents (Built-in + optional qBittorrent + YTS) */}
-        <div
-          id="settings-qbt"
-          className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-6"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1">
-              <h2 className="flex items-center gap-2 text-base font-medium">
-                <Download className="h-4 w-4 shrink-0 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
-                Downloads &amp; Torrents
-              </h2>
-              <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Use Watchflow&apos;s built-in torrent engine or connect an external qBittorrent WebUI.
-              </p>
-            </div>
-            {torrentEngine === "qbittorrent" && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={qbtTesting}
-                onClick={handleTestQbt}
-              >
-                {qbtTesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                Test Connection
-              </Button>
-            )}
+        {/* Downloads & Torrents */}
+        <div id="settings-torrents" className="scroll-mt-6 space-y-5">
+          <div className="space-y-1">
+            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              <Download className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+              Downloads &amp; Torrents
+            </h2>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Built-in torrent engine settings, speed presets, and file handling.
+            </p>
           </div>
 
           <div className="space-y-4">
             <div className="space-y-2">
               <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                Torrent Engine
+                Default Download Folder (Games, Programs &amp; Other)
               </label>
-              <div className="inline-flex rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-1">
-                <button
+              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                Movies and TV Shows automatically default to your watched Library folders above.
+              </p>
+              <div className="flex gap-2">
+                <Input
+                  value={defaultDownloadDir}
+                  onChange={(e) => setDefaultDownloadDir(e.target.value)}
+                  placeholder="Default: Downloads\Watchflow"
+                />
+                <Button
                   type="button"
-                  onClick={() => setTorrentEngine("builtin")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                    torrentEngine === "builtin"
-                      ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                      : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
-                  }`}
-                >
-                  Built-in (Recommended)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTorrentEngine("qbittorrent")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                    torrentEngine === "qbittorrent"
-                      ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                      : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
-                  }`}
-                >
-                  qBittorrent (External)
-                </button>
-              </div>
-            </div>
-
-            {torrentEngine === "builtin" ? (
-              <div className="space-y-3">
-                <div className="space-y-2">
-                  <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                    Default Download Folder (Games, Programs &amp; Other)
-                  </label>
-                  <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                    Movies and TV Shows automatically default to your watched Library folders above.
-                  </p>
-                  <div className="flex gap-2">
-                    <Input
-                      value={defaultDownloadDir}
-                      onChange={(e) => setDefaultDownloadDir(e.target.value)}
-                      placeholder="Default: Downloads\Watchflow"
-                    />
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={async () => {
-                        const selected = await openDialog({
-                          directory: true,
-                          multiple: false,
-                        });
-                        if (typeof selected === "string" && selected.trim()) {
-                          setDefaultDownloadDir(selected);
-                        }
-                      }}
-                    >
-                      Browse
-                    </Button>
-                  </div>
-                </div>
-                <div className="space-y-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-medium text-[hsl(var(--foreground))]">
-                        Traffic Limits
-                      </div>
-                      <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                        Switch between Low, Medium, and High anytime from the Downloads toolbar.
-                      </div>
-                    </div>
-                    <div className="inline-flex h-7 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
-                      {(["low", "medium", "high"] as const).map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          onClick={() => setSpeedProfile(p)}
-                          className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium capitalize transition-colors cursor-pointer ${
-                            speedProfile === p
-                              ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                              : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
-                          }`}
-                        >
-                          {p}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-[120px_1fr_1fr_1fr] items-center gap-2 text-xs">
-                    <div />
-                    <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">Low</div>
-                    <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">Medium</div>
-                    <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">High</div>
-
-                    <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Download speed</div>
-                    <SpeedLimitSelect value={speedLowDlKbps} onChange={setSpeedLowDlKbps} />
-                    <SpeedLimitSelect value={speedMediumDlKbps} onChange={setSpeedMediumDlKbps} />
-                    <Select size="sm" value="0" disabled>
-                      <option value="0">Unlimited</option>
-                    </Select>
-
-                    <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Upload speed</div>
-                    <SpeedLimitSelect value={speedLowUlKbps} onChange={setSpeedLowUlKbps} />
-                    <SpeedLimitSelect value={speedMediumUlKbps} onChange={setSpeedMediumUlKbps} />
-                    <Select size="sm" value="0" disabled>
-                      <option value="0">Unlimited</option>
-                    </Select>
-                  </div>
-                </div>
-                <div
-                  role="switch"
-                  aria-checked={closeToTray}
-                  tabIndex={0}
-                  onClick={() => setCloseToTray((v) => !v)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setCloseToTray((v) => !v);
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    const selected = await openDialog({
+                      directory: true,
+                      multiple: false,
+                    });
+                    if (typeof selected === "string" && selected.trim()) {
+                      setDefaultDownloadDir(selected);
                     }
                   }}
-                  className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5 cursor-pointer select-none"
                 >
-                  <div>
-                    <div className="text-xs font-medium text-[hsl(var(--foreground))]">
-                      Keep downloading in system tray when closing window
-                    </div>
-                    <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                      Clicking X hides Watchflow to the tray so active downloads continue. Use Quit in the tray menu to exit.
-                    </div>
+                  Browse
+                </Button>
+              </div>
+            </div>
+            <div className="space-y-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-medium text-[hsl(var(--foreground))]">
+                    Traffic Limits
                   </div>
-                  <span
-                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                      closeToTray ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                        closeToTray ? "translate-x-4" : "translate-x-0.5"
-                      }`}
-                    />
-                  </span>
+                  <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                    Switch between Low, Medium, and High anytime from the Downloads toolbar.
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
-                  <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                    Handle <code className="text-[hsl(var(--foreground))]">.torrent</code> files and{" "}
-                    <code className="text-[hsl(var(--foreground))]">magnet:</code> links from your browser.
-                  </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      void api.openDefaultAppsSettings();
-                    }}
-                  >
-                    Windows Default Apps
-                  </Button>
-                </div>
-                <div className="space-y-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                      Move existing torrents from qBittorrent into the built-in engine (pauses them in qBittorrent, keeps files in place).
-                    </p>
-                    <Button
+                <div className="inline-flex h-7 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
+                  {(["low", "medium", "high"] as const).map((p) => (
+                    <button
+                      key={p}
                       type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={migratingQbt}
-                      onClick={async () => {
-                        setMigratingQbt(true);
-                        setMigrationStatus(null);
-                        try {
-                          const res = await api.qbtImportToBuiltin();
-                          await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-                          const details: string[] = [];
-                          if (res.skipped_qb_ext.length > 0) {
-                            details.push(
-                              `Skipped ${res.skipped_qb_ext.length} incomplete (.!qB): ${res.skipped_qb_ext.join(", ")}`,
-                            );
-                          }
-                          if (res.failed.length > 0) {
-                            details.push(`Failed ${res.failed.length}: ${res.failed.join(" | ")}`);
-                          }
-                          setMigrationStatus({
-                            ok: res.failed.length === 0,
-                            text:
-                              res.total_found === 0
-                                ? "No torrents found in qBittorrent."
-                                : `Imported ${res.imported} of ${res.total_found} torrent${res.total_found === 1 ? "" : "s"}${res.paused_in_qbt > 0 ? ` (${res.paused_in_qbt} paused in qBittorrent)` : ""}.`,
-                            details,
-                          });
-                        } catch (err) {
-                          setMigrationStatus({
-                            ok: false,
-                            text: `Import failed: ${String(err)}`,
-                          });
-                        } finally {
-                          setMigratingQbt(false);
-                        }
-                      }}
+                      onClick={() => setSpeedProfile(p)}
+                      className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium capitalize transition-colors cursor-pointer ${
+                        speedProfile === p
+                          ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                          : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
+                      }`}
                     >
-                      {migratingQbt ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                      Import from qBittorrent
-                    </Button>
-                  </div>
-                  {migrationStatus && (
-                    <div className="space-y-1">
-                      <p
-                        className={`text-xs ${migrationStatus.ok ? "text-emerald-400" : "text-red-400"}`}
-                      >
-                        {migrationStatus.text}
-                      </p>
-                      {migrationStatus.details?.map((line, i) => (
-                        <p key={i} className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                          {line}
-                        </p>
-                      ))}
-                    </div>
-                  )}
+                      {p}
+                    </button>
+                  ))}
                 </div>
               </div>
-            ) : (
-              <>
-                <div className="space-y-2">
-                  <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                    qBittorrent WebUI URL
-                  </label>
-                  <Input
-                    value={qbtUrl}
-                    onChange={(e) => setQbtUrl(e.target.value)}
-                    placeholder="http://127.0.0.1:8080"
-                  />
-                </div>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                      WebUI Username (optional)
-                    </label>
-                    <Input
-                      value={qbtUsername}
-                      onChange={(e) => setQbtUsername(e.target.value)}
-                      placeholder="admin"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                      WebUI Password (optional)
-                    </label>
-                    <Input
-                      type="password"
-                      value={qbtPassword}
-                      onChange={(e) => setQbtPassword(e.target.value)}
-                      placeholder="Leave empty if localhost bypass is enabled"
-                    />
-                  </div>
-                </div>
-                {qbtTestStatus && (
-                  <p className={`text-xs ${qbtTestStatus.ok ? "text-emerald-400" : "text-red-400"}`}>
-                    {qbtTestStatus.text}
-                  </p>
-                )}
-              </>
-            )}
-          </div>
 
-          <div id="settings-yts" className="grid grid-cols-1 gap-4 border-t border-[hsl(var(--border))] pt-5 sm:grid-cols-2">
+              <div className="grid grid-cols-[120px_1fr_1fr_1fr] items-center gap-2 text-xs">
+                <div />
+                <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">Low</div>
+                <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">Medium</div>
+                <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">High</div>
+
+                <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Download speed</div>
+                <SpeedLimitSelect value={speedLowDlKbps} onChange={setSpeedLowDlKbps} />
+                <SpeedLimitSelect value={speedMediumDlKbps} onChange={setSpeedMediumDlKbps} />
+                <Select size="sm" value="0" disabled>
+                  <option value="0">Unlimited</option>
+                </Select>
+
+                <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Upload speed</div>
+                <SpeedLimitSelect value={speedLowUlKbps} onChange={setSpeedLowUlKbps} />
+                <SpeedLimitSelect value={speedMediumUlKbps} onChange={setSpeedMediumUlKbps} />
+                <Select size="sm" value="0" disabled>
+                  <option value="0">Unlimited</option>
+                </Select>
+              </div>
+            </div>
+            <div
+              role="switch"
+              aria-checked={closeToTray}
+              tabIndex={0}
+              onClick={() => setCloseToTray((v) => !v)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setCloseToTray((v) => !v);
+                }
+              }}
+              className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5 cursor-pointer select-none"
+            >
+              <div>
+                <div className="text-xs font-medium text-[hsl(var(--foreground))]">
+                  Keep downloading in system tray when closing window
+                </div>
+                <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                  Clicking X hides Watchflow to the tray so active downloads continue. Use Quit in the tray menu to exit.
+                </div>
+              </div>
+              <span
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  closeToTray ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    closeToTray ? "translate-x-4" : "translate-x-0.5"
+                  }`}
+                />
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
+              <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                Handle <code className="text-[hsl(var(--foreground))]">.torrent</code> files and{" "}
+                <code className="text-[hsl(var(--foreground))]">magnet:</code> links from your browser.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  void api.openDefaultAppsSettings();
+                }}
+              >
+                Windows Default Apps
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {/* Search Providers */}
+        <div id="settings-yts" className="scroll-mt-6 space-y-5">
+          <div className="space-y-1">
+            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+              Search Providers
+            </h2>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Configure YTS, EZTV, and optional Torznab indexers (APIBay is enabled automatically).
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <label className="flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
                 <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
@@ -1337,14 +1167,14 @@ export function SettingsView({
             </div>
           </div>
 
-          <div className="space-y-3 border-t border-[hsl(var(--border))] pt-5">
+          <div className="space-y-3 pt-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-semibold text-[hsl(var(--foreground))]">
                   Torznab Indexer (Optional — Prowlarr / Jackett)
                 </h3>
                 <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                  Search additional movie &amp; TV indexers without needing qBittorrent plugins.
+                  Search additional movie &amp; TV indexers directly.
                 </p>
               </div>
               <Button
@@ -1401,13 +1231,12 @@ export function SettingsView({
           </div>
         </div>
 
-      </div>
-
-      {/* App Updates */}
-      <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-3">
+      {/* App Updates & Support */}
+      <div id="settings-updates" className="scroll-mt-6 space-y-10">
+      <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold">Updates</h2>
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Updates</h2>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
               Current version: <span className="font-mono text-[hsl(var(--foreground))]">v{appVersion}</span>
             </p>
@@ -1422,7 +1251,8 @@ export function SettingsView({
                   setInstallingUpdate(true);
                   setUpdateStatus("Downloading & installing update...");
                   try {
-                    await availableUpdate.downloadAndInstall();
+                    const { installAppUpdate } = await import("../lib/api");
+                    await installAppUpdate(availableUpdate);
                     await relaunch();
                   } catch (err) {
                     setUpdateStatus(`Update failed: ${String(err)}`);
@@ -1480,15 +1310,15 @@ export function SettingsView({
       </div>
 
       {/* Support & Donations */}
-      <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-4">
+      <div className="space-y-4">
         <div>
-          <h3 className="text-base font-medium">Support &amp; Donations</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Support &amp; Donations</h3>
           <p className="text-xs text-[hsl(var(--muted-foreground))]">
             Questions, bug reports, suggestions, or want to support Watchflow?
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[hsl(var(--border))] pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
           <div className="space-y-0.5">
             <div className="text-xs font-medium">Support &amp; Feedback Email</div>
             <div className="font-mono text-xs text-[hsl(var(--muted-foreground))]">
@@ -1536,7 +1366,7 @@ export function SettingsView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[hsl(var(--border))] pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
           <div className="space-y-0.5">
             <div className="text-xs font-medium">Support the Project</div>
             <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
@@ -1568,7 +1398,10 @@ export function SettingsView({
           <ExternalLink className="h-3 w-3 opacity-70" />
         </button>
       </div>
+      </div>
+      </div>
       <Toast message={message} />
+    </div>
     </div>
   );
 }

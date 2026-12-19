@@ -139,7 +139,6 @@ export const api = {
       mediaFilter,
     }),
   cancelAiChat: () => invoke<void>("cancel_ai_chat"),
-  qbtTestConnection: () => invoke<string>("qbt_test_connection"),
   qbtListTorrents: () => invoke<TorrentItem[]>("qbt_list_torrents"),
   qbtPauseTorrents: (hashes: string[]) =>
     invoke<void>("qbt_pause_torrents", { hashes }),
@@ -275,6 +274,24 @@ export const api = {
   getLaunchAtStartup: () => invoke<boolean>("get_launch_at_startup"),
   setLaunchAtStartup: (enabled: boolean) =>
     invoke<boolean>("set_launch_at_startup", { enabled }),
+  getCachedSubtitles: (params: {
+    mediaId?: number | null;
+    tmdbId?: number | null;
+    mediaType?: string | null;
+    filePath: string;
+    season?: number | null;
+    episode?: number | null;
+    language?: string | null;
+  }) =>
+    invoke<SubtitleOption[] | null>("get_cached_subtitles", {
+      mediaId: params.mediaId ?? null,
+      tmdbId: params.tmdbId ?? null,
+      mediaType: params.mediaType ?? null,
+      filePath: params.filePath,
+      season: params.season ?? null,
+      episode: params.episode ?? null,
+      language: params.language ?? null,
+    }),
   searchSubtitles: (params: {
     mediaId?: number | null;
     tmdbId?: number | null;
@@ -283,6 +300,7 @@ export const api = {
     season?: number | null;
     episode?: number | null;
     language?: string | null;
+    forceRefresh?: boolean;
   }) =>
     invoke<SubtitleOption[]>("search_subtitles", {
       mediaId: params.mediaId ?? null,
@@ -292,6 +310,7 @@ export const api = {
       season: params.season ?? null,
       episode: params.episode ?? null,
       language: params.language ?? null,
+      forceRefresh: params.forceRefresh ?? false,
     }),
   listDownloadedSubtitles: (filePath: string) =>
     invoke<Record<string, string>>("list_downloaded_subtitles", { filePath }),
@@ -369,20 +388,32 @@ export const api = {
     source: string;
     savePath?: string | null;
     streamNow: boolean;
+    paused?: boolean;
+    onlyFiles?: number[] | null;
   }) =>
     invoke<StreamSession | null>("add_external_torrent", {
       source: params.source,
       savePath: params.savePath ?? null,
       streamNow: params.streamNow,
+      paused: params.paused ?? false,
+      onlyFiles: params.onlyFiles ?? null,
     }),
   openDefaultAppsSettings: () => invoke<void>("open_default_apps_settings"),
-  qbtImportToBuiltin: () =>
-    invoke<{
-      total_found: number;
-      imported: number;
-      paused_in_qbt: number;
-      skipped_qb_ext: string[];
-      failed: string[];
-    }>("qbt_import_to_builtin"),
   testTorznabConnection: () => invoke<string>("test_torznab_connection"),
+  prepareForUpdate: (quitting: boolean) =>
+    invoke<void>("prepare_for_update", { quitting }),
 };
+
+export async function installAppUpdate(update: {
+  download: () => Promise<void>;
+  install: () => Promise<void>;
+}): Promise<void> {
+  await update.download();
+  await api.prepareForUpdate(true);
+  try {
+    await update.install();
+  } catch (err) {
+    await api.prepareForUpdate(false).catch(() => {});
+    throw err;
+  }
+}

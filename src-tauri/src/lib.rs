@@ -5,7 +5,6 @@ mod folder_icon;
 mod gemini;
 mod models;
 mod parser;
-mod qbittorrent;
 mod scanner;
 mod stream;
 mod subtitles;
@@ -808,12 +807,6 @@ fn detect_video_players() -> Vec<DetectedPlayer> {
 }
 
 #[tauri::command]
-async fn qbt_test_connection(state: State<'_, AppState>) -> Result<String, String> {
-    let settings = state.db.get_settings()?;
-    qbittorrent::test_connection(&state.qbt_client, &settings).await
-}
-
-#[tauri::command]
 async fn qbt_list_torrents(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -1362,23 +1355,19 @@ fn qbt_release_matches(
 async fn check_availability_internal(
     state: State<'_, AppState>,
     items: Vec<AvailabilityCheckInput>,
-    include_qbt_plugins: bool,
+    _include_qbt_plugins: bool,
 ) -> Result<std::collections::HashMap<String, bool>, String> {
     let settings = state.db.get_settings()?;
     let mut join_set = tokio::task::JoinSet::new();
-    let qbt_sem = state.qbt_search_sem.clone();
 
     for item in items {
         let yts_base = settings.yts_base_url.clone();
         let eztv_base = settings.eztv_base_url.clone();
         let tmdb_key = settings.tmdb_api_key.clone();
-        let qbt_client = state.qbt_client.clone();
-        let settings_clone = settings.clone();
-        let sem = qbt_sem.clone();
         join_set.spawn(async move {
             let key = format!("{}-{}", item.media_type, item.tmdb_id);
             let target_norm = normalize_match_str(&item.title);
-            let mut available = if item.media_type == "tv" {
+            let available = if item.media_type == "tv" {
                 if let Some(imdb_id) = tmdb::get_imdb_id(&tmdb_key, item.tmdb_id, "tv").await {
                     tv_search::search_eztv(&eztv_base, &imdb_id)
                         .await
@@ -1422,33 +1411,6 @@ async fn check_availability_internal(
                         .unwrap_or(false)
                 }
             };
-
-            if include_qbt_plugins && !available && !target_norm.is_empty() {
-                let _permit = sem.acquire().await;
-                let qbt_query = match item.year {
-                    Some(y) if item.media_type == "movie" => format!("{} {}", item.title, y),
-                    _ => item.title.clone(),
-                };
-                let target_norm_ref = target_norm.clone();
-                let media_type_ref = item.media_type.clone();
-                let year_val = item.year;
-                available = tv_search::has_qbt_plugin_match(
-                    &qbt_client,
-                    &settings_clone,
-                    &qbt_query,
-                    |file_name| {
-                        qbt_release_matches(
-                            file_name,
-                            &target_norm_ref,
-                            &media_type_ref,
-                            year_val,
-                            None,
-                            None,
-                        )
-                    },
-                )
-                .await;
-            }
             (key, available)
         });
     }
@@ -1765,22 +1727,45 @@ async fn get_tmdb_tv_season_episodes(
     tmdb::fetch_tv_season_episodes(&settings.tmdb_api_key, tmdb_id, season_number).await
 }
 
-#[tauri::command]
-async fn search_subtitles(
-    state: State<'_, AppState>,
+fn subtitle_cache_path(
+    cache_dir: &std::path::Path,
+    tmdb_id: Option<i64>,
+    media_id: Option<i64>,
+    media_type: &str,
+    season: Option<i32>,
+    episode: Option<i32>,
+    lang: &str,
+    file_name: &str,
+) -> PathBuf {
+    let key = format!(
+        "{}|{}|{}|{:?}|{:?}|{}|{}",
+        tmdb_id.unwrap_or(0),
+        if tmdb_id.is_some() { 0 } else { media_id.unwrap_or(0) },
+        media_type,
+        season,
+        episode,
+        lang.trim().to_lowercase(),
+        file_name.trim().to_lowercase(),
+    );
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in key.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    cache_dir
+        .join("subtitles")
+        .join(format!("sub_{:016x}.json", hash))
+}
+
+fn resolve_subtitle_context(
+    state: &AppState,
     media_id: Option<i64>,
     tmdb_id: Option<i64>,
     media_type: Option<String>,
-    file_path: String,
-    season: Option<i32>,
-    episode: Option<i32>,
+    file_path: &str,
     language: Option<String>,
-) -> Result<Vec<SubtitleOption>, String> {
-    let settings = state.db.get_settings()?;
-    if settings.subdl_api_key.trim().is_empty() {
-        return Err("Add a SubDL API key in Settings to search subtitles.".to_string());
-    }
-
+    default_language: &str,
+) -> Result<(Option<i64>, String, String, String, String), String> {
     let (resolved_tmdb_id, resolved_mt, fallback_title) = if let Some(mid) = media_id {
         let detail = state.db.get_media_detail(mid)?;
         (
@@ -1795,6 +1780,105 @@ async fn search_subtitles(
             String::new(),
         )
     };
+    let lang = language
+        .filter(|l| !l.trim().is_empty())
+        .unwrap_or_else(|| default_language.to_string());
+    let file_name = std::path::Path::new(file_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&fallback_title)
+        .to_string();
+    Ok((resolved_tmdb_id, resolved_mt, fallback_title, lang, file_name))
+}
+
+#[tauri::command]
+fn get_cached_subtitles(
+    state: State<'_, AppState>,
+    media_id: Option<i64>,
+    tmdb_id: Option<i64>,
+    media_type: Option<String>,
+    file_path: String,
+    season: Option<i32>,
+    episode: Option<i32>,
+    language: Option<String>,
+) -> Result<Option<Vec<SubtitleOption>>, String> {
+    let settings = state.db.get_settings()?;
+    let (resolved_tmdb_id, resolved_mt, _fallback_title, lang, file_name) =
+        resolve_subtitle_context(
+            &state,
+            media_id,
+            tmdb_id,
+            media_type,
+            &file_path,
+            language,
+            &settings.subtitle_language,
+        )?;
+    let cache_path = subtitle_cache_path(
+        &state.cache_dir,
+        resolved_tmdb_id,
+        media_id,
+        &resolved_mt,
+        season,
+        episode,
+        &lang,
+        &file_name,
+    );
+    if !cache_path.exists() {
+        return Ok(None);
+    }
+    let raw = match std::fs::read_to_string(&cache_path) {
+        Ok(s) => s,
+        Err(_) => return Ok(None),
+    };
+    Ok(serde_json::from_str::<Vec<SubtitleOption>>(&raw).ok())
+}
+
+#[tauri::command]
+async fn search_subtitles(
+    state: State<'_, AppState>,
+    media_id: Option<i64>,
+    tmdb_id: Option<i64>,
+    media_type: Option<String>,
+    file_path: String,
+    season: Option<i32>,
+    episode: Option<i32>,
+    language: Option<String>,
+    force_refresh: Option<bool>,
+) -> Result<Vec<SubtitleOption>, String> {
+    let settings = state.db.get_settings()?;
+    let (resolved_tmdb_id, resolved_mt, _fallback_title, lang, file_name) =
+        resolve_subtitle_context(
+            &state,
+            media_id,
+            tmdb_id,
+            media_type,
+            &file_path,
+            language,
+            &settings.subtitle_language,
+        )?;
+
+    let cache_path = subtitle_cache_path(
+        &state.cache_dir,
+        resolved_tmdb_id,
+        media_id,
+        &resolved_mt,
+        season,
+        episode,
+        &lang,
+        &file_name,
+    );
+
+    if !force_refresh.unwrap_or(false) && cache_path.exists() {
+        if let Ok(raw) = std::fs::read_to_string(&cache_path) {
+            if let Ok(cached) = serde_json::from_str::<Vec<SubtitleOption>>(&raw) {
+                return Ok(cached);
+            }
+        }
+    }
+
+    if settings.subdl_api_key.trim().is_empty() {
+        return Err("Add a SubDL API key in Settings to search subtitles.".to_string());
+    }
 
     let imdb_id = if let Some(tid) = resolved_tmdb_id {
         tmdb::get_imdb_id(&settings.tmdb_api_key, tid, &resolved_mt).await
@@ -1806,14 +1890,6 @@ async fn search_subtitles(
         return Err("Title has no TMDB match yet. Use Fix Match first.".to_string());
     }
 
-    let lang = language
-        .filter(|l| !l.trim().is_empty())
-        .unwrap_or_else(|| settings.subtitle_language.clone());
-    let file_name = std::path::Path::new(&file_path)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(&fallback_title);
-
     let mut list = subtitles::search_subdl(
         &settings.subdl_api_key,
         resolved_tmdb_id,
@@ -1822,7 +1898,7 @@ async fn search_subtitles(
         season,
         episode,
         &lang,
-        file_name,
+        &file_name,
     )
     .await?;
 
@@ -1831,6 +1907,14 @@ async fn search_subtitles(
             .cmp(&a.match_score)
             .then_with(|| b.rating.cmp(&a.rating))
     });
+
+    if let Some(parent) = cache_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string(&list) {
+        let _ = std::fs::write(&cache_path, json);
+    }
+
     Ok(list)
 }
 
@@ -1903,16 +1987,6 @@ async fn search_torrents_for_title(
             }
         };
         let target_norm = normalize_match_str(&title);
-        if let Ok(mut qbt_res) =
-            tv_search::search_qbt_plugins(&state.qbt_client, &settings, &qbt_query).await
-        {
-            if override_q.is_none() {
-                qbt_res.retain(|o| {
-                    qbt_release_matches(&o.title, &target_norm, "tv", year, season, episode)
-                });
-            }
-            results.append(&mut qbt_res);
-        }
         if !settings.torznab_url.trim().is_empty() {
             if let Ok(mut tz_res) = torznab::search(&settings, &qbt_query, "tv").await {
                 if override_q.is_none() {
@@ -2026,16 +2100,6 @@ async fn search_torrents_for_title(
             None => title.clone(),
         }
     };
-    if let Ok(mut qbt_res) =
-        tv_search::search_qbt_plugins(&state.qbt_client, &settings, &qbt_query).await
-    {
-        if override_q.is_none() {
-            qbt_res.retain(|o| {
-                qbt_release_matches(&o.title, &target_norm, "movie", year, None, None)
-            });
-        }
-        out.append(&mut qbt_res);
-    }
     if !settings.torznab_url.trim().is_empty() {
         if let Ok(mut tz_res) = torznab::search(&settings, &qbt_query, "movie").await {
             if override_q.is_none() {
@@ -2524,10 +2588,13 @@ async fn add_external_torrent(
     source: String,
     save_path: Option<String>,
     stream_now: bool,
+    paused: Option<bool>,
+    only_files: Option<Vec<usize>>,
 ) -> Result<Option<StreamSession>, String> {
     let settings = state.db.get_settings()?;
     let trimmed = source.trim().to_string();
     let lower = trimmed.to_lowercase();
+    let is_paused = paused.unwrap_or(false);
     let sp = save_path
         .as_deref()
         .map(|s| s.trim())
@@ -2540,7 +2607,7 @@ async fn add_external_torrent(
             &settings,
             &trimmed,
             sp,
-            false,
+            is_paused,
             None,
             stream_now,
         )
@@ -2555,15 +2622,16 @@ async fn add_external_torrent(
             .and_then(|n| n.to_str())
             .unwrap_or("download.torrent")
             .to_string();
-        torrent_engine::add_torrent_bytes(
+        torrent_engine::add_torrent_bytes_with_files(
             &state.qbt_client,
             Some(&state.builtin_torrent),
             &settings,
             bytes,
             &fname,
             sp,
-            false,
+            is_paused,
             stream_now,
+            only_files,
         )
         .await?;
         None
@@ -2582,163 +2650,6 @@ async fn add_external_torrent(
     Ok(None)
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
-struct QbtMigrationResult {
-    total_found: usize,
-    imported: usize,
-    paused_in_qbt: usize,
-    skipped_qb_ext: Vec<String>,
-    failed: Vec<String>,
-}
-
-fn has_qb_incomplete_file(save_path: &str, content_path: &str, files: &[qbittorrent::QbtStreamFile]) -> bool {
-    if !content_path.trim().is_empty() {
-        let candidate = format!("{}.!qB", content_path.trim());
-        if std::path::Path::new(&candidate).exists() {
-            return true;
-        }
-    }
-    let base = std::path::Path::new(save_path.trim());
-    for f in files {
-        let candidate = base.join(format!("{}.!qB", f.name));
-        if candidate.exists() {
-            return true;
-        }
-    }
-    false
-}
-
-#[tauri::command]
-async fn qbt_import_to_builtin(
-    state: State<'_, AppState>,
-) -> Result<QbtMigrationResult, String> {
-    let settings = state.db.get_settings()?;
-    let entries = qbittorrent::get_torrents_for_migration(&state.qbt_client, &settings).await?;
-    let total_found = entries.len();
-    let mut imported = 0usize;
-    let mut paused_in_qbt = 0usize;
-    let mut skipped_qb_ext = Vec::new();
-    let mut failed = Vec::new();
-
-    let watched_roots_lc: std::collections::HashSet<String> = state
-        .db
-        .list_folders()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|f| f.path.trim().trim_end_matches(['\\', '/']).to_lowercase())
-        .collect();
-
-    for entry in entries {
-        let files = qbittorrent::get_torrent_files(&state.qbt_client, &settings, &entry.hash)
-            .await
-            .unwrap_or_default();
-
-        if entry.progress < 1.0 && has_qb_incomplete_file(&entry.save_path, &entry.content_path, &files) {
-            skipped_qb_ext.push(entry.name);
-            continue;
-        }
-
-        // librqbit does NOT append the torrent subfolder when output_folder is Some(...).
-        // For multi-file torrents, qBittorrent's content_path is the actual subfolder root;
-        // for single-file torrents, content_path is the file itself so we use save_path.
-        let resolved_output_folder: Option<String> = {
-            let cp = entry.content_path.trim();
-            let sp = entry.save_path.trim();
-            let cp_path = std::path::Path::new(cp);
-            if !cp.is_empty() && cp_path.is_dir() {
-                Some(cp.to_string())
-            } else if !cp.is_empty() && cp_path.is_file() {
-                if !sp.is_empty() {
-                    Some(sp.to_string())
-                } else {
-                    cp_path.parent().map(|p| p.to_string_lossy().to_string())
-                }
-            } else if files.len() > 1 {
-                if !cp.is_empty() {
-                    Some(cp.to_string())
-                } else if !sp.is_empty() && !entry.name.trim().is_empty() {
-                    Some(
-                        std::path::Path::new(sp)
-                            .join(entry.name.trim())
-                            .to_string_lossy()
-                            .to_string(),
-                    )
-                } else {
-                    None
-                }
-            } else if !sp.is_empty() {
-                Some(sp.to_string())
-            } else {
-                None
-            }
-        };
-
-        // Safety belt: never import a multi-file torrent directly into a watched library root.
-        if files.len() > 1 {
-            if let Some(ref folder) = resolved_output_folder {
-                let norm = folder.trim().trim_end_matches(['\\', '/']).to_lowercase();
-                if watched_roots_lc.contains(&norm) {
-                    failed.push(format!(
-                        "{}: resolved folder '{}' is a watched library root; skipped for safety",
-                        entry.name, folder
-                    ));
-                    continue;
-                }
-            }
-        }
-
-        let state_lc = entry.state.to_lowercase();
-        let was_paused = state_lc.contains("paused") || state_lc.contains("stopped");
-        if !was_paused {
-            if qbittorrent::pause_torrents(&state.qbt_client, &settings, &[entry.hash.clone()])
-                .await
-                .is_ok()
-            {
-                paused_in_qbt += 1;
-            }
-        }
-
-        let save_path_opt = resolved_output_folder.as_deref();
-
-        // If this torrent was previously imported with a mismatched output_folder, replace it (keeping files on disk).
-        let _ = state
-            .builtin_torrent
-            .remove_if_different_folder(&entry.hash, save_path_opt)
-            .await;
-
-        let export_res =
-            qbittorrent::export_torrent_bytes(&state.qbt_client, &settings, &entry.hash).await;
-        let add_res = match export_res {
-            Ok(bytes) => {
-                state
-                    .builtin_torrent
-                    .add_torrent_bytes(bytes, save_path_opt, was_paused, false, None)
-                    .await
-            }
-            Err(_) if !entry.magnet_uri.trim().is_empty() => {
-                state
-                    .builtin_torrent
-                    .add_magnet(&entry.magnet_uri, save_path_opt, was_paused, false, None)
-                    .await
-            }
-            Err(e) => Err(e),
-        };
-
-        match add_res {
-            Ok(()) => imported += 1,
-            Err(e) => failed.push(format!("{}: {}", entry.name, e)),
-        }
-    }
-
-    Ok(QbtMigrationResult {
-        total_found,
-        imported,
-        paused_in_qbt,
-        skipped_qb_ext,
-        failed,
-    })
-}
-
 #[tauri::command]
 fn open_default_apps_settings() -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -2755,6 +2666,11 @@ fn open_default_apps_settings() -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+fn prepare_for_update(state: tauri::State<'_, AppState>, quitting: bool) {
+    state.is_quitting.store(quitting, Ordering::SeqCst);
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -2769,6 +2685,7 @@ pub fn run() {
             }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
+                let _ = window.maximize();
                 let _ = window.show();
                 let _ = window.set_focus();
             }
@@ -2818,7 +2735,10 @@ pub fn run() {
             }
 
             let db = Arc::new(Database::init(db_path).expect("failed to initialize sqlite db"));
-            let qbt_client = qbittorrent::build_client().expect("failed to build qbt http client");
+            let qbt_client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(20))
+                .build()
+                .expect("failed to build http client");
             let initial_settings = db.get_settings().ok();
             let default_dl = initial_settings
                 .as_ref()
@@ -2872,24 +2792,9 @@ pub fn run() {
             };
             let _ = refresh_watchers(app.handle(), &state);
             let _ = folder_icon::ensure_thumb_provider_registered();
-            let was_maximized = std::fs::read_to_string(data_dir.join("window_maximized"))
-                .map(|s| s.trim() == "true")
-                .unwrap_or(false);
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.unminimize();
-                if was_maximized {
-                    let _ = win.maximize();
-                } else if let Ok(Some(monitor)) = win.current_monitor() {
-                    let work = monitor.work_area();
-                    if let Ok(size) = win.outer_size() {
-                        let w = size.width.min(work.size.width);
-                        let h = size.height.min(work.size.height);
-                        if w != size.width || h != size.height {
-                            let _ = win.set_size(tauri::PhysicalSize::new(w, h));
-                            let _ = win.center();
-                        }
-                    }
-                }
+                let _ = win.maximize();
                 let _ = win.show();
                 let _ = win.set_focus();
             }
@@ -2912,6 +2817,7 @@ pub fn run() {
                     "tray_show" => {
                         if let Some(win) = app.get_webview_window("main") {
                             let _ = win.unminimize();
+                            let _ = win.maximize();
                             let _ = win.show();
                             let _ = win.set_focus();
                         }
@@ -2949,6 +2855,7 @@ pub fn run() {
                     {
                         if let Some(win) = tray.app_handle().get_webview_window("main") {
                             let _ = win.unminimize();
+                            let _ = win.maximize();
                             let _ = win.show();
                             let _ = win.set_focus();
                         }
@@ -2965,43 +2872,20 @@ pub fn run() {
             if window.label() != "main" {
                 return;
             }
-            let persist_maximized = |w: &tauri::Window| {
-                if !w.is_minimized().unwrap_or(false) {
-                    if let Some(state) = w.try_state::<AppState>() {
-                        let val = if w.is_maximized().unwrap_or(false) {
-                            "true"
-                        } else {
-                            "false"
-                        };
-                        let _ = std::fs::write(state.data_dir.join("window_maximized"), val);
-                    }
-                }
-            };
-            match event {
-                tauri::WindowEvent::Resized(_) => {
-                    if let Some(state) = window.try_state::<AppState>() {
-                        if state.started_at.elapsed().as_millis() > 1000 {
-                            persist_maximized(window);
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if let Some(state) = window.try_state::<AppState>() {
+                    if !state.is_quitting.load(Ordering::SeqCst) {
+                        let hide_to_tray = state
+                            .db
+                            .get_settings()
+                            .map(|s| s.close_to_tray && torrent_engine::use_builtin(&s))
+                            .unwrap_or(false);
+                        if hide_to_tray {
+                            api.prevent_close();
+                            let _ = window.hide();
                         }
                     }
                 }
-                tauri::WindowEvent::CloseRequested { api, .. } => {
-                    persist_maximized(window);
-                    if let Some(state) = window.try_state::<AppState>() {
-                        if !state.is_quitting.load(Ordering::SeqCst) {
-                            let hide_to_tray = state
-                                .db
-                                .get_settings()
-                                .map(|s| s.close_to_tray && torrent_engine::use_builtin(&s))
-                                .unwrap_or(false);
-                            if hide_to_tray {
-                                api.prevent_close();
-                                let _ = window.hide();
-                            }
-                        }
-                    }
-                }
-                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -3040,7 +2924,6 @@ pub fn run() {
             reset_folder_posters,
             chat_with_ai,
             cancel_ai_chat,
-            qbt_test_connection,
             qbt_list_torrents,
             qbt_pause_torrents,
             qbt_resume_torrents,
@@ -3066,6 +2949,7 @@ pub fn run() {
             get_tmdb_person_filmography,
             get_launch_at_startup,
             set_launch_at_startup,
+            get_cached_subtitles,
             search_subtitles,
             list_downloaded_subtitles,
             download_subtitle,
@@ -3076,10 +2960,10 @@ pub fn run() {
             take_pending_external_torrents,
             get_default_download_dir,
             add_external_torrent,
-            qbt_import_to_builtin,
             open_default_apps_settings,
             resolve_tmdb_movie_by_imdb,
             get_tmdb_title_detail,
+            prepare_for_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

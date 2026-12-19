@@ -49,15 +49,9 @@ import type {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
+import { AddDownloadDialog } from "@/components/AddDownloadDialog";
 import { Input } from "@/components/ui/input";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Select } from "@/components/ui/select";
@@ -738,9 +732,35 @@ export function MediaDetailView({
     subtitleTarget?.filePath ??
     (mediaType === "movie" ? (playTarget ?? activeTorrentSubPath) : null);
 
+  const subForceRefreshRef = useRef(false);
+  const { data: cachedSubtitles = null } = useQuery({
+    queryKey: [
+      "subtitles-cache",
+      item?.id ?? null,
+      tmdbId,
+      mediaType,
+      activeSubFilePath,
+      subtitleTarget?.season ?? null,
+      subtitleTarget?.episode ?? null,
+      effectiveSubLanguagesCsv,
+    ],
+    queryFn: () =>
+      api.getCachedSubtitles({
+        mediaId: item?.id ?? null,
+        tmdbId,
+        mediaType,
+        filePath: activeSubFilePath!,
+        season: subtitleTarget?.season ?? null,
+        episode: subtitleTarget?.episode ?? null,
+        language: effectiveSubLanguagesCsv,
+      }),
+    enabled: Boolean(activeSubFilePath),
+    staleTime: 5 * 60 * 1000,
+  });
+
   const {
-    data: subtitleOptions = [],
-    isLoading: loadingSubtitles,
+    data: searchedSubtitleOptions,
+    isFetching: loadingSubtitles,
     isError: subtitleError,
     error: subtitleErrorObj,
     refetch: refetchSubtitles,
@@ -755,8 +775,10 @@ export function MediaDetailView({
       subtitleTarget?.episode ?? null,
       effectiveSubLanguagesCsv,
     ],
-    queryFn: () =>
-      api.searchSubtitles({
+    queryFn: async () => {
+      const forceRefresh = subForceRefreshRef.current;
+      subForceRefreshRef.current = false;
+      const res = await api.searchSubtitles({
         mediaId: item?.id ?? null,
         tmdbId,
         mediaType,
@@ -764,10 +786,29 @@ export function MediaDetailView({
         season: subtitleTarget?.season ?? null,
         episode: subtitleTarget?.episode ?? null,
         language: effectiveSubLanguagesCsv,
-      }),
+        forceRefresh,
+      });
+      queryClient.setQueryData(
+        [
+          "subtitles-cache",
+          item?.id ?? null,
+          tmdbId,
+          mediaType,
+          activeSubFilePath,
+          subtitleTarget?.season ?? null,
+          subtitleTarget?.episode ?? null,
+          effectiveSubLanguagesCsv,
+        ],
+        res,
+      );
+      return res;
+    },
     enabled: Boolean(activeSubFilePath && subSearchTriggered),
     staleTime: 5 * 60 * 1000,
   });
+
+  const hasSubSearchResults = subSearchTriggered || cachedSubtitles !== null;
+  const subtitleOptions = searchedSubtitleOptions ?? cachedSubtitles ?? [];
 
   const {
     data: downloadedSubtitles = {},
@@ -2749,12 +2790,14 @@ export function MediaDetailView({
               />
               <Button
                 type="button"
-                variant={subSearchTriggered ? "outline" : "default"}
+                variant={hasSubSearchResults ? "outline" : "default"}
                 size="sm"
                 onClick={() => {
                   if (!subSearchTriggered) {
+                    subForceRefreshRef.current = hasSubSearchResults;
                     setSubSearchTriggered(true);
                   } else {
+                    subForceRefreshRef.current = true;
                     refetchSubtitles();
                   }
                 }}
@@ -2762,12 +2805,12 @@ export function MediaDetailView({
               >
                 {loadingSubtitles ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : subSearchTriggered ? (
+                ) : hasSubSearchResults ? (
                   <RefreshCw className="h-3.5 w-3.5" />
                 ) : (
                   <Search className="h-3.5 w-3.5" />
                 )}
-                {subSearchTriggered ? "Refresh SubDL" : "Search SubDL"}
+                {hasSubSearchResults ? "Refresh SubDL" : "Search SubDL"}
               </Button>
             </div>
           </div>
@@ -2818,7 +2861,7 @@ export function MediaDetailView({
             <h3 className="text-xs font-medium text-[hsl(var(--muted-foreground))]">
               Online Search (SubDL)
             </h3>
-            {!subSearchTriggered ? (
+            {!hasSubSearchResults ? (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--background))]/40 p-5">
                 <p className="text-xs text-[hsl(var(--muted-foreground))]">
                   Click <strong>Search SubDL</strong> to check for new subtitles online.
@@ -3058,229 +3101,42 @@ export function MediaDetailView({
         }}
       />
 
-      <Dialog
+      <AddDownloadDialog
         open={Boolean(selectedOption)}
-        onOpenChange={(o) => !o && setSelectedOption(null)}
-      >
-        <DialogContent
-          className="w-[92vw] max-w-5xl p-6"
-        >
-          <DialogHeader>
-            <DialogTitle>Add Download</DialogTitle>
-            <DialogDescription>
-              Review the torrent contents, choose a destination folder, and start downloading.
-            </DialogDescription>
-          </DialogHeader>
-          {selectedOption && (
-            <div className="mt-4 grid grid-cols-1 gap-6 md:grid-cols-[1fr_300px]">
-              {/* Left column: Torrent content & files */}
-              <div className="min-w-0 space-y-3">
-                <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 space-y-1.5">
-                  <div
-                    className="break-words text-sm font-medium text-[hsl(var(--foreground))]"
-                    title={getOptionDisplayName(selectedOption, optionPreview?.name)}
-                  >
-                    {getOptionDisplayName(selectedOption, optionPreview?.name)}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[hsl(var(--muted-foreground))]">
-                    <span>{providerLabel(selectedOption.source)}</span>
-                    {selectedOption.quality && <span>· {selectedOption.quality}</span>}
-                    {selectedOption.torrent_type && <span>· {selectedOption.torrent_type}</span>}
-                    {(optionPreview?.total_size || selectedOption.size) && (
-                      <span>
-                        ·{" "}
-                        {optionPreview?.total_size
-                          ? formatBytes(optionPreview.total_size)
-                          : selectedOption.size}
-                      </span>
-                    )}
-                    <span>· {selectedOption.seeds} seeds</span>
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60">
-                  <div className="flex items-center justify-between border-b border-[hsl(var(--border))] px-3.5 py-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                    <span>Contents</span>
-                    {optionPreview && (
-                      <div className="flex items-center gap-2">
-                        {optionPreview.files.length > 1 && (
-                          <div className="flex items-center gap-1.5 text-[11px]">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSelectedFileIndices(optionPreview.files.map((_, i) => i))
-                              }
-                              className="hover:text-[hsl(var(--foreground))] cursor-pointer"
-                            >
-                              All
-                            </button>
-                            <span>/</span>
-                            <button
-                              type="button"
-                              onClick={() => setSelectedFileIndices([])}
-                              className="hover:text-[hsl(var(--foreground))] cursor-pointer"
-                            >
-                              None
-                            </button>
-                          </div>
-                        )}
-                        <span className="font-mono text-[11px] tabular-nums">
-                          {selectedFileIndices ? selectedFileIndices.length : optionPreview.files.length}/
-                          {optionPreview.files.length}{" "}
-                          {optionPreview.files.length === 1 ? "file" : "files"}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                  <div className="max-h-80 overflow-y-auto p-2">
-                    {optionPreviewLoading ? (
-                      <div className="flex items-center justify-center gap-2 py-8 text-xs text-[hsl(var(--muted-foreground))]">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        Loading file list...
-                      </div>
-                    ) : optionPreview && optionPreview.files.length > 0 ? (
-                      <div className="space-y-1">
-                        {optionPreview.files.map((f, i) => {
-                          const checked = selectedFileIndices
-                            ? selectedFileIndices.includes(i)
-                            : true;
-                          return (
-                            <label
-                              key={`${f.path}-${i}`}
-                              className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs hover:bg-[hsl(var(--accent))]/40 cursor-pointer select-none"
-                            >
-                              <div className="flex min-w-0 items-center gap-2">
-                                {optionPreview.files.length > 1 && (
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={() => {
-                                      setSelectedFileIndices((prev) => {
-                                        const cur = prev ?? optionPreview.files.map((_, idx) => idx);
-                                        return cur.includes(i)
-                                          ? cur.filter((x) => x !== i)
-                                          : [...cur, i].sort((a, b) => a - b);
-                                      });
-                                    }}
-                                    className="h-3.5 w-3.5 shrink-0 accent-emerald-500"
-                                  />
-                                )}
-                                <span
-                                  className={cn(
-                                    "truncate font-mono text-[11px]",
-                                    checked
-                                      ? "text-[hsl(var(--foreground))]"
-                                      : "text-[hsl(var(--muted-foreground))] line-through",
-                                  )}
-                                  title={f.path}
-                                >
-                                  {f.path}
-                                </span>
-                              </div>
-                              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[hsl(var(--muted-foreground))]">
-                                {formatBytes(f.size)}
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="px-2 py-6 text-center text-xs text-[hsl(var(--muted-foreground))]">
-                        {selectedOption.torrent_url
-                          ? "File preview unavailable for this release."
-                          : "File list will appear once magnet metadata is fetched."}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Right column: Destination & actions */}
-              <div className="flex flex-col justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/40 p-4">
-                <div className="space-y-3">
-                  <div>
-                    <label className="mb-1.5 block text-xs font-medium text-[hsl(var(--foreground))]">
-                      Download Folder
-                    </label>
-                    {folders.length > 0 && (
-                      <div className="mb-2 flex flex-col gap-1.5">
-                        {folders.map((f) => {
-                          const active = savePath === f.path;
-                          return (
-                            <Button
-                              key={f.id}
-                              type="button"
-                              size="sm"
-                              variant={active ? "secondary" : "outline"}
-                              onClick={() => setSavePath(f.path)}
-                              className="justify-start truncate"
-                              title={f.path}
-                            >
-                              <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                              <span className="truncate">{f.path}</span>
-                            </Button>
-                          );
-                        })}
-                      </div>
-                    )}
-                    <div className="flex gap-1.5">
-                      <Input
-                        type="text"
-                        value={savePath}
-                        onChange={(e) => setSavePath(e.target.value)}
-                        placeholder="Default download folder"
-                        className="flex-1 text-xs"
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={handleBrowseFolder}
-                      >
-                        Browse...
-                      </Button>
-                    </div>
-                  </div>
-
-                  {addError && (
-                    <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-                      {addError}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-col gap-2 pt-2 border-t border-[hsl(var(--border))]">
-                  <Button
-                    type="button"
-                    className="w-full"
-                    onClick={() => handleAddTorrent(false)}
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    Add &amp; Start Download
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full"
-                    onClick={() => handleAddTorrent(true)}
-                  >
-                    <Pause className="h-3.5 w-3.5" />
-                    Add Paused
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="w-full"
-                    onClick={() => setSelectedOption(null)}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+        onClose={() => setSelectedOption(null)}
+        title={
+          selectedOption
+            ? getOptionDisplayName(selectedOption, optionPreview?.name)
+            : ""
+        }
+        metaLine={
+          selectedOption
+            ? [
+                providerLabel(selectedOption.source),
+                selectedOption.quality,
+                selectedOption.torrent_type,
+                optionPreview?.total_size
+                  ? formatBytes(optionPreview.total_size)
+                  : selectedOption.size,
+                `${selectedOption.seeds} seeds`,
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : null
+        }
+        preview={optionPreview}
+        previewLoading={optionPreviewLoading}
+        isMagnet={!selectedOption?.torrent_url}
+        selectedFileIndices={selectedFileIndices}
+        onSelectedFileIndicesChange={setSelectedFileIndices}
+        folders={folders}
+        savePath={savePath}
+        onSavePathChange={setSavePath}
+        onBrowseFolder={handleBrowseFolder}
+        error={addError}
+        onStartDownload={() => handleAddTorrent(false)}
+        onAddPaused={() => handleAddTorrent(true)}
+      />
 
       </div>
       <Toast message={toastMessage} />

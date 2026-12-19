@@ -244,7 +244,7 @@ export function App() {
   const notifRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
-  const [settingsSection, setSettingsSection] = useState<"qbt" | "yts" | null>(null);
+  const [settingsSection, setSettingsSection] = useState<"torrents" | "yts" | null>(null);
   const [downloadsSearch, setDownloadsSearch] = useState("");
   const [wishlistSearch, setWishlistSearch] = useState("");
   const [discoverQuery, setDiscoverQuery] = useState("");
@@ -1378,7 +1378,7 @@ export function App() {
                 className={cn(
                   "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
                   tab === "home" && selectedId === null
-                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                     : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                 )}
               >
@@ -1387,11 +1387,24 @@ export function App() {
               </button>
 
               <button
+                onClick={() => switchTab("discover")}
+                className={cn(
+                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "discover" && selectedId === null
+                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <Search className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                <span>Discover</span>
+              </button>
+
+              <button
                 onClick={() => switchTab("directors")}
                 className={cn(
                   "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
                   tab === "directors" && selectedId === null && directorTarget === null
-                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                     : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                 )}
               >
@@ -1416,24 +1429,11 @@ export function App() {
               </button>
 
               <button
-                onClick={() => switchTab("discover")}
-                className={cn(
-                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "discover" && selectedId === null
-                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                )}
-              >
-                <Search className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                <span>Discover</span>
-              </button>
-
-              <button
                 onClick={() => switchTab("wishlist")}
                 className={cn(
                   "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
                   tab === "wishlist" && selectedId === null
-                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                     : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                 )}
               >
@@ -1451,7 +1451,7 @@ export function App() {
                 className={cn(
                   "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
                   tab === "downloads" && selectedId === null
-                    ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                     : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                 )}
               >
@@ -1485,7 +1485,7 @@ export function App() {
                   className={cn(
                     "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
                     tab === "library" && watchStatus === "all" && mood === "all" && selectedId === null
-                      ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                      ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                       : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                   )}
                 >
@@ -1512,7 +1512,7 @@ export function App() {
                     className={cn(
                       "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
                       tab === "library" && watchStatus === id && mood === "all" && selectedId === null
-                        ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                        ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                         : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                     )}
                   >
@@ -1560,7 +1560,7 @@ export function App() {
                           className={cn(
                             "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
                             active
-                              ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                              ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                               : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                           )}
                         >
@@ -1586,7 +1586,7 @@ export function App() {
               className={cn(
                 "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
                 tab === "settings" && selectedId === null
-                  ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                  ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                   : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
               )}
             >
@@ -1925,9 +1925,11 @@ export function App() {
             "relative z-20 flex-1",
             selectedId === null && tab === "library" && viewMode === "table"
               ? "flex flex-col overflow-hidden p-6"
-              : selectedId !== null || discoverDetailTarget !== null
-                ? "overflow-y-auto scroll-gutter-stable"
-                : "overflow-y-auto scroll-gutter-stable p-6",
+              : selectedId === null && discoverDetailTarget === null && tab === "settings"
+                ? "flex overflow-hidden"
+                : selectedId !== null || discoverDetailTarget !== null
+                  ? "overflow-y-auto scroll-gutter-stable"
+                  : "overflow-y-auto scroll-gutter-stable p-6",
           )}
         >
           {selectedId !== null || discoverDetailTarget !== null ? (
@@ -1992,7 +1994,7 @@ export function App() {
               searchText={downloadsSearch}
               onSearchChange={setDownloadsSearch}
               onOpenSettings={() => {
-                setSettingsSection("qbt");
+                setSettingsSection("torrents");
                 switchTab("settings");
               }}
               onOpenMedia={(id) => openDetail(id)}
@@ -2948,7 +2950,8 @@ export function App() {
                   setInstallingUpdate(true);
                   setUpdateError(null);
                   try {
-                    await availableUpdate.downloadAndInstall();
+                    const { installAppUpdate } = await import("./lib/api");
+                    await installAppUpdate(availableUpdate);
                   } catch (err) {
                     setUpdateError(`Update failed: ${String(err)}`);
                     setInstallingUpdate(false);

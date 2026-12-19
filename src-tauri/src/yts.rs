@@ -385,7 +385,12 @@ pub async fn download_torrent_bytes(torrent_url: &str) -> Result<Vec<u8>, String
 }
 
 pub async fn preview_torrent(torrent_url: &str) -> Result<TorrentMetadataPreview, String> {
-    let bytes = download_torrent_bytes(torrent_url).await?;
+    let bytes = if torrent_url.starts_with("http://") || torrent_url.starts_with("https://") {
+        download_torrent_bytes(torrent_url).await?
+    } else {
+        std::fs::read(torrent_url)
+            .map_err(|e| format!("Failed to read .torrent file: {}", e))?
+    };
     let mut pos = 0;
     let root = match parse_bencode(&bytes, &mut pos)? {
         BVal::Dict(d) => d,

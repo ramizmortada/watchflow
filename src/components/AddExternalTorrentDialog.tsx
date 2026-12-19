@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { Download, FolderOpen, Loader2, Play, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { AddDownloadDialog, formatTorrentBytes } from "@/components/AddDownloadDialog";
+import type { TorrentMetadataPreview } from "@/types";
 
 interface AddExternalTorrentDialogProps {
   source: string | null;
@@ -36,23 +36,68 @@ export function AddExternalTorrentDialog({
   onAdded,
 }: AddExternalTorrentDialogProps) {
   const [savePath, setSavePath] = useState("");
-  const [busy, setBusy] = useState<"download" | "stream" | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<TorrentMetadataPreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [selectedFileIndices, setSelectedFileIndices] = useState<number[] | null>(null);
+
+  const { data: folders = [] } = useQuery({
+    queryKey: ["folders"],
+    queryFn: api.listFolders,
+    enabled: Boolean(source),
+    staleTime: 60 * 1000,
+  });
 
   useEffect(() => {
-    if (!source) return;
+    if (!source) {
+      setPreview(null);
+      setSelectedFileIndices(null);
+      setPreviewLoading(false);
+      return;
+    }
     setError(null);
-    setBusy(null);
+    setBusy(false);
+    setPreview(null);
+    setSelectedFileIndices(null);
+
     api
       .getDefaultDownloadDir()
       .then((dir) => setSavePath(dir || ""))
       .catch(() => setSavePath(""));
+
+    const lower = source.trim().toLowerCase();
+    if (!lower.startsWith("magnet:?")) {
+      let cancelled = false;
+      setPreviewLoading(true);
+      api
+        .ytsPreviewTorrent(source)
+        .then((res) => {
+          if (!cancelled) {
+            setPreview(res);
+            setSelectedFileIndices(res.files.map((_, i) => i));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setPreview(null);
+        })
+        .finally(() => {
+          if (!cancelled) setPreviewLoading(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
   }, [source]);
 
   if (!source) return null;
 
   const isMagnet = source.toLowerCase().startsWith("magnet:?");
-  const displayName = parseDisplayName(source);
+  const displayName = preview?.name?.trim() || parseDisplayName(source);
+  const metaParts = [isMagnet ? "Magnet Link" : "Torrent File"];
+  if (preview?.total_size) {
+    metaParts.push(formatTorrentBytes(preview.total_size));
+  }
 
   async function handleBrowse() {
     const selected = await openDialog({
@@ -65,116 +110,53 @@ export function AddExternalTorrentDialog({
     }
   }
 
-  async function handleSubmit(streamNow: boolean) {
+  async function handleSubmit(opts: { paused: boolean; streamNow: boolean }) {
     if (!source) return;
-    setBusy(streamNow ? "stream" : "download");
+    setBusy(true);
     setError(null);
     try {
+      const onlyFiles =
+        preview &&
+        selectedFileIndices &&
+        selectedFileIndices.length < preview.files.length
+          ? selectedFileIndices
+          : null;
       const session = await api.addExternalTorrent({
         source,
         savePath: savePath.trim() || null,
-        streamNow,
+        streamNow: opts.streamNow,
+        paused: opts.paused,
+        onlyFiles,
       });
-      onAdded(streamNow ? "stream" : "download", session?.hash);
+      onAdded(opts.streamNow ? "stream" : "download", session?.hash);
       onClose();
     } catch (err) {
       setError(String(err));
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">
-              Add {isMagnet ? "Magnet Link" : "Torrent File"}
-            </h3>
-            <p
-              className="truncate text-xs text-[hsl(var(--muted-foreground))]"
-              title={displayName}
-            >
-              {displayName}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))]"
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="mt-4 space-y-2">
-          <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-            Save Folder
-          </label>
-          <div className="flex gap-2">
-            <Input
-              value={savePath}
-              onChange={(e) => setSavePath(e.target.value)}
-              placeholder="Default download folder"
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => void handleBrowse()}
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        </div>
-
-        {error && (
-          <p className="mt-3 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-400">
-            {error}
-          </p>
-        )}
-
-        <div className="mt-5 flex items-center justify-end gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            disabled={busy !== null}
-            onClick={onClose}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busy !== null}
-            onClick={() => void handleSubmit(true)}
-          >
-            {busy === "stream" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Play className="h-3.5 w-3.5" />
-            )}
-            Stream Now
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            disabled={busy !== null}
-            onClick={() => void handleSubmit(false)}
-          >
-            {busy === "download" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Download className="h-3.5 w-3.5" />
-            )}
-            Download
-          </Button>
-        </div>
-      </div>
-    </div>
+    <AddDownloadDialog
+      open={Boolean(source)}
+      onClose={onClose}
+      title={displayName}
+      metaLine={metaParts.join(" · ")}
+      preview={preview}
+      previewLoading={previewLoading}
+      isMagnet={isMagnet}
+      selectedFileIndices={selectedFileIndices}
+      onSelectedFileIndicesChange={setSelectedFileIndices}
+      folders={folders}
+      savePath={savePath}
+      onSavePathChange={setSavePath}
+      onBrowseFolder={handleBrowse}
+      error={error}
+      busy={busy}
+      onStartDownload={() => handleSubmit({ paused: false, streamNow: false })}
+      onAddPaused={() => handleSubmit({ paused: true, streamNow: false })}
+      onStreamNow={() => handleSubmit({ paused: false, streamNow: true })}
+    />
   );
 }

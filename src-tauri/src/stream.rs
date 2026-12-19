@@ -5,7 +5,6 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::builtin_torrent::BuiltinTorrentEngine;
 use crate::db::Database;
-use crate::qbittorrent;
 use crate::torrent_engine;
 
 #[derive(Clone)]
@@ -365,7 +364,7 @@ async fn handle_connection(
                     || piece_states.is_empty()
                 {
                     if let Ok(states) =
-                        qbittorrent::get_torrent_piece_states(&client, &settings, &hash).await
+                        torrent_engine::get_torrent_piece_states(&client, Some(builtin.as_ref()), &settings, &hash).await
                     {
                         piece_states = states;
                         last_piece_poll = std::time::Instant::now();
