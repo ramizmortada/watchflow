@@ -77,6 +77,7 @@ import { CommandSearch } from "@/components/CommandSearch";
 import { MediaContextMenu } from "@/components/MediaContextMenu";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { AddTitleFolderDialog } from "@/components/AddTitleFolderDialog";
+import { AddExternalTorrentDialog } from "@/components/AddExternalTorrentDialog";
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 import { AiAdvisorSidebar } from "@/components/AiAdvisorSidebar";
 import { DownloadsView } from "@/components/DownloadsView";
@@ -305,6 +306,8 @@ export function App() {
   const [fixMatchItem, setFixMatchItem] = useState<MediaItem | null>(null);
   const [changePosterItem, setChangePosterItem] = useState<MediaItem | null>(null);
   const [addFolderOpen, setAddFolderOpen] = useState(false);
+  const [externalTorrentSource, setExternalTorrentSource] = useState<string | null>(null);
+  const [, setExternalTorrentQueue] = useState<string[]>([]);
   const [aiOpen, setAiOpen] = useState(false);
   const [filtersPopoverOpen, setFiltersPopoverOpen] = useState(false);
   const filtersPopoverRef = useRef<HTMLDivElement>(null);
@@ -610,6 +613,37 @@ export function App() {
       years: Array.from(yearSet).sort((a, b) => b - a),
     };
   }, [allItems, tab, mediaTypeFilter, effectiveWatchStatus, mood, search, genres, year]);
+
+  // Listen for external magnet: links or .torrent files (cold start & warm launch)
+  useEffect(() => {
+    const enqueue = (items: string[]) => {
+      if (!items || items.length === 0) return;
+      setExternalTorrentSource((current) => {
+        if (!current) {
+          const [first, ...rest] = items;
+          if (rest.length > 0) {
+            setExternalTorrentQueue((prev) => [...prev, ...rest]);
+          }
+          return first;
+        }
+        setExternalTorrentQueue((prev) => [...prev, ...items]);
+        return current;
+      });
+    };
+
+    api
+      .takePendingExternalTorrents()
+      .then((pending) => enqueue(pending))
+      .catch(() => {});
+
+    const unlistenPromise = listen<string[]>("external-torrent-received", (event) => {
+      enqueue(event.payload);
+    });
+
+    return () => {
+      void unlistenPromise.then((fn) => fn());
+    };
+  }, []);
 
   // Listen for live scan progress events across all tabs
   useEffect(() => {
@@ -1661,7 +1695,8 @@ export function App() {
             {selectedId === null &&
               !discoverDetailTarget &&
               tab !== "settings" &&
-              tab !== "yts" && (
+              tab !== "yts" &&
+              tab !== "downloads" && (
                 <SegmentedTabs
                   ariaLabel="Media type"
                   value={mediaTypeFilter}
@@ -2693,6 +2728,26 @@ export function App() {
         onImported={async (newId) => {
           await refreshAllLists();
           openDetail(newId);
+        }}
+      />
+
+      {/* Add External Magnet Link or .torrent File */}
+      <AddExternalTorrentDialog
+        source={externalTorrentSource}
+        onClose={() => {
+          setExternalTorrentSource(null);
+          setExternalTorrentQueue((prev) => {
+            if (prev.length === 0) return prev;
+            const [next, ...rest] = prev;
+            setExternalTorrentSource(next);
+            return rest;
+          });
+        }}
+        onAdded={async (mode) => {
+          await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+          if (mode === "download" || mode === "stream") {
+            switchTab("downloads");
+          }
         }}
       />
 

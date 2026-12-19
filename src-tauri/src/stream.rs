@@ -3,8 +3,10 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+use crate::builtin_torrent::BuiltinTorrentEngine;
 use crate::db::Database;
 use crate::qbittorrent;
+use crate::torrent_engine;
 
 #[derive(Clone)]
 pub struct StreamServer {
@@ -57,12 +59,13 @@ pub fn resolve_disk_path(base_save_path: &str, rel_name: &str) -> PathBuf {
 
 pub async fn resolve_main_video_file(
     client: &reqwest::Client,
+    builtin: Option<&BuiltinTorrentEngine>,
     db: &Database,
     hash: &str,
 ) -> Result<ResolvedStreamFile, String> {
     let settings = db.get_settings()?;
-    let props = qbittorrent::get_torrent_properties(client, &settings, hash).await?;
-    let files = qbittorrent::get_torrent_files(client, &settings, hash).await?;
+    let props = torrent_engine::get_torrent_properties(client, builtin, &settings, hash).await?;
+    let files = torrent_engine::get_torrent_files(client, builtin, &settings, hash).await?;
     if files.is_empty() {
         return Err("Waiting for torrent metadata...".to_string());
     }
@@ -102,7 +105,11 @@ pub async fn resolve_main_video_file(
     })
 }
 
-pub async fn start_server(db: Arc<Database>, qbt_client: reqwest::Client) -> Result<StreamServer, String> {
+pub async fn start_server(
+    db: Arc<Database>,
+    qbt_client: reqwest::Client,
+    builtin: Arc<BuiltinTorrentEngine>,
+) -> Result<StreamServer, String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|e| format!("Failed to bind stream server: {}", e))?;
@@ -118,8 +125,9 @@ pub async fn start_server(db: Arc<Database>, qbt_client: reqwest::Client) -> Res
             };
             let db_c = db.clone();
             let client_c = qbt_client.clone();
+            let builtin_c = builtin.clone();
             tauri::async_runtime::spawn(async move {
-                let _ = handle_connection(socket, db_c, client_c).await;
+                let _ = handle_connection(socket, db_c, client_c, builtin_c).await;
             });
         }
     });
@@ -155,6 +163,7 @@ async fn handle_connection(
     mut stream: TcpStream,
     db: Arc<Database>,
     client: reqwest::Client,
+    builtin: Arc<BuiltinTorrentEngine>,
 ) -> Result<(), String> {
     let mut buf = vec![0u8; 8192];
     let n = stream.read(&mut buf).await.map_err(|e| e.to_string())?;
@@ -186,7 +195,84 @@ async fn handle_connection(
         }
     }
 
-    let resolved = match resolve_main_video_file(&client, &db, &hash).await {
+    let settings_check = db.get_settings()?;
+    if torrent_engine::use_builtin(&settings_check) {
+        let Ok((mut file_stream, file_size, file_name)) =
+            builtin.open_main_video_stream(&hash).await
+        else {
+            let _ = stream
+                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            return Ok(());
+        };
+        if file_size == 0 {
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            return Ok(());
+        }
+        let content_type = content_type_for_name(&file_name);
+        let (status_line, start, end) = match range_hdr {
+            Some(ref r) => match parse_range_header(r, file_size) {
+                Some((s, e)) => ("HTTP/1.1 206 Partial Content", s, e),
+                None => {
+                    let msg = format!(
+                        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        file_size
+                    );
+                    let _ = stream.write_all(msg.as_bytes()).await;
+                    return Ok(());
+                }
+            },
+            None => ("HTTP/1.1 200 OK", 0, file_size - 1),
+        };
+        let content_len = end - start + 1;
+        let headers = if status_line.contains("206") {
+            format!(
+                "{}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                status_line, content_type, start, end, file_size, content_len
+            )
+        } else {
+            format!(
+                "{}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                status_line, content_type, content_len
+            )
+        };
+        stream
+            .write_all(headers.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        if method.eq_ignore_ascii_case("HEAD") {
+            return Ok(());
+        }
+        if start > 0 {
+            file_stream
+                .seek(std::io::SeekFrom::Start(start))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        let mut pos = start;
+        let mut chunk_buf = vec![0u8; 256 * 1024];
+        while pos <= end {
+            let to_read = ((end - pos + 1) as usize).min(chunk_buf.len());
+            let read_n = file_stream
+                .read(&mut chunk_buf[..to_read])
+                .await
+                .map_err(|e| e.to_string())?;
+            if read_n == 0 {
+                break;
+            }
+            if stream.write_all(&chunk_buf[..read_n]).await.is_err() {
+                break;
+            }
+            pos += read_n as u64;
+        }
+        return Ok(());
+    }
+
+    let resolved = match resolve_main_video_file(&client, Some(&builtin), &db, &hash).await {
         Ok(r) => r,
         Err(_) => {
             let _ = stream
@@ -246,7 +332,7 @@ async fn handle_connection(
         if disk_path.exists() {
             break;
         }
-        if let Ok(latest) = resolve_main_video_file(&client, &db, &hash).await {
+        if let Ok(latest) = resolve_main_video_file(&client, Some(&builtin), &db, &hash).await {
             disk_path = latest.file_path;
             if disk_path.exists() {
                 break;
@@ -303,7 +389,7 @@ async fn handle_connection(
 
         // Re-open if qBittorrent renamed .!qB -> final filename mid-stream
         if let Err(_) = file.seek(std::io::SeekFrom::Start(pos)).await {
-            if let Ok(latest) = resolve_main_video_file(&client, &db, &hash).await {
+            if let Ok(latest) = resolve_main_video_file(&client, Some(&builtin), &db, &hash).await {
                 if let Ok(reopened) = tokio::fs::File::open(&latest.file_path).await {
                     file = reopened;
                     file.seek(std::io::SeekFrom::Start(pos))
@@ -319,7 +405,7 @@ async fn handle_connection(
             .map_err(|e| e.to_string())?;
         if read_n == 0 {
             // File may still be growing or renamed from .!qB
-            if let Ok(latest) = resolve_main_video_file(&client, &db, &hash).await {
+            if let Ok(latest) = resolve_main_video_file(&client, Some(&builtin), &db, &hash).await {
                 if latest.file_path != disk_path && latest.file_path.exists() {
                     disk_path = latest.file_path;
                     file = tokio::fs::File::open(&disk_path)

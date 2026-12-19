@@ -1,3 +1,4 @@
+mod builtin_torrent;
 mod db;
 mod folder_icon;
 mod gemini;
@@ -8,6 +9,8 @@ mod scanner;
 mod stream;
 mod subtitles;
 mod tmdb;
+mod torrent_engine;
+mod torrent_enrichment;
 mod tv_search;
 mod yts;
 
@@ -36,9 +39,11 @@ pub struct AppState {
     pub cancel_requested: Arc<AtomicBool>,
     pub ai_cancel: Arc<tokio::sync::Notify>,
     pub qbt_client: reqwest::Client,
+    pub builtin_torrent: Arc<builtin_torrent::BuiltinTorrentEngine>,
     pub qbt_matching: Arc<AtomicBool>,
     pub qbt_search_sem: Arc<tokio::sync::Semaphore>,
     pub stream_port: u16,
+    pub pending_external: Mutex<Vec<String>>,
 }
 
 struct ScanGuard<'a>(&'a AtomicBool);
@@ -109,7 +114,12 @@ async fn scan_library(
 ) -> Result<ScanResult, String> {
     let _guard = state.try_acquire_scan()?;
     let incomplete_paths = if let Ok(settings) = state.db.get_settings() {
-        qbittorrent::get_incomplete_torrent_paths(&state.qbt_client, &settings).await
+        torrent_engine::get_incomplete_torrent_paths(
+            &state.qbt_client,
+            Some(&state.builtin_torrent),
+            &settings,
+        )
+        .await
     } else {
         Vec::new()
     };
@@ -313,10 +323,33 @@ fn play_in_player(state: State<AppState>, file_path: String) -> Result<(), Strin
 fn open_in_explorer(file_path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        Command::new("explorer")
-            .args(["/select,", &file_path])
-            .spawn()
-            .map_err(|e| format!("Failed to open Explorer: {}", e))?;
+        let normalized = file_path.trim().replace('/', "\\");
+        let p = std::path::Path::new(&normalized);
+        if p.is_file() {
+            Command::new("explorer")
+                .args(["/select,", &normalized])
+                .spawn()
+                .map_err(|e| format!("Failed to open Explorer: {}", e))?;
+        } else if p.is_dir() {
+            Command::new("explorer")
+                .arg(&normalized)
+                .spawn()
+                .map_err(|e| format!("Failed to open Explorer: {}", e))?;
+        } else {
+            // Walk up to the closest existing parent so Explorer never drops back to Documents
+            let mut cur = p.parent();
+            while let Some(dir) = cur {
+                if dir.exists() {
+                    Command::new("explorer")
+                        .arg(dir.to_string_lossy().to_string())
+                        .spawn()
+                        .map_err(|e| format!("Failed to open Explorer: {}", e))?;
+                    return Ok(());
+                }
+                cur = dir.parent();
+            }
+            return Err(format!("Path does not exist: {}", normalized));
+        }
     }
     Ok(())
 }
@@ -760,9 +793,10 @@ async fn qbt_list_torrents(
     state: State<'_, AppState>,
 ) -> Result<Vec<TorrentItem>, String> {
     let settings = state.db.get_settings()?;
-    qbittorrent::list_torrents_enriched(
+    torrent_engine::list_torrents_enriched(
         &app,
         &state.qbt_client,
+        Some(state.builtin_torrent.clone()),
         &state.db,
         &state.cache_dir,
         &settings,
@@ -777,7 +811,13 @@ async fn qbt_pause_torrents(
     hashes: Vec<String>,
 ) -> Result<(), String> {
     let settings = state.db.get_settings()?;
-    qbittorrent::pause_torrents(&state.qbt_client, &settings, &hashes).await
+    torrent_engine::pause_torrents(
+        &state.qbt_client,
+        Some(&state.builtin_torrent),
+        &settings,
+        &hashes,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -792,7 +832,13 @@ async fn qbt_resume_torrents(
         }
     }
     let settings = state.db.get_settings()?;
-    qbittorrent::resume_torrents(&state.qbt_client, &settings, &hashes).await
+    torrent_engine::resume_torrents(
+        &state.qbt_client,
+        Some(&state.builtin_torrent),
+        &settings,
+        &hashes,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -802,7 +848,48 @@ async fn qbt_delete_torrents(
     delete_files: bool,
 ) -> Result<(), String> {
     let settings = state.db.get_settings()?;
-    qbittorrent::delete_torrents(&state.qbt_client, &settings, &hashes, delete_files).await
+    torrent_engine::delete_torrents(
+        &state.qbt_client,
+        Some(&state.builtin_torrent),
+        &settings,
+        &hashes,
+        delete_files,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn qbt_recheck_torrents(
+    state: State<'_, AppState>,
+    hashes: Vec<String>,
+) -> Result<(), String> {
+    let settings = state.db.get_settings()?;
+    torrent_engine::recheck_torrents(
+        &state.qbt_client,
+        Some(&state.builtin_torrent),
+        &settings,
+        &hashes,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn qbt_set_location(
+    state: State<'_, AppState>,
+    hash: String,
+    location: String,
+    move_files: bool,
+) -> Result<(), String> {
+    let settings = state.db.get_settings()?;
+    torrent_engine::set_torrent_location(
+        &state.qbt_client,
+        Some(&state.builtin_torrent),
+        &settings,
+        &hash,
+        &location,
+        move_files,
+    )
+    .await
 }
 
 async fn add_torrent_and_cache_match(
@@ -826,8 +913,9 @@ async fn add_torrent_and_cache_match(
         if !t_url.trim().is_empty() {
             if let Ok(bytes) = yts::download_torrent_bytes(t_url).await {
                 let fname = format!("{}.torrent", hash.unwrap_or("movie"));
-                if qbittorrent::add_torrent_bytes_ext(
+                if torrent_engine::add_torrent_bytes(
                     &state.qbt_client,
+                    Some(&state.builtin_torrent),
                     settings,
                     bytes,
                     &fname,
@@ -845,8 +933,9 @@ async fn add_torrent_and_cache_match(
     }
 
     if !added_via_torrent {
-        qbittorrent::add_magnet_ext(
+        torrent_engine::add_magnet(
             &state.qbt_client,
+            Some(&state.builtin_torrent),
             settings,
             magnet,
             save_path,
@@ -888,6 +977,7 @@ async fn add_torrent_and_cache_match(
             spawn_auto_subtitles_for_torrent(
                 state.db.clone(),
                 state.qbt_client.clone(),
+                state.builtin_torrent.clone(),
                 h.to_string(),
                 tmdb_id,
                 Some(media_type.unwrap_or("movie").to_string()),
@@ -1930,6 +2020,7 @@ async fn resolve_tmdb_movie_by_imdb(
 fn spawn_auto_subtitles_for_torrent(
     db: Arc<Database>,
     qbt_client: reqwest::Client,
+    builtin: Arc<builtin_torrent::BuiltinTorrentEngine>,
     hash: String,
     tmdb_id_hint: Option<i64>,
     media_type_hint: Option<String>,
@@ -1946,10 +2037,12 @@ fn spawn_auto_subtitles_for_torrent(
             return;
         }
 
-        // Wait up to 30s for qBittorrent to resolve the main video file path
+        // Wait up to 30s for the engine to resolve the main video file path
         let mut resolved_file = None;
         for _ in 0..20 {
-            if let Ok(r) = stream::resolve_main_video_file(&qbt_client, &db, &hash_lc).await {
+            if let Ok(r) =
+                stream::resolve_main_video_file(&qbt_client, Some(&builtin), &db, &hash_lc).await
+            {
                 if r.file_path.parent().map(|p| p.exists()).unwrap_or(false) {
                     resolved_file = Some(r);
                     break;
@@ -2047,10 +2140,16 @@ async fn start_torrent_stream(
     .await?;
 
     // Ensure sequential + first/last piece priority & active state if torrent already existed
-    let _ = qbittorrent::ensure_sequential_download(&state.qbt_client, &settings, &resolved_hash)
-        .await;
-    let _ = qbittorrent::resume_torrents(
+    let _ = torrent_engine::ensure_sequential_download(
         &state.qbt_client,
+        Some(&state.builtin_torrent),
+        &settings,
+        &resolved_hash,
+    )
+    .await;
+    let _ = torrent_engine::resume_torrents(
+        &state.qbt_client,
+        Some(&state.builtin_torrent),
         &settings,
         &[resolved_hash.clone()],
     )
@@ -2074,11 +2173,24 @@ async fn stream_existing_torrent(
     if hash_lc.is_empty() {
         return Err("Missing torrent hash.".to_string());
     }
-    let _ = qbittorrent::ensure_sequential_download(&state.qbt_client, &settings, &hash_lc).await;
-    qbittorrent::resume_torrents(&state.qbt_client, &settings, &[hash_lc.clone()]).await?;
+    let _ = torrent_engine::ensure_sequential_download(
+        &state.qbt_client,
+        Some(&state.builtin_torrent),
+        &settings,
+        &hash_lc,
+    )
+    .await;
+    torrent_engine::resume_torrents(
+        &state.qbt_client,
+        Some(&state.builtin_torrent),
+        &settings,
+        &[hash_lc.clone()],
+    )
+    .await?;
     spawn_auto_subtitles_for_torrent(
         state.db.clone(),
         state.qbt_client.clone(),
+        state.builtin_torrent.clone(),
         hash_lc.clone(),
         tmdb_id,
         media_type,
@@ -2096,12 +2208,22 @@ async fn get_stream_buffer_status(
 ) -> Result<StreamBufferStatus, String> {
     let settings = state.db.get_settings()?;
     let hash_lc = hash.trim().to_lowercase();
-    let (qbt_state, dl_speed) =
-        qbittorrent::get_torrent_basic_state(&state.qbt_client, &settings, &hash_lc)
-            .await
-            .unwrap_or_else(|_| ("connecting".to_string(), 0));
+    let (qbt_state, dl_speed) = torrent_engine::get_torrent_basic_state(
+        &state.qbt_client,
+        Some(&state.builtin_torrent),
+        &settings,
+        &hash_lc,
+    )
+    .await
+    .unwrap_or_else(|_| ("connecting".to_string(), 0));
 
-    let Ok(resolved) = stream::resolve_main_video_file(&state.qbt_client, &state.db, &hash_lc).await
+    let Ok(resolved) = stream::resolve_main_video_file(
+        &state.qbt_client,
+        Some(&state.builtin_torrent),
+        &state.db,
+        &hash_lc,
+    )
+    .await
     else {
         return Ok(StreamBufferStatus {
             ready: false,
@@ -2122,8 +2244,15 @@ async fn get_stream_buffer_status(
 
     let mut head_ready = resolved.file_progress >= 0.99;
     if !head_ready {
-        if let Ok(pieces) =
-            qbittorrent::get_torrent_piece_states(&state.qbt_client, &settings, &hash_lc).await
+        if torrent_engine::use_builtin(&settings) {
+            head_ready = downloaded_bytes >= 2 * 1024 * 1024 || downloaded_bytes >= target_buffer_bytes;
+        } else if let Ok(pieces) = torrent_engine::get_torrent_piece_states(
+            &state.qbt_client,
+            Some(&state.builtin_torrent),
+            &settings,
+            &hash_lc,
+        )
+        .await
         {
             if !pieces.is_empty() {
                 let first_piece = (resolved.file_offset / resolved.piece_size) as usize;
@@ -2267,9 +2396,252 @@ async fn launch_stream_player(
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+fn extract_external_torrents<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
+    args.into_iter()
+        .filter_map(|raw| {
+            let trimmed = raw.trim().trim_matches('"').to_string();
+            let lower = trimmed.to_lowercase();
+            if lower.starts_with("magnet:?") {
+                Some(trimmed)
+            } else if lower.ends_with(".torrent") && std::path::Path::new(&trimmed).exists() {
+                Some(trimmed)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn take_pending_external_torrents(state: State<'_, AppState>) -> Vec<String> {
+    state
+        .pending_external
+        .lock()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn get_default_download_dir(state: State<'_, AppState>) -> String {
+    if let Ok(settings) = state.db.get_settings() {
+        if !settings.default_download_dir.trim().is_empty() {
+            return settings.default_download_dir;
+        }
+    }
+    state
+        .builtin_torrent
+        .default_output_folder()
+        .to_string_lossy()
+        .to_string()
+}
+
+#[tauri::command]
+async fn add_external_torrent(
+    state: State<'_, AppState>,
+    source: String,
+    save_path: Option<String>,
+    stream_now: bool,
+) -> Result<Option<StreamSession>, String> {
+    let settings = state.db.get_settings()?;
+    let trimmed = source.trim().to_string();
+    let lower = trimmed.to_lowercase();
+    let sp = save_path
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+
+    let resolved_hash = if lower.starts_with("magnet:?") {
+        torrent_engine::add_magnet(
+            &state.qbt_client,
+            Some(&state.builtin_torrent),
+            &settings,
+            &trimmed,
+            sp,
+            false,
+            None,
+            stream_now,
+        )
+        .await?;
+        extract_magnet_btih(&trimmed)
+    } else if lower.ends_with(".torrent") {
+        let path = std::path::Path::new(&trimmed);
+        let bytes = std::fs::read(path)
+            .map_err(|e| format!("Failed to read .torrent file: {}", e))?;
+        let fname = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("download.torrent")
+            .to_string();
+        torrent_engine::add_torrent_bytes(
+            &state.qbt_client,
+            Some(&state.builtin_torrent),
+            &settings,
+            bytes,
+            &fname,
+            sp,
+            false,
+            stream_now,
+        )
+        .await?;
+        None
+    } else {
+        return Err("Unsupported torrent source. Expected a magnet link or .torrent file.".to_string());
+    };
+
+    if stream_now {
+        if let Some(hash) = resolved_hash {
+            return Ok(Some(StreamSession {
+                stream_url: format!("http://127.0.0.1:{}/stream/{}", state.stream_port, hash),
+                hash,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct QbtMigrationResult {
+    total_found: usize,
+    imported: usize,
+    paused_in_qbt: usize,
+    skipped_qb_ext: Vec<String>,
+    failed: Vec<String>,
+}
+
+fn has_qb_incomplete_file(save_path: &str, content_path: &str, files: &[qbittorrent::QbtStreamFile]) -> bool {
+    if !content_path.trim().is_empty() {
+        let candidate = format!("{}.!qB", content_path.trim());
+        if std::path::Path::new(&candidate).exists() {
+            return true;
+        }
+    }
+    let base = std::path::Path::new(save_path.trim());
+    for f in files {
+        let candidate = base.join(format!("{}.!qB", f.name));
+        if candidate.exists() {
+            return true;
+        }
+    }
+    false
+}
+
+#[tauri::command]
+async fn qbt_import_to_builtin(
+    state: State<'_, AppState>,
+) -> Result<QbtMigrationResult, String> {
+    let settings = state.db.get_settings()?;
+    let entries = qbittorrent::get_torrents_for_migration(&state.qbt_client, &settings).await?;
+    let total_found = entries.len();
+    let mut imported = 0usize;
+    let mut paused_in_qbt = 0usize;
+    let mut skipped_qb_ext = Vec::new();
+    let mut failed = Vec::new();
+
+    for entry in entries {
+        if entry.progress < 1.0 {
+            let files = qbittorrent::get_torrent_files(&state.qbt_client, &settings, &entry.hash)
+                .await
+                .unwrap_or_default();
+            if has_qb_incomplete_file(&entry.save_path, &entry.content_path, &files) {
+                skipped_qb_ext.push(entry.name);
+                continue;
+            }
+        }
+
+        let state_lc = entry.state.to_lowercase();
+        let was_paused = state_lc.contains("paused") || state_lc.contains("stopped");
+        if !was_paused {
+            if qbittorrent::pause_torrents(&state.qbt_client, &settings, &[entry.hash.clone()])
+                .await
+                .is_ok()
+            {
+                paused_in_qbt += 1;
+            }
+        }
+
+        // librqbit does NOT append the torrent subfolder when output_folder is Some(...).
+        // For multi-file torrents, qBittorrent's content_path is the actual subfolder root;
+        // for single-file torrents, content_path is the file itself so we use save_path.
+        let resolved_output_folder: Option<String> = {
+            let cp = entry.content_path.trim();
+            let sp = entry.save_path.trim();
+            if !cp.is_empty() && std::path::Path::new(cp).is_dir() {
+                Some(cp.to_string())
+            } else if !sp.is_empty() {
+                Some(sp.to_string())
+            } else {
+                None
+            }
+        };
+        let save_path_opt = resolved_output_folder.as_deref();
+
+        // If this torrent was previously imported with a mismatched output_folder, replace it (keeping files on disk).
+        let _ = state
+            .builtin_torrent
+            .remove_if_different_folder(&entry.hash, save_path_opt)
+            .await;
+
+        let export_res =
+            qbittorrent::export_torrent_bytes(&state.qbt_client, &settings, &entry.hash).await;
+        let add_res = match export_res {
+            Ok(bytes) => {
+                state
+                    .builtin_torrent
+                    .add_torrent_bytes(bytes, save_path_opt, was_paused, false)
+                    .await
+            }
+            Err(_) if !entry.magnet_uri.trim().is_empty() => {
+                state
+                    .builtin_torrent
+                    .add_magnet(&entry.magnet_uri, save_path_opt, was_paused, false)
+                    .await
+            }
+            Err(e) => Err(e),
+        };
+
+        match add_res {
+            Ok(()) => imported += 1,
+            Err(e) => failed.push(format!("{}: {}", entry.name, e)),
+        }
+    }
+
+    Ok(QbtMigrationResult {
+        total_found,
+        imported,
+        paused_in_qbt,
+        skipped_qb_ext,
+        failed,
+    })
+}
+
+#[tauri::command]
+fn open_default_apps_settings() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", "", "ms-settings:defaultapps"])
+            .spawn()
+            .map_err(|e| format!("Failed to open Windows Default Apps: {}", e))?;
+        return Ok(());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Default apps settings shortcut is only available on Windows.".to_string())
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let incoming = extract_external_torrents(args.into_iter().skip(1));
+            if !incoming.is_empty() {
+                if let Some(state) = app.try_state::<AppState>() {
+                    if let Ok(mut q) = state.pending_external.lock() {
+                        q.extend(incoming.clone());
+                    }
+                }
+                let _ = app.emit("external-torrent-received", incoming);
+            }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.show();
@@ -2294,11 +2666,30 @@ pub fn run() {
 
             let db = Arc::new(Database::init(db_path).expect("failed to initialize sqlite db"));
             let qbt_client = qbittorrent::build_client().expect("failed to build qbt http client");
+            let initial_settings = db.get_settings().ok();
+            let default_dl = initial_settings
+                .as_ref()
+                .map(|s| s.default_download_dir.trim())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    app.path()
+                        .download_dir()
+                        .ok()
+                        .map(|d| d.join("Watchflow"))
+                })
+                .unwrap_or_else(|| data_dir.join("downloads"));
+            let builtin_torrent = Arc::new(builtin_torrent::BuiltinTorrentEngine::new(
+                default_dl,
+                &data_dir,
+            ));
             let stream_server = tauri::async_runtime::block_on(stream::start_server(
                 db.clone(),
                 qbt_client.clone(),
+                builtin_torrent.clone(),
             ))
             .expect("failed to start local stream server");
+            let initial_external = extract_external_torrents(std::env::args().skip(1));
             let state = AppState {
                 db,
                 data_dir: data_dir.clone(),
@@ -2309,9 +2700,11 @@ pub fn run() {
                 cancel_requested: Arc::new(AtomicBool::new(false)),
                 ai_cancel: Arc::new(tokio::sync::Notify::new()),
                 qbt_client,
+                builtin_torrent,
                 qbt_matching: Arc::new(AtomicBool::new(false)),
                 qbt_search_sem: Arc::new(tokio::sync::Semaphore::new(2)),
                 stream_port: stream_server.port,
+                pending_external: Mutex::new(initial_external),
             };
             let _ = refresh_watchers(app.handle(), &state);
             let _ = folder_icon::ensure_thumb_provider_registered();
@@ -2408,6 +2801,8 @@ pub fn run() {
             qbt_pause_torrents,
             qbt_resume_torrents,
             qbt_delete_torrents,
+            qbt_recheck_torrents,
+            qbt_set_location,
             qbt_add_magnet,
             qbt_fix_match,
             qbt_set_torrent_type,
@@ -2433,6 +2828,11 @@ pub fn run() {
             stream_existing_torrent,
             get_stream_buffer_status,
             launch_stream_player,
+            take_pending_external_torrents,
+            get_default_download_dir,
+            add_external_torrent,
+            qbt_import_to_builtin,
+            open_default_apps_settings,
             resolve_tmdb_movie_by_imdb,
             get_tmdb_title_detail,
         ])

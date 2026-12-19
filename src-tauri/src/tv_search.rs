@@ -211,6 +211,9 @@ pub async fn has_qbt_plugin_match<F>(
 where
     F: FnMut(&str) -> bool,
 {
+    if crate::torrent_engine::use_builtin(settings) {
+        return false;
+    }
     let base = settings.qbt_url.trim().trim_end_matches('/');
     let base = if base.is_empty() { "http://127.0.0.1:8080" } else { base };
     let start_url = format!("{}/api/v2/search/start", base);
@@ -319,6 +322,9 @@ pub async fn search_qbt_plugins_with_polls(
     query: &str,
     max_polls: usize,
 ) -> Result<Vec<UnifiedTorrentOption>, String> {
+    if crate::torrent_engine::use_builtin(settings) {
+        return Ok(Vec::new());
+    }
     let base = settings.qbt_url.trim().trim_end_matches('/');
     let base = if base.is_empty() { "http://127.0.0.1:8080" } else { base };
 

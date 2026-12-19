@@ -8,11 +8,14 @@ import {
   Check,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Download,
   Film,
   FolderOpen,
   Gamepad2,
   Layers,
+  LayoutGrid,
   Library,
   Link2,
   Loader2,
@@ -23,6 +26,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Table2,
   Trash2,
   Tv,
   X,
@@ -58,8 +62,33 @@ interface DownloadsViewProps {
 }
 
 type StateFilter = "all" | "downloading" | "paused" | "queued" | "completed";
-type MediaTypeFilter = "everything" | "movie" | "tv" | "game" | "program";
+type MediaTypeFilter = "everything" | "movie" | "tv" | "game" | "program" | "other";
 type SortOption = "added_desc" | "status" | "type" | "progress_desc" | "size_desc" | "title_asc";
+type TableSortCol = "title" | "type" | "status" | "progress" | "size" | "speed" | "eta" | "seeds" | "peers";
+
+const DEFAULT_TABLE_COLUMNS: TableSortCol[] = [
+  "title",
+  "type",
+  "status",
+  "progress",
+  "size",
+  "speed",
+  "eta",
+  "seeds",
+  "peers",
+];
+
+function normalizeTableColumns(raw: unknown): TableSortCol[] {
+  if (!Array.isArray(raw)) return DEFAULT_TABLE_COLUMNS;
+  const valid = raw.filter(
+    (c): c is TableSortCol => typeof c === "string" && DEFAULT_TABLE_COLUMNS.includes(c as TableSortCol),
+  );
+  const deduped = Array.from(new Set(valid));
+  for (const col of DEFAULT_TABLE_COLUMNS) {
+    if (!deduped.includes(col)) deduped.push(col);
+  }
+  return deduped;
+}
 
 // Track torrents seen below 100% so we only auto-scan when an active download finishes
 const inProgressHashes = new Set<string>();
@@ -73,6 +102,9 @@ interface SavedDownloadsFilters {
   genres: string[];
   year: string;
   sortBy: SortOption;
+  tableSort: { col: TableSortCol; dir: "asc" | "desc" } | null;
+  tableColumns: TableSortCol[];
+  hiddenTableColumns: TableSortCol[];
 }
 
 function loadSavedDownloadsFilters(): SavedDownloadsFilters {
@@ -82,17 +114,37 @@ function loadSavedDownloadsFilters(): SavedDownloadsFilters {
     genres: [],
     year: "all",
     sortBy: "added_desc",
+    tableSort: null,
+    tableColumns: DEFAULT_TABLE_COLUMNS,
+    hiddenTableColumns: [],
   };
   try {
     const raw = localStorage.getItem(DOWNLOADS_FILTERS_KEY);
     if (!raw) return defaults;
     const p = JSON.parse(raw) as Partial<SavedDownloadsFilters>;
+    const ts =
+      p.tableSort &&
+      typeof p.tableSort.col === "string" &&
+      DEFAULT_TABLE_COLUMNS.includes(p.tableSort.col as TableSortCol) &&
+      (p.tableSort.dir === "asc" || p.tableSort.dir === "desc")
+        ? { col: p.tableSort.col as TableSortCol, dir: p.tableSort.dir }
+        : null;
     return {
       stateFilter: p.stateFilter ?? "all",
       mediaTypeFilter: p.mediaTypeFilter ?? "everything",
       genres: Array.isArray(p.genres) ? p.genres.filter((g) => typeof g === "string") : [],
       year: typeof p.year === "string" ? p.year : "all",
       sortBy: p.sortBy ?? "added_desc",
+      tableSort: ts,
+      tableColumns: normalizeTableColumns(p.tableColumns),
+      hiddenTableColumns: Array.isArray(p.hiddenTableColumns)
+        ? p.hiddenTableColumns.filter(
+            (c): c is TableSortCol =>
+              typeof c === "string" &&
+              c !== "title" &&
+              DEFAULT_TABLE_COLUMNS.includes(c as TableSortCol),
+          )
+        : [],
     };
   } catch {
     return defaults;
@@ -135,7 +187,21 @@ function isResumablePaused(item: TorrentItem): boolean {
   return item.progress > 0 && item.progress < 1 && isPausedState(item.state);
 }
 
+function isCheckingState(state: string): boolean {
+  return (
+    state === "checkingDL" ||
+    state === "checkingUP" ||
+    state === "checkingResumeData"
+  );
+}
+
 function stateLabel(item: TorrentItem): { text: string; tone: string } {
+  if (isCheckingState(item.state)) {
+    return {
+      text: "Checking",
+      tone: "bg-violet-500 text-white border-violet-400/50",
+    };
+  }
   if (item.progress >= 1) {
     if (isPausedState(item.state)) {
       return { text: "Completed", tone: "bg-emerald-500 text-zinc-950 border-emerald-400/50" };
@@ -200,24 +266,130 @@ export function DownloadsView({ mediaType = "all", searchText, onSearchChange, o
   );
 }
 
-function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenDiscoverDetail, onOpenYts, onOpenDirector }: DownloadsViewProps) {
+function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenDiscoverDetail, onOpenYts, onOpenDirector }: DownloadsViewProps) {
   const queryClient = useQueryClient();
   const [initialFilters] = useState<SavedDownloadsFilters>(() => loadSavedDownloadsFilters());
   const [stateFilter, setStateFilter] = useState<StateFilter>(initialFilters.stateFilter);
   const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>(initialFilters.mediaTypeFilter);
-
-  useEffect(() => {
-    if (mediaType === "movie") {
-      setMediaTypeFilter("movie");
-    } else if (mediaType === "tv") {
-      setMediaTypeFilter("tv");
-    } else if (mediaType === "all" && (mediaTypeFilter === "movie" || mediaTypeFilter === "tv")) {
-      setMediaTypeFilter("everything");
-    }
-  }, [mediaType]);
   const [selectedGenres, setSelectedGenres] = useState<string[]>(initialFilters.genres);
   const [selectedYear, setSelectedYear] = useState<string>(initialFilters.year);
   const [sortBy, setSortBy] = useState<SortOption>(initialFilters.sortBy);
+  const [tableSort, setTableSort] = useState<{ col: TableSortCol; dir: "asc" | "desc" } | null>(
+    initialFilters.tableSort,
+  );
+  const [tableColumns, setTableColumns] = useState<TableSortCol[]>(initialFilters.tableColumns);
+  const [hiddenTableColumns, setHiddenTableColumns] = useState<TableSortCol[]>(
+    initialFilters.hiddenTableColumns,
+  );
+  const [colMenuPos, setColMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const visibleTableColumns = tableColumns.filter(
+    (c) => c === "title" || !hiddenTableColumns.includes(c),
+  );
+  function toggleTableColumnVisibility(col: TableSortCol) {
+    if (col === "title") return;
+    setHiddenTableColumns((prev) =>
+      prev.includes(col) ? prev.filter((c) => c !== col) : [...prev, col],
+    );
+  }
+  useEffect(() => {
+    if (!colMenuPos) return;
+    const close = () => setColMenuPos(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [colMenuPos]);
+  const [dragCol, setDragCol] = useState<TableSortCol | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<TableSortCol | null>(null);
+  const suppressSortClickRef = useRef(false);
+
+  function startColumnPointerDrag(col: TableSortCol, e: React.PointerEvent) {
+    if (e.button !== 0) return;
+    const startX = e.clientX;
+    let activeDrag = false;
+    let currentOver: TableSortCol | null = null;
+
+    const onMove = (ev: PointerEvent) => {
+      if (!activeDrag && Math.abs(ev.clientX - startX) > 6) {
+        activeDrag = true;
+        suppressSortClickRef.current = true;
+        setDragCol(col);
+        document.body.style.cursor = "grabbing";
+      }
+      if (!activeDrag) return;
+      const el = document.elementFromPoint(ev.clientX, ev.clientY);
+      const th = el?.closest("th[data-col]") as HTMLElement | null;
+      const over = (th?.dataset.col as TableSortCol | undefined) ?? null;
+      if (over !== currentOver) {
+        currentOver = over;
+        setDragOverCol(over && over !== col ? over : null);
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      document.body.style.cursor = "";
+      if (activeDrag && currentOver && currentOver !== col) {
+        const target = currentOver;
+        setTableColumns((prev) => {
+          const next = [...prev];
+          const fromIdx = next.indexOf(col);
+          const toIdx = next.indexOf(target);
+          if (fromIdx === -1 || toIdx === -1) return prev;
+          const [moved] = next.splice(fromIdx, 1);
+          next.splice(toIdx, 0, moved);
+          return next;
+        });
+      }
+      setDragCol(null);
+      setDragOverCol(null);
+      if (activeDrag) {
+        setTimeout(() => {
+          suppressSortClickRef.current = false;
+        }, 0);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+  function toggleTableSort(col: TableSortCol) {
+    setTableSort((prev) => {
+      if (prev?.col === col) {
+        return { col, dir: prev.dir === "asc" ? "desc" : "asc" };
+      }
+      const defaultDir: "asc" | "desc" =
+        col === "title" || col === "type" || col === "status" || col === "eta" ? "asc" : "desc";
+      return { col, dir: defaultDir };
+    });
+  }
+  const [locationTarget, setLocationTarget] = useState<TorrentItem | null>(null);
+  const [locationInput, setLocationInput] = useState("");
+  const [locationMoveFiles, setLocationMoveFiles] = useState(true);
+  const [locationBusy, setLocationBusy] = useState(false);
+  const [viewMode, setViewMode] = useState<"grid" | "table">(() => {
+    try {
+      return localStorage.getItem("watchflow_downloads_view_mode") === "table" ? "table" : "grid";
+    } catch {
+      return "grid";
+    }
+  });
+  function updateViewMode(mode: "grid" | "table") {
+    setViewMode(mode);
+    try {
+      localStorage.setItem("watchflow_downloads_view_mode", mode);
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   useEffect(() => {
     try {
@@ -227,12 +399,15 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
         genres: selectedGenres,
         year: selectedYear,
         sortBy,
+        tableSort,
+        tableColumns,
+        hiddenTableColumns,
       };
       localStorage.setItem(DOWNLOADS_FILTERS_KEY, JSON.stringify(payload));
     } catch {
       // ignore storage errors
     }
-  }, [stateFilter, mediaTypeFilter, selectedGenres, selectedYear, sortBy]);
+  }, [stateFilter, mediaTypeFilter, selectedGenres, selectedYear, sortBy, tableSort, tableColumns, hiddenTableColumns]);
   const [actionError, setActionError] = useState<string | null>(null);
   const { toast, showToast, setToast } = useToast(3500);
   const [streamSession, setStreamSession] = useState<{
@@ -340,7 +515,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
   // Magnet dialog
   const [magnetOpen, setMagnetOpen] = useState(false);
   const [magnetInput, setMagnetInput] = useState("");
-  const [magnetType, setMagnetType] = useState<"auto" | "movie" | "tv" | "game" | "program">("auto");
+  const [magnetType, setMagnetType] = useState<"auto" | "movie" | "tv" | "game" | "program" | "other">("auto");
   const [magnetSavePath, setMagnetSavePath] = useState("");
   const [addingMagnet, setAddingMagnet] = useState(false);
 
@@ -475,6 +650,19 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
       return changed ? next : prev;
     });
   }, [torrents]);
+
+  async function handleRecheck(hashes: string[]) {
+    if (hashes.length === 0) return;
+    setActionError(null);
+    try {
+      await api.qbtRecheckTorrents(hashes);
+      setTimeout(() => {
+        void refetchTorrents();
+      }, 600);
+    } catch (err) {
+      setActionError(String(err));
+    }
+  }
 
   async function handlePauseResume(item: TorrentItem) {
     if (togglingTorrents[item.hash]) return;
@@ -626,8 +814,28 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
     }
   }
 
+  const { data: appSettings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.getSettings,
+  });
+  const isQbt = appSettings?.torrent_engine === "qbittorrent";
+  const engineLabel = isQbt ? "qBittorrent" : "Watchflow";
+
+  function folderForTorrentType(t: "auto" | "movie" | "tv" | "game" | "program" | "other"): string {
+    if (t === "movie") {
+      return folders.find((f) => f.media_hint === "movie")?.path ?? appSettings?.default_download_dir ?? "";
+    }
+    if (t === "tv") {
+      return folders.find((f) => f.media_hint === "tv")?.path ?? appSettings?.default_download_dir ?? "";
+    }
+    if (t === "game" || t === "program" || t === "other") {
+      return appSettings?.default_download_dir ?? "";
+    }
+    return defaultMovieSavePath ?? appSettings?.default_download_dir ?? "";
+  }
+
   function openMagnetDialog() {
-    setMagnetSavePath(defaultMovieSavePath ?? "");
+    setMagnetSavePath(folderForTorrentType(magnetType));
     setMagnetOpen(true);
   }
 
@@ -656,7 +864,9 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
               ? "games"
               : magnetType === "program"
                 ? "software"
-                : undefined;
+                : magnetType === "other"
+                  ? "other"
+                  : undefined;
       await api.qbtAddMagnet(
         magnetInput.trim(),
         magnetSavePath.trim() || null,
@@ -666,7 +876,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
       setMagnetInput("");
       setMagnetType("auto");
       setMagnetOpen(false);
-      showToast(paused ? "Added magnet paused to qBittorrent" : "Started magnet download in qBittorrent");
+      showToast(paused ? `Added magnet paused to ${engineLabel}` : `Started magnet download in ${engineLabel}`);
       await refetchTorrents();
     } catch (err) {
       setActionError(String(err));
@@ -677,7 +887,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
 
   async function handleSetTorrentType(
     item: TorrentItem,
-    mediaType: "movie" | "tv" | "game" | "program",
+    mediaType: "movie" | "tv" | "game" | "program" | "other",
   ) {
     setCtxMenu(null);
     setActionError(null);
@@ -729,7 +939,8 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
     if (filter === "movie") return t.is_media && t.media_type !== "tv";
     if (filter === "tv") return t.is_media && t.media_type === "tv";
     if (filter === "game") return !t.is_media && t.media_type === "game";
-    if (filter === "program") return !t.is_media && t.media_type !== "game";
+    if (filter === "program") return !t.is_media && t.media_type !== "game" && t.media_type !== "other";
+    if (filter === "other") return !t.is_media && t.media_type === "other";
     return true;
   }
 
@@ -787,6 +998,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
     tv: typePool.filter((t) => matchesType(t, "tv")).length,
     game: typePool.filter((t) => matchesType(t, "game")).length,
     program: typePool.filter((t) => matchesType(t, "program")).length,
+    other: typePool.filter((t) => matchesType(t, "other")).length,
   };
 
   const genrePool = torrents.filter((t) => matchesFacetFilters(t, "genre"));
@@ -825,6 +1037,32 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
   }
 
   const sortedTorrents = [...filteredTorrents].sort((a, b) => {
+    if (viewMode === "table" && tableSort) {
+      const mul = tableSort.dir === "asc" ? 1 : -1;
+      switch (tableSort.col) {
+        case "title":
+          return mul * (a.title || a.name).localeCompare(b.title || b.name);
+        case "type":
+          return mul * (typeOrder(a) - typeOrder(b)) || (a.title || a.name).localeCompare(b.title || b.name);
+        case "status":
+          return mul * (statusOrder(a) - statusOrder(b)) || b.added_on - a.added_on;
+        case "progress":
+          return mul * (a.progress - b.progress);
+        case "size":
+          return mul * (a.size - b.size);
+        case "speed":
+          return mul * (a.dlspeed - b.dlspeed);
+        case "eta": {
+          const ae = a.eta >= 0 && a.eta < 8_640_000 ? a.eta : Number.MAX_SAFE_INTEGER;
+          const be = b.eta >= 0 && b.eta < 8_640_000 ? b.eta : Number.MAX_SAFE_INTEGER;
+          return mul * (ae - be);
+        }
+        case "seeds":
+          return mul * (a.num_seeds - b.num_seeds);
+        case "peers":
+          return mul * (a.num_leechs - b.num_leechs);
+      }
+    }
     switch (sortBy) {
       case "status":
         return statusOrder(a) - statusOrder(b) || b.added_on - a.added_on;
@@ -898,6 +1136,15 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
           </Button>
           <Button
             size="sm"
+            variant="outline"
+            disabled={selectedHashes.size === 0 || bulkBusy}
+            onClick={() => void handleRecheck(Array.from(selectedHashes))}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Recheck
+          </Button>
+          <Button
+            size="sm"
             variant="destructive"
             disabled={selectedHashes.size === 0 || bulkBusy}
             onClick={() => {
@@ -931,7 +1178,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
 
       <div className="space-y-4">
           {/* Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
             <div className="flex flex-wrap items-center gap-2">
               {onSearchChange && (
                 <div className="relative w-56">
@@ -991,6 +1238,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                   tv: <Tv className="h-3.5 w-3.5 text-sky-400" />,
                   game: <Gamepad2 className="h-3.5 w-3.5 text-violet-400" />,
                   program: <AppWindow className="h-3.5 w-3.5 text-zinc-400" />,
+                  other: <FolderOpen className="h-3.5 w-3.5 text-amber-400" />,
                 }}
               >
                 <option value="everything">All Types ({mediaTypeCounts.everything})</option>
@@ -998,6 +1246,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                 <option value="tv">TV Shows ({mediaTypeCounts.tv})</option>
                 <option value="game">Games ({mediaTypeCounts.game})</option>
                 <option value="program">Programs ({mediaTypeCounts.program})</option>
+                <option value="other">Others ({mediaTypeCounts.other})</option>
               </Select>
 
               <GenreMultiSelect
@@ -1037,6 +1286,29 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
               </Select>
             </div>
             <div className="flex items-center gap-2">
+              <div className="inline-flex h-8 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
+                {(
+                  [
+                    { id: "table", label: "Table View", Icon: Table2 },
+                    { id: "grid", label: "Posters", Icon: LayoutGrid },
+                  ] as const
+                ).map(({ id, label, Icon }) => (
+                  <Tooltip key={id} content={label} side="bottom">
+                    <button
+                      type="button"
+                      onClick={() => updateViewMode(id)}
+                      className={cn(
+                        "flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 cursor-pointer",
+                        viewMode === id
+                          ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                          : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </button>
+                  </Tooltip>
+                ))}
+              </div>
               <Button
                 type="button"
                 variant={selectionMode ? "secondary" : "outline"}
@@ -1064,7 +1336,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                 size="sm"
                 variant="outline"
                 onClick={() => refetchTorrents()}
-                title="Refresh torrents from qBittorrent"
+                title={`Refresh torrents from ${engineLabel}`}
                 aria-label="Refresh torrents"
               >
                 <RefreshCw className={cn("h-3.5 w-3.5", torrentsFetching && "animate-spin")} />
@@ -1074,7 +1346,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                 variant="ghost"
                 size="sm"
                 onClick={onOpenSettings}
-                title="qBittorrent Settings"
+                title="Download Settings"
               >
                 <Settings className="h-4 w-4" />
               </Button>
@@ -1088,7 +1360,9 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                 <h3 className="text-sm font-medium">
                   {String(torrentsError).toLowerCase().includes("qBittorrent is closed".toLowerCase())
                     ? "qBittorrent is not running"
-                    : "qBittorrent not connected"}
+                    : isQbt
+                      ? "qBittorrent not connected"
+                      : "Built-in engine error"}
                 </h3>
                 <p className="text-xs text-[hsl(var(--muted-foreground))]">
                   {String(torrentsError)}
@@ -1099,14 +1373,14 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                   Retry
                 </Button>
                 <Button size="sm" onClick={onOpenSettings}>
-                  Configure qBittorrent
+                  Download Settings
                 </Button>
               </div>
             </div>
           ) : torrentsLoading ? (
             <div className="flex items-center justify-center py-20 text-sm text-[hsl(var(--muted-foreground))] gap-2">
               <Loader2 className="h-4 w-4 animate-spin" />
-              Loading qBittorrent transfers...
+              Loading downloads...
             </div>
           ) : sortedTorrents.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-10 text-center space-y-3">
@@ -1119,6 +1393,310 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                   Search YTS Films
                 </Button>
               )}
+            </div>
+          ) : viewMode === "table" ? (
+            <div className="overflow-x-clip rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
+              <table className="w-full min-w-[880px] border-collapse text-left text-xs">
+                <thead
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setColMenuPos({
+                      x: Math.min(e.clientX, window.innerWidth - 200),
+                      y: Math.min(e.clientY, window.innerHeight - 340),
+                    });
+                  }}
+                  className="sticky top-[33px] z-20 border-b border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[11px] font-medium text-[hsl(var(--muted-foreground))] shadow-[0_1px_0_0_hsl(var(--border))]"
+                >
+                  <tr>
+                    {selectionMode && <th className="w-9 px-3 py-2.5" />}
+                    {visibleTableColumns.map((col) => {
+                      const meta: Record<TableSortCol, { label: string; cls: string; align: "left" | "right" }> = {
+                        title: { label: "Title", cls: "px-3.5 py-2.5", align: "left" },
+                        type: { label: "Type", cls: "w-24 px-3 py-2.5", align: "left" },
+                        status: { label: "Status", cls: "w-28 px-3 py-2.5", align: "left" },
+                        progress: { label: "Progress", cls: "w-40 px-3 py-2.5", align: "left" },
+                        size: { label: "Size", cls: "w-24 px-3 py-2.5 text-right", align: "right" },
+                        speed: { label: "Speed", cls: "w-24 px-3 py-2.5 text-right", align: "right" },
+                        eta: { label: "ETA", cls: "w-20 px-3 py-2.5 text-right", align: "right" },
+                        seeds: { label: "Seeds", cls: "w-16 px-3 py-2.5 text-right", align: "right" },
+                        peers: { label: "Peers", cls: "w-16 px-3 py-2.5 text-right", align: "right" },
+                      };
+                      const { label, cls, align } = meta[col];
+                      const active = tableSort?.col === col;
+                      const isOver = dragOverCol === col && dragCol !== col;
+                      return (
+                        <th
+                          key={col}
+                          data-col={col}
+                          onPointerDown={(e) => startColumnPointerDrag(col, e)}
+                          title="Click to sort · Drag to reorder"
+                          className={cn(
+                            cls,
+                            "transition-colors select-none cursor-grab active:cursor-grabbing",
+                            dragCol === col && "opacity-40",
+                            isOver && "border-l-2 border-l-sky-400 bg-[hsl(var(--accent))]/40",
+                          )}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (suppressSortClickRef.current) return;
+                              toggleTableSort(col);
+                            }}
+                            className={cn(
+                              "inline-flex items-center gap-1 transition-colors hover:text-[hsl(var(--foreground))] cursor-pointer select-none",
+                              align === "right" && "ml-auto justify-end",
+                              active && "text-[hsl(var(--foreground))]",
+                            )}
+                          >
+                            <span>{label}</span>
+                            {active ? (
+                              tableSort.dir === "asc" ? (
+                                <ChevronUp className="h-3 w-3 shrink-0" />
+                              ) : (
+                                <ChevronDown className="h-3 w-3 shrink-0" />
+                              )
+                            ) : null}
+                          </button>
+                        </th>
+                      );
+                    })}
+                    <th className="w-36 px-3 py-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[hsl(var(--border))]/60">
+                  {sortedTorrents.map((item) => {
+                    const posterSrc = localImageUrl(item.poster_local_path);
+                    const pct = Math.round(item.progress * 100);
+                    const badge = stateLabel(item);
+                    const paused = isPausedState(item.state);
+                    const speed = formatSpeed(item.dlspeed);
+                    const eta = formatEta(item.eta);
+                    const selected = selectedHashes.has(item.hash);
+                    const typeText =
+                      item.media_type === "tv"
+                        ? "TV Show"
+                        : item.media_type === "game"
+                          ? "Game"
+                          : item.media_type === "program"
+                            ? "Program"
+                            : item.media_type === "other"
+                              ? "Other"
+                              : "Movie";
+
+                    return (
+                      <tr
+                        key={item.hash}
+                        onClick={() => {
+                          if (selectionMode) {
+                            toggleSelectHash(item.hash);
+                          } else if (item.media_item_id && onOpenMedia) {
+                            onOpenMedia(item.media_item_id);
+                          } else if (item.tmdb_id && item.is_media && onOpenDiscoverDetail) {
+                            onOpenDiscoverDetail({
+                              tmdbId: item.tmdb_id,
+                              mediaType: item.media_type === "tv" ? "tv" : "movie",
+                              title: item.title || item.name,
+                              year: item.year ?? null,
+                              posterSrc: posterSrc ?? null,
+                              overview: null,
+                            });
+                          }
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setCtxMenu({ x: e.clientX, y: e.clientY, item });
+                        }}
+                        className={cn(
+                          "transition-colors hover:bg-[hsl(var(--accent))]/40 cursor-pointer",
+                          selected && "bg-[hsl(var(--accent))]/60",
+                        )}
+                      >
+                        {selectionMode && (
+                          <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => toggleSelectHash(item.hash)}
+                              className={cn(
+                                "flex h-4 w-4 items-center justify-center rounded border transition-colors cursor-pointer",
+                                selected
+                                  ? "border-emerald-400 bg-emerald-500 text-black"
+                                  : "border-[hsl(var(--border))] bg-[hsl(var(--background))]",
+                              )}
+                            >
+                              {selected && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                            </button>
+                          </td>
+                        )}
+                        {visibleTableColumns.map((col) => {
+                          const inactiveSwarm = paused || isCheckingState(item.state);
+                          switch (col) {
+                            case "title":
+                              return (
+                                <td key={col} className="max-w-[280px] px-3.5 py-2">
+                                  <div className="flex items-center gap-2.5">
+                                    <div className="h-9 w-6 shrink-0 overflow-hidden rounded bg-zinc-900 flex items-center justify-center">
+                                      {posterSrc ? (
+                                        <img
+                                          src={posterSrc}
+                                          alt={item.title}
+                                          className="h-full w-full object-cover"
+                                          loading="lazy"
+                                        />
+                                      ) : item.media_type === "game" ? (
+                                        <Gamepad2 className="h-3.5 w-3.5 text-zinc-500" />
+                                      ) : !item.is_media ? (
+                                        <AppWindow className="h-3.5 w-3.5 text-zinc-500" />
+                                      ) : (
+                                        <Film className="h-3.5 w-3.5 text-zinc-500" />
+                                      )}
+                                    </div>
+                                    <span
+                                      className="truncate font-medium text-[hsl(var(--foreground))]"
+                                      title={item.title || item.name}
+                                    >
+                                      {item.title || item.name}
+                                    </span>
+                                  </div>
+                                </td>
+                              );
+                            case "type":
+                              return (
+                                <td key={col} className="px-3 py-2 text-[hsl(var(--muted-foreground))]">
+                                  {typeText}
+                                </td>
+                              );
+                            case "status":
+                              return (
+                                <td key={col} className="px-3 py-2">
+                                  <span
+                                    className={cn(
+                                      "inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium leading-none",
+                                      badge.tone,
+                                    )}
+                                  >
+                                    {badge.text}
+                                  </span>
+                                </td>
+                              );
+                            case "progress":
+                              return (
+                                <td key={col} className="px-3 py-2">
+                                  <div className="flex items-center gap-2">
+                                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
+                                      <div
+                                        className={cn(
+                                          "h-full rounded-full transition-all",
+                                          isCheckingState(item.state)
+                                            ? "bg-violet-400 animate-pulse"
+                                            : item.progress >= 1
+                                              ? "bg-emerald-400"
+                                              : paused
+                                                ? "bg-amber-400/80"
+                                                : "bg-sky-400",
+                                        )}
+                                        style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
+                                      />
+                                    </div>
+                                    <span className="w-8 shrink-0 text-right font-mono text-[11px] tabular-nums text-[hsl(var(--muted-foreground))]">
+                                      {pct}%
+                                    </span>
+                                  </div>
+                                </td>
+                              );
+                            case "size":
+                              return (
+                                <td key={col} className="px-3 py-2 text-right font-mono tabular-nums text-[hsl(var(--muted-foreground))]">
+                                  {formatBytes(item.size)}
+                                </td>
+                              );
+                            case "speed":
+                              return (
+                                <td key={col} className="px-3 py-2 text-right font-mono tabular-nums text-[hsl(var(--muted-foreground))]">
+                                  {speed || "—"}
+                                </td>
+                              );
+                            case "eta":
+                              return (
+                                <td key={col} className="px-3 py-2 text-right font-mono tabular-nums text-[hsl(var(--muted-foreground))]">
+                                  {eta || "—"}
+                                </td>
+                              );
+                            case "seeds":
+                              return (
+                                <td key={col} className="px-3 py-2 text-right font-mono tabular-nums text-[hsl(var(--muted-foreground))]">
+                                  {inactiveSwarm ? "—" : item.num_seeds}
+                                </td>
+                              );
+                            case "peers":
+                              return (
+                                <td key={col} className="px-3 py-2 text-right font-mono tabular-nums text-[hsl(var(--muted-foreground))]">
+                                  {inactiveSwarm ? "—" : item.num_leechs}
+                                </td>
+                              );
+                          }
+                        })}
+                        <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center justify-end gap-1">
+                            <Tooltip
+                              content={isCheckingState(item.state) ? "Checking files..." : paused ? "Resume" : "Pause"}
+                              side="top"
+                            >
+                              <button
+                                type="button"
+                                disabled={isCheckingState(item.state)}
+                                onClick={() => void handlePauseResume(item)}
+                                className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+                              >
+                                {isCheckingState(item.state) ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-400" />
+                                ) : paused ? (
+                                  <Play className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Pause className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            </Tooltip>
+                            <Tooltip content="Force Recheck" side="top">
+                              <button
+                                type="button"
+                                onClick={() => void handleRecheck([item.hash])}
+                                className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                              >
+                                <RefreshCw className="h-3.5 w-3.5" />
+                              </button>
+                            </Tooltip>
+                            <Tooltip content="Open Folder" side="top">
+                              <button
+                                type="button"
+                                onClick={() => api.openInExplorer(item.content_path || item.save_path)}
+                                className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                              >
+                                <FolderOpen className="h-3.5 w-3.5" />
+                              </button>
+                            </Tooltip>
+                            <Tooltip content="Remove" side="top">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteTarget(item);
+                                  setRemoveFromQbt(true);
+                                  setRemoveFromLibrary(false);
+                                  setDeleteFiles(false);
+                                }}
+                                className="rounded-md p-1.5 text-red-400/80 hover:bg-red-500/15 hover:text-red-300 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </Tooltip>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
@@ -1254,11 +1832,13 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                           <div
                             className={cn(
                               "h-full transition-all duration-300",
-                              item.progress >= 1
-                                ? "bg-emerald-400"
-                                : paused
-                                  ? "bg-amber-400"
-                                  : "bg-sky-400",
+                              isCheckingState(item.state)
+                                ? "bg-violet-400 animate-pulse"
+                                : item.progress >= 1
+                                  ? "bg-emerald-400"
+                                  : paused
+                                    ? "bg-amber-400"
+                                    : "bg-sky-400",
                             )}
                             style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
                           />
@@ -1340,7 +1920,16 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                             </>
                           ) : (
                             <span className="truncate">
-                              {item.media_type === "tv" ? "TV Show" : "Movie"} · {item.num_seeds} seeds
+                              {item.media_type === "tv"
+                                ? "TV Show"
+                                : item.media_type === "game"
+                                  ? "Game"
+                                  : item.media_type === "program"
+                                    ? "Program"
+                                    : item.media_type === "other"
+                                      ? "Other"
+                                      : "Movie"}{" "}
+                              · {item.num_seeds} seeds
                             </span>
                           )}
                         </p>
@@ -1389,11 +1978,11 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                             size="sm"
                             variant="ghost"
                             className="h-7 px-2"
-                            disabled={Boolean(togglingTorrents[item.hash])}
+                            disabled={Boolean(togglingTorrents[item.hash]) || isCheckingState(item.state)}
                             onClick={() => handlePauseResume(item)}
                           >
-                            {togglingTorrents[item.hash] ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            {togglingTorrents[item.hash] || isCheckingState(item.state) ? (
+                              <Loader2 className={cn("h-3.5 w-3.5 animate-spin", isCheckingState(item.state) && "text-violet-400")} />
                             ) : paused ? (
                               <Play className="h-3.5 w-3.5" />
                             ) : (
@@ -1554,17 +2143,18 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
               </label>
               <Select
                 value={magnetType}
-                onChange={(e) =>
-                  setMagnetType(
-                    e.target.value as "auto" | "movie" | "tv" | "game" | "program",
-                  )
-                }
+                onChange={(e) => {
+                  const nextType = e.target.value as "auto" | "movie" | "tv" | "game" | "program" | "other";
+                  setMagnetType(nextType);
+                  setMagnetSavePath(folderForTorrentType(nextType));
+                }}
                 icons={{
                   auto: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
                   movie: <Film className="h-3.5 w-3.5 text-amber-400" />,
                   tv: <Tv className="h-3.5 w-3.5 text-sky-400" />,
                   game: <Gamepad2 className="h-3.5 w-3.5 text-violet-400" />,
                   program: <AppWindow className="h-3.5 w-3.5 text-zinc-400" />,
+                  other: <FolderOpen className="h-3.5 w-3.5 text-amber-400" />,
                 }}
               >
                 <option value="auto">Auto-detect</option>
@@ -1572,6 +2162,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                 <option value="tv">TV Show</option>
                 <option value="game">Game</option>
                 <option value="program">Program</option>
+                <option value="other">Other</option>
               </Select>
             </div>
 
@@ -1607,7 +2198,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                 <Input
                   value={magnetSavePath}
                   onChange={(e) => setMagnetSavePath(e.target.value)}
-                  placeholder="Leave empty for qBittorrent default folder..."
+                  placeholder={`Leave empty for ${isQbt ? "qBittorrent" : "Watchflow"} default folder...`}
                   className="font-mono text-xs"
                 />
                 <Button
@@ -1694,11 +2285,11 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                 className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]"
               />
               <div>
-                <div className="font-medium">Remove from qBittorrent</div>
+                <div className="font-medium">Remove from {engineLabel}</div>
                 <div className="text-xs text-[hsl(var(--muted-foreground))]">
                   {activeDeleteTargets.length === 1
-                    ? "Stops and removes this transfer from qBittorrent."
-                    : `Stops and removes ${activeDeleteTargets.length} transfers from qBittorrent.`}
+                    ? `Stops and removes this transfer from ${engineLabel}.`
+                    : `Stops and removes ${activeDeleteTargets.length} transfers from ${engineLabel}.`}
                 </div>
               </div>
             </label>
@@ -1878,6 +2469,18 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
           <button
             type="button"
             onClick={() => {
+              const target = ctxMenu.item;
+              setCtxMenu(null);
+              void handleRecheck([target.hash]);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Force Recheck</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               const p = ctxMenu.item.content_path || ctxMenu.item.save_path;
               setCtxMenu(null);
               api.openInExplorer(p);
@@ -1886,6 +2489,20 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
           >
             <FolderOpen className="h-3.5 w-3.5" />
             <span>Open Folder</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const target = ctxMenu.item;
+              setCtxMenu(null);
+              setLocationTarget(target);
+              setLocationInput(target.save_path || target.content_path || "");
+              setLocationMoveFiles(true);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>Set Location…</span>
           </button>
           {ctxMenu.item.is_media && (
             <button
@@ -1912,6 +2529,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
               { id: "tv", label: "TV Show", Icon: Tv, color: "text-sky-400" },
               { id: "game", label: "Game", Icon: Gamepad2, color: "text-violet-400" },
               { id: "program", label: "Program", Icon: AppWindow, color: "text-zinc-300" },
+              { id: "other", label: "Other", Icon: FolderOpen, color: "text-amber-400" },
             ] as const
           ).map(({ id, label, Icon, color }) => {
             const current = ctxMenu.item.is_media
@@ -1920,7 +2538,9 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                 : "movie"
               : ctxMenu.item.media_type === "game"
                 ? "game"
-                : "program";
+                : ctxMenu.item.media_type === "other"
+                  ? "other"
+                  : "program";
             return (
               <button
                 key={id}
@@ -1955,6 +2575,162 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
           </button>
         </div>
       )}
+
+      {colMenuPos && (
+        <div
+          style={{ left: colMenuPos.x, top: colMenuPos.y }}
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-50 w-44 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1.5 shadow-2xl"
+        >
+          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[hsl(var(--muted-foreground))]">
+            Columns
+          </div>
+          {(
+            [
+              { col: "title", label: "Title", locked: true },
+              { col: "type", label: "Type", locked: false },
+              { col: "status", label: "Status", locked: false },
+              { col: "progress", label: "Progress", locked: false },
+              { col: "size", label: "Size", locked: false },
+              { col: "speed", label: "Speed", locked: false },
+              { col: "eta", label: "ETA", locked: false },
+              { col: "seeds", label: "Seeds", locked: false },
+              { col: "peers", label: "Peers", locked: false },
+            ] as const
+          ).map(({ col, label, locked }) => {
+            const visible = locked || !hiddenTableColumns.includes(col);
+            return (
+              <button
+                key={col}
+                type="button"
+                disabled={locked}
+                onClick={() => toggleTableColumnVisibility(col)}
+                className={cn(
+                  "flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs transition-colors",
+                  locked
+                    ? "cursor-not-allowed text-[hsl(var(--muted-foreground))] opacity-60"
+                    : "cursor-pointer hover:bg-[hsl(var(--accent))]",
+                )}
+              >
+                <span>{label}</span>
+                {visible && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+              </button>
+            );
+          })}
+          <div className="flex w-full cursor-not-allowed items-center justify-between rounded-lg px-2 py-1.5 text-xs text-[hsl(var(--muted-foreground))] opacity-60">
+            <span>Actions</span>
+            <Check className="h-3.5 w-3.5 text-emerald-400" />
+          </div>
+          <div className="my-1 border-t border-[hsl(var(--border))]" />
+          <button
+            type="button"
+            onClick={() => {
+              setTableColumns(DEFAULT_TABLE_COLUMNS);
+              setHiddenTableColumns([]);
+              setColMenuPos(null);
+            }}
+            className="flex w-full items-center rounded-lg px-2 py-1.5 text-xs text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+          >
+            Reset Columns
+          </button>
+        </div>
+      )}
+
+      <Dialog
+        open={locationTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !locationBusy) setLocationTarget(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Set Location</DialogTitle>
+            <DialogDescription className="truncate">
+              {locationTarget?.title || locationTarget?.name}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 pt-2">
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                Folder Path
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  value={locationInput}
+                  onChange={(e) => setLocationInput(e.target.value)}
+                  placeholder="Select folder..."
+                  className="font-mono text-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    const selected = await openDialog({
+                      directory: true,
+                      multiple: false,
+                      defaultPath: locationInput || undefined,
+                    });
+                    if (typeof selected === "string" && selected.trim()) {
+                      setLocationInput(selected);
+                    }
+                  }}
+                >
+                  Browse…
+                </Button>
+              </div>
+            </div>
+            <label className="flex items-center gap-2 text-xs text-[hsl(var(--foreground))] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={locationMoveFiles}
+                onChange={(e) => setLocationMoveFiles(e.target.checked)}
+                className="h-3.5 w-3.5 accent-emerald-500"
+              />
+              Move existing files to the new folder
+            </label>
+            <div className="flex justify-end gap-2 border-t border-[hsl(var(--border))] pt-3">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={locationBusy}
+                onClick={() => setLocationTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={locationBusy || !locationInput.trim()}
+                onClick={async () => {
+                  if (!locationTarget) return;
+                  setLocationBusy(true);
+                  setActionError(null);
+                  try {
+                    await api.qbtSetLocation(
+                      locationTarget.hash,
+                      locationInput.trim(),
+                      locationMoveFiles,
+                    );
+                    setLocationTarget(null);
+                    setTimeout(() => {
+                      void refetchTorrents();
+                    }, 600);
+                  } catch (err) {
+                    setActionError(String(err));
+                  } finally {
+                    setLocationBusy(false);
+                  }
+                }}
+              >
+                {locationBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Save Location
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

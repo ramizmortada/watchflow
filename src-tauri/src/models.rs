@@ -10,6 +10,10 @@ pub struct AppSettings {
     pub gemini_api_key: String,
     #[serde(default = "default_gemini_model")]
     pub gemini_model: String,
+    #[serde(default = "default_torrent_engine")]
+    pub torrent_engine: String, // "builtin" | "qbittorrent"
+    #[serde(default)]
+    pub default_download_dir: String,
     #[serde(default = "default_qbt_url")]
     pub qbt_url: String,
     #[serde(default)]
@@ -34,6 +38,10 @@ pub struct AppSettings {
 
 fn default_gemini_model() -> String {
     "gemini-3.5-flash-lite".to_string()
+}
+
+fn default_torrent_engine() -> String {
+    "builtin".to_string()
 }
 
 fn default_qbt_url() -> String {

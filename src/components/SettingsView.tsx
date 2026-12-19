@@ -75,6 +75,8 @@ export function SettingsView({
   const [playerPath, setPlayerPath] = useState("");
   const [autoApplyFolderPosters, setAutoApplyFolderPosters] = useState(false);
   const [geminiKey, setGeminiKey] = useState("");
+  const [torrentEngine, setTorrentEngine] = useState<"builtin" | "qbittorrent">("builtin");
+  const [defaultDownloadDir, setDefaultDownloadDir] = useState("");
   const [qbtUrl, setQbtUrl] = useState("http://127.0.0.1:8080");
   const [qbtUsername, setQbtUsername] = useState("");
   const [qbtPassword, setQbtPassword] = useState("");
@@ -86,6 +88,12 @@ export function SettingsView({
   const [subdlApiKey, setSubdlApiKey] = useState("");
   const [qbtTesting, setQbtTesting] = useState(false);
   const [qbtTestStatus, setQbtTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [migratingQbt, setMigratingQbt] = useState(false);
+  const [migrationStatus, setMigrationStatus] = useState<{
+    ok: boolean;
+    text: string;
+    details?: string[];
+  } | null>(null);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const lastSavedJsonRef = useRef<string | null>(null);
@@ -117,6 +125,8 @@ export function SettingsView({
       setPlayerPath(settings.player_path);
       setAutoApplyFolderPosters(settings.auto_apply_folder_posters);
       setGeminiKey(settings.gemini_api_key);
+      setTorrentEngine(settings.torrent_engine === "qbittorrent" ? "qbittorrent" : "builtin");
+      setDefaultDownloadDir(settings.default_download_dir || "");
       setQbtUrl(settings.qbt_url || "http://127.0.0.1:8080");
       setQbtUsername(settings.qbt_username || "");
       setQbtPassword(settings.qbt_password || "");
@@ -132,6 +142,8 @@ export function SettingsView({
         auto_apply_folder_posters: settings.auto_apply_folder_posters,
         gemini_api_key: settings.gemini_api_key,
         gemini_model: "gemini-3.5-flash-lite",
+        torrent_engine: settings.torrent_engine === "qbittorrent" ? "qbittorrent" : "builtin",
+        default_download_dir: settings.default_download_dir || "",
         qbt_url: settings.qbt_url || "http://127.0.0.1:8080",
         qbt_username: settings.qbt_username || "",
         qbt_password: settings.qbt_password || "",
@@ -154,6 +166,8 @@ export function SettingsView({
       auto_apply_folder_posters: autoApplyFolderPosters,
       gemini_api_key: geminiKey,
       gemini_model: "gemini-3.5-flash-lite",
+      torrent_engine: torrentEngine,
+      default_download_dir: defaultDownloadDir,
       qbt_url: qbtUrl,
       qbt_username: qbtUsername,
       qbt_password: qbtPassword,
@@ -170,6 +184,8 @@ export function SettingsView({
       playerPath,
       autoApplyFolderPosters,
       geminiKey,
+      torrentEngine,
+      defaultDownloadDir,
       qbtUrl,
       qbtUsername,
       qbtPassword,
@@ -218,6 +234,8 @@ export function SettingsView({
         auto_apply_folder_posters: autoApplyFolderPosters,
         gemini_api_key: geminiKey,
         gemini_model: "gemini-3.5-flash-lite",
+        torrent_engine: torrentEngine,
+        default_download_dir: defaultDownloadDir,
         qbt_url: qbtUrl,
         qbt_username: qbtUsername,
         qbt_password: qbtPassword,
@@ -874,7 +892,7 @@ export function SettingsView({
           </div>
         </div>
 
-        {/* Downloads & Torrents (qBittorrent + YTS) */}
+        {/* Downloads & Torrents (Built-in + optional qBittorrent + YTS) */}
         <div
           id="settings-qbt"
           className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-6"
@@ -886,59 +904,207 @@ export function SettingsView({
                 Downloads &amp; Torrents
               </h2>
               <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Configure qBittorrent WebUI and YTS film search.
+                Use Watchflow&apos;s built-in torrent engine or connect an external qBittorrent WebUI.
               </p>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={qbtTesting}
-              onClick={handleTestQbt}
-            >
-              {qbtTesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              Test Connection
-            </Button>
+            {torrentEngine === "qbittorrent" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={qbtTesting}
+                onClick={handleTestQbt}
+              >
+                {qbtTesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Test Connection
+              </Button>
+            )}
           </div>
 
           <div className="space-y-4">
             <div className="space-y-2">
               <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                qBittorrent WebUI URL
+                Torrent Engine
               </label>
-              <Input
-                value={qbtUrl}
-                onChange={(e) => setQbtUrl(e.target.value)}
-                placeholder="http://127.0.0.1:8080"
-              />
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                  WebUI Username (optional)
-                </label>
-                <Input
-                  value={qbtUsername}
-                  onChange={(e) => setQbtUsername(e.target.value)}
-                  placeholder="admin"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                  WebUI Password (optional)
-                </label>
-                <Input
-                  type="password"
-                  value={qbtPassword}
-                  onChange={(e) => setQbtPassword(e.target.value)}
-                  placeholder="Leave empty if localhost bypass is enabled"
-                />
+              <div className="inline-flex rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-1">
+                <button
+                  type="button"
+                  onClick={() => setTorrentEngine("builtin")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                    torrentEngine === "builtin"
+                      ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                      : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
+                  }`}
+                >
+                  Built-in (Recommended)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTorrentEngine("qbittorrent")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                    torrentEngine === "qbittorrent"
+                      ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                      : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
+                  }`}
+                >
+                  qBittorrent (External)
+                </button>
               </div>
             </div>
-            {qbtTestStatus && (
-              <p className={`text-xs ${qbtTestStatus.ok ? "text-emerald-400" : "text-red-400"}`}>
-                {qbtTestStatus.text}
-              </p>
+
+            {torrentEngine === "builtin" ? (
+              <div className="space-y-3">
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                    Default Download Folder (Games, Programs &amp; Other)
+                  </label>
+                  <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                    Movies and TV Shows automatically default to your watched Library folders above.
+                  </p>
+                  <div className="flex gap-2">
+                    <Input
+                      value={defaultDownloadDir}
+                      onChange={(e) => setDefaultDownloadDir(e.target.value)}
+                      placeholder="Default: Downloads\Watchflow"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        const selected = await openDialog({
+                          directory: true,
+                          multiple: false,
+                        });
+                        if (typeof selected === "string" && selected.trim()) {
+                          setDefaultDownloadDir(selected);
+                        }
+                      }}
+                    >
+                      Browse
+                    </Button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
+                  <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                    Handle <code className="text-[hsl(var(--foreground))]">.torrent</code> files and{" "}
+                    <code className="text-[hsl(var(--foreground))]">magnet:</code> links from your browser.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void api.openDefaultAppsSettings();
+                    }}
+                  >
+                    Windows Default Apps
+                  </Button>
+                </div>
+                <div className="space-y-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                      Move existing torrents from qBittorrent into the built-in engine (pauses them in qBittorrent, keeps files in place).
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={migratingQbt}
+                      onClick={async () => {
+                        setMigratingQbt(true);
+                        setMigrationStatus(null);
+                        try {
+                          const res = await api.qbtImportToBuiltin();
+                          await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+                          const details: string[] = [];
+                          if (res.skipped_qb_ext.length > 0) {
+                            details.push(
+                              `Skipped ${res.skipped_qb_ext.length} incomplete (.!qB): ${res.skipped_qb_ext.join(", ")}`,
+                            );
+                          }
+                          if (res.failed.length > 0) {
+                            details.push(`Failed ${res.failed.length}: ${res.failed.join(" | ")}`);
+                          }
+                          setMigrationStatus({
+                            ok: res.failed.length === 0,
+                            text:
+                              res.total_found === 0
+                                ? "No torrents found in qBittorrent."
+                                : `Imported ${res.imported} of ${res.total_found} torrent${res.total_found === 1 ? "" : "s"}${res.paused_in_qbt > 0 ? ` (${res.paused_in_qbt} paused in qBittorrent)` : ""}.`,
+                            details,
+                          });
+                        } catch (err) {
+                          setMigrationStatus({
+                            ok: false,
+                            text: `Import failed: ${String(err)}`,
+                          });
+                        } finally {
+                          setMigratingQbt(false);
+                        }
+                      }}
+                    >
+                      {migratingQbt ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                      Import from qBittorrent
+                    </Button>
+                  </div>
+                  {migrationStatus && (
+                    <div className="space-y-1">
+                      <p
+                        className={`text-xs ${migrationStatus.ok ? "text-emerald-400" : "text-red-400"}`}
+                      >
+                        {migrationStatus.text}
+                      </p>
+                      {migrationStatus.details?.map((line, i) => (
+                        <p key={i} className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                          {line}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                    qBittorrent WebUI URL
+                  </label>
+                  <Input
+                    value={qbtUrl}
+                    onChange={(e) => setQbtUrl(e.target.value)}
+                    placeholder="http://127.0.0.1:8080"
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                      WebUI Username (optional)
+                    </label>
+                    <Input
+                      value={qbtUsername}
+                      onChange={(e) => setQbtUsername(e.target.value)}
+                      placeholder="admin"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                      WebUI Password (optional)
+                    </label>
+                    <Input
+                      type="password"
+                      value={qbtPassword}
+                      onChange={(e) => setQbtPassword(e.target.value)}
+                      placeholder="Leave empty if localhost bypass is enabled"
+                    />
+                  </div>
+                </div>
+                {qbtTestStatus && (
+                  <p className={`text-xs ${qbtTestStatus.ok ? "text-emerald-400" : "text-red-400"}`}>
+                    {qbtTestStatus.text}
+                  </p>
+                )}
+              </>
             )}
           </div>
 

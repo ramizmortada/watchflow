@@ -260,7 +260,7 @@ export function YtsSearchView({
   return (
     <div className="space-y-5 pb-12">
       {/* Filter Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
         <div className="flex flex-wrap items-center gap-2">
           <form
             onSubmit={(e) => {

@@ -4,6 +4,8 @@ export interface AppSettings {
   auto_apply_folder_posters: boolean;
   gemini_api_key: string;
   gemini_model: string;
+  torrent_engine: "builtin" | "qbittorrent";
+  default_download_dir: string;
   qbt_url: string;
   qbt_username: string;
   qbt_password: string;
@@ -186,7 +188,7 @@ export interface TorrentItem {
   year: number | null;
   director: string | null;
   genres: string[];
-  media_type: "movie" | "tv" | "game" | "program";
+  media_type: "movie" | "tv" | "game" | "program" | "other";
   tmdb_id: number | null;
   poster_local_path: string | null;
   rating: number | null;

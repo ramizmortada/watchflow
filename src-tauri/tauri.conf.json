@@ -36,6 +36,14 @@
     "resources": {
       "target/release/watchflow_thumb.dll": "watchflow_thumb.dll"
     },
+    "fileAssociations": [
+      {
+        "ext": ["torrent"],
+        "name": "BitTorrent File",
+        "mimeType": "application/x-bittorrent",
+        "role": "Viewer"
+      }
+    ],
     "windows": {
       "nsis": {
         "installerHooks": "nsis-hooks.nsh"

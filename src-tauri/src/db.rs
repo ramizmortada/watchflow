@@ -576,7 +576,7 @@ impl Database {
             _ => raw_gemini_model,
         };
 
-        let qbt_url = conn
+        let qbt_url_row = conn
             .query_row(
                 "SELECT value FROM settings WHERE key = 'qbt_url'",
                 [],
@@ -584,8 +584,10 @@ impl Database {
             )
             .optional()
             .map_err(|e| e.to_string())?
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "http://127.0.0.1:8080".to_string());
+            .filter(|s| !s.trim().is_empty());
+
+        let has_saved_qbt_url = qbt_url_row.is_some();
+        let qbt_url = qbt_url_row.unwrap_or_else(|| "http://127.0.0.1:8080".to_string());
 
         let qbt_username = conn
             .query_row(
@@ -600,6 +602,36 @@ impl Database {
         let qbt_password = conn
             .query_row(
                 "SELECT value FROM settings WHERE key = 'qbt_password'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+
+        let torrent_engine = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'torrent_engine'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .filter(|s| s == "builtin" || s == "qbittorrent")
+            .unwrap_or_else(|| {
+                if !qbt_username.trim().is_empty()
+                    || !qbt_password.is_empty()
+                    || (has_saved_qbt_url && qbt_url != "http://127.0.0.1:8080")
+                {
+                    "qbittorrent".to_string()
+                } else {
+                    "builtin".to_string()
+                }
+            });
+
+        let default_download_dir = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'default_download_dir'",
                 [],
                 |row| row.get::<_, String>(0),
             )
@@ -689,6 +721,8 @@ impl Database {
             auto_apply_folder_posters,
             gemini_api_key,
             gemini_model,
+            torrent_engine,
+            default_download_dir,
             qbt_url,
             qbt_username,
             qbt_password,
@@ -732,6 +766,18 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('gemini_model', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![settings.gemini_model.trim()],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('torrent_engine', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![if settings.torrent_engine.trim() == "qbittorrent" { "qbittorrent" } else { "builtin" }],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('default_download_dir', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.default_download_dir.trim()],
         )
         .map_err(|e| e.to_string())?;
         conn.execute(

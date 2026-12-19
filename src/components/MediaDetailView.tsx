@@ -1154,7 +1154,7 @@ export function MediaDetailView({
     setAddError(null);
     showToast(
       paused
-        ? `Added "${title}" (Paused) to qBittorrent`
+        ? `Added "${title}" (Paused) to Downloads`
         : `Started downloading "${title}"`,
     );
 
@@ -2153,7 +2153,7 @@ export function MediaDetailView({
                 Active Downloads ({inProgressTorrents.length})
               </h2>
               <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Manage active qBittorrent transfers or stream directly while downloading.
+                Manage active transfers or stream directly while downloading.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -2422,7 +2422,7 @@ export function MediaDetailView({
                 Download Options
               </h2>
               <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Select a release below to choose a destination folder and add it to qBittorrent.
+                Select a release below to choose a destination folder and start downloading.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -2991,7 +2991,7 @@ export function MediaDetailView({
         busy={deletingTorrent}
         title="Remove Download"
         description={`Choose what to remove for ${deleteTorrentTarget?.name ?? "this download"}.`}
-        keepFilesLabel="Remove from qBittorrent Only (Keep Files)"
+        keepFilesLabel="Remove from Downloads Only (Keep Files)"
         deleteFilesLabel="Delete Torrent & Files from Disk"
         onOpenChange={(o) => !o && setDeleteTorrentTarget(null)}
         onKeepFiles={async () => {
@@ -3005,7 +3005,7 @@ export function MediaDetailView({
             }
             setDeleteTorrentTarget(null);
             queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-            showToast("Removed from qBittorrent (files kept)");
+            showToast("Removed from Downloads (files kept)");
           } catch (err) {
             showToast(err instanceof Error ? err.message : String(err));
           } finally {
@@ -3088,7 +3088,7 @@ export function MediaDetailView({
           onClose={() => setSelectedOption(null)}
         >
           <DialogHeader>
-            <DialogTitle>Add to qBittorrent</DialogTitle>
+            <DialogTitle>Add Download</DialogTitle>
             <DialogDescription>
               Choose a destination folder and how to start this download.
             </DialogDescription>
@@ -3140,7 +3140,7 @@ export function MediaDetailView({
                     type="text"
                     value={savePath}
                     onChange={(e) => setSavePath(e.target.value)}
-                    placeholder="Default qBittorrent save path"
+                    placeholder="Default download folder"
                     className="flex-1"
                   />
                   <Button

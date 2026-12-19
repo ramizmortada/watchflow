@@ -131,7 +131,7 @@ export function WantToDownloadView({
   return (
     <div className="space-y-5 pb-12">
       {/* Filter Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
         <div className="relative w-64">
           <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
           <Input

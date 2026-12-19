@@ -148,6 +148,10 @@ export const api = {
     }),
   qbtDeleteTorrents: (hashes: string[], deleteFiles: boolean) =>
     invoke<void>("qbt_delete_torrents", { hashes, deleteFiles }),
+  qbtRecheckTorrents: (hashes: string[]) =>
+    invoke<void>("qbt_recheck_torrents", { hashes }),
+  qbtSetLocation: (hash: string, location: string, moveFiles: boolean) =>
+    invoke<void>("qbt_set_location", { hash, location, moveFiles }),
   qbtAddMagnet: (
     magnet: string,
     savePath?: string | null,
@@ -181,7 +185,7 @@ export const api = {
   qbtSetTorrentType: (
     hash: string,
     title: string,
-    mediaType: "movie" | "tv" | "game" | "program",
+    mediaType: "movie" | "tv" | "game" | "program" | "other",
   ) => invoke<void>("qbt_set_torrent_type", { hash, title, mediaType }),
   ytsSearchMovies: (
     query: string,
@@ -352,4 +356,26 @@ export const api = {
       streamUrl,
       filePath: filePath ?? null,
     }),
+  takePendingExternalTorrents: () =>
+    invoke<string[]>("take_pending_external_torrents"),
+  getDefaultDownloadDir: () => invoke<string>("get_default_download_dir"),
+  addExternalTorrent: (params: {
+    source: string;
+    savePath?: string | null;
+    streamNow: boolean;
+  }) =>
+    invoke<StreamSession | null>("add_external_torrent", {
+      source: params.source,
+      savePath: params.savePath ?? null,
+      streamNow: params.streamNow,
+    }),
+  openDefaultAppsSettings: () => invoke<void>("open_default_apps_settings"),
+  qbtImportToBuiltin: () =>
+    invoke<{
+      total_found: number;
+      imported: number;
+      paused_in_qbt: number;
+      skipped_qb_ext: string[];
+      failed: string[];
+    }>("qbt_import_to_builtin"),
 };
