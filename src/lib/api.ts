@@ -235,10 +235,17 @@ export const api = {
     }>,
   ) =>
     invoke<Record<string, boolean>>("check_discover_availability", { items }),
-  refreshWishlistAvailability: () =>
-    invoke<WantToDownloadItem[]>("refresh_wishlist_availability"),
+  refreshWishlistAvailability: (baselineOnly?: boolean) =>
+    invoke<WantToDownloadItem[]>("refresh_wishlist_availability", {
+      baselineOnly: baselineOnly ?? false,
+    }),
   markWishlistNotificationRead: (tmdbId?: number, mediaType?: "movie" | "tv") =>
     invoke<void>("mark_wishlist_notification_read", {
+      tmdbId: tmdbId ?? null,
+      mediaType: mediaType ?? null,
+    }),
+  clearWishlistNotification: (tmdbId?: number, mediaType?: "movie" | "tv") =>
+    invoke<void>("clear_wishlist_notification", {
       tmdbId: tmdbId ?? null,
       mediaType: mediaType ?? null,
     }),

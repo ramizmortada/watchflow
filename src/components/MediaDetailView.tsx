@@ -1634,9 +1634,7 @@ export function MediaDetailView({
                   </div>
                 )}
 
-                {tmdbId !== null &&
-                  (mediaType === "tv" ||
-                    (!isInLibrary && (isInWishlist || (!loadingTorrents && options.length === 0)))) && (
+                {tmdbId !== null && (mediaType === "tv" || !isInLibrary) && (
                     <Button
                       variant={isInWishlist ? "secondary" : "outline"}
                       size="default"

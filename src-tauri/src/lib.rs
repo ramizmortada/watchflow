@@ -1168,6 +1168,7 @@ async fn add_want_to_download(
         is_available: false,
         available_at: None,
         notified_read: false,
+        notified_cleared: false,
         last_seen_season: None,
         last_seen_episode: None,
         latest_release_label: None,
@@ -1212,7 +1213,17 @@ async fn add_want_to_download(
         )
         .await
         {
-            if let Some((s, e, label)) = compute_highest_tv_release(&opts) {
+            let filtered_opts: Vec<UnifiedTorrentOption> = opts
+                .into_iter()
+                .filter(|opt| {
+                    quality_matches_notification_filter(
+                        &settings.notification_quality,
+                        &opt.quality,
+                        &opt.title,
+                    )
+                })
+                .collect();
+            if let Some((s, e, label)) = compute_highest_tv_release(&filtered_opts) {
                 let _ = state.db.set_want_to_download_tv_progress(
                     tmdb_id,
                     "tv",
@@ -1352,18 +1363,50 @@ fn qbt_release_matches(
     true
 }
 
+fn extract_resolution_score(quality: &str, title: &str) -> u16 {
+    let combined = format!("{} {}", quality, title).to_ascii_lowercase();
+    if combined.contains("2160p") || combined.contains("4k") || combined.contains("uhd") {
+        2160
+    } else if combined.contains("1080p") {
+        1080
+    } else if combined.contains("720p") {
+        720
+    } else if combined.contains("480p") {
+        480
+    } else if combined.contains("360p") {
+        360
+    } else {
+        0
+    }
+}
+
+fn quality_matches_notification_filter(filter: &str, quality: &str, title: &str) -> bool {
+    match filter.trim() {
+        "" | "any" => true,
+        "2160p" => extract_resolution_score(quality, title) == 2160,
+        "1080p+" => extract_resolution_score(quality, title) >= 1080,
+        "1080p" => extract_resolution_score(quality, title) == 1080,
+        "720p+" => extract_resolution_score(quality, title) >= 720,
+        "720p" => extract_resolution_score(quality, title) == 720,
+        _ => true,
+    }
+}
+
 async fn check_availability_internal(
     state: State<'_, AppState>,
     items: Vec<AvailabilityCheckInput>,
     _include_qbt_plugins: bool,
+    quality_filter: Option<&str>,
 ) -> Result<std::collections::HashMap<String, bool>, String> {
     let settings = state.db.get_settings()?;
     let mut join_set = tokio::task::JoinSet::new();
+    let qf_owned = quality_filter.unwrap_or("any").to_string();
 
     for item in items {
         let yts_base = settings.yts_base_url.clone();
         let eztv_base = settings.eztv_base_url.clone();
         let tmdb_key = settings.tmdb_api_key.clone();
+        let qf = qf_owned.clone();
         join_set.spawn(async move {
             let key = format!("{}-{}", item.media_type, item.tmdb_id);
             let target_norm = normalize_match_str(&item.title);
@@ -1378,9 +1421,10 @@ async fn check_availability_internal(
                 }
             } else {
                 let has_good_torrent = |m: &YtsMovie| {
-                    m.torrents
-                        .iter()
-                        .any(|t| !is_cam_or_ts_release(&m.title, &t.torrent_type, &t.quality))
+                    m.torrents.iter().any(|t| {
+                        !is_cam_or_ts_release(&m.title, &t.torrent_type, &t.quality)
+                            && quality_matches_notification_filter(&qf, &t.quality, &m.title)
+                    })
                 };
                 let imdb_id = tmdb::get_imdb_id(&tmdb_key, item.tmdb_id, "movie").await;
                 let mut found_by_imdb = false;
@@ -1429,7 +1473,7 @@ async fn check_discover_availability(
     state: State<'_, AppState>,
     items: Vec<AvailabilityCheckInput>,
 ) -> Result<std::collections::HashMap<String, bool>, String> {
-    check_availability_internal(state, items, true).await
+    check_availability_internal(state, items, true, None).await
 }
 
 fn compute_highest_tv_release(options: &[UnifiedTorrentOption]) -> Option<(i32, i32, String)> {
@@ -1572,10 +1616,57 @@ fn set_launch_at_startup(enabled: bool) -> Result<bool, String> {
 async fn refresh_wishlist_availability(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
+    baseline_only: Option<bool>,
 ) -> Result<Vec<WantToDownloadItem>, String> {
     use tauri_plugin_notification::NotificationExt;
 
-    let items = state.db.list_want_to_download()?;
+    let baseline = baseline_only.unwrap_or(false);
+    let settings = state.db.get_settings()?;
+    let mut items = state.db.list_want_to_download()?;
+
+    // Backfill missing metadata (poster, director, genres) for any wishlist items
+    if !settings.tmdb_api_key.trim().is_empty() {
+        for item in &mut items {
+            let missing_poster = item
+                .poster_local_path
+                .as_deref()
+                .map(|p| p.trim().is_empty() || !std::path::Path::new(p).exists())
+                .unwrap_or(true);
+            let missing_meta = item.director.is_none() || item.genres.is_empty();
+            if missing_poster || missing_meta {
+                let endpoint = if item.media_type == "tv" { "tv" } else { "movie" };
+                if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
+                    &settings.tmdb_api_key,
+                    &state.cache_dir,
+                    &format!("wish_{}_{}", endpoint, item.tmdb_id),
+                    &item.title,
+                    endpoint,
+                    item.year,
+                    None,
+                    Some(item.tmdb_id),
+                )
+                .await
+                {
+                    item.title = m.title;
+                    item.year = m.year.or(item.year);
+                    if m.director.is_some() {
+                        item.director = m.director;
+                    }
+                    if !m.genres.is_empty() {
+                        item.genres = m.genres;
+                    }
+                    if m.runtime.is_some() {
+                        item.runtime = m.runtime;
+                    }
+                    if m.poster_local_path.is_some() {
+                        item.poster_local_path = m.poster_local_path;
+                    }
+                    let _ = state.db.upsert_want_to_download(item);
+                }
+            }
+        }
+    }
+
     let movie_inputs: Vec<AvailabilityCheckInput> = items
         .iter()
         .filter(|i| i.media_type != "tv")
@@ -1588,13 +1679,22 @@ async fn refresh_wishlist_availability(
         .collect();
 
     if !movie_inputs.is_empty() {
-        let map = check_availability_internal(state.clone(), movie_inputs, false).await?;
+        let map = check_availability_internal(
+            state.clone(),
+            movie_inputs,
+            false,
+            Some(&settings.notification_quality),
+        )
+        .await?;
         for i in items.iter().filter(|i| i.media_type != "tv") {
             let key = format!("{}-{}", i.media_type, i.tmdb_id);
             if let Some(&avail) = map.get(&key) {
-                let _ = state
-                    .db
-                    .set_want_to_download_availability(i.tmdb_id, &i.media_type, avail);
+                let _ = state.db.set_want_to_download_availability(
+                    i.tmdb_id,
+                    &i.media_type,
+                    avail,
+                    baseline,
+                );
             }
         }
     }
@@ -1612,19 +1712,32 @@ async fn refresh_wishlist_availability(
         )
         .await
         {
-            if let Some((s, e, label)) = compute_highest_tv_release(&opts) {
+            let filtered_opts: Vec<UnifiedTorrentOption> = opts
+                .into_iter()
+                .filter(|opt| {
+                    quality_matches_notification_filter(
+                        &settings.notification_quality,
+                        &opt.quality,
+                        &opt.title,
+                    )
+                })
+                .collect();
+            if let Some((s, e, label)) = compute_highest_tv_release(&filtered_opts) {
                 let _ = state.db.set_want_to_download_tv_progress(
                     i.tmdb_id,
                     &i.media_type,
                     s,
                     e,
                     &label,
-                    false,
+                    baseline,
                 );
             } else {
-                let _ = state
-                    .db
-                    .set_want_to_download_availability(i.tmdb_id, &i.media_type, false);
+                let _ = state.db.set_want_to_download_availability(
+                    i.tmdb_id,
+                    &i.media_type,
+                    false,
+                    baseline,
+                );
             }
         }
     }
@@ -1658,7 +1771,7 @@ async fn refresh_wishlist_availability(
         }
     }
 
-    if !newly_ready.is_empty() {
+    if !baseline && !newly_ready.is_empty() {
         let body = if newly_ready.len() == 1 {
             format!("{} is now available to download.", newly_ready[0])
         } else {
@@ -1688,6 +1801,17 @@ fn mark_wishlist_notification_read(
     state
         .db
         .mark_wishlist_notification_read(tmdb_id, media_type.as_deref())
+}
+
+#[tauri::command]
+fn clear_wishlist_notification(
+    state: State<AppState>,
+    tmdb_id: Option<i64>,
+    media_type: Option<String>,
+) -> Result<(), String> {
+    state
+        .db
+        .clear_want_to_download_notification(tmdb_id, media_type.as_deref())
 }
 
 #[tauri::command]
@@ -2942,6 +3066,7 @@ pub fn run() {
             check_discover_availability,
             refresh_wishlist_availability,
             mark_wishlist_notification_read,
+            clear_wishlist_notification,
             search_torrents_for_title,
             get_tmdb_tv_seasons,
             get_tmdb_tv_season_episodes,

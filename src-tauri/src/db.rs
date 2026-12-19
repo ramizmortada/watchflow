@@ -291,6 +291,7 @@ impl Database {
                 is_available INTEGER NOT NULL DEFAULT 0,
                 available_at TEXT,
                 notified_read INTEGER NOT NULL DEFAULT 0,
+                notified_cleared INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(tmdb_id, media_type)
             );
             ",
@@ -326,6 +327,12 @@ impl Database {
             );
             let _ = conn.execute(
                 "ALTER TABLE want_to_download ADD COLUMN latest_release_label TEXT",
+                [],
+            );
+        }
+        if !wtd_cols.iter().any(|c| c == "notified_cleared") {
+            let _ = conn.execute(
+                "ALTER TABLE want_to_download ADD COLUMN notified_cleared INTEGER NOT NULL DEFAULT 0",
                 [],
             );
         }
@@ -798,6 +805,17 @@ impl Database {
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
 
+        let notification_quality = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'notification_quality'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "any".to_string());
+
         Ok(AppSettings {
             tmdb_api_key,
             player_path,
@@ -828,6 +846,7 @@ impl Database {
             auto_download_subtitles,
             subtitle_download_mode,
             subdl_api_key,
+            notification_quality,
         })
     }
 
@@ -986,6 +1005,16 @@ impl Database {
             params![settings.torznab_api_key.trim()],
         )
         .map_err(|e| e.to_string())?;
+        let nq = match settings.notification_quality.trim() {
+            "720p+" | "1080p+" | "1080p" | "2160p" | "720p" => settings.notification_quality.trim(),
+            _ => "any",
+        };
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('notification_quality', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![nq],
+        )
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -1126,7 +1155,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at, is_available, available_at, notified_read, last_seen_season, last_seen_episode, latest_release_label
+                "SELECT id, tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at, is_available, available_at, notified_read, last_seen_season, last_seen_episode, latest_release_label, notified_cleared
                  FROM want_to_download
                  ORDER BY id DESC",
             )
@@ -1137,6 +1166,7 @@ impl Database {
                 let genres: Vec<String> = serde_json::from_str(&genres_json).unwrap_or_default();
                 let is_avail: i64 = row.get(12)?;
                 let is_read: i64 = row.get(14)?;
+                let is_cleared: i64 = row.get(18)?;
                 Ok(WantToDownloadItem {
                     id: row.get(0)?,
                     tmdb_id: row.get(1)?,
@@ -1153,6 +1183,7 @@ impl Database {
                     is_available: is_avail != 0,
                     available_at: row.get(13)?,
                     notified_read: is_read != 0,
+                    notified_cleared: is_cleared != 0,
                     last_seen_season: row.get(15)?,
                     last_seen_episode: row.get(16)?,
                     latest_release_label: row.get(17)?,
@@ -1199,7 +1230,8 @@ impl Database {
                      last_seen_season = ?2,
                      last_seen_episode = ?3,
                      latest_release_label = ?4,
-                     notified_read = ?5
+                     notified_read = ?5,
+                     notified_cleared = ?5
                  WHERE tmdb_id = ?6 AND media_type = ?7",
                 params![
                     now,
@@ -1216,9 +1248,11 @@ impl Database {
             conn.execute(
                 "UPDATE want_to_download
                  SET is_available = 1,
-                     available_at = COALESCE(available_at, ?1)
+                     available_at = COALESCE(available_at, ?1),
+                     notified_read = CASE WHEN ?4 = 1 THEN 1 ELSE notified_read END,
+                     notified_cleared = CASE WHEN ?4 = 1 THEN 1 ELSE notified_cleared END
                  WHERE tmdb_id = ?2 AND media_type = ?3",
-                params![now, tmdb_id, media_type],
+                params![now, tmdb_id, media_type, if mark_read { 1 } else { 0 }],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -1230,22 +1264,42 @@ impl Database {
         tmdb_id: i64,
         media_type: &str,
         available: bool,
+        baseline_only: bool,
     ) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
         if available {
-            conn.execute(
-                "UPDATE want_to_download
-                 SET is_available = 1,
-                     available_at = COALESCE(available_at, ?1)
-                 WHERE tmdb_id = ?2 AND media_type = ?3",
-                params![now, tmdb_id, media_type],
-            )
-            .map_err(|e| e.to_string())?;
+            if baseline_only {
+                conn.execute(
+                    "UPDATE want_to_download
+                     SET is_available = 1,
+                         available_at = COALESCE(available_at, ?1),
+                         notified_read = 1,
+                         notified_cleared = 1
+                     WHERE tmdb_id = ?2 AND media_type = ?3",
+                    params![now, tmdb_id, media_type],
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                conn.execute(
+                    "UPDATE want_to_download
+                     SET is_available = 1,
+                         available_at = COALESCE(available_at, ?1),
+                         notified_read = CASE WHEN is_available = 0 THEN 0 ELSE notified_read END,
+                         notified_cleared = CASE WHEN is_available = 0 THEN 0 ELSE notified_cleared END
+                     WHERE tmdb_id = ?2 AND media_type = ?3",
+                    params![now, tmdb_id, media_type],
+                )
+                .map_err(|e| e.to_string())?;
+            }
         } else {
             conn.execute(
                 "UPDATE want_to_download
-                 SET is_available = 0
+                 SET is_available = 0,
+                     available_at = NULL,
+                     notified_read = 0,
+                     notified_cleared = 0,
+                     latest_release_label = NULL
                  WHERE tmdb_id = ?1 AND media_type = ?2",
                 params![tmdb_id, media_type],
             )
@@ -1279,6 +1333,31 @@ impl Database {
         Ok(())
     }
 
+    pub fn clear_want_to_download_notification(
+        &self,
+        tmdb_id: Option<i64>,
+        media_type: Option<&str>,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        match (tmdb_id, media_type) {
+            (Some(id), Some(mt)) => {
+                conn.execute(
+                    "UPDATE want_to_download SET notified_cleared = 1, notified_read = 1 WHERE tmdb_id = ?1 AND media_type = ?2",
+                    params![id, mt],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            _ => {
+                conn.execute(
+                    "UPDATE want_to_download SET notified_cleared = 1, notified_read = 1 WHERE is_available = 1",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn upsert_want_to_download(&self, item: &WantToDownloadItem) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
@@ -1288,10 +1367,10 @@ impl Database {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(tmdb_id, media_type) DO UPDATE SET
                title = excluded.title,
-               year = excluded.year,
-               director = excluded.director,
-               genres_json = excluded.genres_json,
-               runtime = excluded.runtime,
+               year = COALESCE(excluded.year, want_to_download.year),
+               director = COALESCE(excluded.director, want_to_download.director),
+               genres_json = CASE WHEN excluded.genres_json != '[]' THEN excluded.genres_json ELSE want_to_download.genres_json END,
+               runtime = COALESCE(excluded.runtime, want_to_download.runtime),
                poster_local_path = COALESCE(excluded.poster_local_path, want_to_download.poster_local_path),
                overview = COALESCE(excluded.overview, want_to_download.overview),
                preferred_quality = COALESCE(excluded.preferred_quality, want_to_download.preferred_quality)",

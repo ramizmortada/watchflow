@@ -28,6 +28,7 @@ export interface AppSettings {
   auto_download_subtitles: boolean;
   subtitle_download_mode: "both" | "fallback";
   subdl_api_key: string;
+  notification_quality: "any" | "720p+" | "1080p+" | "1080p" | "2160p" | "720p";
 }
 
 export interface AiChatMessage {
@@ -248,6 +249,7 @@ export interface WantToDownloadItem {
   is_available: boolean;
   available_at: string | null;
   notified_read: boolean;
+  notified_cleared: boolean;
   last_seen_season: number | null;
   last_seen_episode: number | null;
   latest_release_label: string | null;

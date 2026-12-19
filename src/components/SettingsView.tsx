@@ -134,10 +134,14 @@ export function SettingsView({
   const [autoDownloadSubtitles, setAutoDownloadSubtitles] = useState(false);
   const [subtitleDownloadMode, setSubtitleDownloadMode] = useState<"both" | "fallback">("both");
   const [subdlApiKey, setSubdlApiKey] = useState("");
+  const [notificationQuality, setNotificationQuality] = useState<
+    "any" | "720p+" | "1080p+" | "1080p" | "2160p" | "720p"
+  >("any");
   const [activeSection, setActiveSection] = useState<string>("settings-folders");
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const lastSavedJsonRef = useRef<string | null>(null);
+  const lastNotificationQualityRef = useRef<string | null>(null);
   const [appVersion, setAppVersion] = useState<string>("0.1.0");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
@@ -190,6 +194,16 @@ export function SettingsView({
       setAutoDownloadSubtitles(Boolean(settings.auto_download_subtitles));
       setSubtitleDownloadMode(settings.subtitle_download_mode === "fallback" ? "fallback" : "both");
       setSubdlApiKey(settings.subdl_api_key || "");
+      const nq =
+        settings.notification_quality === "720p+" ||
+        settings.notification_quality === "1080p+" ||
+        settings.notification_quality === "1080p" ||
+        settings.notification_quality === "2160p" ||
+        settings.notification_quality === "720p"
+          ? settings.notification_quality
+          : "any";
+      setNotificationQuality(nq);
+      lastNotificationQualityRef.current = nq;
       lastSavedJsonRef.current = JSON.stringify({
         tmdb_api_key: settings.tmdb_api_key,
         player_path: settings.player_path,
@@ -224,6 +238,7 @@ export function SettingsView({
         subtitle_download_mode:
           settings.subtitle_download_mode === "fallback" ? "fallback" : "both",
         subdl_api_key: settings.subdl_api_key || "",
+        notification_quality: nq,
       });
     }
   }, [settings]);
@@ -259,6 +274,7 @@ export function SettingsView({
       auto_download_subtitles: autoDownloadSubtitles,
       subtitle_download_mode: subtitleDownloadMode,
       subdl_api_key: subdlApiKey,
+      notification_quality: notificationQuality,
     }),
     [
       tmdbKey,
@@ -284,6 +300,7 @@ export function SettingsView({
       autoDownloadSubtitles,
       subtitleDownloadMode,
       subdlApiKey,
+      notificationQuality,
     ],
   );
 
@@ -297,6 +314,16 @@ export function SettingsView({
         await api.saveSettings(currentSettingsPayload);
         lastSavedJsonRef.current = serialized;
         await queryClient.invalidateQueries({ queryKey: ["settings"] });
+        if (
+          lastNotificationQualityRef.current !== null &&
+          lastNotificationQualityRef.current !== currentSettingsPayload.notification_quality
+        ) {
+          lastNotificationQualityRef.current = currentSettingsPayload.notification_quality;
+          const updated = await api.refreshWishlistAvailability(true);
+          queryClient.setQueryData(["want-to-download"], updated);
+        } else {
+          lastNotificationQualityRef.current = currentSettingsPayload.notification_quality;
+        }
         setMessage("Changes saved");
         setTimeout(() => {
           setMessage((prev) => (prev === "Changes saved" ? null : prev));
@@ -1111,6 +1138,32 @@ export function SettingsView({
                   }`}
                 />
               </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
+              <div>
+                <p className="text-xs font-medium text-[hsl(var(--foreground))]">
+                  Release Notification Quality
+                </p>
+                <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                  Only notify for Notifying titles when a torrent matches this quality.
+                </p>
+              </div>
+              <Select
+                size="sm"
+                value={notificationQuality}
+                onChange={(e) =>
+                  setNotificationQuality(
+                    e.target.value as "any" | "720p+" | "1080p+" | "1080p" | "2160p" | "720p",
+                  )
+                }
+              >
+                <option value="any">Any quality</option>
+                <option value="720p+">720p or higher</option>
+                <option value="1080p+">1080p or higher</option>
+                <option value="1080p">1080p only</option>
+                <option value="2160p">4K (2160p) only</option>
+                <option value="720p">720p only</option>
+              </Select>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
               <p className="text-xs text-[hsl(var(--muted-foreground))]">

@@ -13,10 +13,11 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "../lib/api";
-import type { DiscoverDetailTarget, WantToDownloadItem } from "../types";
+import type { AppSettings, DiscoverDetailTarget, WantToDownloadItem } from "../types";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { MediaTypeBadge } from "./ui/media-type-badge";
+import { Select } from "./ui/select";
 import { Toast, useToast } from "./ui/toast";
 import { Tooltip } from "./ui/tooltip";
 import { DiscoverContextMenu } from "./DiscoverContextMenu";
@@ -78,6 +79,35 @@ export function WantToDownloadView({
     queryFn: api.listWantToDownload,
     staleTime: 30_000,
   });
+
+  const { data: settings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.getSettings,
+    staleTime: 60_000,
+  });
+
+  const [savingQuality, setSavingQuality] = useState(false);
+
+  const handleQualityChange = async (
+    nextQuality: AppSettings["notification_quality"],
+  ) => {
+    if (!settings) return;
+    const nextSettings: AppSettings = {
+      ...settings,
+      notification_quality: nextQuality,
+    };
+    setSavingQuality(true);
+    try {
+      await api.saveSettings(nextSettings);
+      queryClient.setQueryData(["settings"], nextSettings);
+      const updated = await api.refreshWishlistAvailability(true);
+      queryClient.setQueryData(["want-to-download"], updated);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingQuality(false);
+    }
+  };
 
   const filteredItems = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -164,11 +194,40 @@ export function WantToDownloadView({
               {availableCount} available now
             </span>
           )}
+          <Tooltip
+            content="Sets which release quality triggers notifications. Titles already available for this quality won't re-notify."
+            side="bottom"
+          >
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                Notify quality
+              </span>
+              <Select
+                size="sm"
+                align="right"
+                className="w-36"
+                disabled={!settings || savingQuality || checking}
+                value={settings?.notification_quality ?? "any"}
+                onChange={(e) =>
+                  handleQualityChange(
+                    e.target.value as AppSettings["notification_quality"],
+                  )
+                }
+              >
+                <option value="any">Any quality</option>
+                <option value="720p+">720p or higher</option>
+                <option value="1080p+">1080p or higher</option>
+                <option value="1080p">1080p only</option>
+                <option value="2160p">4K (2160p) only</option>
+                <option value="720p">720p only</option>
+              </Select>
+            </div>
+          </Tooltip>
           <Button
             type="button"
             size="sm"
             variant="outline"
-            disabled={checking || items.length === 0}
+            disabled={checking || savingQuality || items.length === 0}
             onClick={handleCheckAvailability}
           >
             {checking ? (
@@ -351,9 +410,16 @@ export function WantToDownloadView({
                         Download
                       </Button>
                     ) : (
-                      <span className="flex-1 truncate text-[11px] text-zinc-500">
-                        Not on YTS/EZTV yet
-                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled
+                        className="h-7 flex-1 px-2 text-[11px] opacity-60"
+                      >
+                        <Clock className="h-3 w-3" />
+                        Not available yet
+                      </Button>
                     )}
                     <Tooltip content="Remove from Notifying" side="top">
                       <button

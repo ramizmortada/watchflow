@@ -58,6 +58,12 @@ pub struct AppSettings {
     pub subtitle_download_mode: String, // "both" | "fallback"
     #[serde(default)]
     pub subdl_api_key: String,
+    #[serde(default = "default_notification_quality")]
+    pub notification_quality: String, // "any" | "720p+" | "1080p+" | "1080p" | "2160p" | "720p"
+}
+
+fn default_notification_quality() -> String {
+    "any".to_string()
 }
 
 fn default_gemini_model() -> String {
@@ -392,6 +398,8 @@ pub struct WantToDownloadItem {
     pub available_at: Option<String>,
     #[serde(default)]
     pub notified_read: bool,
+    #[serde(default)]
+    pub notified_cleared: bool,
     #[serde(default)]
     pub last_seen_season: Option<i32>,
     #[serde(default)]
