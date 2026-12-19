@@ -89,7 +89,7 @@ impl AppSettings {
         match self.speed_profile.trim() {
             "low" => (self.speed_low_dl_kbps, self.speed_low_ul_kbps),
             "medium" => (self.speed_medium_dl_kbps, self.speed_medium_ul_kbps),
-            _ => (self.speed_high_dl_kbps, self.speed_high_ul_kbps),
+            _ => (0, 0),
         }
     }
 }

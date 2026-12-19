@@ -1305,8 +1305,8 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                       {
                         id: "high",
                         label: "High",
-                        dl: appSettings.speed_high_dl_kbps ?? 0,
-                        ul: appSettings.speed_high_ul_kbps ?? 0,
+                        dl: 0,
+                        ul: 0,
                       },
                     ] as const
                   ).map(({ id, label, dl, ul }) => {

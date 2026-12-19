@@ -117,6 +117,7 @@ function providerBadge(source: string) {
   const s = source.toLowerCase();
   if (s === "yts") return "border-emerald-500/30 bg-emerald-500/15 text-emerald-300";
   if (s === "eztv") return "border-sky-500/30 bg-sky-500/15 text-sky-300";
+  if (s === "apibay") return "border-cyan-500/30 bg-cyan-500/15 text-cyan-300";
   if (s === "torznab") return "border-violet-500/30 bg-violet-500/15 text-violet-300";
   return "border-amber-500/30 bg-amber-500/15 text-amber-300";
 }
@@ -125,6 +126,7 @@ function providerLabel(source: string) {
   const s = source.toLowerCase();
   if (s === "yts") return "YTS";
   if (s === "eztv") return "EZTV";
+  if (s === "apibay") return "APIBay";
   if (s === "torznab") return "Torznab";
   if (s === "qbt") return "qBittorrent";
   return source.toUpperCase();
@@ -316,7 +318,7 @@ export function MediaDetailView({
   const autoSubAttemptedRef = useRef<number | null>(null);
 
   // Download options state
-  const [selectedProvider, setSelectedProvider] = useState<"all" | "yts" | "eztv" | "qbt" | "torznab">("all");
+  const [selectedProvider, setSelectedProvider] = useState<"all" | "yts" | "eztv" | "apibay" | "qbt" | "torznab">("all");
   const [selectedQuality, setSelectedQuality] = useState<string>("all");
   const [customTorrentQuery, setCustomTorrentQuery] = useState("");
   const [submittedTorrentQuery, setSubmittedTorrentQuery] = useState("");
@@ -1021,12 +1023,13 @@ export function MediaDetailView({
       all: seasonEpisodeFiltered.length,
       yts: 0,
       eztv: 0,
+      apibay: 0,
       torznab: 0,
       qbt: 0,
     };
     for (const o of seasonEpisodeFiltered) {
       const s = o.source.toLowerCase();
-      if (s === "yts" || s === "eztv" || s === "qbt") {
+      if (s === "yts" || s === "eztv" || s === "apibay" || s === "torznab" || s === "qbt") {
         counts[s] = (counts[s] ?? 0) + 1;
       }
     }
@@ -2510,7 +2513,7 @@ export function MediaDetailView({
                     size="sm"
                     value={selectedProvider}
                     onChange={(e) =>
-                      setSelectedProvider(e.target.value as "all" | "yts" | "eztv" | "qbt" | "torznab")
+                      setSelectedProvider(e.target.value as "all" | "yts" | "eztv" | "apibay" | "qbt" | "torznab")
                     }
                     className="w-40"
                     icons={{
@@ -2520,7 +2523,7 @@ export function MediaDetailView({
                     <option value="all">
                       All Providers ({providerCounts.all ?? 0})
                     </option>
-                    {(["yts", "eztv", "torznab", "qbt"] as const)
+                    {(["yts", "eztv", "apibay", "torznab", "qbt"] as const)
                       .filter((p) => (providerCounts[p] ?? 0) > 0 || selectedProvider === p)
                       .map((p) => (
                         <option key={p} value={p}>

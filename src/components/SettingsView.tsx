@@ -21,6 +21,7 @@ import {
   PlaySquare,
   RefreshCw,
   RotateCcw,
+  Subtitles,
   Trash2,
   Tv,
 } from "lucide-react";
@@ -38,6 +39,43 @@ interface SettingsViewProps {
   onRematchUnmatched: () => Promise<ScanResult | null>;
   focusSection?: "qbt" | "yts" | null;
   onFocusedSection?: () => void;
+}
+
+const SPEED_PRESET_OPTIONS = [
+  { value: 64, label: "64 KB/s" },
+  { value: 128, label: "128 KB/s" },
+  { value: 256, label: "256 KB/s" },
+  { value: 512, label: "512 KB/s" },
+  { value: 1024, label: "1 MB/s" },
+  { value: 2048, label: "2 MB/s" },
+  { value: 5120, label: "5 MB/s" },
+  { value: 10240, label: "10 MB/s" },
+  { value: 25600, label: "25 MB/s" },
+  { value: 0, label: "Unlimited" },
+] as const;
+
+function SpeedLimitSelect({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (val: number) => void;
+}) {
+  const hasCustom = !SPEED_PRESET_OPTIONS.some((o) => o.value === value);
+  return (
+    <Select
+      size="sm"
+      value={String(value)}
+      onChange={(e) => onChange(Number(e.target.value) || 0)}
+    >
+      {hasCustom && <option value={String(value)}>{value} KB/s</option>}
+      {SPEED_PRESET_OPTIONS.map((o) => (
+        <option key={o.value} value={String(o.value)}>
+          {o.label}
+        </option>
+      ))}
+    </Select>
+  );
 }
 
 export function SettingsView({
@@ -792,11 +830,15 @@ export function SettingsView({
             />
           </span>
         </div>
-        <div className="space-y-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
-          <div>
-            <div className="text-sm font-medium">
+        </div>
+
+        {/* Subtitles (SubDL) */}
+        <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-4">
+          <div className="space-y-1">
+            <h2 className="flex items-center gap-2 text-base font-medium">
+              <Subtitles className="h-4 w-4 shrink-0 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
               Subtitles (SubDL)
-            </div>
+            </h2>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
               Set your Primary and Secondary subtitle languages. Streams automatically load Primary first (falling back to Secondary).
             </p>
@@ -937,7 +979,6 @@ export function SettingsView({
             </span>
           </div>
         </div>
-        </div>
 
         {/* AI Companion */}
         <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 space-y-4">
@@ -1070,7 +1111,7 @@ export function SettingsView({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-xs font-medium text-[hsl(var(--foreground))]">
-                        Traffic Limits (KB/s, 0 = Unlimited)
+                        Traffic Limits
                       </div>
                       <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
                         Switch between Low, Medium, and High anytime from the Downloads toolbar.
@@ -1101,53 +1142,33 @@ export function SettingsView({
                     <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">High</div>
 
                     <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Download speed</div>
-                    <Input
-                      type="number"
-                      min={0}
-                      value={speedLowDlKbps}
-                      onChange={(e) => setSpeedLowDlKbps(Math.max(0, Number(e.target.value) || 0))}
-                      className="h-8 text-xs"
-                    />
-                    <Input
-                      type="number"
-                      min={0}
-                      value={speedMediumDlKbps}
-                      onChange={(e) => setSpeedMediumDlKbps(Math.max(0, Number(e.target.value) || 0))}
-                      className="h-8 text-xs"
-                    />
-                    <Input
-                      type="number"
-                      min={0}
-                      value={speedHighDlKbps}
-                      onChange={(e) => setSpeedHighDlKbps(Math.max(0, Number(e.target.value) || 0))}
-                      className="h-8 text-xs"
-                    />
+                    <SpeedLimitSelect value={speedLowDlKbps} onChange={setSpeedLowDlKbps} />
+                    <SpeedLimitSelect value={speedMediumDlKbps} onChange={setSpeedMediumDlKbps} />
+                    <Select size="sm" value="0" disabled>
+                      <option value="0">Unlimited</option>
+                    </Select>
 
                     <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Upload speed</div>
-                    <Input
-                      type="number"
-                      min={0}
-                      value={speedLowUlKbps}
-                      onChange={(e) => setSpeedLowUlKbps(Math.max(0, Number(e.target.value) || 0))}
-                      className="h-8 text-xs"
-                    />
-                    <Input
-                      type="number"
-                      min={0}
-                      value={speedMediumUlKbps}
-                      onChange={(e) => setSpeedMediumUlKbps(Math.max(0, Number(e.target.value) || 0))}
-                      className="h-8 text-xs"
-                    />
-                    <Input
-                      type="number"
-                      min={0}
-                      value={speedHighUlKbps}
-                      onChange={(e) => setSpeedHighUlKbps(Math.max(0, Number(e.target.value) || 0))}
-                      className="h-8 text-xs"
-                    />
+                    <SpeedLimitSelect value={speedLowUlKbps} onChange={setSpeedLowUlKbps} />
+                    <SpeedLimitSelect value={speedMediumUlKbps} onChange={setSpeedMediumUlKbps} />
+                    <Select size="sm" value="0" disabled>
+                      <option value="0">Unlimited</option>
+                    </Select>
                   </div>
                 </div>
-                <label className="flex items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5 cursor-pointer select-none">
+                <div
+                  role="switch"
+                  aria-checked={closeToTray}
+                  tabIndex={0}
+                  onClick={() => setCloseToTray((v) => !v)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setCloseToTray((v) => !v);
+                    }
+                  }}
+                  className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5 cursor-pointer select-none"
+                >
                   <div>
                     <div className="text-xs font-medium text-[hsl(var(--foreground))]">
                       Keep downloading in system tray when closing window
@@ -1156,13 +1177,18 @@ export function SettingsView({
                       Clicking X hides Watchflow to the tray so active downloads continue. Use Quit in the tray menu to exit.
                     </div>
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={closeToTray}
-                    onChange={(e) => setCloseToTray(e.target.checked)}
-                    className="h-4 w-4 shrink-0 accent-emerald-500"
-                  />
-                </label>
+                  <span
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                      closeToTray ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                        closeToTray ? "translate-x-4" : "translate-x-0.5"
+                      }`}
+                    />
+                  </span>
+                </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
                   <p className="text-xs text-[hsl(var(--muted-foreground))]">
                     Handle <code className="text-[hsl(var(--foreground))]">.torrent</code> files and{" "}

@@ -1,3 +1,4 @@
+mod apibay;
 mod builtin_torrent;
 mod db;
 mod folder_icon;
@@ -1913,6 +1914,14 @@ async fn search_torrents_for_title(
                 results.append(&mut tz_res);
             }
         }
+        if let Ok(mut ab_res) = apibay::search(&qbt_query, "tv").await {
+            if override_q.is_none() {
+                ab_res.retain(|o| {
+                    qbt_release_matches(&o.title, &target_norm, "tv", year, season, episode)
+                });
+            }
+            results.append(&mut ab_res);
+        }
         results.retain(|o| !is_cam_or_ts_release(&o.title, &o.torrent_type, &o.quality));
         results.sort_by(|a, b| b.seeds.cmp(&a.seeds));
         return Ok(results);
@@ -2027,6 +2036,14 @@ async fn search_torrents_for_title(
             }
             out.append(&mut tz_res);
         }
+    }
+    if let Ok(mut ab_res) = apibay::search(&qbt_query, "movie").await {
+        if override_q.is_none() {
+            ab_res.retain(|o| {
+                qbt_release_matches(&o.title, &target_norm, "movie", year, None, None)
+            });
+        }
+        out.append(&mut ab_res);
     }
 
     out.retain(|o| !is_cam_or_ts_release(&o.title, &o.torrent_type, &o.quality));

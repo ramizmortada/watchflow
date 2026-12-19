@@ -280,7 +280,7 @@ export interface UnifiedTorrentOption {
   hash: string;
   season: number | null;
   episode: number | null;
-  source: "yts" | "eztv" | "qbt" | "torznab";
+  source: "yts" | "eztv" | "qbt" | "torznab" | "apibay";
 }
 
 export interface YtsMovie {

@@ -24,7 +24,6 @@ import {
   Flame,
   FolderCheck,
   FolderPlus,
-  Globe,
   Home as HomeIcon,
   LayoutGrid,
   Library,
@@ -81,13 +80,12 @@ import { AddExternalTorrentDialog } from "@/components/AddExternalTorrentDialog"
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 import { AiAdvisorSidebar } from "@/components/AiAdvisorSidebar";
 import { DownloadsView } from "@/components/DownloadsView";
-import { YtsSearchView } from "@/components/YtsSearchView";
 import { DiscoverView } from "@/components/DiscoverView";
 import { DirectorView } from "@/components/DirectorView";
 import { WantToDownloadView } from "@/components/WantToDownloadView";
 import { cn } from "@/lib/utils";
 
-type NavTab = "home" | "library" | "discover" | "wishlist" | "downloads" | "yts" | "settings";
+type NavTab = "home" | "library" | "discover" | "wishlist" | "downloads" | "settings";
 type MediaTypeFilter = "all" | "movie" | "tv";
 type ViewMode = "table" | "medium";
 
@@ -177,7 +175,7 @@ function loadLastPage(fallbackTab: NavTab): NavEntry {
       return { tab: fallbackTab, selectedId: null, discoverDetailTarget: null, directorTarget: null };
     }
     const parsed = JSON.parse(raw) as Partial<NavEntry>;
-    const validTabs: NavTab[] = ["home", "library", "discover", "wishlist", "downloads", "yts", "settings"];
+    const validTabs: NavTab[] = ["home", "library", "discover", "wishlist", "downloads", "settings"];
     const tab = parsed.tab && validTabs.includes(parsed.tab) ? parsed.tab : fallbackTab;
     const selectedId = typeof parsed.selectedId === "number" ? parsed.selectedId : null;
     const directorTarget = typeof parsed.directorTarget === "string" && parsed.directorTarget.trim() ? parsed.directorTarget : null;
@@ -249,28 +247,6 @@ export function App() {
   const [wishlistSearch, setWishlistSearch] = useState("");
   const [discoverQuery, setDiscoverQuery] = useState("");
   const [discoverSubmitted, setDiscoverSubmitted] = useState("");
-  const [ytsQuery, setYtsQuery] = useState(() => {
-    try {
-      return localStorage.getItem("watchflow_yts_query") ?? "";
-    } catch {
-      return "";
-    }
-  });
-  const [ytsSubmitted, setYtsSubmitted] = useState(() => {
-    try {
-      return localStorage.getItem("watchflow_yts_submitted") ?? "";
-    } catch {
-      return "";
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem("watchflow_yts_query", ytsQuery);
-      localStorage.setItem("watchflow_yts_submitted", ytsSubmitted);
-    } catch {
-      // ignore storage errors
-    }
-  }, [ytsQuery, ytsSubmitted]);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem("watchflow_card_size");
     return saved === "table" ? "table" : "medium";
@@ -366,7 +342,6 @@ export function App() {
       tab:
         tab === "settings" ||
         tab === "downloads" ||
-        tab === "yts" ||
         tab === "discover" ||
         tab === "wishlist"
           ? "home"
@@ -1282,8 +1257,6 @@ export function App() {
           queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
           queryClient.invalidateQueries({ queryKey: ["qbt-status"] }),
         ]);
-      } else if (tab === "yts") {
-        await queryClient.invalidateQueries({ queryKey: ["yts-search"] });
       } else if (tab === "settings") {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["settings"] }),
@@ -1556,19 +1529,6 @@ export function App() {
                   </button>
 
                   <button
-                    onClick={() => switchTab("yts")}
-                    className={cn(
-                      "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                      tab === "yts" && selectedId === null
-                        ? "border-white/10 bg-gradient-to-b from-[#2b2b2b] to-[#1f1f1f] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                    )}
-                  >
-                    <Globe className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                    <span>YTS Search</span>
-                  </button>
-
-                  <button
                     onClick={() => switchTab("wishlist")}
                     className={cn(
                       "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
@@ -1695,7 +1655,6 @@ export function App() {
             {selectedId === null &&
               !discoverDetailTarget &&
               tab !== "settings" &&
-              tab !== "yts" &&
               tab !== "downloads" && (
                 <SegmentedTabs
                   ariaLabel="Media type"
@@ -2027,26 +1986,8 @@ export function App() {
               }}
               onOpenMedia={(id) => openDetail(id)}
               onOpenDiscoverDetail={openDiscoverDetail}
-              onOpenYts={() => switchTab("yts")}
+              onOpenYts={() => switchTab("discover")}
               onOpenDirector={openDirectorPage}
-            />
-          ) : tab === "yts" ? (
-            <YtsSearchView
-              query={ytsQuery}
-              onQueryChange={setYtsQuery}
-              submittedQuery={ytsSubmitted}
-              onSubmitQuery={(q) => setYtsSubmitted(q)}
-              libraryItems={allItems}
-              onOpenSettings={() => {
-                setSettingsSection("yts");
-                switchTab("settings");
-              }}
-              onOpenMedia={(id) => openDetail(id)}
-              onOpenDiscoverDetail={openDiscoverDetail}
-              onLibraryContextMenu={(e, mediaId) => {
-                const found = allItems.find((i) => i.id === mediaId);
-                if (found) setContextMenu({ x: e.clientX, y: e.clientY, item: found });
-              }}
             />
           ) : tab === "settings" ? (
             <SettingsView
