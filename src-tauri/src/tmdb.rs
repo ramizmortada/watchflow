@@ -109,40 +109,45 @@ pub async fn search_candidates(
     let endpoint = if media_type == "tv" { "tv" } else { "movie" };
     let client = http_client()?;
 
-    // Support direct TMDB ID or TMDB URL lookup (e.g. "664180" or "https://www.themoviedb.org/movie/664180-days")
+    // Support direct TMDB ID or TMDB URL lookup (e.g. "664180" or "https://www.themoviedb.org/movie/664180-days").
+    // Bare numeric queries can also be real titles like "1917" or "2012", so we always run
+    // text search for bare numbers and only append the direct ID match as an extra candidate.
     let trimmed = query.trim();
-    let direct_id: Option<i64> = if let Ok(id) = trimmed.parse::<i64>() {
-        Some(id)
-    } else if trimmed.contains("themoviedb.org/") {
+    let is_tmdb_url = trimmed.contains("themoviedb.org/");
+    let direct_id: Option<i64> = if is_tmdb_url {
         trimmed
             .split('/')
             .find_map(|seg| seg.split('-').next()?.parse::<i64>().ok())
+    } else if let Ok(id) = trimmed.parse::<i64>() {
+        Some(id)
     } else {
         None
     };
 
-    if let Some(tid) = direct_id {
-        let resp = client
-            .get(format!("{}/{}/{}", TMDB_BASE, endpoint, tid))
-            .query(&[("api_key", api_key)])
-            .send()
-            .await
-            .map_err(|e| format!("TMDB request failed: {}", e))?;
-        if resp.status().is_success() {
-            let d: DetailResponse = resp.json().await.map_err(|e| e.to_string())?;
-            let title = d.title.or(d.name).unwrap_or_else(|| "Unknown".to_string());
-            let yr = parse_year(d.release_date.as_deref().or(d.first_air_date.as_deref()));
-            let poster_url = d
-                .poster_path
-                .map(|p| format!("https://image.tmdb.org/t/p/w185{}", p));
-            return Ok(vec![TmdbSearchCandidate {
-                tmdb_id: d.id,
-                media_type: endpoint.to_string(),
-                title,
-                year: yr,
-                overview: d.overview,
-                poster_url,
-            }]);
+    if is_tmdb_url {
+        if let Some(tid) = direct_id {
+            let resp = client
+                .get(format!("{}/{}/{}", TMDB_BASE, endpoint, tid))
+                .query(&[("api_key", api_key)])
+                .send()
+                .await
+                .map_err(|e| format!("TMDB request failed: {}", e))?;
+            if resp.status().is_success() {
+                let d: DetailResponse = resp.json().await.map_err(|e| e.to_string())?;
+                let title = d.title.or(d.name).unwrap_or_else(|| "Unknown".to_string());
+                let yr = parse_year(d.release_date.as_deref().or(d.first_air_date.as_deref()));
+                let poster_url = d
+                    .poster_path
+                    .map(|p| format!("https://image.tmdb.org/t/p/w185{}", p));
+                return Ok(vec![TmdbSearchCandidate {
+                    tmdb_id: d.id,
+                    media_type: endpoint.to_string(),
+                    title,
+                    year: yr,
+                    overview: d.overview,
+                    poster_url,
+                }]);
+            }
         }
     }
 
@@ -193,6 +198,37 @@ pub async fn search_candidates(
 
     // Prioritize exact title matches first so generic titles like "Days" aren't buried
     candidates.sort_by_key(|c| if c.title.to_lowercase() == query_lc { 0 } else { 1 });
+
+    // For bare numeric queries without a year filter, also include the direct TMDB ID lookup
+    // at the end so users can still paste IDs like "664180" directly.
+    if let Some(tid) = direct_id {
+        if year.is_none() && !candidates.iter().any(|c| c.tmdb_id == tid) {
+            if let Ok(id_resp) = client
+                .get(format!("{}/{}/{}", TMDB_BASE, endpoint, tid))
+                .query(&[("api_key", api_key)])
+                .send()
+                .await
+            {
+                if id_resp.status().is_success() {
+                    if let Ok(d) = id_resp.json::<DetailResponse>().await {
+                        let title = d.title.or(d.name).unwrap_or_else(|| "Unknown".to_string());
+                        let yr = parse_year(d.release_date.as_deref().or(d.first_air_date.as_deref()));
+                        let poster_url = d
+                            .poster_path
+                            .map(|p| format!("https://image.tmdb.org/t/p/w185{}", p));
+                        candidates.push(TmdbSearchCandidate {
+                            tmdb_id: d.id,
+                            media_type: endpoint.to_string(),
+                            title,
+                            year: yr,
+                            overview: d.overview,
+                            poster_url,
+                        });
+                    }
+                }
+            }
+        }
+    }
 
     Ok(candidates)
 }

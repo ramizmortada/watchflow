@@ -62,6 +62,12 @@ struct YtsRawTorrent {
     #[serde(default)]
     size: String,
     #[serde(default)]
+    video_codec: String,
+    #[serde(default)]
+    bit_depth: String,
+    #[serde(default)]
+    audio_channels: String,
+    #[serde(default)]
     seeds: i64,
     #[serde(default)]
     peers: i64,
@@ -81,8 +87,37 @@ fn encode_uri_component(s: &str) -> String {
     out
 }
 
-fn build_magnet(hash: &str, title: &str, year: i32, quality: &str) -> String {
-    let dn = encode_uri_component(&format!("{} ({}) [{}]", title, year, quality));
+fn build_magnet(
+    hash: &str,
+    title: &str,
+    year: i32,
+    quality: &str,
+    torrent_type: &str,
+    video_codec: &str,
+    bit_depth: &str,
+    audio_channels: &str,
+) -> String {
+    let mut name = format!("{} ({})", title, year);
+    for tag in [quality, torrent_type, video_codec] {
+        let trimmed = tag.trim();
+        if !trimmed.is_empty() {
+            name.push_str(&format!(" [{}]", trimmed));
+        }
+    }
+    let bd = bit_depth.trim();
+    if !bd.is_empty() && bd != "0" {
+        let label = if bd.to_lowercase().ends_with("bit") {
+            bd.to_string()
+        } else {
+            format!("{}bit", bd)
+        };
+        name.push_str(&format!(" [{}]", label));
+    }
+    let ac = audio_channels.trim();
+    if !ac.is_empty() {
+        name.push_str(&format!(" [{}]", ac));
+    }
+    let dn = encode_uri_component(&name);
     let mut magnet = format!("magnet:?xt=urn:btih:{}&dn={}", hash, dn);
     for tr in TRACKERS {
         magnet.push_str("&tr=");
@@ -199,7 +234,16 @@ pub async fn search_movies(
                 .torrents
                 .into_iter()
                 .map(|t| YtsTorrentVariant {
-                    magnet: build_magnet(&t.hash, &m.title, m.year, &t.quality),
+                    magnet: build_magnet(
+                        &t.hash,
+                        &m.title,
+                        m.year,
+                        &t.quality,
+                        &t.torrent_type,
+                        &t.video_codec,
+                        &t.bit_depth,
+                        &t.audio_channels,
+                    ),
                     torrent_url: t.url,
                     hash: t.hash,
                     quality: t.quality,

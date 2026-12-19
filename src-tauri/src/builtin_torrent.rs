@@ -488,25 +488,35 @@ impl BuiltinTorrentEngine {
     }
 
     pub async fn get_incomplete_torrent_paths(&self) -> Vec<String> {
-        let Ok(list) = self.list_torrents().await else {
+        let Some(session) = self.session.get() else {
             return Vec::new();
         };
-        list.into_iter()
-            .filter(|t| t.progress < 1.0)
-            .filter_map(|t| {
-                let p = if !t.content_path.trim().is_empty() {
-                    t.content_path
-                } else {
-                    t.save_path
-                };
-                let trimmed = p.trim().trim_end_matches(['\\', '/']).to_lowercase();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed)
+        session.with_torrents(|iter| {
+            let mut out = Vec::new();
+            for (_, handle) in iter {
+                let stats = handle.stats();
+                if stats.finished {
+                    continue;
                 }
-            })
-            .collect()
+                let base = handle.output_folder();
+                if let Ok(paths) = handle.with_metadata(|meta| {
+                    meta.file_infos
+                        .iter()
+                        .map(|f| {
+                            base.join(&f.relative_filename)
+                                .to_string_lossy()
+                                .trim()
+                                .trim_end_matches(['\\', '/'])
+                                .to_lowercase()
+                        })
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                }) {
+                    out.extend(paths);
+                }
+            }
+            out
+        })
     }
 
     pub async fn open_main_video_stream(

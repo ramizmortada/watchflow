@@ -310,7 +310,10 @@ fn extract_title_and_year(raw: &str) -> (String, Option<i32>) {
     let mut working = leading_site_prefix_re().replace(raw.trim(), "").to_string();
     let mut year: Option<i32> = None;
 
-    if let Some(caps) = year_re().captures(&working) {
+    // Pick the last year match so titles starting with/containing a year (e.g. "1917 (2019)",
+    // "Blade Runner 2049 (2017)") keep the year in the title and extract the real release year.
+    let all_years: Vec<_> = year_re().captures_iter(&working).collect();
+    if let Some(caps) = all_years.last() {
         year = caps.get(1).and_then(|m| m.as_str().parse().ok());
         if let Some(m) = caps.get(0) {
             if m.start() > 0 {

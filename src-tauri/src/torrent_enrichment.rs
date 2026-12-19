@@ -251,25 +251,15 @@ pub async fn enrich_torrents(
 ) -> Result<Vec<TorrentItem>, String> {
     let mut results = Vec::with_capacity(raw_list.len());
     let mut pending_jobs: Vec<PendingMatchJob> = Vec::new();
-    let mut library_changed = false;
 
     for raw in raw_list {
         let parsed = parse_torrent_media(&raw.name, &raw.category, &raw.save_path);
         let cached = db.get_torrent_match(&raw.hash).ok().flatten();
 
-        // Keep incomplete downloads out of the Library until they reach 100%
-        if raw.progress < 1.0 {
-            if let Ok(Some(lib_match)) = db.find_media_item_by_torrent_path(
-                &raw.hash,
-                &raw.content_path,
-                parsed.resolution.clone(),
-            ) {
-                if let Some(mid) = lib_match.media_item_id {
-                    let _ = db.remove_media_items(&[mid], false);
-                    library_changed = true;
-                }
-            }
-        } else if !raw.content_path.trim().is_empty() {
+        // Safeguard: never delete Library rows from torrent enrichment—that wipes user
+        // watch_status, mood, and episode progress if a torrent path is ever misconfigured.
+        // Incomplete files are excluded during Library scans instead (scanner.rs).
+        if raw.progress >= 1.0 && !raw.content_path.trim().is_empty() {
             let _ = db.unignore_path_prefix(&raw.content_path);
         }
 
@@ -450,10 +440,6 @@ pub async fn enrich_torrents(
             is_media: matched.is_media,
             media_item_id: matched.media_item_id,
         });
-    }
-
-    if library_changed {
-        let _ = app.emit("qbt-library-synced", ());
     }
 
     if !pending_jobs.is_empty()

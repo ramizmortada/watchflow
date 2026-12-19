@@ -90,6 +90,18 @@ pub async fn scan_all_folders(
     incomplete_qbt_paths: Vec<String>,
 ) -> Result<ScanResult, String> {
     let all_folders = db.list_folders()?;
+    let watched_roots_lc: std::collections::HashSet<String> = all_folders
+        .iter()
+        .map(|f| f.path.trim().trim_end_matches(['\\', '/']).to_lowercase())
+        .collect();
+    // Never allow a watched folder root to block scanning the entire library
+    let incomplete_qbt_paths: Vec<String> = incomplete_qbt_paths
+        .into_iter()
+        .filter(|p| {
+            let norm = p.trim().trim_end_matches(['\\', '/']).to_lowercase();
+            !norm.is_empty() && !watched_roots_lc.contains(&norm)
+        })
+        .collect();
     let folders: Vec<_> = all_folders
         .into_iter()
         .filter(|f| match media_filter {

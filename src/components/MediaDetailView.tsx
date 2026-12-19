@@ -43,6 +43,7 @@ import type {
   StreamSession,
   SubtitleOption,
   TorrentItem,
+  TorrentMetadataPreview,
   UnifiedTorrentOption,
 } from "@/types";
 import { Badge } from "@/components/ui/badge";
@@ -63,6 +64,31 @@ import { Select } from "@/components/ui/select";
 import { Toast, useToast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatBytes, formatDuration, isTorrentPaused } from "@/lib/utils";
+
+function extractMagnetName(magnet: string): string | null {
+  if (!magnet || !magnet.toLowerCase().startsWith("magnet:?")) return null;
+  try {
+    const qs = magnet.slice("magnet:?".length);
+    const dn = new URLSearchParams(qs).get("dn");
+    return dn && dn.trim() ? dn.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function getOptionDisplayName(opt: UnifiedTorrentOption, previewName?: string | null): string {
+  if (previewName && previewName.trim()) return previewName.trim();
+  const dn = extractMagnetName(opt.magnet);
+  if (dn) return dn;
+  const parts = [opt.title];
+  if (opt.quality && !opt.title.toLowerCase().includes(opt.quality.toLowerCase())) {
+    parts.push(`[${opt.quality}]`);
+  }
+  if (opt.torrent_type && !opt.title.toLowerCase().includes(opt.torrent_type.toLowerCase())) {
+    parts.push(`[${opt.torrent_type}]`);
+  }
+  return parts.join(" ");
+}
 
 function formatFileDuration(secs: number | null): string {
   if (!secs || secs <= 0) return "";
@@ -295,6 +321,34 @@ export function MediaDetailView({
   const [torrentSeasonFilter, setTorrentSeasonFilter] = useState<string>("all");
   const [torrentEpisodeFilter, setTorrentEpisodeFilter] = useState<string>("all");
   const [selectedOption, setSelectedOption] = useState<UnifiedTorrentOption | null>(null);
+  const [subSearchTriggered, setSubSearchTriggered] = useState(false);
+  const [optionPreview, setOptionPreview] = useState<TorrentMetadataPreview | null>(null);
+  const [optionPreviewLoading, setOptionPreviewLoading] = useState(false);
+
+  useEffect(() => {
+    setOptionPreview(null);
+    const url = selectedOption?.torrent_url?.trim();
+    if (!selectedOption || !url) {
+      setOptionPreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setOptionPreviewLoading(true);
+    api
+      .ytsPreviewTorrent(url)
+      .then((res) => {
+        if (!cancelled) setOptionPreview(res);
+      })
+      .catch(() => {
+        if (!cancelled) setOptionPreview(null);
+      })
+      .finally(() => {
+        if (!cancelled) setOptionPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedOption]);
   const [savePath, setSavePath] = useState("");
   const [addError, setAddError] = useState<string | null>(null);
   const [streamSession, setStreamSession] = useState<{
@@ -707,16 +761,7 @@ export function MediaDetailView({
         episode: subtitleTarget?.episode ?? null,
         language: effectiveSubLanguagesCsv,
       }),
-    enabled:
-      Boolean(activeSubFilePath && (tmdbId !== null || item?.tmdb_id || mediaType === "movie")) &&
-      (showSubtitlesPicker ||
-        activeSectionTab === "subtitles" ||
-        Boolean(
-          item &&
-            mediaType === "movie" &&
-            appSettings?.auto_download_subtitles &&
-            !item?.has_subtitles,
-        )),
+    enabled: Boolean(activeSubFilePath && subSearchTriggered),
     staleTime: 5 * 60 * 1000,
   });
 
@@ -1481,21 +1526,6 @@ export function MediaDetailView({
 
               {/* Actions */}
               <div className="flex flex-wrap items-center gap-3 pt-2">
-                {item && playTarget && (
-                  <Button
-                    size="default"
-                    className="h-9 px-4"
-                    onClick={() => handlePlay(playTarget)}
-                  >
-                    <Play className="h-4 w-4 fill-current" />
-                    {item.watched_episodes > 0 && item.next_episode_label
-                      ? `Continue (${item.next_episode_label})`
-                      : item.next_episode_label
-                        ? `Play (${item.next_episode_label})`
-                        : "Play"}
-                  </Button>
-                )}
-
                 {!playTarget && activeTorrent && activeTorrent.progress < 1 && (
                   <>
                     <Button
@@ -2416,171 +2446,167 @@ export function MediaDetailView({
           ref={downloadSectionRef}
           className="space-y-4"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-medium text-[hsl(var(--foreground))]">
-                Download Options
-              </h2>
-              <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Select a release below to choose a destination folder and start downloading.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setSubmittedTorrentQuery(customTorrentQuery.trim());
-                }}
-                className="flex items-center gap-1.5"
-              >
-                <div className="relative w-56">
-                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
-                  <Input
-                    value={customTorrentQuery}
-                    onChange={(e) => setCustomTorrentQuery(e.target.value)}
-                    placeholder={`Search "${title}"...`}
-                    className={cn(
-                      "h-8 text-xs",
-                      customTorrentQuery ? "pl-8 pr-7" : "pl-8",
-                    )}
-                  />
-                  {customTorrentQuery && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustomTorrentQuery("");
-                        setSubmittedTorrentQuery("");
-                      }}
-                      className="absolute right-1.5 top-1.5 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                      aria-label="Clear custom search"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] pb-4">
+            {/* Left: Search */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setSubmittedTorrentQuery(customTorrentQuery.trim());
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <div className="relative w-56">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
+                <Input
+                  value={customTorrentQuery}
+                  onChange={(e) => setCustomTorrentQuery(e.target.value)}
+                  placeholder={`Search "${title}"...`}
+                  className={cn(
+                    "h-8 text-xs",
+                    customTorrentQuery ? "pl-8 pr-7" : "pl-8",
                   )}
-                </div>
-                <Button type="submit" size="sm" variant="secondary" className="h-8">
-                  Search
-                </Button>
-              </form>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => refetchTorrents()}
-                disabled={loadingTorrents}
-              >
-                {loadingTorrents ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" />
-                )}
-                Refresh Sources
-              </Button>
-            </div>
-          </div>
-
-          {(!loadingTorrents || targetSeasonNum !== null) && (options.length > 0 || mediaType === "tv") && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] pb-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <Select
-                  size="sm"
-                  value={selectedProvider}
-                  onChange={(e) =>
-                    setSelectedProvider(e.target.value as "all" | "yts" | "eztv" | "qbt")
-                  }
-                  className="w-44"
-                  icons={{
-                    all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-                  }}
-                >
-                  <option value="all">
-                    All Providers ({providerCounts.all ?? 0})
-                  </option>
-                  {(["yts", "eztv", "qbt"] as const)
-                    .filter((p) => (providerCounts[p] ?? 0) > 0 || selectedProvider === p)
-                    .map((p) => (
-                      <option key={p} value={p}>
-                        {providerLabel(p)} ({providerCounts[p] ?? 0})
-                      </option>
-                    ))}
-                </Select>
-
-                {qualityCounts.length > 0 && (
-                  <Select
-                    size="sm"
-                    value={selectedQuality}
-                    onChange={(e) => setSelectedQuality(e.target.value)}
-                    className="w-40"
-                  >
-                    <option value="all">All Qualities</option>
-                    {qualityCounts.map(([q, count]) => (
-                      <option key={q} value={q}>
-                        {q} ({count})
-                      </option>
-                    ))}
-                  </Select>
-                )}
-
-                {mediaType === "tv" && torrentSeasons.length > 0 && (
-                  <Select
-                    size="sm"
-                    value={torrentSeasonFilter}
-                    onChange={(e) => {
-                      setTorrentSeasonFilter(e.target.value);
-                      setTorrentEpisodeFilter("all");
-                      setSelectedProvider("all");
+                />
+                {customTorrentQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomTorrentQuery("");
+                      setSubmittedTorrentQuery("");
                     }}
-                    className="w-40"
+                    className="absolute right-1.5 top-1.5 rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                    aria-label="Clear custom search"
                   >
-                    <option value="all">All Seasons ({options.length})</option>
-                    {torrentSeasons.map((s) => (
-                      <option key={s} value={String(s)}>
-                        Season {s} ({seasonTorrentCounts.get(s) ?? 0})
-                      </option>
-                    ))}
-                  </Select>
-                )}
-
-                {mediaType === "tv" && (torrentEpisodes.length > 0 || hasSeasonPacks) && (
-                  <Select
-                    size="sm"
-                    value={torrentEpisodeFilter}
-                    onChange={(e) => {
-                      setTorrentEpisodeFilter(e.target.value);
-                      setSelectedProvider("all");
-                    }}
-                    className="w-44"
-                  >
-                    <option value="all">All Episodes</option>
-                    {hasSeasonPacks && (
-                      <option value="pack">Season Packs</option>
-                    )}
-                    {torrentEpisodes.map((ep) => (
-                      <option key={ep} value={String(ep)}>
-                        Episode {String(ep).padStart(2, "0")} ({episodeTorrentCounts.get(ep) ?? 0})
-                      </option>
-                    ))}
-                  </Select>
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 )}
               </div>
+              <Button type="submit" size="sm" variant="secondary" className="h-8">
+                Search
+              </Button>
+            </form>
 
-              {hasActiveTorrentFilters && (
+            {/* Right: Filters, view toggle, refresh */}
+            <div className="flex flex-wrap items-center gap-2">
+              {(!loadingTorrents || targetSeasonNum !== null) && (options.length > 0 || mediaType === "tv") && (
+                <>
+                  <Select
+                    size="sm"
+                    value={selectedProvider}
+                    onChange={(e) =>
+                      setSelectedProvider(e.target.value as "all" | "yts" | "eztv" | "qbt")
+                    }
+                    className="w-40"
+                    icons={{
+                      all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+                    }}
+                  >
+                    <option value="all">
+                      All Providers ({providerCounts.all ?? 0})
+                    </option>
+                    {(["yts", "eztv", "qbt"] as const)
+                      .filter((p) => (providerCounts[p] ?? 0) > 0 || selectedProvider === p)
+                      .map((p) => (
+                        <option key={p} value={p}>
+                          {providerLabel(p)} ({providerCounts[p] ?? 0})
+                        </option>
+                      ))}
+                  </Select>
+
+                  {qualityCounts.length > 0 && (
+                    <Select
+                      size="sm"
+                      value={selectedQuality}
+                      onChange={(e) => setSelectedQuality(e.target.value)}
+                      className="w-36"
+                    >
+                      <option value="all">All Qualities</option>
+                      {qualityCounts.map(([q, count]) => (
+                        <option key={q} value={q}>
+                          {q} ({count})
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+
+                  {mediaType === "tv" && torrentSeasons.length > 0 && (
+                    <Select
+                      size="sm"
+                      value={torrentSeasonFilter}
+                      onChange={(e) => {
+                        setTorrentSeasonFilter(e.target.value);
+                        setTorrentEpisodeFilter("all");
+                        setSelectedProvider("all");
+                      }}
+                      className="w-36"
+                    >
+                      <option value="all">All Seasons ({options.length})</option>
+                      {torrentSeasons.map((s) => (
+                        <option key={s} value={String(s)}>
+                          Season {s} ({seasonTorrentCounts.get(s) ?? 0})
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+
+                  {mediaType === "tv" && (torrentEpisodes.length > 0 || hasSeasonPacks) && (
+                    <Select
+                      size="sm"
+                      value={torrentEpisodeFilter}
+                      onChange={(e) => {
+                        setTorrentEpisodeFilter(e.target.value);
+                        setSelectedProvider("all");
+                      }}
+                      className="w-40"
+                    >
+                      <option value="all">All Episodes</option>
+                      {hasSeasonPacks && (
+                        <option value="pack">Season Packs</option>
+                      )}
+                      {torrentEpisodes.map((ep) => (
+                        <option key={ep} value={String(ep)}>
+                          Episode {String(ep).padStart(2, "0")} ({episodeTorrentCounts.get(ep) ?? 0})
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+
+                  {hasActiveTorrentFilters && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setSelectedProvider("all");
+                        setSelectedQuality("all");
+                        setTorrentSeasonFilter("all");
+                        setTorrentEpisodeFilter("all");
+                      }}
+                    >
+                      Reset
+                    </Button>
+                  )}
+                </>
+              )}
+
+              <Tooltip content="Refresh Sources" side="bottom">
                 <Button
                   type="button"
+                  variant="outline"
                   size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setSelectedProvider("all");
-                    setSelectedQuality("all");
-                    setTorrentSeasonFilter("all");
-                    setTorrentEpisodeFilter("all");
-                  }}
+                  className="h-8 w-8 p-0"
+                  onClick={() => refetchTorrents()}
+                  disabled={loadingTorrents}
+                  aria-label="Refresh Sources"
                 >
-                  Reset Filters
+                  {loadingTorrents ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
                 </Button>
-              )}
+              </Tooltip>
             </div>
-          )}
+          </div>
 
           {streamError && (
             <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-300">
@@ -2709,8 +2735,11 @@ export function MediaDetailView({
                             </span>
                           )}
                         </div>
-                        <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
-                          {opt.title}
+                        <div
+                          className="truncate text-sm font-medium text-[hsl(var(--foreground))]"
+                          title={getOptionDisplayName(opt)}
+                        >
+                          {getOptionDisplayName(opt)}
                         </div>
                       </div>
 
@@ -2837,23 +2866,90 @@ export function MediaDetailView({
               />
               <Button
                 type="button"
-                variant="outline"
+                variant={subSearchTriggered ? "outline" : "default"}
                 size="sm"
-                onClick={() => refetchSubtitles()}
+                onClick={() => {
+                  if (!subSearchTriggered) {
+                    setSubSearchTriggered(true);
+                  } else {
+                    refetchSubtitles();
+                  }
+                }}
                 disabled={loadingSubtitles}
               >
                 {loadingSubtitles ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
+                ) : subSearchTriggered ? (
                   <RefreshCw className="h-3.5 w-3.5" />
+                ) : (
+                  <Search className="h-3.5 w-3.5" />
                 )}
-                Refresh
+                {subSearchTriggered ? "Refresh SubDL" : "Search SubDL"}
               </Button>
             </div>
           </div>
 
-          <div className="mt-4">
-            {loadingSubtitles ? (
+          {/* Local subtitles already next to this file */}
+          <div className="space-y-2">
+            <h3 className="text-xs font-medium text-[hsl(var(--muted-foreground))]">
+              Local Subtitles
+            </h3>
+            {Object.keys(downloadedSubtitles).length === 0 ? (
+              <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/40 px-4 py-3 text-xs text-[hsl(var(--muted-foreground))]">
+                No local subtitle files found next to this video.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {Object.entries(downloadedSubtitles).map(([lang, filePath]) => (
+                  <div
+                    key={`${lang}-${filePath}`}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/30 bg-sky-500/[0.06] px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <Badge variant="secondary" className="capitalize">{lang}</Badge>
+                        <Badge variant="outline" className="border-sky-500/40 bg-sky-500/15 text-sky-300">
+                          Local
+                        </Badge>
+                      </div>
+                      <div className="truncate font-mono text-xs text-[hsl(var(--foreground))]" title={filePath}>
+                        {filePath.split(/[/\\]/).pop()}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => api.openInExplorer(filePath)}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      Show in Folder
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-4 space-y-2">
+            <h3 className="text-xs font-medium text-[hsl(var(--muted-foreground))]">
+              Online Search (SubDL)
+            </h3>
+            {!subSearchTriggered ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--background))]/40 p-5">
+                <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                  Click <strong>Search SubDL</strong> to check for new subtitles online.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setSubSearchTriggered(true)}
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  Search SubDL
+                </Button>
+              </div>
+            ) : loadingSubtitles ? (
               <div className="flex items-center justify-center gap-2 py-8 text-sm text-[hsl(var(--muted-foreground))]">
                 <Loader2 className="h-4 w-4 animate-spin text-[hsl(var(--primary))]" />
                 Searching SubDL...
@@ -3084,104 +3180,165 @@ export function MediaDetailView({
         onOpenChange={(o) => !o && setSelectedOption(null)}
       >
         <DialogContent
-          className="max-w-lg p-6"
-          onClose={() => setSelectedOption(null)}
+          className="w-[92vw] max-w-5xl p-6"
         >
           <DialogHeader>
             <DialogTitle>Add Download</DialogTitle>
             <DialogDescription>
-              Choose a destination folder and how to start this download.
+              Review the torrent contents, choose a destination folder, and start downloading.
             </DialogDescription>
           </DialogHeader>
           {selectedOption && (
-            <div className="mt-4 space-y-4">
-              <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 space-y-1">
-                <div className="text-sm font-medium text-[hsl(var(--foreground))]">
-                  {selectedOption.title}
+            <div className="mt-4 grid grid-cols-1 gap-6 md:grid-cols-[1fr_300px]">
+              {/* Left column: Torrent content & files */}
+              <div className="min-w-0 space-y-3">
+                <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 space-y-1.5">
+                  <div
+                    className="break-words text-sm font-medium text-[hsl(var(--foreground))]"
+                    title={getOptionDisplayName(selectedOption, optionPreview?.name)}
+                  >
+                    {getOptionDisplayName(selectedOption, optionPreview?.name)}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[hsl(var(--muted-foreground))]">
+                    <span>{providerLabel(selectedOption.source)}</span>
+                    {selectedOption.quality && <span>· {selectedOption.quality}</span>}
+                    {selectedOption.torrent_type && <span>· {selectedOption.torrent_type}</span>}
+                    {(optionPreview?.total_size || selectedOption.size) && (
+                      <span>
+                        ·{" "}
+                        {optionPreview?.total_size
+                          ? formatBytes(optionPreview.total_size)
+                          : selectedOption.size}
+                      </span>
+                    )}
+                    <span>· {selectedOption.seeds} seeds</span>
+                  </div>
                 </div>
-                <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                  {[
-                    providerLabel(selectedOption.source),
-                    selectedOption.quality,
-                    selectedOption.torrent_type,
-                    selectedOption.size,
-                    `${selectedOption.seeds} seeds`,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+
+                <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60">
+                  <div className="flex items-center justify-between border-b border-[hsl(var(--border))] px-3.5 py-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                    <span>Contents</span>
+                    {optionPreview && (
+                      <span className="font-mono text-[11px] tabular-nums">
+                        {optionPreview.files.length}{" "}
+                        {optionPreview.files.length === 1 ? "file" : "files"}
+                      </span>
+                    )}
+                  </div>
+                  <div className="max-h-80 overflow-y-auto p-2">
+                    {optionPreviewLoading ? (
+                      <div className="flex items-center justify-center gap-2 py-8 text-xs text-[hsl(var(--muted-foreground))]">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Loading file list...
+                      </div>
+                    ) : optionPreview && optionPreview.files.length > 0 ? (
+                      <div className="space-y-1">
+                        {optionPreview.files.map((f, i) => (
+                          <div
+                            key={`${f.path}-${i}`}
+                            className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs hover:bg-[hsl(var(--accent))]/40"
+                          >
+                            <span className="truncate font-mono text-[11px] text-[hsl(var(--foreground))]" title={f.path}>
+                              {f.path}
+                            </span>
+                            <span className="shrink-0 font-mono text-[11px] tabular-nums text-[hsl(var(--muted-foreground))]">
+                              {formatBytes(f.size)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="px-2 py-6 text-center text-xs text-[hsl(var(--muted-foreground))]">
+                        {selectedOption.torrent_url
+                          ? "File preview unavailable for this release."
+                          : "File list will appear once magnet metadata is fetched."}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-[hsl(var(--foreground))]">
-                  Download Folder
-                </label>
-                {folders.length > 0 && (
-                  <div className="mb-2 flex flex-wrap gap-1.5">
-                    {folders.map((f) => {
-                      const active = savePath === f.path;
-                      return (
-                        <Button
-                          key={f.id}
-                          type="button"
-                          size="sm"
-                          variant={active ? "secondary" : "outline"}
-                          onClick={() => setSavePath(f.path)}
-                        >
-                          <FolderOpen className="h-3.5 w-3.5" />
-                          {f.path}
-                        </Button>
-                      );
-                    })}
+              {/* Right column: Destination & actions */}
+              <div className="flex flex-col justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/40 p-4">
+                <div className="space-y-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-[hsl(var(--foreground))]">
+                      Download Folder
+                    </label>
+                    {folders.length > 0 && (
+                      <div className="mb-2 flex flex-col gap-1.5">
+                        {folders.map((f) => {
+                          const active = savePath === f.path;
+                          return (
+                            <Button
+                              key={f.id}
+                              type="button"
+                              size="sm"
+                              variant={active ? "secondary" : "outline"}
+                              onClick={() => setSavePath(f.path)}
+                              className="justify-start truncate"
+                              title={f.path}
+                            >
+                              <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{f.path}</span>
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <div className="flex gap-1.5">
+                      <Input
+                        type="text"
+                        value={savePath}
+                        onChange={(e) => setSavePath(e.target.value)}
+                        placeholder="Default download folder"
+                        className="flex-1 text-xs"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleBrowseFolder}
+                      >
+                        Browse...
+                      </Button>
+                    </div>
                   </div>
-                )}
-                <div className="flex gap-2">
-                  <Input
-                    type="text"
-                    value={savePath}
-                    onChange={(e) => setSavePath(e.target.value)}
-                    placeholder="Default download folder"
-                    className="flex-1"
-                  />
+
+                  {addError && (
+                    <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                      {addError}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-2 pt-2 border-t border-[hsl(var(--border))]">
+                  <Button
+                    type="button"
+                    className="w-full"
+                    onClick={() => handleAddTorrent(false)}
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    Add &amp; Start Download
+                  </Button>
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={handleBrowseFolder}
+                    className="w-full"
+                    onClick={() => handleAddTorrent(true)}
                   >
-                    Browse...
+                    <Pause className="h-3.5 w-3.5" />
+                    Add Paused
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="w-full"
+                    onClick={() => setSelectedOption(null)}
+                  >
+                    Cancel
                   </Button>
                 </div>
-              </div>
-
-              {addError && (
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-                  {addError}
-                </div>
-              )}
-
-              <div className="flex flex-wrap justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setSelectedOption(null)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => handleAddTorrent(true)}
-                >
-                  <Pause className="h-3.5 w-3.5" />
-                  Add Paused
-                </Button>
-                <Button
-                  type="button"
-                  onClick={() => handleAddTorrent(false)}
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  Add &amp; Start Download
-                </Button>
               </div>
             </div>
           )}

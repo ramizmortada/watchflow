@@ -1,4 +1,5 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -20,14 +21,17 @@ export function Dialog({ open, onOpenChange, children }: DialogProps) {
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div
-        className="fixed inset-0 bg-black/70"
+        className="fixed inset-0 bg-black/70 backdrop-blur-[2px]"
         onClick={() => onOpenChange(false)}
       />
-      <div className="relative z-10 w-full max-w-xl">{children}</div>
-    </div>
+      <div className="relative z-10 flex w-full justify-center pointer-events-none">
+        <div className="pointer-events-auto flex w-full justify-center">{children}</div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -43,7 +47,7 @@ export function DialogContent({
   return (
     <div
       className={cn(
-        "relative rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 shadow-[0_16px_48px_rgba(0,0,0,0.55)]",
+        "relative w-full max-w-xl rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 shadow-[0_16px_48px_rgba(0,0,0,0.55)]",
         className,
       )}
     >

@@ -2537,14 +2537,70 @@ async fn qbt_import_to_builtin(
     let mut skipped_qb_ext = Vec::new();
     let mut failed = Vec::new();
 
+    let watched_roots_lc: std::collections::HashSet<String> = state
+        .db
+        .list_folders()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|f| f.path.trim().trim_end_matches(['\\', '/']).to_lowercase())
+        .collect();
+
     for entry in entries {
-        if entry.progress < 1.0 {
-            let files = qbittorrent::get_torrent_files(&state.qbt_client, &settings, &entry.hash)
-                .await
-                .unwrap_or_default();
-            if has_qb_incomplete_file(&entry.save_path, &entry.content_path, &files) {
-                skipped_qb_ext.push(entry.name);
-                continue;
+        let files = qbittorrent::get_torrent_files(&state.qbt_client, &settings, &entry.hash)
+            .await
+            .unwrap_or_default();
+
+        if entry.progress < 1.0 && has_qb_incomplete_file(&entry.save_path, &entry.content_path, &files) {
+            skipped_qb_ext.push(entry.name);
+            continue;
+        }
+
+        // librqbit does NOT append the torrent subfolder when output_folder is Some(...).
+        // For multi-file torrents, qBittorrent's content_path is the actual subfolder root;
+        // for single-file torrents, content_path is the file itself so we use save_path.
+        let resolved_output_folder: Option<String> = {
+            let cp = entry.content_path.trim();
+            let sp = entry.save_path.trim();
+            let cp_path = std::path::Path::new(cp);
+            if !cp.is_empty() && cp_path.is_dir() {
+                Some(cp.to_string())
+            } else if !cp.is_empty() && cp_path.is_file() {
+                if !sp.is_empty() {
+                    Some(sp.to_string())
+                } else {
+                    cp_path.parent().map(|p| p.to_string_lossy().to_string())
+                }
+            } else if files.len() > 1 {
+                if !cp.is_empty() {
+                    Some(cp.to_string())
+                } else if !sp.is_empty() && !entry.name.trim().is_empty() {
+                    Some(
+                        std::path::Path::new(sp)
+                            .join(entry.name.trim())
+                            .to_string_lossy()
+                            .to_string(),
+                    )
+                } else {
+                    None
+                }
+            } else if !sp.is_empty() {
+                Some(sp.to_string())
+            } else {
+                None
+            }
+        };
+
+        // Safety belt: never import a multi-file torrent directly into a watched library root.
+        if files.len() > 1 {
+            if let Some(ref folder) = resolved_output_folder {
+                let norm = folder.trim().trim_end_matches(['\\', '/']).to_lowercase();
+                if watched_roots_lc.contains(&norm) {
+                    failed.push(format!(
+                        "{}: resolved folder '{}' is a watched library root; skipped for safety",
+                        entry.name, folder
+                    ));
+                    continue;
+                }
             }
         }
 
@@ -2559,20 +2615,6 @@ async fn qbt_import_to_builtin(
             }
         }
 
-        // librqbit does NOT append the torrent subfolder when output_folder is Some(...).
-        // For multi-file torrents, qBittorrent's content_path is the actual subfolder root;
-        // for single-file torrents, content_path is the file itself so we use save_path.
-        let resolved_output_folder: Option<String> = {
-            let cp = entry.content_path.trim();
-            let sp = entry.save_path.trim();
-            if !cp.is_empty() && std::path::Path::new(cp).is_dir() {
-                Some(cp.to_string())
-            } else if !sp.is_empty() {
-                Some(sp.to_string())
-            } else {
-                None
-            }
-        };
         let save_path_opt = resolved_output_folder.as_deref();
 
         // If this torrent was previously imported with a mismatched output_folder, replace it (keeping files on disk).
@@ -2663,6 +2705,34 @@ pub fn run() {
             let db_path = data_dir.join("watchflow.db");
             let cache_dir = data_dir.join("cache");
             std::fs::create_dir_all(&cache_dir).ok();
+
+            // Safeguard: keep rolling SQLite backups on startup (most recent 5)
+            if db_path.exists() {
+                if let Ok(meta) = std::fs::metadata(&db_path) {
+                    if meta.len() > 0 {
+                        let backup_dir = data_dir.join("backups");
+                        if std::fs::create_dir_all(&backup_dir).is_ok() {
+                            let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+                            let backup_path = backup_dir.join(format!("watchflow-{}.db", stamp));
+                            let _ = std::fs::copy(&db_path, &backup_path);
+                            if let Ok(entries) = std::fs::read_dir(&backup_dir) {
+                                let mut backups: Vec<_> = entries
+                                    .flatten()
+                                    .map(|e| e.path())
+                                    .filter(|p| {
+                                        p.extension().and_then(|s| s.to_str()) == Some("db")
+                                    })
+                                    .collect();
+                                backups.sort();
+                                while backups.len() > 5 {
+                                    let oldest = backups.remove(0);
+                                    let _ = std::fs::remove_file(oldest);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             let db = Arc::new(Database::init(db_path).expect("failed to initialize sqlite db"));
             let qbt_client = qbittorrent::build_client().expect("failed to build qbt http client");

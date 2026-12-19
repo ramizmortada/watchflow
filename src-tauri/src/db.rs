@@ -1214,6 +1214,20 @@ impl Database {
         let prefix_win = format!("{}\\%", norm);
         let prefix_unix = format!("{}/%", norm);
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        // Never treat a watched folder root as a single torrent's content path
+        let is_watched_root: bool = conn
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM watched_folders
+                    WHERE LOWER(RTRIM(RTRIM(path, '\\'), '/')) = LOWER(?1)
+                )",
+                params![norm],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        if is_watched_root {
+            return Ok(None);
+        }
         conn.query_row(
             "SELECT mi.id, mi.tmdb_id, mi.media_type, mi.title, mi.year, mi.director, mi.genres_json, mi.poster_local_path, mi.rating, mi.runtime
              FROM media_files mf
