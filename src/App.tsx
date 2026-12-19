@@ -2265,7 +2265,14 @@ export function App() {
                   : "space-y-5 pb-12",
               )}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                className={cn(
+                  "flex flex-wrap items-center justify-between gap-2 -mx-6 -mt-6 border-b border-[hsl(var(--border))] px-6 py-3",
+                  viewMode === "table"
+                    ? "shrink-0 bg-[hsl(var(--background))]"
+                    : "sticky -top-6 z-30 bg-[hsl(var(--background))]/95 backdrop-blur-md",
+                )}
+              >
                 {/* Contextual Library Search */}
                 <div className="relative w-64 shrink-0">
                   <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />

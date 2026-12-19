@@ -269,6 +269,38 @@ fn base_url(settings: &AppSettings) -> String {
     }
 }
 
+fn is_local_url(url: &str) -> bool {
+    let lower = url.to_lowercase();
+    lower.contains("://127.0.0.1")
+        || lower.contains("://localhost")
+        || lower.contains("://[::1]")
+}
+
+fn is_qbittorrent_process_running() -> Option<bool> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let out = std::process::Command::new("tasklist")
+            .args(["/FI", "IMAGENAME eq qbittorrent.exe", "/NH"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        let stdout = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        Some(stdout.contains("qbittorrent.exe"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let status = std::process::Command::new("pgrep")
+            .args(["-xi", "qbittorrent"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .ok()?;
+        Some(status.success())
+    }
+}
+
 fn friendly_connect_err(url: &str, err: reqwest::Error) -> String {
     if err.is_timeout() {
         format!(
@@ -276,10 +308,17 @@ fn friendly_connect_err(url: &str, err: reqwest::Error) -> String {
             url
         )
     } else if err.is_connect() {
-        format!(
-            "Could not connect to qBittorrent at {}. Make sure qBittorrent is running and WebUI is enabled in Tools -> Options -> Web UI.",
-            url
-        )
+        if is_local_url(url) && is_qbittorrent_process_running() == Some(false) {
+            format!(
+                "qBittorrent is closed. Make sure qBittorrent is running, or configure qBittorrent in Settings ({}).",
+                url
+            )
+        } else {
+            format!(
+                "Could not connect to qBittorrent at {}. Make sure qBittorrent is running and WebUI is enabled in Tools -> Options -> Web UI.",
+                url
+            )
+        }
     } else {
         format!("qBittorrent request failed: {}", err)
     }

@@ -1261,22 +1261,39 @@ async fn check_availability_internal(
                     false
                 }
             } else {
-                yts::search_movies(&yts_base, &item.title, None, Some("relevance"), Some(6))
-                    .await
-                    .map(|movies| {
-                        movies.into_iter().any(|m| {
-                            let m_norm = normalize_match_str(&m.title);
-                            let t_ok = (!target_norm.is_empty() && m_norm.contains(&target_norm))
-                                || (!m_norm.is_empty() && target_norm.contains(&m_norm));
-                            let y_ok = item.year.map(|y| (m.year - y).abs() <= 1).unwrap_or(true);
-                            let has_good_torrent = m
-                                .torrents
-                                .iter()
-                                .any(|t| !is_cam_or_ts_release(&m.title, &t.torrent_type, &t.quality));
-                            t_ok && y_ok && has_good_torrent
+                let has_good_torrent = |m: &YtsMovie| {
+                    m.torrents
+                        .iter()
+                        .any(|t| !is_cam_or_ts_release(&m.title, &t.torrent_type, &t.quality))
+                };
+                let imdb_id = tmdb::get_imdb_id(&tmdb_key, item.tmdb_id, "movie").await;
+                let mut found_by_imdb = false;
+                if let Some(ref id) = imdb_id {
+                    found_by_imdb = yts::search_movies(&yts_base, id, None, Some("relevance"), Some(6))
+                        .await
+                        .map(|movies| {
+                            movies
+                                .into_iter()
+                                .any(|m| m.imdb_code.eq_ignore_ascii_case(id) && has_good_torrent(&m))
                         })
-                    })
-                    .unwrap_or(false)
+                        .unwrap_or(false);
+                }
+                if found_by_imdb {
+                    true
+                } else {
+                    yts::search_movies(&yts_base, &item.title, None, Some("relevance"), Some(6))
+                        .await
+                        .map(|movies| {
+                            movies.into_iter().any(|m| {
+                                let m_norm = normalize_match_str(&m.title);
+                                let t_ok = (!target_norm.is_empty() && m_norm.contains(&target_norm))
+                                    || (!m_norm.is_empty() && target_norm.contains(&m_norm));
+                                let y_ok = item.year.map(|y| (m.year - y).abs() <= 1).unwrap_or(true);
+                                t_ok && y_ok && has_good_torrent(&m)
+                            })
+                        })
+                        .unwrap_or(false)
+                }
             };
 
             if include_qbt_plugins && !available && !target_norm.is_empty() {
@@ -1682,6 +1699,13 @@ async fn search_subtitles(
 }
 
 #[tauri::command]
+fn list_downloaded_subtitles(
+    file_path: String,
+) -> std::collections::HashMap<String, String> {
+    subtitles::list_downloaded_subtitles(&file_path)
+}
+
+#[tauri::command]
 async fn download_subtitle(
     state: State<'_, AppState>,
     media_id: Option<i64>,
@@ -1760,49 +1784,82 @@ async fn search_torrents_for_title(
 
     // Movie -> YTS + enabled qBittorrent search plugins
     let mut out = Vec::new();
-    let yts_query = override_q.as_deref().unwrap_or(&title);
-    if let Ok(movies) = yts::search_movies(
-        &settings.yts_base_url,
-        yts_query,
-        None,
-        Some("relevance"),
-        Some(20),
-    )
-    .await
-    {
-        let target_lc = title.trim().to_lowercase();
-        let matched_movies: Vec<_> = movies
-            .into_iter()
-            .filter(|m| {
-                let title_ok = m.title.to_lowercase().contains(&target_lc)
-                    || target_lc.contains(&m.title.to_lowercase());
-                let year_ok = year.map(|y| (m.year - y).abs() <= 1).unwrap_or(true);
-                title_ok && year_ok
-            })
-            .take(3)
-            .collect();
-
-        for m in matched_movies {
-            for t in m.torrents {
-                out.push(UnifiedTorrentOption {
-                    title: format!("{} ({})", m.title, m.year),
-                    quality: t.quality,
-                    torrent_type: t.torrent_type,
-                    size: t.size,
-                    seeds: t.seeds,
-                    peers: t.peers,
-                    magnet: t.magnet,
-                    torrent_url: if t.torrent_url.trim().is_empty() {
-                        None
-                    } else {
-                        Some(t.torrent_url)
-                    },
-                    hash: t.hash,
-                    season: None,
-                    episode: None,
-                    source: "yts".to_string(),
-                });
+    let mut matched_movies: Vec<YtsMovie> = Vec::new();
+    if let Some(ref cq) = override_q {
+        if let Ok(movies) = yts::search_movies(
+            &settings.yts_base_url,
+            cq,
+            None,
+            Some("relevance"),
+            Some(20),
+        )
+        .await
+        {
+            matched_movies = movies.into_iter().take(5).collect();
+        }
+    } else {
+        if let Some(imdb_id) = tmdb::get_imdb_id(&settings.tmdb_api_key, tmdb_id, "movie").await {
+            if let Ok(movies) = yts::search_movies(
+                &settings.yts_base_url,
+                &imdb_id,
+                None,
+                Some("relevance"),
+                Some(20),
+            )
+            .await
+            {
+                matched_movies = movies
+                    .into_iter()
+                    .filter(|m| m.imdb_code.eq_ignore_ascii_case(&imdb_id))
+                    .take(3)
+                    .collect();
             }
+        }
+        if matched_movies.is_empty() {
+            if let Ok(movies) = yts::search_movies(
+                &settings.yts_base_url,
+                &title,
+                None,
+                Some("relevance"),
+                Some(20),
+            )
+            .await
+            {
+                let target_lc = title.trim().to_lowercase();
+                matched_movies = movies
+                    .into_iter()
+                    .filter(|m| {
+                        let title_ok = m.title.to_lowercase().contains(&target_lc)
+                            || target_lc.contains(&m.title.to_lowercase());
+                        let year_ok = year.map(|y| (m.year - y).abs() <= 1).unwrap_or(true);
+                        title_ok && year_ok
+                    })
+                    .take(3)
+                    .collect();
+            }
+        }
+    }
+
+    for m in matched_movies {
+        for t in m.torrents {
+            out.push(UnifiedTorrentOption {
+                title: format!("{} ({})", m.title, m.year),
+                quality: t.quality,
+                torrent_type: t.torrent_type,
+                size: t.size,
+                seeds: t.seeds,
+                peers: t.peers,
+                magnet: t.magnet,
+                torrent_url: if t.torrent_url.trim().is_empty() {
+                    None
+                } else {
+                    Some(t.torrent_url)
+                },
+                hash: t.hash,
+                season: None,
+                episode: None,
+                source: "yts".to_string(),
+            });
         }
     }
 
@@ -2370,6 +2427,7 @@ pub fn run() {
             get_launch_at_startup,
             set_launch_at_startup,
             search_subtitles,
+            list_downloaded_subtitles,
             download_subtitle,
             start_torrent_stream,
             stream_existing_torrent,

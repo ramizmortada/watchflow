@@ -7,6 +7,7 @@ import {
   ArrowUpDown,
   Check,
   CheckCircle2,
+  CheckSquare,
   Download,
   Film,
   FolderOpen,
@@ -243,7 +244,26 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
   const [togglingTorrents, setTogglingTorrents] = useState<
     Record<string, "pausing" | "resuming">
   >({});
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedHashes, setSelectedHashes] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const streamLaunchedRef = useRef<string | null>(null);
+
+  function clearSelection() {
+    setSelectionMode(false);
+    setSelectedHashes(new Set());
+  }
+
+  function toggleSelectHash(hash: string) {
+    setSelectedHashes((prev) => {
+      const next = new Set(prev);
+      if (next.has(hash)) next.delete(hash);
+      else next.add(hash);
+      return next;
+    });
+    if (!selectionMode) setSelectionMode(true);
+  }
 
   useEffect(() => {
     if (!streamSession) return;
@@ -497,24 +517,107 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
     }
   }
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && selectionMode && !bulkDeleteOpen && !deleteTarget) {
+        clearSelection();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectionMode, bulkDeleteOpen, deleteTarget]);
+
+  const activeDeleteTargets: TorrentItem[] = bulkDeleteOpen
+    ? torrents.filter((t) => selectedHashes.has(t.hash))
+    : deleteTarget
+      ? [deleteTarget]
+      : [];
+  const deleteDialogOpen = activeDeleteTargets.length > 0;
+  const anyDeleteInLibrary = activeDeleteTargets.some((t) => t.media_item_id !== null);
+
+  function closeDeleteDialog() {
+    if (deleting) return;
+    setDeleteTarget(null);
+    setBulkDeleteOpen(false);
+  }
+
+  async function handleBulkResume() {
+    const targets = torrents.filter((t) => selectedHashes.has(t.hash));
+    if (targets.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    setActionError(null);
+    try {
+      const hashes = targets.map((t) => t.hash);
+      const paths = targets
+        .map((t) => t.content_path || t.save_path)
+        .filter((p): p is string => Boolean(p));
+      await api.qbtResumeTorrents(hashes, paths.length > 0 ? paths : undefined);
+      setToast(`Resumed ${targets.length} ${targets.length === 1 ? "download" : "downloads"}`);
+      setTimeout(() => {
+        void refetchTorrents();
+      }, 600);
+    } catch (err) {
+      setActionError(String(err));
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBulkPause() {
+    const targets = torrents.filter((t) => selectedHashes.has(t.hash));
+    if (targets.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    setActionError(null);
+    try {
+      await api.qbtPauseTorrents(targets.map((t) => t.hash));
+      setToast(`Paused ${targets.length} ${targets.length === 1 ? "download" : "downloads"}`);
+      setTimeout(() => {
+        void refetchTorrents();
+      }, 600);
+    } catch (err) {
+      setActionError(String(err));
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   async function handleConfirmDelete() {
-    if (!deleteTarget) return;
+    if (activeDeleteTargets.length === 0) return;
     if (!removeFromQbt && !removeFromLibrary) return;
     setDeleting(true);
     setActionError(null);
     try {
-      if (removeFromLibrary && deleteTarget.media_item_id !== null) {
-        await api.removeMediaItems([deleteTarget.media_item_id], false);
-        queryClient.invalidateQueries({ queryKey: ["media-list"] });
-        queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+      if (removeFromLibrary) {
+        const mediaIds = Array.from(
+          new Set(
+            activeDeleteTargets
+              .map((t) => t.media_item_id)
+              .filter((id): id is number => id !== null && id !== undefined),
+          ),
+        );
+        if (mediaIds.length > 0) {
+          await api.removeMediaItems(mediaIds, false);
+          queryClient.invalidateQueries({ queryKey: ["media-list"] });
+          queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+        }
       }
       if (removeFromQbt) {
-        await api.qbtDeleteTorrents([deleteTarget.hash], deleteFiles);
+        await api.qbtDeleteTorrents(
+          activeDeleteTargets.map((t) => t.hash),
+          deleteFiles,
+        );
       }
+      const removedCount = activeDeleteTargets.length;
+      const wasBulk = bulkDeleteOpen;
       setDeleteTarget(null);
+      setBulkDeleteOpen(false);
       setRemoveFromQbt(true);
       setRemoveFromLibrary(false);
       setDeleteFiles(false);
+      if (wasBulk) {
+        clearSelection();
+        setToast(`Removed ${removedCount} ${removedCount === 1 ? "download" : "downloads"}`);
+      }
       await refetchTorrents();
     } catch (err) {
       setActionError(String(err));
@@ -743,6 +846,83 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
     <div className="space-y-5 pb-12">
       <Toast message={toast} />
 
+      {/* Floating Multi-Action Bar */}
+      {selectionMode && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed bottom-5 left-1/2 z-40 flex max-w-[95vw] -translate-x-1/2 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 py-2 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+        >
+          <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-[hsl(var(--primary))]/15 px-2 font-mono text-xs font-semibold text-[hsl(var(--primary))] tabular-nums">
+            {selectedHashes.size}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              const allVisibleSelected =
+                sortedTorrents.length > 0 &&
+                sortedTorrents.every((t) => selectedHashes.has(t.hash));
+              if (allVisibleSelected) {
+                setSelectedHashes(new Set());
+              } else {
+                setSelectedHashes(new Set(sortedTorrents.map((t) => t.hash)));
+              }
+            }}
+          >
+            {sortedTorrents.length > 0 &&
+            sortedTorrents.every((t) => selectedHashes.has(t.hash))
+              ? "Clear"
+              : "Select All"}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={selectedHashes.size === 0 || bulkBusy}
+            onClick={handleBulkResume}
+          >
+            {bulkBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Play className="h-3.5 w-3.5" />
+            )}
+            Resume / Start
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={selectedHashes.size === 0 || bulkBusy}
+            onClick={handleBulkPause}
+          >
+            <Pause className="h-3.5 w-3.5" />
+            Pause
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={selectedHashes.size === 0 || bulkBusy}
+            onClick={() => {
+              setDeleteTarget(null);
+              setRemoveFromQbt(true);
+              setRemoveFromLibrary(false);
+              setDeleteFiles(false);
+              setBulkDeleteOpen(true);
+            }}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Remove
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={clearSelection}
+            aria-label="Exit selection mode"
+            title="Done selecting"
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
+
       {actionError && (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
           {actionError}
@@ -859,6 +1039,19 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
             <div className="flex items-center gap-2">
               <Button
                 type="button"
+                variant={selectionMode ? "secondary" : "outline"}
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (selectionMode) clearSelection();
+                  else setSelectionMode(true);
+                }}
+              >
+                <CheckSquare className="h-3.5 w-3.5" />
+                {selectionMode ? "Done Selecting" : "Select"}
+              </Button>
+              <Button
+                type="button"
                 variant="outline"
                 size="sm"
                 onClick={openMagnetDialog}
@@ -892,7 +1085,11 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
             <div className="mx-auto max-w-lg rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-8 text-center space-y-4">
               <Download className="mx-auto h-8 w-8 text-[hsl(var(--muted-foreground))]" />
               <div className="space-y-1">
-                <h3 className="text-sm font-medium">qBittorrent not connected</h3>
+                <h3 className="text-sm font-medium">
+                  {String(torrentsError).toLowerCase().includes("qBittorrent is closed".toLowerCase())
+                    ? "qBittorrent is not running"
+                    : "qBittorrent not connected"}
+                </h3>
                 <p className="text-xs text-[hsl(var(--muted-foreground))]">
                   {String(torrentsError)}
                 </p>
@@ -932,6 +1129,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                 const paused = isPausedState(item.state);
                 const speed = formatSpeed(item.dlspeed);
                 const eta = formatEta(item.eta);
+                const selected = selectedHashes.has(item.hash);
 
                 return (
                   <div
@@ -940,14 +1138,27 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                       e.preventDefault();
                       setCtxMenu({ x: e.clientX, y: e.clientY, item });
                     }}
-                    className="group flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] transition-colors hover:border-white/20"
+                    className={cn(
+                      "group flex flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))] transition-colors",
+                      selected
+                        ? "border-[hsl(var(--primary))] ring-2 ring-[hsl(var(--primary))]/60"
+                        : "border-[hsl(var(--border))] hover:border-white/20",
+                    )}
                   >
                     {/* Poster */}
                     <div
-                      onClick={() => openTorrentTitlePage(item)}
+                      onClick={(e) => {
+                        if (e.ctrlKey || e.metaKey || selectionMode) {
+                          e.preventDefault();
+                          toggleSelectHash(item.hash);
+                          return;
+                        }
+                        openTorrentTitlePage(item);
+                      }}
                       className={cn(
                         "relative aspect-[2/3] w-full overflow-hidden bg-zinc-900",
-                        ((item.media_item_id && onOpenMedia) ||
+                        (selectionMode ||
+                          (item.media_item_id && onOpenMedia) ||
                           (item.is_media && item.tmdb_id && onOpenDiscoverDetail)) &&
                           "cursor-pointer",
                       )}
@@ -979,6 +1190,24 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                       {/* Top badges */}
                       <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-1">
                         <div className="flex flex-wrap items-center gap-1">
+                          {(selectionMode || selected) && (
+                            <button
+                              type="button"
+                              aria-label={selected ? "Deselect download" : "Select download"}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleSelectHash(item.hash);
+                              }}
+                              className={cn(
+                                "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer",
+                                selected
+                                  ? "border-[hsl(var(--primary))] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
+                                  : "border-white/50 bg-black/70 text-transparent hover:border-white",
+                              )}
+                            >
+                              <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+                            </button>
+                          )}
                           <MediaTypeBadge
                             mediaType={
                               !item.is_media && item.media_type === "game"
@@ -1041,10 +1270,18 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                     <div className="flex flex-1 flex-col justify-between p-3 space-y-2.5">
                       <div>
                         <h3
-                          onClick={() => openTorrentTitlePage(item)}
+                          onClick={(e) => {
+                            if (e.ctrlKey || e.metaKey || selectionMode) {
+                              e.preventDefault();
+                              toggleSelectHash(item.hash);
+                              return;
+                            }
+                            openTorrentTitlePage(item);
+                          }}
                           className={cn(
                             "text-sm font-medium leading-tight text-[hsl(var(--foreground))] line-clamp-1",
-                            ((item.media_item_id && onOpenMedia) ||
+                            (selectionMode ||
+                              (item.media_item_id && onOpenMedia) ||
                               (item.is_media && item.tmdb_id && onOpenDiscoverDetail)) &&
                               "cursor-pointer hover:text-[hsl(var(--primary))]",
                           )}
@@ -1424,17 +1661,21 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
         </DialogContent>
       </Dialog>
 
-      {/* Delete Torrent Dialog */}
+      {/* Delete Torrent Dialog (Single or Bulk) */}
       <Dialog
-        open={!!deleteTarget}
-        onOpenChange={(o) => !o && !deleting && setDeleteTarget(null)}
+        open={deleteDialogOpen}
+        onOpenChange={(o) => !o && closeDeleteDialog()}
       >
         <DialogContent
           className="max-w-md p-6"
-          onClose={() => !deleting && setDeleteTarget(null)}
+          onClose={closeDeleteDialog}
         >
           <DialogHeader className="mb-4">
-            <DialogTitle>Remove &ldquo;{deleteTarget?.title}&rdquo;</DialogTitle>
+            <DialogTitle>
+              {activeDeleteTargets.length === 1
+                ? <>Remove &ldquo;{activeDeleteTargets[0].title}&rdquo;</>
+                : `Remove ${activeDeleteTargets.length} downloads`}
+            </DialogTitle>
             <DialogDescription>
               Choose what you want to remove.
             </DialogDescription>
@@ -1455,12 +1696,14 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
               <div>
                 <div className="font-medium">Remove from qBittorrent</div>
                 <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                  Stops and removes this transfer from qBittorrent.
+                  {activeDeleteTargets.length === 1
+                    ? "Stops and removes this transfer from qBittorrent."
+                    : `Stops and removes ${activeDeleteTargets.length} transfers from qBittorrent.`}
                 </div>
               </div>
             </label>
 
-            {deleteTarget?.media_item_id !== null && deleteTarget?.media_item_id !== undefined && (
+            {anyDeleteInLibrary && (
               <label className="flex items-start gap-2.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-3 text-sm cursor-pointer">
                 <input
                   type="checkbox"
@@ -1471,7 +1714,9 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                 <div>
                   <div className="font-medium">Remove from Watchflow Library</div>
                   <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                    Removes the title from your Watchflow library.
+                    {activeDeleteTargets.length === 1
+                      ? "Removes the title from your Watchflow library."
+                      : "Removes the matching titles from your Watchflow library."}
                   </div>
                 </div>
               </label>
@@ -1508,7 +1753,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                 disabled={deleting}
                 onClick={() => {
                   setRemoveFromQbt(true);
-                  if (deleteTarget?.media_item_id !== null) {
+                  if (anyDeleteInLibrary) {
                     setRemoveFromLibrary(true);
                   }
                   setDeleteFiles(true);
@@ -1521,7 +1766,7 @@ function DownloadsViewInner({ mediaType = "all", searchText, onSearchChange, onO
                   type="button"
                   variant="outline"
                   disabled={deleting}
-                  onClick={() => setDeleteTarget(null)}
+                  onClick={closeDeleteDialog}
                 >
                   Cancel
                 </Button>

@@ -257,7 +257,7 @@ export function MediaDetailView({
   }, [qbtTorrents, discoverTarget]);
   const effectiveMediaId = mediaId ?? discoverTarget?.inLibraryId ?? torrentLibraryId ?? null;
   const downloadSectionRef = useRef<HTMLDivElement>(null);
-  const [activeSectionTab, setActiveSectionTab] = useState<"episodes" | "active" | "downloads">(
+  const [activeSectionTab, setActiveSectionTab] = useState<"episodes" | "active" | "downloads" | "subtitles">(
     mediaId !== null || discoverTarget?.inLibraryId != null || discoverTarget?.mediaType === "tv"
       ? "episodes"
       : "downloads",
@@ -283,6 +283,7 @@ export function MediaDetailView({
   } | null>(null);
   const [subActiveLangTab, setSubActiveLangTab] = useState<string>("all");
   const [downloadingSubId, setDownloadingSubId] = useState<string | null>(null);
+  const [savedSubPaths, setSavedSubPaths] = useState<Record<string, string>>({});
   const subtitleSectionRef = useRef<HTMLDivElement>(null);
   const autoSubAttemptedRef = useRef<number | null>(null);
 
@@ -578,11 +579,6 @@ export function MediaDetailView({
     [inProgressTorrents],
   );
 
-  const matchingTorrentHashSet = useMemo(
-    () => new Set(matchingTorrents.map((t) => t.hash.toLowerCase())),
-    [matchingTorrents],
-  );
-
   const activeTorrentPaused = useMemo(() => {
     if (!activeTorrent) return false;
     return isTorrentPaused(activeTorrent.state);
@@ -714,6 +710,7 @@ export function MediaDetailView({
     enabled:
       Boolean(activeSubFilePath && (tmdbId !== null || item?.tmdb_id || mediaType === "movie")) &&
       (showSubtitlesPicker ||
+        activeSectionTab === "subtitles" ||
         Boolean(
           item &&
             mediaType === "movie" &&
@@ -721,6 +718,16 @@ export function MediaDetailView({
             !item?.has_subtitles,
         )),
     staleTime: 5 * 60 * 1000,
+  });
+
+  const {
+    data: downloadedSubtitles = {},
+    refetch: refetchDownloadedSubtitles,
+  } = useQuery({
+    queryKey: ["downloaded-subtitles", activeSubFilePath],
+    queryFn: () => api.listDownloadedSubtitles(activeSubFilePath!),
+    enabled: Boolean((showSubtitlesPicker || activeSectionTab === "subtitles") && activeSubFilePath),
+    staleTime: 10 * 1000,
   });
 
   const subtitleLanguageTabs = useMemo(() => {
@@ -992,9 +999,7 @@ export function MediaDetailView({
   }, [seasonEpisodeFiltered]);
 
   const filteredOptions = useMemo(() => {
-    let base = seasonEpisodeFiltered.filter(
-      (o) => !o.hash || !matchingTorrentHashSet.has(o.hash.toLowerCase()),
-    );
+    let base = seasonEpisodeFiltered;
     if (selectedProvider !== "all") {
       base = base.filter((o) => o.source.toLowerCase() === selectedProvider);
     }
@@ -1004,7 +1009,7 @@ export function MediaDetailView({
       );
     }
     return base;
-  }, [seasonEpisodeFiltered, selectedProvider, selectedQuality, matchingTorrentHashSet]);
+  }, [seasonEpisodeFiltered, selectedProvider, selectedQuality]);
 
   const hasActiveTorrentFilters =
     selectedProvider !== "all" ||
@@ -1212,7 +1217,8 @@ export function MediaDetailView({
     .sort((a, b) => (a.episode ?? 9999) - (b.episode ?? 9999));
 
   const hasEpisodesTab = mediaType === "tv" || (isInLibrary && files.length > 0);
-  const resolvedSectionTab: "episodes" | "active" | "downloads" =
+  const hasSubtitlesTab = Boolean(activeSubFilePath);
+  const resolvedSectionTab: "episodes" | "active" | "downloads" | "subtitles" =
     activeSectionTab === "episodes" && !hasEpisodesTab
       ? inProgressTorrents.length > 0
         ? "active"
@@ -1221,7 +1227,13 @@ export function MediaDetailView({
         ? hasEpisodesTab
           ? "episodes"
           : "downloads"
-        : activeSectionTab;
+        : activeSectionTab === "subtitles" && !hasSubtitlesTab
+          ? hasEpisodesTab
+            ? "episodes"
+            : inProgressTorrents.length > 0
+              ? "active"
+              : "downloads"
+          : activeSectionTab;
 
   return (
     <div className="pb-12">
@@ -1336,12 +1348,8 @@ export function MediaDetailView({
                               label: title,
                             });
                             setShowSubtitlesPicker(true);
-                            setTimeout(() => {
-                              subtitleSectionRef.current?.scrollIntoView({
-                                behavior: "smooth",
-                                block: "start",
-                              });
-                            }, 50);
+                            userPickedTabRef.current = true;
+                            setActiveSectionTab("subtitles");
                           } else {
                             setShowSubtitlesPicker(false);
                           }
@@ -1652,6 +1660,7 @@ export function MediaDetailView({
           onChange={(next) => {
             userPickedTabRef.current = true;
             if (next === "downloads") setShowDownloadOptions(true);
+            if (next === "subtitles") setShowSubtitlesPicker(true);
             setActiveSectionTab(next);
           }}
           items={[
@@ -1681,6 +1690,16 @@ export function MediaDetailView({
               Icon: Layers,
               count: options.length > 0 ? options.length : undefined,
             },
+            ...(hasSubtitlesTab
+              ? [
+                  {
+                    id: "subtitles" as const,
+                    label: "Subtitles",
+                    Icon: Subtitles,
+                    count: subtitleOptions.length > 0 ? subtitleOptions.length : undefined,
+                  },
+                ]
+              : []),
           ]}
         />
       </div>
@@ -1927,12 +1946,8 @@ export function MediaDetailView({
                                     episode: ep.episode_number,
                                   });
                                   setShowSubtitlesPicker(true);
-                                  setTimeout(() => {
-                                    subtitleSectionRef.current?.scrollIntoView({
-                                      behavior: "smooth",
-                                      block: "start",
-                                    });
-                                  }, 50);
+                                  userPickedTabRef.current = true;
+                                  setActiveSectionTab("subtitles");
                                 }}
                                 className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--muted-foreground))] transition hover:text-[hsl(var(--foreground))] cursor-pointer"
                               >
@@ -2187,8 +2202,9 @@ export function MediaDetailView({
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Episode / File</th>
                   <th className="px-3 py-2.5 font-medium">Quality</th>
+                  <th className="px-3 py-2.5 font-medium">Size</th>
+                  <th className="px-3 py-2.5 font-medium">Duration</th>
                   <th className="px-3 py-2.5 font-medium w-56">Progress</th>
-                  <th className="px-3 py-2.5 font-medium">Status</th>
                   <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                 </tr>
               </thead>
@@ -2196,7 +2212,7 @@ export function MediaDetailView({
                 {filteredInProgressTorrents.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={5}
+                      colSpan={6}
                       className="px-4 py-8 text-center text-xs text-[hsl(var(--muted-foreground))]"
                     >
                       No active downloads match the current filters.
@@ -2236,8 +2252,7 @@ export function MediaDetailView({
                             </span>
                           </div>
                           <div className="mt-0.5 text-[11px] text-[hsl(var(--muted-foreground))] tabular-nums">
-                            {formatBytes(t.size)}
-                            {t.num_seeds > 0 ? ` · ${t.num_seeds} seeds` : ""}
+                            {t.num_seeds > 0 ? `${t.num_seeds} seeds` : t.state}
                           </div>
                         </td>
                         <td className="px-3 py-3">
@@ -2246,6 +2261,16 @@ export function MediaDetailView({
                           ) : (
                             <span className="text-xs text-[hsl(var(--muted-foreground))]">—</span>
                           )}
+                        </td>
+                        <td className="px-3 py-3 text-xs text-[hsl(var(--muted-foreground))] tabular-nums whitespace-nowrap">
+                          {t.size > 0 ? formatBytes(t.size) : "—"}
+                        </td>
+                        <td className="px-3 py-3 text-xs text-[hsl(var(--muted-foreground))] tabular-nums whitespace-nowrap">
+                          {t.runtime && t.runtime > 0
+                            ? formatDuration(t.runtime)
+                            : runtime && runtime > 0
+                              ? formatDuration(runtime)
+                              : "—"}
                         </td>
                         <td className="px-3 py-3">
                           <div className="space-y-1.5">
@@ -2271,18 +2296,6 @@ export function MediaDetailView({
                               />
                             </div>
                           </div>
-                        </td>
-                        <td className="px-3 py-3">
-                          <Badge
-                            variant="outline"
-                            className={cn(
-                              isPaused
-                                ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                                : "border-sky-500/40 bg-sky-500/15 text-sky-300",
-                            )}
-                          >
-                            {isPaused ? "Paused" : "Downloading"}
-                          </Badge>
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center justify-end gap-1.5">
@@ -2354,12 +2367,8 @@ export function MediaDetailView({
                                       label: title,
                                     });
                                     setShowSubtitlesPicker(true);
-                                    setTimeout(() => {
-                                      subtitleSectionRef.current?.scrollIntoView({
-                                        behavior: "smooth",
-                                        block: "start",
-                                      });
-                                    }, 50);
+                                    userPickedTabRef.current = true;
+                                    setActiveSectionTab("subtitles");
                                   }}
                                 >
                                   <Subtitles className="h-3.5 w-3.5" />
@@ -2805,7 +2814,7 @@ export function MediaDetailView({
         </div>
       )}
 
-      {showSubtitlesPicker && activeSubFilePath && (
+      {resolvedSectionTab === "subtitles" && activeSubFilePath && (
         <div
           ref={subtitleSectionRef}
           className="space-y-4"
@@ -2864,21 +2873,34 @@ export function MediaDetailView({
                 .
               </div>
             ) : (
-              <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
-                {filteredSubtitles.map((sub: SubtitleOption, idx: number) => (
+              <div className="space-y-2">
+                {filteredSubtitles.map((sub: SubtitleOption, idx: number) => {
+                  const downloadedPath =
+                    savedSubPaths[sub.id] ??
+                    downloadedSubtitles[sub.language.toLowerCase()] ??
+                    null;
+                  const isDownloaded = Boolean(downloadedPath);
+                  return (
                   <div
                     key={sub.id}
                     className={cn(
                       "flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 transition",
-                      idx === 0
-                        ? "border-emerald-500/35 bg-emerald-500/[0.06]"
-                        : "border-[hsl(var(--border))] bg-[hsl(var(--background))]/40",
+                      isDownloaded
+                        ? "border-sky-500/35 bg-sky-500/[0.06]"
+                        : idx === 0
+                          ? "border-emerald-500/35 bg-emerald-500/[0.06]"
+                          : "border-[hsl(var(--border))] bg-[hsl(var(--background))]/40",
                     )}
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="secondary">{sub.language}</Badge>
-                        {idx === 0 && (
+                        {isDownloaded && (
+                          <Badge variant="outline" className="border-sky-500/40 bg-sky-500/15 text-sky-300">
+                            Downloaded
+                          </Badge>
+                        )}
+                        {idx === 0 && !isDownloaded && (
                           <Badge variant="success">Best Match</Badge>
                         )}
                         {sub.is_hi && (
@@ -2890,6 +2912,17 @@ export function MediaDetailView({
                       </div>
                     </div>
 
+                    {isDownloaded && downloadedPath ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => api.openInExplorer(downloadedPath)}
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        Show in Folder
+                      </Button>
+                    ) : (
                     <Button
                       type="button"
                       size="sm"
@@ -2906,7 +2939,8 @@ export function MediaDetailView({
                             season: subtitleTarget?.season ?? null,
                             episode: subtitleTarget?.episode ?? null,
                           });
-                          await refresh();
+                          setSavedSubPaths((prev) => ({ ...prev, [sub.id]: saved }));
+                          await Promise.all([refresh(), refetchDownloadedSubtitles()]);
                           showToast(`Saved subtitle: ${saved.split(/[\\/]/).pop()}`);
                         } catch (err) {
                           showToast(err instanceof Error ? err.message : String(err));
@@ -2922,8 +2956,10 @@ export function MediaDetailView({
                       )}
                       Download
                     </Button>
+                    )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

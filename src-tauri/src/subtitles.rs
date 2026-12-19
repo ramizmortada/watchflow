@@ -293,14 +293,77 @@ fn clean_video_path_str(video_file_path: &str) -> &str {
     }
 }
 
+fn is_video_file(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_lowercase())
+            .as_deref(),
+        Some("mkv" | "mp4" | "avi" | "mov" | "wmv" | "m4v" | "webm" | "ts" | "m2ts")
+    )
+}
+
+fn find_largest_video_in_dir(dir: &Path) -> Option<std::path::PathBuf> {
+    let mut best_regular: Option<(u64, std::path::PathBuf)> = None;
+    let mut best_sample: Option<(u64, std::path::PathBuf)> = None;
+    let mut stack = vec![dir.to_path_buf()];
+
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let raw_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            let clean_str = clean_video_path_str(&path.to_string_lossy()).to_string();
+            let clean_path = Path::new(&clean_str);
+            if !is_video_file(clean_path) {
+                continue;
+            }
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            let target = if raw_name.contains("sample") {
+                &mut best_sample
+            } else {
+                &mut best_regular
+            };
+            if target.as_ref().map(|(s, _)| size > *s).unwrap_or(true) {
+                *target = Some((size, clean_path.to_path_buf()));
+            }
+        }
+    }
+
+    best_regular.or(best_sample).map(|(_, p)| p)
+}
+
+/// Resolves a video file path, including when given a movie folder (such as qBittorrent's
+/// `content_path`). For directories, returns the largest video file inside so subtitles are
+/// always saved inside the folder that contains the film file.
+pub fn resolve_video_file_path(video_file_path: &str) -> std::path::PathBuf {
+    let cleaned = clean_video_path_str(video_file_path);
+    let path = Path::new(cleaned);
+    if path.is_dir() {
+        if let Some(found) = find_largest_video_in_dir(path) {
+            return found;
+        }
+    }
+    path.to_path_buf()
+}
+
 fn write_subtitle_next_to_video(
     video_file_path: &str,
     language: &str,
     ext: &str,
     bytes: &[u8],
 ) -> Result<String, String> {
-    let cleaned = clean_video_path_str(video_file_path);
-    let video_path = Path::new(cleaned);
+    let video_path = resolve_video_file_path(video_file_path);
     let parent = video_path
         .parent()
         .ok_or_else(|| "Invalid video file path".to_string())?;
@@ -320,12 +383,60 @@ fn write_subtitle_next_to_video(
     Ok(out_path.to_string_lossy().to_string())
 }
 
+pub fn list_downloaded_subtitles(
+    video_file_path: &str,
+) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    let video_path = resolve_video_file_path(video_file_path);
+    let Some(parent) = video_path.parent() else {
+        return map;
+    };
+    let Some(stem) = video_path.file_stem().and_then(|s| s.to_str()) else {
+        return map;
+    };
+    let stem_lc = stem.to_lowercase();
+
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return map;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()) else {
+            continue;
+        };
+        if !matches!(ext.as_str(), "srt" | "ass" | "vtt") {
+            continue;
+        }
+        let Some(file_stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let file_stem_lc = file_stem.to_lowercase();
+        if file_stem_lc == stem_lc {
+            // Untracked/generic subtitle matching video name directly
+            map.entry("unknown".to_string())
+                .or_insert_with(|| path.to_string_lossy().to_string());
+        } else if let Some(rest) = file_stem_lc.strip_prefix(&format!("{}.", stem_lc)) {
+            let code = lang_code(rest);
+            let key = if code != "sub" {
+                lang_display_name(code).to_lowercase()
+            } else {
+                rest.to_string()
+            };
+            map.entry(key)
+                .or_insert_with(|| path.to_string_lossy().to_string());
+        }
+    }
+    map
+}
+
 pub fn find_preferred_subtitle_on_disk(
     video_file_path: &str,
     subtitle_language: &str,
 ) -> Option<String> {
-    let cleaned = clean_video_path_str(video_file_path);
-    let video_path = Path::new(cleaned);
+    let video_path = resolve_video_file_path(video_file_path);
     let parent = video_path.parent()?;
     let stem = video_path.file_stem()?.to_str()?;
 
@@ -355,8 +466,8 @@ pub async fn auto_download_for_file(
     if subdl_api_key.trim().is_empty() || (tmdb_id.is_none() && imdb_id.is_none()) {
         return Vec::new();
     }
-    let cleaned = clean_video_path_str(video_file_path);
-    let video_path = Path::new(cleaned);
+    let video_path = resolve_video_file_path(video_file_path);
+    let cleaned = video_path.to_string_lossy().to_string();
     let Some(parent) = video_path.parent() else {
         return Vec::new();
     };
@@ -416,7 +527,7 @@ pub async fn auto_download_for_file(
 
         if let Some(best) = list.into_iter().next() {
             if let Ok(saved) =
-                download_subdl_subtitle(&best.download_url, cleaned, &lang, season, episode).await
+                download_subdl_subtitle(&best.download_url, &cleaned, &lang, season, episode).await
             {
                 saved_paths.push(saved);
                 if download_mode == "fallback" {

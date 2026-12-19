@@ -91,6 +91,11 @@ fn build_magnet(hash: &str, title: &str, year: i32, quality: &str) -> String {
     magnet
 }
 
+fn is_imdb_id(q: &str) -> bool {
+    let q = q.trim();
+    q.len() > 2 && q.starts_with("tt") && q[2..].bytes().all(|b| b.is_ascii_digit())
+}
+
 fn relevance_score(title: &str, query: &str, max_seeds: i64) -> (i32, i64) {
     let t = title.to_lowercase();
     let q = query.trim().to_lowercase();
@@ -220,7 +225,7 @@ pub async fn search_movies(
         })
         .collect();
 
-    if !q.is_empty() && sort_by.unwrap_or("relevance") == "relevance" {
+    if !q.is_empty() && !is_imdb_id(q) && sort_by.unwrap_or("relevance") == "relevance" {
         movies.sort_by(|a, b| {
             let a_seeds = a.torrents.iter().map(|t| t.seeds).max().unwrap_or(0);
             let b_seeds = b.torrents.iter().map(|t| t.seeds).max().unwrap_or(0);

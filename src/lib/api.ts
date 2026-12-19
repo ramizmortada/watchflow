@@ -283,6 +283,8 @@ export const api = {
       episode: params.episode ?? null,
       language: params.language ?? null,
     }),
+  listDownloadedSubtitles: (filePath: string) =>
+    invoke<Record<string, string>>("list_downloaded_subtitles", { filePath }),
   downloadSubtitle: (params: {
     mediaId?: number | null;
     filePath: string;
