@@ -1,34 +1,34 @@
 # Watchflow
 
-A fast, local-first desktop media library explorer for Windows built with **Tauri v2**, **React**, **TypeScript**, and **Rust**.
+A fast, local-first desktop media library explorer and torrent client for Windows built with **Tauri v2**, **React**, **TypeScript**, and **Rust**.
 
-Watchflow indexes your local movie and TV show folders, enriches them with posters, metadata, and ratings from TMDB, tracks watch progress, and includes **AI Companion** — an optional mood-based recommendation sidebar powered by Gemini.
+Watchflow indexes your local movie and TV show folders, fetches posters and metadata from TMDB, tracks watch progress, downloads and streams torrents natively with a built-in engine, and includes an optional Gemini-powered **AI Companion** sidebar for mood-based recommendations.
 
 ![Watchflow](public/preview-v2.png)
 
 ## Features
 
-- **Local Library Indexing**: Recursively scans Movie and TV Show folders, parses titles/years/seasons/episodes, and watches folders for new files.
-- **TMDB Metadata & Posters**: Automatically fetches posters, backdrops, cast, directors, genres, ratings, and runtimes (with manual **Fix Match** and **Change Poster** support).
-- **Windows Folder Icons**: Optionally applies downloaded posters as Windows folder icons (`poster.ico` + `desktop.ini`).
-- **Device-Agnostic Playback**: Automatically detects installed players (VLC, PotPlayer, mpv, MPC-HC, MPC-BE) or opens files with your system default video player.
-- **Watch Tracking**: Track *Watched*, *Up Next*, and *To Rewatch* across movies and individual TV episodes.
-- **Downloads & Direct Streaming (qBittorrent)**: Monitor active, paused, queued, and completed torrents as poster cards with TMDB metadata, automatic library sync at 100%, and **Stream** support on releases and in-progress transfers using sequential download and a local piece-aware HTTP range server.
-- **YTS, EZTV & qBittorrent Search**: Search YTS for films and EZTV plus enabled qBittorrent search plugins for TV episodes and season packs, with CAM/TS filtering, strict title/year matching, and provider, season, episode, genre, and year filters.
-- **Discover, Director Pages & Unified Title Pages**: Browse TMDB movies and TV shows, open clickable **Director** filmography pages and **YTS** movie pages, manage active downloads or delete titles from the title page, view full season episode lists, and stream or download any release.
-- **Notifying, Desktop Alerts & Subtitles**: Track unreleased movies or ongoing TV shows with header bell and Windows toast notifications, configure Primary and Secondary SubDL subtitle languages with auto-download on stream/download, and optionally launch at Windows startup.
-- **Navigation & Session Restore**: Header Back, Forward, and Refresh buttons with scroll-position restoration and last-opened page memory across restarts.
-- **AI Companion Sidebar**: Optional Gemini-powered assistant that recommends what to watch from your local library based on your mood (plus one-click *Copy Prompt* for any external AI).
-- **In-App Updates & Auto-Save Settings**: Auto-saves configuration changes, checks GitHub Releases via Tauri's updater plugin, and includes support contact and PayPal donation links in Settings.
+- **Local Library Indexing**: Recursively scans Movie and TV Show folders, parses titles, years, seasons, episodes, and resolutions, skips incomplete transfers, and watches folders for completed files.
+- **TMDB Metadata & Posters**: Fetches posters, backdrops, cast, directors, genres, ratings, and runtimes, with manual **Fix Match** and **Change Poster** controls.
+- **Windows Folder Icons**: Optionally saves `poster.jpg` and renders HD folder thumbnails (`poster.ico` + `desktop.ini`) in Windows Explorer.
+- **Playback**: Detects installed players (VLC, PotPlayer, mpv, MPC-HC, MPC-BE) or opens videos with your system default player.
+- **Watch & Mood Tracking**: Organizes movies and TV episodes by status (*To Watch*, *To Rewatch*, *Watching*, *Watched*, *Untracked*) and mood (*Light*, *Heavy*, *Intense*, *Curious*), with `Ctrl+K` command search and table or card views.
+- **Built-in Torrent Engine & Streaming**: Downloads and streams torrents natively using an embedded `librqbit` engine with persistent resume state, pause/resume/delete, **Force Recheck**, **Set Location**, Low/Medium/High traffic speed presets, system tray background downloading, card and customizable table views, and direct HTTP range streaming.
+- **External `.torrent` & `magnet:` Handling**: Registers Watchflow as a Windows handler for `.torrent` files and `magnet:` links, opening the two-column **Add Download** dialog with file selection, folder presets, **Add & Start Download**, **Add Paused**, and **Stream Now**.
+- **YTS, EZTV, APIBay & Torznab Search**: Searches YTS for movies, EZTV for TV shows, and APIBay (plus optional Prowlarr/Jackett Torznab indexers) across both, with CAM/TS filtering and provider, season, episode, genre, and year filters.
+- **Discover & Directors**: Browse TMDB movies and TV shows, explore the **Directors** directory with cached profile avatars, open director filmographies, and view full season episode lists on unified title pages.
+- **Notifying & Subtitles**: Track unreleased movies or ongoing TV shows with header bell and Windows toast alerts, search and cache SubDL subtitles per title, and auto-download Primary/Secondary subtitles on download, stream, or open.
+- **AI Companion Sidebar**: Optional Gemini-powered assistant that recommends what to watch from your local library based on your mood, with one-click *Copy Prompt* for external AI tools.
+- **In-App Updates & Settings**: Auto-saves settings, organizes preferences in a dedicated sidebar layout, supports launching at Windows startup, and checks GitHub Releases via Tauri's updater plugin.
 
 ## Setup
 
-1. **Add Media Folders**: Open **Settings** and add your Movies and/or TV Shows folders.
-2. **TMDB API Key** *(recommended)*: Paste a free [TMDB v3 API key](https://www.themoviedb.org/settings/api) in Settings to fetch posters and metadata.
+1. **Add Media Folders**: Open **Settings** and add your Movie and/or TV Show folders.
+2. **TMDB API Key** *(recommended)*: Paste a free [TMDB v3 API key](https://www.themoviedb.org/settings/api) in Settings to fetch posters, cast, directors, and metadata.
 3. **Video Player**: Leave as **System Default** or pick any detected player in Settings.
-4. **AI Companion** *(optional)*: Paste a Gemini API key in Settings to enable in-app AI recommendations.
-5. **qBittorrent & YTS** *(optional)*: Enable Web User Interface in qBittorrent (`Tools → Options → Web UI`), then configure your WebUI URL and YTS mirror in Settings.
-6. **Video Thumbnails** *(optional)*: Having `ffmpeg` available on your `PATH` enables automatic frame thumbnails for local video files.
+4. **Subtitles & AI Companion** *(optional)*: Add a [SubDL API key](https://subdl.com/panel/api) for subtitle search/auto-download, and a Gemini API key for in-app AI recommendations.
+5. **Search Providers** *(optional)*: Customize YTS/EZTV mirror URLs or connect a Torznab indexer in Settings (APIBay works out of the box).
+6. **Video Thumbnails** *(optional)*: Having `ffmpeg` on your `PATH` enables automatic frame thumbnails for local video files.
 
 ## Development
 
@@ -39,8 +39,8 @@ npm run tauri dev
 
 ## Building & Releases
 
-Push a `v*` tag (e.g. `v0.1.0`) to trigger the GitHub Actions release workflow in `.github/workflows/release.yml` (requires `TAURI_SIGNING_PRIVATE_KEY` configured in repository secrets).
+Push a `v*` tag (e.g. `v0.2.10`) to trigger the GitHub Actions release workflow in `.github/workflows/release.yml` (requires `TAURI_SIGNING_PRIVATE_KEY` configured in repository secrets).
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+MIT. See [LICENSE](./LICENSE).
