@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub tmdb_api_key: String,
+    #[serde(default)]
+    pub use_custom_tmdb_key: bool,
     pub player_path: String,
     #[serde(default)]
     pub auto_apply_folder_posters: bool,
@@ -91,6 +93,14 @@ fn default_speed_medium_kbps() -> u32 {
 }
 
 impl AppSettings {
+    pub fn effective_tmdb_api_key(&self) -> &str {
+        if self.use_custom_tmdb_key {
+            self.tmdb_api_key.trim()
+        } else {
+            ""
+        }
+    }
+
     pub fn active_speed_limits(&self) -> (u32, u32) {
         match self.speed_profile.trim() {
             "low" => (self.speed_low_dl_kbps, self.speed_low_ul_kbps),

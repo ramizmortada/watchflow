@@ -110,6 +110,7 @@ export function SettingsView({
   const [togglingStartup, setTogglingStartup] = useState(false);
 
   const [tmdbKey, setTmdbKey] = useState("");
+  const [useCustomTmdbKey, setUseCustomTmdbKey] = useState(false);
   const [playerPath, setPlayerPath] = useState("");
   const [autoApplyFolderPosters, setAutoApplyFolderPosters] = useState(false);
   const [geminiKey, setGeminiKey] = useState("");
@@ -168,6 +169,7 @@ export function SettingsView({
   useEffect(() => {
     if (settings) {
       setTmdbKey(settings.tmdb_api_key);
+      setUseCustomTmdbKey(Boolean(settings.use_custom_tmdb_key));
       setPlayerPath(settings.player_path);
       setAutoApplyFolderPosters(settings.auto_apply_folder_posters);
       setGeminiKey(settings.gemini_api_key);
@@ -206,6 +208,7 @@ export function SettingsView({
       lastNotificationQualityRef.current = nq;
       lastSavedJsonRef.current = JSON.stringify({
         tmdb_api_key: settings.tmdb_api_key,
+        use_custom_tmdb_key: Boolean(settings.use_custom_tmdb_key),
         player_path: settings.player_path,
         auto_apply_folder_posters: settings.auto_apply_folder_posters,
         gemini_api_key: settings.gemini_api_key,
@@ -246,6 +249,7 @@ export function SettingsView({
   const currentSettingsPayload = useMemo(
     () => ({
       tmdb_api_key: tmdbKey,
+      use_custom_tmdb_key: useCustomTmdbKey,
       player_path: playerPath,
       auto_apply_folder_posters: autoApplyFolderPosters,
       gemini_api_key: geminiKey,
@@ -278,6 +282,7 @@ export function SettingsView({
     }),
     [
       tmdbKey,
+      useCustomTmdbKey,
       playerPath,
       autoApplyFolderPosters,
       geminiKey,
@@ -666,29 +671,51 @@ export function SettingsView({
               TMDB metadata matching, folder icons, and default video player.
             </p>
           </div>
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <label className="flex items-center gap-2 text-sm font-medium">
               <KeyRound className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
-              TMDB API Key (v3 auth)
+              Custom TMDB API Key
             </label>
-            <button
-              type="button"
-              onClick={() => openUrl("https://www.themoviedb.org/settings/api")}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[hsl(var(--primary))] hover:underline cursor-pointer"
-            >
-              Get a free TMDB API key
-              <ExternalLink className="h-3 w-3" />
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => openUrl("https://www.themoviedb.org/settings/api")}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[hsl(var(--primary))] hover:underline cursor-pointer"
+              >
+                Get a free TMDB API key
+                <ExternalLink className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={useCustomTmdbKey}
+                aria-label="Use custom TMDB API key"
+                onClick={() => setUseCustomTmdbKey((v) => !v)}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  useCustomTmdbKey ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    useCustomTmdbKey ? "translate-x-4" : "translate-x-0.5"
+                  }`}
+                />
+              </button>
+            </div>
           </div>
           <Input
             type="password"
             value={tmdbKey}
+            disabled={!useCustomTmdbKey}
             onChange={(e) => setTmdbKey(e.target.value)}
             placeholder="Paste your TMDB API key..."
+            className={!useCustomTmdbKey ? "opacity-50" : undefined}
           />
           <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            Used to fetch posters, backdrops, directors, cast, genres, and release years. Sign in to themoviedb.org, open Settings → API, and copy your API Key (v3 auth).
+            {useCustomTmdbKey
+              ? "Using your custom TMDB API key directly. Toggle off anytime to use Watchflow's built-in proxy without erasing your key."
+              : "Using Watchflow's built-in cached TMDB proxy. Enable the switch above to use your saved custom key instead."}
           </p>
         </div>
 

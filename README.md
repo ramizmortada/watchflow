@@ -24,7 +24,7 @@ Watchflow indexes your local movie and TV show folders, fetches posters and meta
 ## Setup
 
 1. **Add Media Folders**: Open **Settings** and add your Movie and/or TV Show folders.
-2. **TMDB API Key** *(recommended)*: Paste a free [TMDB v3 API key](https://www.themoviedb.org/settings/api) in Settings to fetch posters, cast, directors, and metadata.
+2. **TMDB API Key** *(optional override)*: Watchflow fetches TMDB posters and metadata out of the box through its cached proxy. You can also paste your own free [TMDB v3 API key](https://www.themoviedb.org/settings/api) in Settings anytime.
 3. **Video Player**: Leave as **System Default** or pick any detected player in Settings.
 4. **Subtitles & AI Companion** *(optional)*: Add a [SubDL API key](https://subdl.com/panel/api) for subtitle search/auto-download, and a Gemini API key for in-app AI recommendations.
 5. **Search Providers** *(optional)*: Customize YTS/EZTV mirror URLs or connect a Torznab indexer in Settings (APIBay works out of the box).
@@ -44,3 +44,5 @@ Push a `v*` tag (e.g. `v0.2.10`) to trigger the GitHub Actions release workflow 
 ## License
 
 MIT. See [LICENSE](./LICENSE).
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.

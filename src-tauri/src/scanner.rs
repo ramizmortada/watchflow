@@ -268,7 +268,7 @@ pub async fn scan_all_folders(
     let total_to_match = unique_items.len();
     let mut tmdb_matched = 0usize;
 
-    if !settings.tmdb_api_key.trim().is_empty() && total_to_match > 0 {
+    if total_to_match > 0 {
         for (idx, (item_id, title, year, media_type)) in unique_items.into_iter().enumerate() {
             if cancel_requested.load(Ordering::SeqCst) {
                 emit_progress(
@@ -299,7 +299,7 @@ pub async fn scan_all_folders(
             if tmdb::enrich_media_item(
                 db,
                 cache_dir,
-                &settings.tmdb_api_key,
+                settings.effective_tmdb_api_key(),
                 item_id,
                 &title,
                 year,
@@ -343,9 +343,6 @@ pub async fn rematch_unmatched(
     cancel_requested: &AtomicBool,
 ) -> Result<ScanResult, String> {
     let settings = db.get_settings()?;
-    if settings.tmdb_api_key.trim().is_empty() {
-        return Err("TMDB API key is not configured.".to_string());
-    }
 
     let targets: Vec<(i64, String, String, String)> = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
@@ -417,7 +414,7 @@ pub async fn rematch_unmatched(
         if tmdb::enrich_media_item(
             db,
             cache_dir,
-            &settings.tmdb_api_key,
+            settings.effective_tmdb_api_key(),
             item_id,
             &parsed.title,
             parsed.year,
@@ -456,9 +453,6 @@ pub async fn rematch_items(
     cancel_requested: &AtomicBool,
 ) -> Result<ScanResult, String> {
     let settings = db.get_settings()?;
-    if settings.tmdb_api_key.trim().is_empty() {
-        return Err("TMDB API key is not configured.".to_string());
-    }
 
     let targets: Vec<(i64, String, String, String)> = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
@@ -524,7 +518,7 @@ pub async fn rematch_items(
         if tmdb::enrich_media_item(
             db,
             cache_dir,
-            &settings.tmdb_api_key,
+            settings.effective_tmdb_api_key(),
             item_id,
             &parsed.title,
             parsed.year,
@@ -719,12 +713,12 @@ pub async fn import_folder_as_title(
         (mid, matched)
     };
 
-    if !already_matched && !settings.tmdb_api_key.trim().is_empty() {
+    if !already_matched {
         if let Some(tid) = direct_tmdb_id {
             let _ = tmdb::apply_tmdb_match(
                 db,
                 cache_dir,
-                &settings.tmdb_api_key,
+                settings.effective_tmdb_api_key(),
                 item_id,
                 tid,
                 media_type,
@@ -734,7 +728,7 @@ pub async fn import_folder_as_title(
             let _ = tmdb::enrich_media_item(
                 db,
                 cache_dir,
-                &settings.tmdb_api_key,
+                settings.effective_tmdb_api_key(),
                 item_id,
                 &display_title,
                 year,

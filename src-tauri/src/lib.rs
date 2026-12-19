@@ -284,9 +284,7 @@ async fn auto_categorize_moods(
     state: State<'_, AppState>,
 ) -> Result<models::AutoCategorizeResult, String> {
     if let Ok(settings) = state.db.get_settings() {
-        if !settings.tmdb_api_key.trim().is_empty() {
-            let _ = tmdb::backfill_missing_keywords(&state.db, &settings.tmdb_api_key).await;
-        }
+        let _ = tmdb::backfill_missing_keywords(&state.db, settings.effective_tmdb_api_key()).await;
     }
     state.db.auto_categorize_moods()
 }
@@ -450,7 +448,7 @@ async fn search_tmdb(
     year: Option<i32>,
 ) -> Result<Vec<TmdbSearchCandidate>, String> {
     let settings = state.db.get_settings()?;
-    tmdb::search_candidates(&settings.tmdb_api_key, &query, &media_type, year).await
+    tmdb::search_candidates(settings.effective_tmdb_api_key(), &query, &media_type, year).await
 }
 
 #[tauri::command]
@@ -464,7 +462,7 @@ async fn fix_tmdb_match(
     tmdb::apply_tmdb_match(
         &state.db,
         &state.cache_dir,
-        &settings.tmdb_api_key,
+        settings.effective_tmdb_api_key(),
         media_id,
         tmdb_id,
         &media_type,
@@ -498,7 +496,7 @@ async fn get_tmdb_posters(
     media_type: String,
 ) -> Result<Vec<TmdbPosterOption>, String> {
     let settings = state.db.get_settings()?;
-    tmdb::get_tmdb_posters(&settings.tmdb_api_key, tmdb_id, &media_type).await
+    tmdb::get_tmdb_posters(settings.effective_tmdb_api_key(), tmdb_id, &media_type).await
 }
 
 #[tauri::command]
@@ -981,9 +979,9 @@ async fn add_torrent_and_cache_match(
         let db_c = state.db.clone();
         let cache_c = state.cache_dir.clone();
         let qbt_c = state.qbt_client.clone();
-        let tmdb_key = settings.tmdb_api_key.clone();
+        let tmdb_key = settings.effective_tmdb_api_key().to_string();
 
-        if (!t_str.trim().is_empty() || tmdb_id.is_some()) && !tmdb_key.trim().is_empty() {
+        if !t_str.trim().is_empty() || tmdb_id.is_some() {
             tauri::async_runtime::spawn(async move {
                 if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
                     &tmdb_key,
@@ -1065,7 +1063,7 @@ async fn qbt_fix_match(
     let resolution = existing.as_ref().and_then(|e| e.resolution.clone());
     let media_item_id = existing.and_then(|e| e.media_item_id);
     let mut matched = tmdb::fetch_torrent_tmdb_match(
-        &settings.tmdb_api_key,
+        settings.effective_tmdb_api_key(),
         &state.cache_dir,
         &hash,
         "",
@@ -1084,7 +1082,7 @@ async fn qbt_fix_match(
             &media_type,
             tmdb_id,
             mid,
-            &settings.tmdb_api_key,
+            settings.effective_tmdb_api_key(),
         )
         .await;
     }
@@ -1132,7 +1130,7 @@ async fn discover_media(
     media_type: String,
 ) -> Result<Vec<DiscoverItem>, String> {
     let settings = state.db.get_settings()?;
-    tmdb::discover_search(&state.db, &settings.tmdb_api_key, &query, &media_type).await
+    tmdb::discover_search(&state.db, settings.effective_tmdb_api_key(), &query, &media_type).await
 }
 
 #[tauri::command]
@@ -1174,26 +1172,24 @@ async fn add_want_to_download(
         latest_release_label: None,
     };
 
-    if !settings.tmdb_api_key.trim().is_empty() {
-        if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
-            &settings.tmdb_api_key,
-            &state.cache_dir,
-            &format!("wish_{}_{}", endpoint, tmdb_id),
-            &title,
-            endpoint,
-            year,
-            None,
-            Some(tmdb_id),
-        )
-        .await
-        {
-            item.title = m.title;
-            item.year = m.year.or(year);
-            item.director = m.director;
-            item.genres = m.genres;
-            item.runtime = m.runtime;
-            item.poster_local_path = m.poster_local_path;
-        }
+    if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
+        settings.effective_tmdb_api_key(),
+        &state.cache_dir,
+        &format!("wish_{}_{}", endpoint, tmdb_id),
+        &title,
+        endpoint,
+        year,
+        None,
+        Some(tmdb_id),
+    )
+    .await
+    {
+        item.title = m.title;
+        item.year = m.year.or(year);
+        item.director = m.director;
+        item.genres = m.genres;
+        item.runtime = m.runtime;
+        item.poster_local_path = m.poster_local_path;
     }
 
     state.db.upsert_want_to_download(&item)?;
@@ -1405,7 +1401,7 @@ async fn check_availability_internal(
     for item in items {
         let yts_base = settings.yts_base_url.clone();
         let eztv_base = settings.eztv_base_url.clone();
-        let tmdb_key = settings.tmdb_api_key.clone();
+        let tmdb_key = settings.effective_tmdb_api_key().to_string();
         let qf = qf_owned.clone();
         join_set.spawn(async move {
             let key = format!("{}-{}", item.media_type, item.tmdb_id);
@@ -1625,44 +1621,42 @@ async fn refresh_wishlist_availability(
     let mut items = state.db.list_want_to_download()?;
 
     // Backfill missing metadata (poster, director, genres) for any wishlist items
-    if !settings.tmdb_api_key.trim().is_empty() {
-        for item in &mut items {
-            let missing_poster = item
-                .poster_local_path
-                .as_deref()
-                .map(|p| p.trim().is_empty() || !std::path::Path::new(p).exists())
-                .unwrap_or(true);
-            let missing_meta = item.director.is_none() || item.genres.is_empty();
-            if missing_poster || missing_meta {
-                let endpoint = if item.media_type == "tv" { "tv" } else { "movie" };
-                if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
-                    &settings.tmdb_api_key,
-                    &state.cache_dir,
-                    &format!("wish_{}_{}", endpoint, item.tmdb_id),
-                    &item.title,
-                    endpoint,
-                    item.year,
-                    None,
-                    Some(item.tmdb_id),
-                )
-                .await
-                {
-                    item.title = m.title;
-                    item.year = m.year.or(item.year);
-                    if m.director.is_some() {
-                        item.director = m.director;
-                    }
-                    if !m.genres.is_empty() {
-                        item.genres = m.genres;
-                    }
-                    if m.runtime.is_some() {
-                        item.runtime = m.runtime;
-                    }
-                    if m.poster_local_path.is_some() {
-                        item.poster_local_path = m.poster_local_path;
-                    }
-                    let _ = state.db.upsert_want_to_download(item);
+    for item in &mut items {
+        let missing_poster = item
+            .poster_local_path
+            .as_deref()
+            .map(|p| p.trim().is_empty() || !std::path::Path::new(p).exists())
+            .unwrap_or(true);
+        let missing_meta = item.director.is_none() || item.genres.is_empty();
+        if missing_poster || missing_meta {
+            let endpoint = if item.media_type == "tv" { "tv" } else { "movie" };
+            if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
+                settings.effective_tmdb_api_key(),
+                &state.cache_dir,
+                &format!("wish_{}_{}", endpoint, item.tmdb_id),
+                &item.title,
+                endpoint,
+                item.year,
+                None,
+                Some(item.tmdb_id),
+            )
+            .await
+            {
+                item.title = m.title;
+                item.year = m.year.or(item.year);
+                if m.director.is_some() {
+                    item.director = m.director;
                 }
+                if !m.genres.is_empty() {
+                    item.genres = m.genres;
+                }
+                if m.runtime.is_some() {
+                    item.runtime = m.runtime;
+                }
+                if m.poster_local_path.is_some() {
+                    item.poster_local_path = m.poster_local_path;
+                }
+                let _ = state.db.upsert_want_to_download(item);
             }
         }
     }
@@ -1820,7 +1814,7 @@ async fn get_director_avatars(
     names: Vec<String>,
 ) -> Result<std::collections::HashMap<String, Option<String>>, String> {
     let settings = state.db.get_settings()?;
-    Ok(tmdb::fetch_director_avatars(&settings.tmdb_api_key, &state.cache_dir, names).await)
+    Ok(tmdb::fetch_director_avatars(settings.effective_tmdb_api_key(), &state.cache_dir, names).await)
 }
 
 #[tauri::command]
@@ -1829,7 +1823,7 @@ async fn get_tmdb_person_filmography(
     name: String,
 ) -> Result<TmdbPersonProfile, String> {
     let settings = state.db.get_settings()?;
-    tmdb::fetch_person_filmography(&state.db, &settings.tmdb_api_key, &name).await
+    tmdb::fetch_person_filmography(&state.db, settings.effective_tmdb_api_key(), &name).await
 }
 
 #[tauri::command]
@@ -1838,7 +1832,7 @@ async fn get_tmdb_tv_seasons(
     tmdb_id: i64,
 ) -> Result<Vec<TmdbTvSeason>, String> {
     let settings = state.db.get_settings()?;
-    tmdb::fetch_tv_seasons(&settings.tmdb_api_key, tmdb_id).await
+    tmdb::fetch_tv_seasons(settings.effective_tmdb_api_key(), tmdb_id).await
 }
 
 #[tauri::command]
@@ -1848,7 +1842,7 @@ async fn get_tmdb_tv_season_episodes(
     season_number: i32,
 ) -> Result<Vec<TmdbTvEpisode>, String> {
     let settings = state.db.get_settings()?;
-    tmdb::fetch_tv_season_episodes(&settings.tmdb_api_key, tmdb_id, season_number).await
+    tmdb::fetch_tv_season_episodes(settings.effective_tmdb_api_key(), tmdb_id, season_number).await
 }
 
 fn subtitle_cache_path(
@@ -2005,7 +1999,7 @@ async fn search_subtitles(
     }
 
     let imdb_id = if let Some(tid) = resolved_tmdb_id {
-        tmdb::get_imdb_id(&settings.tmdb_api_key, tid, &resolved_mt).await
+        tmdb::get_imdb_id(settings.effective_tmdb_api_key(), tid, &resolved_mt).await
     } else {
         None
     };
@@ -2087,7 +2081,7 @@ async fn search_torrents_for_title(
     if media_type == "tv" {
         let mut results = Vec::new();
         if override_q.is_none() {
-            if let Some(imdb_id) = tmdb::get_imdb_id(&settings.tmdb_api_key, tmdb_id, "tv").await {
+            if let Some(imdb_id) = tmdb::get_imdb_id(settings.effective_tmdb_api_key(), tmdb_id, "tv").await {
                 if let Ok(mut eztv_res) =
                     tv_search::search_eztv(&settings.eztv_base_url, &imdb_id).await
                 {
@@ -2150,7 +2144,7 @@ async fn search_torrents_for_title(
             matched_movies = movies.into_iter().take(5).collect();
         }
     } else {
-        if let Some(imdb_id) = tmdb::get_imdb_id(&settings.tmdb_api_key, tmdb_id, "movie").await {
+        if let Some(imdb_id) = tmdb::get_imdb_id(settings.effective_tmdb_api_key(), tmdb_id, "movie").await {
             if let Ok(movies) = yts::search_movies(
                 &settings.yts_base_url,
                 &imdb_id,
@@ -2263,7 +2257,7 @@ async fn get_tmdb_title_detail(
     media_type: String,
 ) -> Result<TmdbTitleDetail, String> {
     let settings = state.db.get_settings()?;
-    tmdb::fetch_title_detail(&settings.tmdb_api_key, tmdb_id, &media_type).await
+    tmdb::fetch_title_detail(settings.effective_tmdb_api_key(), tmdb_id, &media_type).await
 }
 
 #[tauri::command]
@@ -2274,12 +2268,12 @@ async fn resolve_tmdb_movie_by_imdb(
     year: Option<i32>,
 ) -> Result<Option<i64>, String> {
     let settings = state.db.get_settings()?;
-    if let Some(id) = tmdb::find_movie_id_by_imdb(&settings.tmdb_api_key, &imdb_id).await {
+    if let Some(id) = tmdb::find_movie_id_by_imdb(settings.effective_tmdb_api_key(), &imdb_id).await {
         return Ok(Some(id));
     }
-    if !title.trim().is_empty() && !settings.tmdb_api_key.trim().is_empty() {
+    if !title.trim().is_empty() {
         if let Ok(candidates) =
-            tmdb::search_candidates(&settings.tmdb_api_key, &title, "movie", year).await
+            tmdb::search_candidates(settings.effective_tmdb_api_key(), &title, "movie", year).await
         {
             return Ok(candidates.into_iter().next().map(|c| c.tmdb_id));
         }
@@ -2338,7 +2332,7 @@ fn spawn_auto_subtitles_for_torrent(
             if media_type == "tv" { "tv" } else { "movie" },
         );
         let imdb_id = if let Some(tid) = tmdb_id {
-            tmdb::get_imdb_id(&settings.tmdb_api_key, tid, &media_type).await
+            tmdb::get_imdb_id(settings.effective_tmdb_api_key(), tid, &media_type).await
         } else {
             None
         };
@@ -2619,7 +2613,7 @@ async fn launch_stream_player(
                 if media_type == "tv" { "tv" } else { "movie" },
             );
             let imdb_id = if let Some(tid) = tmdb_id {
-                tmdb::get_imdb_id(&settings.tmdb_api_key, tid, &media_type).await
+                tmdb::get_imdb_id(settings.effective_tmdb_api_key(), tid, &media_type).await
             } else {
                 None
             };

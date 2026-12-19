@@ -6,6 +6,45 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 const TMDB_BASE: &str = "https://api.themoviedb.org/3";
+const DEFAULT_TMDB_PROXY_BASE: &str = "https://watchflow-tmdb-proxy.ramizmortada.workers.dev/3";
+
+fn tmdb_proxy_base() -> String {
+    if let Ok(url) = std::env::var("WATCHFLOW_TMDB_PROXY_URL") {
+        let trimmed = url.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            return if trimmed.ends_with("/3") {
+                trimmed.to_string()
+            } else {
+                format!("{}/3", trimmed)
+            };
+        }
+    }
+    if let Some(url) = option_env!("WATCHFLOW_TMDB_PROXY_URL") {
+        let trimmed = url.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            return if trimmed.ends_with("/3") {
+                trimmed.to_string()
+            } else {
+                format!("{}/3", trimmed)
+            };
+        }
+    }
+    DEFAULT_TMDB_PROXY_BASE.to_string()
+}
+
+fn tmdb_get(client: &reqwest::Client, api_key: &str, path: &str) -> reqwest::RequestBuilder {
+    let trimmed_key = api_key.trim();
+    let rel = path.trim_start_matches('/');
+    if trimmed_key.is_empty() {
+        let base = tmdb_proxy_base();
+        client.get(format!("{}/{}", base.trim_end_matches('/'), rel))
+    } else {
+        client
+            .get(format!("{}/{}", TMDB_BASE, rel))
+            .query(&[("api_key", trimmed_key)])
+    }
+}
+
 const TMDB_IMG_POSTER: &str = "https://image.tmdb.org/t/p/w780";
 const TMDB_IMG_BACKDROP: &str = "https://image.tmdb.org/t/p/w1280";
 
@@ -103,9 +142,6 @@ pub async fn search_candidates(
     media_type: &str,
     year: Option<i32>,
 ) -> Result<Vec<TmdbSearchCandidate>, String> {
-    if api_key.trim().is_empty() {
-        return Err("TMDB API key is not configured".to_string());
-    }
     let endpoint = if media_type == "tv" { "tv" } else { "movie" };
     let client = http_client()?;
 
@@ -126,9 +162,7 @@ pub async fn search_candidates(
 
     if is_tmdb_url {
         if let Some(tid) = direct_id {
-            let resp = client
-                .get(format!("{}/{}/{}", TMDB_BASE, endpoint, tid))
-                .query(&[("api_key", api_key)])
+            let resp = tmdb_get(&client, api_key, &format!("{}/{}", endpoint, tid))
                 .send()
                 .await
                 .map_err(|e| format!("TMDB request failed: {}", e))?;
@@ -151,9 +185,8 @@ pub async fn search_candidates(
         }
     }
 
-    let mut req = client
-        .get(format!("{}/search/{}", TMDB_BASE, endpoint))
-        .query(&[("api_key", api_key), ("query", trimmed)]);
+    let mut req = tmdb_get(&client, api_key, &format!("search/{}", endpoint))
+        .query(&[("query", trimmed)]);
 
     if let Some(y) = year {
         let y_str = y.to_string();
@@ -203,9 +236,7 @@ pub async fn search_candidates(
     // at the end so users can still paste IDs like "664180" directly.
     if let Some(tid) = direct_id {
         if year.is_none() && !candidates.iter().any(|c| c.tmdb_id == tid) {
-            if let Ok(id_resp) = client
-                .get(format!("{}/{}/{}", TMDB_BASE, endpoint, tid))
-                .query(&[("api_key", api_key)])
+            if let Ok(id_resp) = tmdb_get(&client, api_key, &format!("{}/{}", endpoint, tid))
                 .send()
                 .await
             {
@@ -262,14 +293,10 @@ pub async fn apply_tmdb_match(
     tmdb_id: i64,
     media_type: &str,
 ) -> Result<(), String> {
-    if api_key.trim().is_empty() {
-        return Err("TMDB API key is not configured".to_string());
-    }
     let endpoint = if media_type == "tv" { "tv" } else { "movie" };
     let client = http_client()?;
-    let resp = client
-        .get(format!("{}/{}/{}", TMDB_BASE, endpoint, tmdb_id))
-        .query(&[("api_key", api_key), ("append_to_response", "credits,keywords")])
+    let resp = tmdb_get(&client, api_key, &format!("{}/{}", endpoint, tmdb_id))
+        .query(&[("append_to_response", "credits,keywords")])
         .send()
         .await
         .map_err(|e| format!("TMDB detail failed: {}", e))?;
@@ -468,6 +495,7 @@ pub async fn backfill_missing_keywords(db: &Database, api_key: &str) -> Result<u
     if api_key.trim().is_empty() {
         return Ok(0);
     }
+    let _ = api_key;
     let targets: Vec<(i64, i64, String)> = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
@@ -498,12 +526,10 @@ pub async fn backfill_missing_keywords(db: &Database, api_key: &str) -> Result<u
             let client = client.clone();
             let api_key = api_key.to_string();
             let endpoint = if media_type == "tv" { "tv" } else { "movie" };
-            let url = format!("{}/{}/{}/keywords", TMDB_BASE, endpoint, tmdb_id);
+            let path = format!("{}/{}/keywords", endpoint, tmdb_id);
             let item_id = *item_id;
             handles.push(tokio::spawn(async move {
-                let resp = client
-                    .get(&url)
-                    .query(&[("api_key", api_key.as_str())])
+                let resp = tmdb_get(&client, &api_key, &path)
                     .send()
                     .await
                     .ok()?;
@@ -573,14 +599,9 @@ pub async fn get_tmdb_posters(
     tmdb_id: i64,
     media_type: &str,
 ) -> Result<Vec<TmdbPosterOption>, String> {
-    if api_key.trim().is_empty() {
-        return Err("TMDB API key is not configured".to_string());
-    }
     let endpoint = if media_type == "tv" { "tv" } else { "movie" };
     let client = http_client()?;
-    let resp = client
-        .get(format!("{}/{}/{}/images", TMDB_BASE, endpoint, tmdb_id))
-        .query(&[("api_key", api_key)])
+    let resp = tmdb_get(&client, api_key, &format!("{}/{}/images", endpoint, tmdb_id))
         .send()
         .await
         .map_err(|e| format!("TMDB images request failed: {}", e))?;
@@ -672,9 +693,8 @@ pub async fn fetch_torrent_tmdb_match(
         }
     };
 
-    let resp = client
-        .get(format!("{}/{}/{}", TMDB_BASE, endpoint, tmdb_id))
-        .query(&[("api_key", api_key), ("append_to_response", "credits")])
+    let resp = tmdb_get(&client, api_key, &format!("{}/{}", endpoint, tmdb_id))
+        .query(&[("append_to_response", "credits")])
         .send()
         .await
         .map_err(|e| format!("TMDB request failed: {}", e))?;
@@ -823,27 +843,24 @@ pub async fn discover_search(
     query: &str,
     media_type: &str,
 ) -> Result<Vec<crate::models::DiscoverItem>, String> {
-    if api_key.trim().is_empty() {
-        return Err("TMDB API key is not configured in Settings".to_string());
-    }
     let client = http_client()?;
     let trimmed = query.trim();
 
-    let url = if trimmed.is_empty() {
+    let path = if trimmed.is_empty() {
         match media_type {
-            "movie" => format!("{}/trending/movie/week", TMDB_BASE),
-            "tv" => format!("{}/trending/tv/week", TMDB_BASE),
-            _ => format!("{}/trending/all/week", TMDB_BASE),
+            "movie" => "trending/movie/week",
+            "tv" => "trending/tv/week",
+            _ => "trending/all/week",
         }
     } else {
         match media_type {
-            "movie" => format!("{}/search/movie", TMDB_BASE),
-            "tv" => format!("{}/search/tv", TMDB_BASE),
-            _ => format!("{}/search/multi", TMDB_BASE),
+            "movie" => "search/movie",
+            "tv" => "search/tv",
+            _ => "search/multi",
         }
     };
 
-    let mut req = client.get(&url).query(&[("api_key", api_key)]);
+    let mut req = tmdb_get(&client, api_key, path);
     if !trimmed.is_empty() {
         req = req.query(&[("query", trimmed)]);
     }
@@ -915,8 +932,8 @@ pub async fn discover_search(
             let mt = d.media_type.clone();
             join_set.spawn(async move {
                 let director = if mt == "tv" {
-                    let url = format!("{}/tv/{}", TMDB_BASE, tmdb_id);
-                    if let Ok(resp) = client.get(&url).query(&[("api_key", key.as_str())]).send().await {
+                    let path = format!("tv/{}", tmdb_id);
+                    if let Ok(resp) = tmdb_get(&client, &key, &path).send().await {
                         if let Ok(detail) = resp.json::<DetailResponse>().await {
                             let creators: Vec<String> = detail
                                 .created_by
@@ -936,8 +953,8 @@ pub async fn discover_search(
                         None
                     }
                 } else {
-                    let url = format!("{}/movie/{}/credits", TMDB_BASE, tmdb_id);
-                    if let Ok(resp) = client.get(&url).query(&[("api_key", key.as_str())]).send().await {
+                    let path = format!("movie/{}/credits", tmdb_id);
+                    if let Ok(resp) = tmdb_get(&client, &key, &path).send().await {
                         if let Ok(credits) = resp.json::<Credits>().await {
                             let dirs: Vec<String> = credits
                                 .crew
@@ -974,14 +991,9 @@ pub async fn discover_search(
 }
 
 pub async fn get_imdb_id(api_key: &str, tmdb_id: i64, media_type: &str) -> Option<String> {
-    if api_key.trim().is_empty() {
-        return None;
-    }
     let endpoint = if media_type == "tv" { "tv" } else { "movie" };
     let client = http_client().ok()?;
-    let resp = client
-        .get(format!("{}/{}/{}/external_ids", TMDB_BASE, endpoint, tmdb_id))
-        .query(&[("api_key", api_key)])
+    let resp = tmdb_get(&client, api_key, &format!("{}/{}/external_ids", endpoint, tmdb_id))
         .send()
         .await
         .ok()?;
@@ -1026,13 +1038,8 @@ pub async fn fetch_tv_seasons(
     api_key: &str,
     tmdb_id: i64,
 ) -> Result<Vec<crate::models::TmdbTvSeason>, String> {
-    if api_key.trim().is_empty() {
-        return Ok(vec![]);
-    }
     let client = http_client()?;
-    let resp = client
-        .get(format!("{}/tv/{}", TMDB_BASE, tmdb_id))
-        .query(&[("api_key", api_key)])
+    let resp = tmdb_get(&client, api_key, &format!("tv/{}", tmdb_id))
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -1066,16 +1073,8 @@ pub async fn fetch_tv_season_episodes(
     tmdb_id: i64,
     season_number: i32,
 ) -> Result<Vec<crate::models::TmdbTvEpisode>, String> {
-    if api_key.trim().is_empty() {
-        return Ok(vec![]);
-    }
     let client = http_client()?;
-    let resp = client
-        .get(format!(
-            "{}/tv/{}/season/{}",
-            TMDB_BASE, tmdb_id, season_number
-        ))
-        .query(&[("api_key", api_key)])
+    let resp = tmdb_get(&client, api_key, &format!("tv/{}/season/{}", tmdb_id, season_number))
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -1248,7 +1247,7 @@ pub async fn fetch_director_avatars(
         }
     }
 
-    if to_fetch.is_empty() || api_key.trim().is_empty() {
+    if to_fetch.is_empty() {
         return result;
     }
 
@@ -1266,9 +1265,8 @@ pub async fn fetch_director_avatars(
             let Ok(_permit) = sem_c.acquire().await else {
                 return (name, None);
             };
-            let resp = c
-                .get(format!("{}/search/person", TMDB_BASE))
-                .query(&[("api_key", key.as_str()), ("query", name.as_str())])
+            let resp = tmdb_get(&c, &key, "search/person")
+                .query(&[("query", name.as_str())])
                 .send()
                 .await;
             let Ok(resp) = resp else {
@@ -1318,13 +1316,9 @@ pub async fn fetch_person_filmography(
     api_key: &str,
     person_name: &str,
 ) -> Result<crate::models::TmdbPersonProfile, String> {
-    if api_key.trim().is_empty() {
-        return Err("Add a TMDB API key in Settings to view director pages.".to_string());
-    }
     let client = http_client()?;
-    let search_resp = client
-        .get(format!("{}/search/person", TMDB_BASE))
-        .query(&[("api_key", api_key), ("query", person_name.trim())])
+    let search_resp = tmdb_get(&client, api_key, "search/person")
+        .query(&[("query", person_name.trim())])
         .send()
         .await
         .map_err(|e| format!("TMDB person search failed: {}", e))?;
@@ -1341,12 +1335,8 @@ pub async fn fetch_person_filmography(
         .map(|p| p.id)
         .ok_or_else(|| format!("Director \"{}\" not found on TMDB", person_name))?;
 
-    let detail_resp = client
-        .get(format!("{}/person/{}", TMDB_BASE, person_id))
-        .query(&[
-            ("api_key", api_key),
-            ("append_to_response", "combined_credits"),
-        ])
+    let detail_resp = tmdb_get(&client, api_key, &format!("person/{}", person_id))
+        .query(&[("append_to_response", "combined_credits")])
         .send()
         .await
         .map_err(|e| format!("TMDB person detail failed: {}", e))?;
@@ -1520,13 +1510,8 @@ pub async fn fetch_person_filmography(
             let sem = sem.clone();
             join_set.spawn(async move {
                 let _permit = sem.acquire_owned().await.ok();
-                let url = format!("{}/movie/{}", TMDB_BASE, tmdb_id);
-                let resp = client
-                    .get(&url)
-                    .query(&[
-                        ("api_key", key.as_str()),
-                        ("append_to_response", "keywords"),
-                    ])
+                let resp = tmdb_get(&client, &key, &format!("movie/{}", tmdb_id))
+                    .query(&[("append_to_response", "keywords")])
                     .send()
                     .await;
 
@@ -1600,13 +1585,12 @@ struct FindMovieResult {
 }
 
 pub async fn find_movie_id_by_imdb(api_key: &str, imdb_id: &str) -> Option<i64> {
-    if api_key.trim().is_empty() || imdb_id.trim().is_empty() {
+    if imdb_id.trim().is_empty() {
         return None;
     }
     let client = http_client().ok()?;
-    let resp = client
-        .get(format!("{}/find/{}", TMDB_BASE, imdb_id.trim()))
-        .query(&[("api_key", api_key), ("external_source", "imdb_id")])
+    let resp = tmdb_get(&client, api_key, &format!("find/{}", imdb_id.trim()))
+        .query(&[("external_source", "imdb_id")])
         .send()
         .await
         .ok()?;
@@ -1622,18 +1606,10 @@ pub async fn fetch_title_detail(
     tmdb_id: i64,
     media_type: &str,
 ) -> Result<crate::models::TmdbTitleDetail, String> {
-    if api_key.trim().is_empty() {
-        return Err("TMDB API key is not configured".to_string());
-    }
     let endpoint = if media_type == "tv" { "tv" } else { "movie" };
     let client = http_client()?;
-    let detail_url = format!("{}/{}/{}", TMDB_BASE, endpoint, tmdb_id);
-    let detail: DetailResponse = client
-        .get(&detail_url)
-        .query(&[
-            ("api_key", api_key),
-            ("append_to_response", "credits"),
-        ])
+    let detail: DetailResponse = tmdb_get(&client, api_key, &format!("{}/{}", endpoint, tmdb_id))
+        .query(&[("append_to_response", "credits")])
         .send()
         .await
         .map_err(|e| format!("TMDB detail request failed: {}", e))?

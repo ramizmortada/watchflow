@@ -535,6 +535,17 @@ impl Database {
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
 
+        let use_custom_tmdb_key = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'use_custom_tmdb_key'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .map(|v| v == "true")
+            .unwrap_or_else(|| !tmdb_api_key.trim().is_empty());
+
         let player_path = conn
             .query_row(
                 "SELECT value FROM settings WHERE key = 'player_path'",
@@ -818,6 +829,7 @@ impl Database {
 
         Ok(AppSettings {
             tmdb_api_key,
+            use_custom_tmdb_key,
             player_path,
             auto_apply_folder_posters,
             gemini_api_key,
@@ -856,6 +868,12 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('tmdb_api_key', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![settings.tmdb_api_key.trim()],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('use_custom_tmdb_key', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![if settings.use_custom_tmdb_key { "true" } else { "false" }],
         )
         .map_err(|e| e.to_string())?;
         conn.execute(

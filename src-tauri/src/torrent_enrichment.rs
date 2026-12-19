@@ -465,11 +465,8 @@ pub async fn enrich_torrents(
                 let s = settings_clone.clone();
                 join_set.spawn(async move {
                     if let Some((tid, mtype)) = job.backfill_tmdb {
-                        if s.tmdb_api_key.trim().is_empty() {
-                            return;
-                        }
                         if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
-                            &s.tmdb_api_key,
+                            s.effective_tmdb_api_key(),
                             &cd,
                             &job.hash,
                             &job.parsed_title,
@@ -527,12 +524,8 @@ pub async fn enrich_torrents(
                         return;
                     }
 
-                    if s.tmdb_api_key.trim().is_empty() {
-                        return;
-                    }
-
                     match tmdb::fetch_torrent_tmdb_match(
-                        &s.tmdb_api_key,
+                        s.effective_tmdb_api_key(),
                         &cd,
                         &job.hash,
                         &job.parsed_title,
