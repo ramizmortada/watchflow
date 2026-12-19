@@ -77,6 +77,20 @@ export function SettingsView({
   const [geminiKey, setGeminiKey] = useState("");
   const [torrentEngine, setTorrentEngine] = useState<"builtin" | "qbittorrent">("builtin");
   const [defaultDownloadDir, setDefaultDownloadDir] = useState("");
+  const [dlSpeedLimitKbps, setDlSpeedLimitKbps] = useState<number>(0);
+  const [ulSpeedLimitKbps, setUlSpeedLimitKbps] = useState<number>(0);
+  const [speedProfile, setSpeedProfile] = useState<"low" | "medium" | "high">("high");
+  const [speedLowDlKbps, setSpeedLowDlKbps] = useState<number>(256);
+  const [speedLowUlKbps, setSpeedLowUlKbps] = useState<number>(256);
+  const [speedMediumDlKbps, setSpeedMediumDlKbps] = useState<number>(2048);
+  const [speedMediumUlKbps, setSpeedMediumUlKbps] = useState<number>(2048);
+  const [speedHighDlKbps, setSpeedHighDlKbps] = useState<number>(0);
+  const [speedHighUlKbps, setSpeedHighUlKbps] = useState<number>(0);
+  const [closeToTray, setCloseToTray] = useState<boolean>(true);
+  const [torznabUrl, setTorznabUrl] = useState("");
+  const [torznabApiKey, setTorznabApiKey] = useState("");
+  const [torznabTesting, setTorznabTesting] = useState(false);
+  const [torznabTestStatus, setTorznabTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [qbtUrl, setQbtUrl] = useState("http://127.0.0.1:8080");
   const [qbtUsername, setQbtUsername] = useState("");
   const [qbtPassword, setQbtPassword] = useState("");
@@ -127,6 +141,22 @@ export function SettingsView({
       setGeminiKey(settings.gemini_api_key);
       setTorrentEngine(settings.torrent_engine === "qbittorrent" ? "qbittorrent" : "builtin");
       setDefaultDownloadDir(settings.default_download_dir || "");
+      setDlSpeedLimitKbps(settings.dl_speed_limit_kbps ?? 0);
+      setUlSpeedLimitKbps(settings.ul_speed_limit_kbps ?? 0);
+      setSpeedProfile(
+        settings.speed_profile === "low" || settings.speed_profile === "medium"
+          ? settings.speed_profile
+          : "high",
+      );
+      setSpeedLowDlKbps(settings.speed_low_dl_kbps ?? 256);
+      setSpeedLowUlKbps(settings.speed_low_ul_kbps ?? 256);
+      setSpeedMediumDlKbps(settings.speed_medium_dl_kbps ?? 2048);
+      setSpeedMediumUlKbps(settings.speed_medium_ul_kbps ?? 2048);
+      setSpeedHighDlKbps(settings.speed_high_dl_kbps ?? 0);
+      setSpeedHighUlKbps(settings.speed_high_ul_kbps ?? 0);
+      setCloseToTray(settings.close_to_tray ?? true);
+      setTorznabUrl(settings.torznab_url || "");
+      setTorznabApiKey(settings.torznab_api_key || "");
       setQbtUrl(settings.qbt_url || "http://127.0.0.1:8080");
       setQbtUsername(settings.qbt_username || "");
       setQbtPassword(settings.qbt_password || "");
@@ -144,6 +174,21 @@ export function SettingsView({
         gemini_model: "gemini-3.5-flash-lite",
         torrent_engine: settings.torrent_engine === "qbittorrent" ? "qbittorrent" : "builtin",
         default_download_dir: settings.default_download_dir || "",
+        dl_speed_limit_kbps: settings.dl_speed_limit_kbps ?? 0,
+        ul_speed_limit_kbps: settings.ul_speed_limit_kbps ?? 0,
+        speed_profile:
+          settings.speed_profile === "low" || settings.speed_profile === "medium"
+            ? settings.speed_profile
+            : "high",
+        speed_low_dl_kbps: settings.speed_low_dl_kbps ?? 256,
+        speed_low_ul_kbps: settings.speed_low_ul_kbps ?? 256,
+        speed_medium_dl_kbps: settings.speed_medium_dl_kbps ?? 2048,
+        speed_medium_ul_kbps: settings.speed_medium_ul_kbps ?? 2048,
+        speed_high_dl_kbps: settings.speed_high_dl_kbps ?? 0,
+        speed_high_ul_kbps: settings.speed_high_ul_kbps ?? 0,
+        close_to_tray: settings.close_to_tray ?? true,
+        torznab_url: settings.torznab_url || "",
+        torznab_api_key: settings.torznab_api_key || "",
         qbt_url: settings.qbt_url || "http://127.0.0.1:8080",
         qbt_username: settings.qbt_username || "",
         qbt_password: settings.qbt_password || "",
@@ -168,6 +213,18 @@ export function SettingsView({
       gemini_model: "gemini-3.5-flash-lite",
       torrent_engine: torrentEngine,
       default_download_dir: defaultDownloadDir,
+      dl_speed_limit_kbps: dlSpeedLimitKbps,
+      ul_speed_limit_kbps: ulSpeedLimitKbps,
+      speed_profile: speedProfile,
+      speed_low_dl_kbps: speedLowDlKbps,
+      speed_low_ul_kbps: speedLowUlKbps,
+      speed_medium_dl_kbps: speedMediumDlKbps,
+      speed_medium_ul_kbps: speedMediumUlKbps,
+      speed_high_dl_kbps: speedHighDlKbps,
+      speed_high_ul_kbps: speedHighUlKbps,
+      close_to_tray: closeToTray,
+      torznab_url: torznabUrl,
+      torznab_api_key: torznabApiKey,
       qbt_url: qbtUrl,
       qbt_username: qbtUsername,
       qbt_password: qbtPassword,
@@ -186,6 +243,18 @@ export function SettingsView({
       geminiKey,
       torrentEngine,
       defaultDownloadDir,
+      dlSpeedLimitKbps,
+      ulSpeedLimitKbps,
+      speedProfile,
+      speedLowDlKbps,
+      speedLowUlKbps,
+      speedMediumDlKbps,
+      speedMediumUlKbps,
+      speedHighDlKbps,
+      speedHighUlKbps,
+      closeToTray,
+      torznabUrl,
+      torznabApiKey,
       qbtUrl,
       qbtUsername,
       qbtPassword,
@@ -236,6 +305,18 @@ export function SettingsView({
         gemini_model: "gemini-3.5-flash-lite",
         torrent_engine: torrentEngine,
         default_download_dir: defaultDownloadDir,
+        dl_speed_limit_kbps: dlSpeedLimitKbps,
+        ul_speed_limit_kbps: ulSpeedLimitKbps,
+        speed_profile: speedProfile,
+        speed_low_dl_kbps: speedLowDlKbps,
+        speed_low_ul_kbps: speedLowUlKbps,
+        speed_medium_dl_kbps: speedMediumDlKbps,
+        speed_medium_ul_kbps: speedMediumUlKbps,
+        speed_high_dl_kbps: speedHighDlKbps,
+        speed_high_ul_kbps: speedHighUlKbps,
+        close_to_tray: closeToTray,
+        torznab_url: torznabUrl,
+        torznab_api_key: torznabApiKey,
         qbt_url: qbtUrl,
         qbt_username: qbtUsername,
         qbt_password: qbtPassword,
@@ -985,6 +1066,103 @@ export function SettingsView({
                     </Button>
                   </div>
                 </div>
+                <div className="space-y-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-medium text-[hsl(var(--foreground))]">
+                        Traffic Limits (KB/s, 0 = Unlimited)
+                      </div>
+                      <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                        Switch between Low, Medium, and High anytime from the Downloads toolbar.
+                      </div>
+                    </div>
+                    <div className="inline-flex h-7 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
+                      {(["low", "medium", "high"] as const).map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setSpeedProfile(p)}
+                          className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium capitalize transition-colors cursor-pointer ${
+                            speedProfile === p
+                              ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                              : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-[120px_1fr_1fr_1fr] items-center gap-2 text-xs">
+                    <div />
+                    <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">Low</div>
+                    <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">Medium</div>
+                    <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">High</div>
+
+                    <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Download speed</div>
+                    <Input
+                      type="number"
+                      min={0}
+                      value={speedLowDlKbps}
+                      onChange={(e) => setSpeedLowDlKbps(Math.max(0, Number(e.target.value) || 0))}
+                      className="h-8 text-xs"
+                    />
+                    <Input
+                      type="number"
+                      min={0}
+                      value={speedMediumDlKbps}
+                      onChange={(e) => setSpeedMediumDlKbps(Math.max(0, Number(e.target.value) || 0))}
+                      className="h-8 text-xs"
+                    />
+                    <Input
+                      type="number"
+                      min={0}
+                      value={speedHighDlKbps}
+                      onChange={(e) => setSpeedHighDlKbps(Math.max(0, Number(e.target.value) || 0))}
+                      className="h-8 text-xs"
+                    />
+
+                    <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Upload speed</div>
+                    <Input
+                      type="number"
+                      min={0}
+                      value={speedLowUlKbps}
+                      onChange={(e) => setSpeedLowUlKbps(Math.max(0, Number(e.target.value) || 0))}
+                      className="h-8 text-xs"
+                    />
+                    <Input
+                      type="number"
+                      min={0}
+                      value={speedMediumUlKbps}
+                      onChange={(e) => setSpeedMediumUlKbps(Math.max(0, Number(e.target.value) || 0))}
+                      className="h-8 text-xs"
+                    />
+                    <Input
+                      type="number"
+                      min={0}
+                      value={speedHighUlKbps}
+                      onChange={(e) => setSpeedHighUlKbps(Math.max(0, Number(e.target.value) || 0))}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                </div>
+                <label className="flex items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5 cursor-pointer select-none">
+                  <div>
+                    <div className="text-xs font-medium text-[hsl(var(--foreground))]">
+                      Keep downloading in system tray when closing window
+                    </div>
+                    <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                      Clicking X hides Watchflow to the tray so active downloads continue. Use Quit in the tray menu to exit.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={closeToTray}
+                    onChange={(e) => setCloseToTray(e.target.checked)}
+                    className="h-4 w-4 shrink-0 accent-emerald-500"
+                  />
+                </label>
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
                   <p className="text-xs text-[hsl(var(--muted-foreground))]">
                     Handle <code className="text-[hsl(var(--foreground))]">.torrent</code> files and{" "}
@@ -1131,6 +1309,69 @@ export function SettingsView({
                 placeholder="https://eztvx.to"
               />
             </div>
+          </div>
+
+          <div className="space-y-3 border-t border-[hsl(var(--border))] pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-semibold text-[hsl(var(--foreground))]">
+                  Torznab Indexer (Optional — Prowlarr / Jackett)
+                </h3>
+                <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                  Search additional movie &amp; TV indexers without needing qBittorrent plugins.
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={torznabTesting || !torznabUrl.trim()}
+                onClick={async () => {
+                  setTorznabTesting(true);
+                  setTorznabTestStatus(null);
+                  try {
+                    await api.saveSettings(currentSettingsPayload);
+                    const msg = await api.testTorznabConnection();
+                    setTorznabTestStatus({ ok: true, text: msg });
+                  } catch (err) {
+                    setTorznabTestStatus({ ok: false, text: String(err) });
+                  } finally {
+                    setTorznabTesting(false);
+                  }
+                }}
+              >
+                {torznabTesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Test Torznab
+              </Button>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                  Torznab Endpoint URL
+                </label>
+                <Input
+                  value={torznabUrl}
+                  onChange={(e) => setTorznabUrl(e.target.value)}
+                  placeholder="http://127.0.0.1:9696/1/api"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                  Torznab API Key
+                </label>
+                <Input
+                  type="password"
+                  value={torznabApiKey}
+                  onChange={(e) => setTorznabApiKey(e.target.value)}
+                  placeholder="Indexer API key"
+                />
+              </div>
+            </div>
+            {torznabTestStatus && (
+              <p className={`text-xs ${torznabTestStatus.ok ? "text-emerald-400" : "text-red-400"}`}>
+                {torznabTestStatus.text}
+              </p>
+            )}
           </div>
         </div>
 

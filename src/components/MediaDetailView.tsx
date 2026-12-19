@@ -117,6 +117,7 @@ function providerBadge(source: string) {
   const s = source.toLowerCase();
   if (s === "yts") return "border-emerald-500/30 bg-emerald-500/15 text-emerald-300";
   if (s === "eztv") return "border-sky-500/30 bg-sky-500/15 text-sky-300";
+  if (s === "torznab") return "border-violet-500/30 bg-violet-500/15 text-violet-300";
   return "border-amber-500/30 bg-amber-500/15 text-amber-300";
 }
 
@@ -124,6 +125,7 @@ function providerLabel(source: string) {
   const s = source.toLowerCase();
   if (s === "yts") return "YTS";
   if (s === "eztv") return "EZTV";
+  if (s === "torznab") return "Torznab";
   if (s === "qbt") return "qBittorrent";
   return source.toUpperCase();
 }
@@ -314,19 +316,21 @@ export function MediaDetailView({
   const autoSubAttemptedRef = useRef<number | null>(null);
 
   // Download options state
-  const [selectedProvider, setSelectedProvider] = useState<"all" | "yts" | "eztv" | "qbt">("all");
+  const [selectedProvider, setSelectedProvider] = useState<"all" | "yts" | "eztv" | "qbt" | "torznab">("all");
   const [selectedQuality, setSelectedQuality] = useState<string>("all");
   const [customTorrentQuery, setCustomTorrentQuery] = useState("");
   const [submittedTorrentQuery, setSubmittedTorrentQuery] = useState("");
   const [torrentSeasonFilter, setTorrentSeasonFilter] = useState<string>("all");
   const [torrentEpisodeFilter, setTorrentEpisodeFilter] = useState<string>("all");
   const [selectedOption, setSelectedOption] = useState<UnifiedTorrentOption | null>(null);
+  const [selectedFileIndices, setSelectedFileIndices] = useState<number[] | null>(null);
   const [subSearchTriggered, setSubSearchTriggered] = useState(false);
   const [optionPreview, setOptionPreview] = useState<TorrentMetadataPreview | null>(null);
   const [optionPreviewLoading, setOptionPreviewLoading] = useState(false);
 
   useEffect(() => {
     setOptionPreview(null);
+    setSelectedFileIndices(null);
     const url = selectedOption?.torrent_url?.trim();
     if (!selectedOption || !url) {
       setOptionPreviewLoading(false);
@@ -337,7 +341,10 @@ export function MediaDetailView({
     api
       .ytsPreviewTorrent(url)
       .then((res) => {
-        if (!cancelled) setOptionPreview(res);
+        if (!cancelled) {
+          setOptionPreview(res);
+          setSelectedFileIndices(res.files.map((_, i) => i));
+        }
       })
       .catch(() => {
         if (!cancelled) setOptionPreview(null);
@@ -1014,6 +1021,7 @@ export function MediaDetailView({
       all: seasonEpisodeFiltered.length,
       yts: 0,
       eztv: 0,
+      torznab: 0,
       qbt: 0,
     };
     for (const o of seasonEpisodeFiltered) {
@@ -1203,6 +1211,14 @@ export function MediaDetailView({
         : `Started downloading "${title}"`,
     );
 
+    const onlyFilesParam =
+      optionPreview &&
+      selectedFileIndices &&
+      selectedFileIndices.length > 0 &&
+      selectedFileIndices.length < optionPreview.files.length
+        ? selectedFileIndices
+        : undefined;
+
     try {
       await api.qbtAddMagnet(option.magnet, targetSavePath, paused, {
         category: mediaType === "tv" ? "tv" : "movies",
@@ -1213,6 +1229,7 @@ export function MediaDetailView({
         resolution: option.quality ?? undefined,
         tmdbId: tmdbId ?? undefined,
         mediaType,
+        onlyFiles: onlyFilesParam,
       });
       if (mediaType === "movie" && isInWishlist && tmdbId) {
         api.removeWantToDownload(tmdbId, "movie").catch(() => {});
@@ -2493,7 +2510,7 @@ export function MediaDetailView({
                     size="sm"
                     value={selectedProvider}
                     onChange={(e) =>
-                      setSelectedProvider(e.target.value as "all" | "yts" | "eztv" | "qbt")
+                      setSelectedProvider(e.target.value as "all" | "yts" | "eztv" | "qbt" | "torznab")
                     }
                     className="w-40"
                     icons={{
@@ -2503,7 +2520,7 @@ export function MediaDetailView({
                     <option value="all">
                       All Providers ({providerCounts.all ?? 0})
                     </option>
-                    {(["yts", "eztv", "qbt"] as const)
+                    {(["yts", "eztv", "torznab", "qbt"] as const)
                       .filter((p) => (providerCounts[p] ?? 0) > 0 || selectedProvider === p)
                       .map((p) => (
                         <option key={p} value={p}>
@@ -3219,10 +3236,34 @@ export function MediaDetailView({
                   <div className="flex items-center justify-between border-b border-[hsl(var(--border))] px-3.5 py-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
                     <span>Contents</span>
                     {optionPreview && (
-                      <span className="font-mono text-[11px] tabular-nums">
-                        {optionPreview.files.length}{" "}
-                        {optionPreview.files.length === 1 ? "file" : "files"}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        {optionPreview.files.length > 1 && (
+                          <div className="flex items-center gap-1.5 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedFileIndices(optionPreview.files.map((_, i) => i))
+                              }
+                              className="hover:text-[hsl(var(--foreground))] cursor-pointer"
+                            >
+                              All
+                            </button>
+                            <span>/</span>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedFileIndices([])}
+                              className="hover:text-[hsl(var(--foreground))] cursor-pointer"
+                            >
+                              None
+                            </button>
+                          </div>
+                        )}
+                        <span className="font-mono text-[11px] tabular-nums">
+                          {selectedFileIndices ? selectedFileIndices.length : optionPreview.files.length}/
+                          {optionPreview.files.length}{" "}
+                          {optionPreview.files.length === 1 ? "file" : "files"}
+                        </span>
+                      </div>
                     )}
                   </div>
                   <div className="max-h-80 overflow-y-auto p-2">
@@ -3233,19 +3274,49 @@ export function MediaDetailView({
                       </div>
                     ) : optionPreview && optionPreview.files.length > 0 ? (
                       <div className="space-y-1">
-                        {optionPreview.files.map((f, i) => (
-                          <div
-                            key={`${f.path}-${i}`}
-                            className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs hover:bg-[hsl(var(--accent))]/40"
-                          >
-                            <span className="truncate font-mono text-[11px] text-[hsl(var(--foreground))]" title={f.path}>
-                              {f.path}
-                            </span>
-                            <span className="shrink-0 font-mono text-[11px] tabular-nums text-[hsl(var(--muted-foreground))]">
-                              {formatBytes(f.size)}
-                            </span>
-                          </div>
-                        ))}
+                        {optionPreview.files.map((f, i) => {
+                          const checked = selectedFileIndices
+                            ? selectedFileIndices.includes(i)
+                            : true;
+                          return (
+                            <label
+                              key={`${f.path}-${i}`}
+                              className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs hover:bg-[hsl(var(--accent))]/40 cursor-pointer select-none"
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                {optionPreview.files.length > 1 && (
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => {
+                                      setSelectedFileIndices((prev) => {
+                                        const cur = prev ?? optionPreview.files.map((_, idx) => idx);
+                                        return cur.includes(i)
+                                          ? cur.filter((x) => x !== i)
+                                          : [...cur, i].sort((a, b) => a - b);
+                                      });
+                                    }}
+                                    className="h-3.5 w-3.5 shrink-0 accent-emerald-500"
+                                  />
+                                )}
+                                <span
+                                  className={cn(
+                                    "truncate font-mono text-[11px]",
+                                    checked
+                                      ? "text-[hsl(var(--foreground))]"
+                                      : "text-[hsl(var(--muted-foreground))] line-through",
+                                  )}
+                                  title={f.path}
+                                >
+                                  {f.path}
+                                </span>
+                              </div>
+                              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[hsl(var(--muted-foreground))]">
+                                {formatBytes(f.size)}
+                              </span>
+                            </label>
+                          );
+                        })}
                       </div>
                     ) : (
                       <div className="px-2 py-6 text-center text-xs text-[hsl(var(--muted-foreground))]">

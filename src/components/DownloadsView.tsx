@@ -1286,6 +1286,62 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
               </Select>
             </div>
             <div className="flex items-center gap-2">
+              {!isQbt && appSettings && (
+                <div className="inline-flex h-8 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
+                  {(
+                    [
+                      {
+                        id: "low",
+                        label: "Low",
+                        dl: appSettings.speed_low_dl_kbps ?? 256,
+                        ul: appSettings.speed_low_ul_kbps ?? 256,
+                      },
+                      {
+                        id: "medium",
+                        label: "Med",
+                        dl: appSettings.speed_medium_dl_kbps ?? 2048,
+                        ul: appSettings.speed_medium_ul_kbps ?? 2048,
+                      },
+                      {
+                        id: "high",
+                        label: "High",
+                        dl: appSettings.speed_high_dl_kbps ?? 0,
+                        ul: appSettings.speed_high_ul_kbps ?? 0,
+                      },
+                    ] as const
+                  ).map(({ id, label, dl, ul }) => {
+                    const active = (appSettings.speed_profile || "high") === id;
+                    const tip =
+                      dl === 0 && ul === 0
+                        ? `${label}: Unlimited speed`
+                        : `${label}: ${dl === 0 ? "∞" : `${dl} KB/s`} ↓ · ${ul === 0 ? "∞" : `${ul} KB/s`} ↑`;
+                    return (
+                      <Tooltip key={id} content={tip} side="bottom">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const updated = await api.setSpeedProfile(id);
+                              queryClient.setQueryData(["settings"], updated);
+                              showToast(`Speed limit set to ${label}`);
+                            } catch (err) {
+                              setActionError(String(err));
+                            }
+                          }}
+                          className={cn(
+                            "h-7 rounded-md px-2 text-[11px] font-medium transition-colors duration-150 cursor-pointer",
+                            active
+                              ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                              : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                          )}
+                        >
+                          {label}
+                        </button>
+                      </Tooltip>
+                    );
+                  })}
+                </div>
+              )}
               <div className="inline-flex h-8 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
                 {(
                   [

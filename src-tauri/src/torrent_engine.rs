@@ -161,7 +161,7 @@ pub async fn add_magnet(
     if use_builtin(settings) {
         let engine = builtin.ok_or_else(|| "Built-in torrent engine is not ready.".to_string())?;
         engine
-            .add_magnet(magnet, save_path, paused, sequential)
+            .add_magnet(magnet, save_path, paused, sequential, None)
             .await
     } else {
         qbittorrent::add_magnet_ext(
@@ -181,10 +181,27 @@ pub async fn add_torrent_bytes(
     paused: bool,
     sequential: bool,
 ) -> Result<(), String> {
+    add_torrent_bytes_with_files(
+        qbt_client, builtin, settings, bytes, filename, save_path, paused, sequential, None,
+    )
+    .await
+}
+
+pub async fn add_torrent_bytes_with_files(
+    qbt_client: &reqwest::Client,
+    builtin: Option<&BuiltinTorrentEngine>,
+    settings: &AppSettings,
+    bytes: Vec<u8>,
+    filename: &str,
+    save_path: Option<&str>,
+    paused: bool,
+    sequential: bool,
+    only_files: Option<Vec<usize>>,
+) -> Result<(), String> {
     if use_builtin(settings) {
         let engine = builtin.ok_or_else(|| "Built-in torrent engine is not ready.".to_string())?;
         engine
-            .add_torrent_bytes(bytes, save_path, paused, sequential)
+            .add_torrent_bytes(bytes, save_path, paused, sequential, only_files)
             .await
     } else {
         qbittorrent::add_torrent_bytes_ext(

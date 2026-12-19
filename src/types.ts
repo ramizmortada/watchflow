@@ -6,6 +6,18 @@ export interface AppSettings {
   gemini_model: string;
   torrent_engine: "builtin" | "qbittorrent";
   default_download_dir: string;
+  dl_speed_limit_kbps: number;
+  ul_speed_limit_kbps: number;
+  speed_profile: "low" | "medium" | "high";
+  speed_low_dl_kbps: number;
+  speed_low_ul_kbps: number;
+  speed_medium_dl_kbps: number;
+  speed_medium_ul_kbps: number;
+  speed_high_dl_kbps: number;
+  speed_high_ul_kbps: number;
+  close_to_tray: boolean;
+  torznab_url: string;
+  torznab_api_key: string;
   qbt_url: string;
   qbt_username: string;
   qbt_password: string;
@@ -268,7 +280,7 @@ export interface UnifiedTorrentOption {
   hash: string;
   season: number | null;
   episode: number | null;
-  source: "yts" | "eztv" | "qbt";
+  source: "yts" | "eztv" | "qbt" | "torznab";
 }
 
 export interface YtsMovie {

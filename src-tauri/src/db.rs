@@ -715,6 +715,89 @@ impl Database {
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
 
+        let dl_speed_limit_kbps = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'dl_speed_limit_kbps'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+
+        let ul_speed_limit_kbps = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'ul_speed_limit_kbps'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+
+        let speed_profile = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'speed_profile'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .filter(|s| s == "low" || s == "medium" || s == "high")
+            .unwrap_or_else(|| "high".to_string());
+
+        let read_u32 = |key: &str, default: u32| -> Result<u32, String> {
+            conn.query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .map_or(Ok(default), Ok)
+        };
+
+        let speed_low_dl_kbps = read_u32("speed_low_dl_kbps", 256)?;
+        let speed_low_ul_kbps = read_u32("speed_low_ul_kbps", 256)?;
+        let speed_medium_dl_kbps = read_u32("speed_medium_dl_kbps", 2048)?;
+        let speed_medium_ul_kbps = read_u32("speed_medium_ul_kbps", 2048)?;
+        let speed_high_dl_kbps = read_u32("speed_high_dl_kbps", dl_speed_limit_kbps)?;
+        let speed_high_ul_kbps = read_u32("speed_high_ul_kbps", ul_speed_limit_kbps)?;
+
+        let close_to_tray = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'close_to_tray'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .map(|v| v != "false")
+            .unwrap_or(true);
+
+        let torznab_url = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'torznab_url'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+
+        let torznab_api_key = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'torznab_api_key'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+
         Ok(AppSettings {
             tmdb_api_key,
             player_path,
@@ -723,6 +806,18 @@ impl Database {
             gemini_model,
             torrent_engine,
             default_download_dir,
+            dl_speed_limit_kbps,
+            ul_speed_limit_kbps,
+            speed_profile,
+            speed_low_dl_kbps,
+            speed_low_ul_kbps,
+            speed_medium_dl_kbps,
+            speed_medium_ul_kbps,
+            speed_high_dl_kbps,
+            speed_high_ul_kbps,
+            close_to_tray,
+            torznab_url,
+            torznab_api_key,
             qbt_url,
             qbt_username,
             qbt_password,
@@ -838,6 +933,57 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('subdl_api_key', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![settings.subdl_api_key.trim()],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('dl_speed_limit_kbps', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.dl_speed_limit_kbps.to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('ul_speed_limit_kbps', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.ul_speed_limit_kbps.to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+        let prof = match settings.speed_profile.trim() {
+            "low" => "low",
+            "medium" => "medium",
+            _ => "high",
+        };
+        for (k, v) in [
+            ("speed_profile", prof.to_string()),
+            ("speed_low_dl_kbps", settings.speed_low_dl_kbps.to_string()),
+            ("speed_low_ul_kbps", settings.speed_low_ul_kbps.to_string()),
+            ("speed_medium_dl_kbps", settings.speed_medium_dl_kbps.to_string()),
+            ("speed_medium_ul_kbps", settings.speed_medium_ul_kbps.to_string()),
+            ("speed_high_dl_kbps", settings.speed_high_dl_kbps.to_string()),
+            ("speed_high_ul_kbps", settings.speed_high_ul_kbps.to_string()),
+        ] {
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![k, v],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('close_to_tray', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![if settings.close_to_tray { "true" } else { "false" }],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('torznab_url', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.torznab_url.trim().trim_end_matches('/')],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('torznab_api_key', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.torznab_api_key.trim()],
         )
         .map_err(|e| e.to_string())?;
         Ok(())

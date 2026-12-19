@@ -11,6 +11,7 @@ mod subtitles;
 mod tmdb;
 mod torrent_engine;
 mod torrent_enrichment;
+mod torznab;
 mod tv_search;
 mod yts;
 
@@ -44,6 +45,7 @@ pub struct AppState {
     pub qbt_search_sem: Arc<tokio::sync::Semaphore>,
     pub stream_port: u16,
     pub pending_external: Mutex<Vec<String>>,
+    pub is_quitting: AtomicBool,
 }
 
 struct ScanGuard<'a>(&'a AtomicBool);
@@ -75,7 +77,30 @@ fn get_settings(state: State<AppState>) -> Result<AppSettings, String> {
 
 #[tauri::command]
 fn save_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
-    state.db.save_settings(&settings)
+    state.db.save_settings(&settings)?;
+    let (dl, ul) = settings.active_speed_limits();
+    state.builtin_torrent.set_speed_limits(dl, ul);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_speed_profile(state: State<AppState>, profile: String) -> Result<AppSettings, String> {
+    let mut settings = state.db.get_settings()?;
+    settings.speed_profile = match profile.trim() {
+        "low" => "low".to_string(),
+        "medium" => "medium".to_string(),
+        _ => "high".to_string(),
+    };
+    state.db.save_settings(&settings)?;
+    let (dl, ul) = settings.active_speed_limits();
+    state.builtin_torrent.set_speed_limits(dl, ul);
+    Ok(settings)
+}
+
+#[tauri::command]
+async fn test_torznab_connection(state: State<'_, AppState>) -> Result<String, String> {
+    let settings = state.db.get_settings()?;
+    torznab::test_connection(&settings).await
 }
 
 #[tauri::command]
@@ -907,13 +932,14 @@ async fn add_torrent_and_cache_match(
     resolution: Option<String>,
     tmdb_id: Option<i64>,
     media_type: Option<&str>,
+    only_files: Option<Vec<usize>>,
 ) -> Result<(), String> {
     let mut added_via_torrent = false;
     if let Some(t_url) = torrent_url {
         if !t_url.trim().is_empty() {
             if let Ok(bytes) = yts::download_torrent_bytes(t_url).await {
                 let fname = format!("{}.torrent", hash.unwrap_or("movie"));
-                if torrent_engine::add_torrent_bytes(
+                if torrent_engine::add_torrent_bytes_with_files(
                     &state.qbt_client,
                     Some(&state.builtin_torrent),
                     settings,
@@ -922,6 +948,7 @@ async fn add_torrent_and_cache_match(
                     save_path,
                     paused,
                     sequential,
+                    only_files.clone(),
                 )
                 .await
                 .is_ok()
@@ -933,17 +960,24 @@ async fn add_torrent_and_cache_match(
     }
 
     if !added_via_torrent {
-        torrent_engine::add_magnet(
-            &state.qbt_client,
-            Some(&state.builtin_torrent),
-            settings,
-            magnet,
-            save_path,
-            paused,
-            category,
-            sequential,
-        )
-        .await?;
+        if torrent_engine::use_builtin(settings) {
+            state
+                .builtin_torrent
+                .add_magnet(magnet, save_path, paused, sequential, only_files)
+                .await?;
+        } else {
+            torrent_engine::add_magnet(
+                &state.qbt_client,
+                Some(&state.builtin_torrent),
+                settings,
+                magnet,
+                save_path,
+                paused,
+                category,
+                sequential,
+            )
+            .await?;
+        }
     }
 
     if let Some(h) = hash.filter(|s| !s.trim().is_empty()) {
@@ -1002,6 +1036,7 @@ async fn qbt_add_magnet(
     resolution: Option<String>,
     tmdb_id: Option<i64>,
     media_type: Option<String>,
+    only_files: Option<Vec<usize>>,
 ) -> Result<(), String> {
     let settings = state.db.get_settings()?;
     add_torrent_and_cache_match(
@@ -1019,6 +1054,7 @@ async fn qbt_add_magnet(
         resolution,
         tmdb_id,
         media_type.as_deref(),
+        only_files,
     )
     .await
 }
@@ -1867,6 +1903,16 @@ async fn search_torrents_for_title(
             }
             results.append(&mut qbt_res);
         }
+        if !settings.torznab_url.trim().is_empty() {
+            if let Ok(mut tz_res) = torznab::search(&settings, &qbt_query, "tv").await {
+                if override_q.is_none() {
+                    tz_res.retain(|o| {
+                        qbt_release_matches(&o.title, &target_norm, "tv", year, season, episode)
+                    });
+                }
+                results.append(&mut tz_res);
+            }
+        }
         results.retain(|o| !is_cam_or_ts_release(&o.title, &o.torrent_type, &o.quality));
         results.sort_by(|a, b| b.seeds.cmp(&a.seeds));
         return Ok(results);
@@ -1971,6 +2017,16 @@ async fn search_torrents_for_title(
             });
         }
         out.append(&mut qbt_res);
+    }
+    if !settings.torznab_url.trim().is_empty() {
+        if let Ok(mut tz_res) = torznab::search(&settings, &qbt_query, "movie").await {
+            if override_q.is_none() {
+                tz_res.retain(|o| {
+                    qbt_release_matches(&o.title, &target_norm, "movie", year, None, None)
+                });
+            }
+            out.append(&mut tz_res);
+        }
     }
 
     out.retain(|o| !is_cam_or_ts_release(&o.title, &o.torrent_type, &o.quality));
@@ -2136,6 +2192,7 @@ async fn start_torrent_stream(
         resolution,
         tmdb_id,
         Some(mt),
+        None,
     )
     .await?;
 
@@ -2629,13 +2686,13 @@ async fn qbt_import_to_builtin(
             Ok(bytes) => {
                 state
                     .builtin_torrent
-                    .add_torrent_bytes(bytes, save_path_opt, was_paused, false)
+                    .add_torrent_bytes(bytes, save_path_opt, was_paused, false, None)
                     .await
             }
             Err(_) if !entry.magnet_uri.trim().is_empty() => {
                 state
                     .builtin_torrent
-                    .add_magnet(&entry.magnet_uri, save_path_opt, was_paused, false)
+                    .add_magnet(&entry.magnet_uri, save_path_opt, was_paused, false, None)
                     .await
             }
             Err(e) => Err(e),
@@ -2753,6 +2810,10 @@ pub fn run() {
                 default_dl,
                 &data_dir,
             ));
+            if let Some(ref s) = initial_settings {
+                let (dl, ul) = s.active_speed_limits();
+                builtin_torrent.set_speed_limits(dl, ul);
+            }
             let stream_server = tauri::async_runtime::block_on(stream::start_server(
                 db.clone(),
                 qbt_client.clone(),
@@ -2775,6 +2836,7 @@ pub fn run() {
                 qbt_search_sem: Arc::new(tokio::sync::Semaphore::new(2)),
                 stream_port: stream_server.port,
                 pending_external: Mutex::new(initial_external),
+                is_quitting: AtomicBool::new(false),
             };
             let _ = refresh_watchers(app.handle(), &state);
             let _ = folder_icon::ensure_thumb_provider_registered();
@@ -2800,6 +2862,71 @@ pub fn run() {
                 let _ = win.set_focus();
             }
             app.manage(state);
+
+            // System tray icon & background download menu
+            let show_item = tauri::menu::MenuItem::with_id(app, "tray_show", "Show Watchflow", true, None::<&str>)?;
+            let pause_item = tauri::menu::MenuItem::with_id(app, "tray_pause_all", "Pause All Downloads", true, None::<&str>)?;
+            let resume_item = tauri::menu::MenuItem::with_id(app, "tray_resume_all", "Resume All Downloads", true, None::<&str>)?;
+            let quit_item = tauri::menu::MenuItem::with_id(app, "tray_quit", "Quit Watchflow", true, None::<&str>)?;
+            let tray_menu = tauri::menu::Menu::with_items(
+                app,
+                &[&show_item, &pause_item, &resume_item, &quit_item],
+            )?;
+            let mut tray_builder = tauri::tray::TrayIconBuilder::with_id("watchflow-tray")
+                .menu(&tray_menu)
+                .tooltip("Watchflow")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "tray_show" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.unminimize();
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "tray_pause_all" => {
+                        if let Some(st) = app.try_state::<AppState>() {
+                            let bt = st.builtin_torrent.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let _ = bt.pause_all().await;
+                            });
+                        }
+                    }
+                    "tray_resume_all" => {
+                        if let Some(st) = app.try_state::<AppState>() {
+                            let bt = st.builtin_torrent.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let _ = bt.resume_all().await;
+                            });
+                        }
+                    }
+                    "tray_quit" => {
+                        if let Some(st) = app.try_state::<AppState>() {
+                            st.is_quitting.store(true, Ordering::SeqCst);
+                        }
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let tauri::tray::TrayIconEvent::Click {
+                        button: tauri::tray::MouseButton::Left,
+                        button_state: tauri::tray::MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        if let Some(win) = tray.app_handle().get_webview_window("main") {
+                            let _ = win.unminimize();
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _ = tray_builder.build(app);
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -2826,8 +2953,21 @@ pub fn run() {
                         }
                     }
                 }
-                tauri::WindowEvent::CloseRequested { .. } => {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
                     persist_maximized(window);
+                    if let Some(state) = window.try_state::<AppState>() {
+                        if !state.is_quitting.load(Ordering::SeqCst) {
+                            let hide_to_tray = state
+                                .db
+                                .get_settings()
+                                .map(|s| s.close_to_tray && torrent_engine::use_builtin(&s))
+                                .unwrap_or(false);
+                            if hide_to_tray {
+                                api.prevent_close();
+                                let _ = window.hide();
+                            }
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -2835,6 +2975,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
+            set_speed_profile,
+            test_torznab_connection,
             list_folders,
             add_folder,
             remove_folder,

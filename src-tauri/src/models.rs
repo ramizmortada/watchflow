@@ -14,6 +14,30 @@ pub struct AppSettings {
     pub torrent_engine: String, // "builtin" | "qbittorrent"
     #[serde(default)]
     pub default_download_dir: String,
+    #[serde(default)]
+    pub dl_speed_limit_kbps: u32,
+    #[serde(default)]
+    pub ul_speed_limit_kbps: u32,
+    #[serde(default = "default_speed_profile")]
+    pub speed_profile: String, // "low" | "medium" | "high"
+    #[serde(default = "default_speed_low_kbps")]
+    pub speed_low_dl_kbps: u32,
+    #[serde(default = "default_speed_low_kbps")]
+    pub speed_low_ul_kbps: u32,
+    #[serde(default = "default_speed_medium_kbps")]
+    pub speed_medium_dl_kbps: u32,
+    #[serde(default = "default_speed_medium_kbps")]
+    pub speed_medium_ul_kbps: u32,
+    #[serde(default)]
+    pub speed_high_dl_kbps: u32,
+    #[serde(default)]
+    pub speed_high_ul_kbps: u32,
+    #[serde(default = "default_close_to_tray")]
+    pub close_to_tray: bool,
+    #[serde(default)]
+    pub torznab_url: String,
+    #[serde(default)]
+    pub torznab_api_key: String,
     #[serde(default = "default_qbt_url")]
     pub qbt_url: String,
     #[serde(default)]
@@ -42,6 +66,32 @@ fn default_gemini_model() -> String {
 
 fn default_torrent_engine() -> String {
     "builtin".to_string()
+}
+
+fn default_close_to_tray() -> bool {
+    true
+}
+
+fn default_speed_profile() -> String {
+    "high".to_string()
+}
+
+fn default_speed_low_kbps() -> u32 {
+    256
+}
+
+fn default_speed_medium_kbps() -> u32 {
+    2048
+}
+
+impl AppSettings {
+    pub fn active_speed_limits(&self) -> (u32, u32) {
+        match self.speed_profile.trim() {
+            "low" => (self.speed_low_dl_kbps, self.speed_low_ul_kbps),
+            "medium" => (self.speed_medium_dl_kbps, self.speed_medium_ul_kbps),
+            _ => (self.speed_high_dl_kbps, self.speed_high_ul_kbps),
+        }
+    }
 }
 
 fn default_qbt_url() -> String {

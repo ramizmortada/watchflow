@@ -39,6 +39,8 @@ export const api = {
   getSettings: () => invoke<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) =>
     invoke<void>("save_settings", { settings }),
+  setSpeedProfile: (profile: "low" | "medium" | "high") =>
+    invoke<AppSettings>("set_speed_profile", { profile }),
   listFolders: () => invoke<WatchedFolder[]>("list_folders"),
   addFolder: (path: string, mediaHint: string) =>
     invoke<WatchedFolder>("add_folder", { path, mediaHint }),
@@ -165,6 +167,7 @@ export const api = {
       resolution?: string;
       tmdbId?: number;
       mediaType?: "movie" | "tv";
+      onlyFiles?: number[] | null;
     },
   ) =>
     invoke<void>("qbt_add_magnet", {
@@ -179,6 +182,7 @@ export const api = {
       resolution: meta?.resolution ?? null,
       tmdbId: meta?.tmdbId ?? null,
       mediaType: meta?.mediaType ?? null,
+      onlyFiles: meta?.onlyFiles ?? null,
     }),
   qbtFixMatch: (hash: string, tmdbId: number, mediaType: string) =>
     invoke<void>("qbt_fix_match", { hash, tmdbId, mediaType }),
@@ -378,4 +382,5 @@ export const api = {
       skipped_qb_ext: string[];
       failed: string[];
     }>("qbt_import_to_builtin"),
+  testTorznabConnection: () => invoke<string>("test_torznab_connection"),
 };

@@ -1,20 +1,31 @@
 use crate::torrent_engine::{RawTorrent, TorrentFileEntry, TorrentProperties};
 use librqbit::api::TorrentIdOrHash;
+use librqbit::limits::LimitsConfig;
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, ManagedTorrent, Session, SessionOptions,
     SessionPersistenceConfig, TorrentStatsState,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::OnceCell;
+
+fn kbps_to_nonzero_bps(kbps: u32) -> Option<NonZeroU32> {
+    if kbps == 0 {
+        None
+    } else {
+        NonZeroU32::new(kbps.saturating_mul(1024))
+    }
+}
 
 pub struct BuiltinTorrentEngine {
     default_output_folder: PathBuf,
     persistence_folder: PathBuf,
     session: OnceCell<Arc<Session>>,
     added_on: Mutex<HashMap<String, i64>>,
+    initial_limits: Mutex<LimitsConfig>,
 }
 
 impl BuiltinTorrentEngine {
@@ -24,6 +35,20 @@ impl BuiltinTorrentEngine {
             persistence_folder: data_dir.join("rqbit_session"),
             session: OnceCell::new(),
             added_on: Mutex::new(HashMap::new()),
+            initial_limits: Mutex::new(LimitsConfig::default()),
+        }
+    }
+
+    pub fn set_speed_limits(&self, dl_kbps: u32, ul_kbps: u32) {
+        let dl_bps = kbps_to_nonzero_bps(dl_kbps);
+        let ul_bps = kbps_to_nonzero_bps(ul_kbps);
+        if let Ok(mut lim) = self.initial_limits.lock() {
+            lim.download_bps = dl_bps;
+            lim.upload_bps = ul_bps;
+        }
+        if let Some(session) = self.session.get() {
+            session.ratelimits.set_download_bps(dl_bps);
+            session.ratelimits.set_upload_bps(ul_bps);
         }
     }
 
@@ -34,12 +59,18 @@ impl BuiltinTorrentEngine {
     async fn get_session(&self) -> Result<Arc<Session>, String> {
         let out_dir = self.default_output_folder.clone();
         let persist_dir = self.persistence_folder.clone();
+        let ratelimits = self
+            .initial_limits
+            .lock()
+            .map(|l| *l)
+            .unwrap_or_default();
         self.session
             .get_or_try_init(|| async move {
                 let _ = std::fs::create_dir_all(&out_dir);
                 let _ = std::fs::create_dir_all(&persist_dir);
                 let opts = SessionOptions {
                     fastresume: true,
+                    ratelimits,
                     persistence: Some(SessionPersistenceConfig::Json {
                         folder: Some(persist_dir),
                     }),
@@ -186,6 +217,7 @@ impl BuiltinTorrentEngine {
         save_path: Option<&str>,
         paused: bool,
         _sequential: bool,
+        only_files: Option<Vec<usize>>,
     ) -> Result<(), String> {
         let session = self.get_session().await?;
         let output_folder = save_path
@@ -196,6 +228,7 @@ impl BuiltinTorrentEngine {
             paused,
             overwrite: true,
             output_folder,
+            only_files,
             ..Default::default()
         };
         let resp = session
@@ -216,6 +249,7 @@ impl BuiltinTorrentEngine {
         save_path: Option<&str>,
         paused: bool,
         _sequential: bool,
+        only_files: Option<Vec<usize>>,
     ) -> Result<(), String> {
         let session = self.get_session().await?;
         let output_folder = save_path
@@ -226,6 +260,7 @@ impl BuiltinTorrentEngine {
             paused,
             overwrite: true,
             output_folder,
+            only_files,
             ..Default::default()
         };
         let resp = session
@@ -236,6 +271,36 @@ impl BuiltinTorrentEngine {
             resp
         {
             self.record_added_time(&handle.info_hash().as_string());
+        }
+        Ok(())
+    }
+
+    pub async fn pause_all(&self) -> Result<(), String> {
+        let Some(session) = self.session.get().cloned() else {
+            return Ok(());
+        };
+        let handles: Vec<Arc<ManagedTorrent>> = session.with_torrents(|iter| {
+            iter.filter(|(_, h)| !h.is_paused())
+                .map(|(_, h)| h.clone())
+                .collect()
+        });
+        for h in handles {
+            let _ = session.pause(&h).await;
+        }
+        Ok(())
+    }
+
+    pub async fn resume_all(&self) -> Result<(), String> {
+        let Some(session) = self.session.get().cloned() else {
+            return Ok(());
+        };
+        let handles: Vec<Arc<ManagedTorrent>> = session.with_torrents(|iter| {
+            iter.filter(|(_, h)| h.is_paused())
+                .map(|(_, h)| h.clone())
+                .collect()
+        });
+        for h in handles {
+            let _ = session.unpause(&h).await;
         }
         Ok(())
     }
