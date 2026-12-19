@@ -1,4 +1,9 @@
 !macro NSIS_HOOK_PREINSTALL
+  ; Give an auto-updating Watchflow instance a moment to exit, then ensure it is terminated before Tauri's KillProc check
+  Sleep 500
+  nsExec::Exec 'taskkill /F /IM "${MAINBINARYNAME}.exe" /T'
+  Sleep 300
+
   ; Clean up any unlocked .old copies from previous updates
   Delete "$INSTDIR\watchflow_thumb.dll.old*"
 
