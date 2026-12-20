@@ -435,6 +435,21 @@ export interface DiscoverItem {
   in_wishlist: boolean;
 }
 
+export interface DiscoverResponse {
+  items: DiscoverItem[];
+  page: number;
+  total_pages: number;
+  total_results: number;
+}
+
+export interface TmdbPersonSearchItem {
+  tmdb_id: number;
+  name: string;
+  department: string | null;
+  profile_url: string | null;
+  known_for: string[];
+}
+
 export interface UnifiedTorrentOption {
   title: string;
   quality: string;
@@ -495,11 +510,14 @@ export interface SubtitleOption {
 export interface TmdbPersonProfile {
   id: number;
   name: string;
+  department: string | null;
   biography: string | null;
   birthday: string | null;
   place_of_birth: string | null;
   profile_url: string | null;
   filmography: DiscoverItem[];
+  directed_keys: string[];
+  acted_keys: string[];
 }
 
 export interface DiscoverDetailTarget {

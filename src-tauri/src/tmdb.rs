@@ -863,6 +863,12 @@ pub async fn fetch_torrent_tmdb_match(
 
 #[derive(Deserialize)]
 struct MultiSearchResponse {
+    #[serde(default)]
+    page: Option<u32>,
+    #[serde(default)]
+    total_pages: Option<u32>,
+    #[serde(default)]
+    total_results: Option<u32>,
     results: Vec<MultiSearchItem>,
 }
 
@@ -912,54 +918,373 @@ fn tmdb_genre_name(id: i64) -> Option<&'static str> {
     }
 }
 
+fn tmdb_genre_id(name: &str, media_type: &str) -> Option<i64> {
+    match name.trim().to_lowercase().as_str() {
+        "action" => Some(if media_type == "tv" { 10759 } else { 28 }),
+        "adventure" => Some(if media_type == "tv" { 10759 } else { 12 }),
+        "action & adventure" => Some(10759),
+        "animation" => Some(16),
+        "comedy" => Some(35),
+        "crime" => Some(80),
+        "documentary" => Some(99),
+        "drama" => Some(18),
+        "family" => Some(10751),
+        "fantasy" => Some(if media_type == "tv" { 10765 } else { 14 }),
+        "history" => Some(36),
+        "horror" => Some(27),
+        "kids" => Some(10762),
+        "music" => Some(10402),
+        "mystery" => Some(9648),
+        "romance" => Some(10749),
+        "science fiction" | "sci-fi" => Some(if media_type == "tv" { 10765 } else { 878 }),
+        "sci-fi & fantasy" => Some(10765),
+        "thriller" => Some(53),
+        "war" => Some(if media_type == "tv" { 10768 } else { 10752 }),
+        "war & politics" => Some(10768),
+        "western" => Some(37),
+        _ => None,
+    }
+}
+
+fn apply_discover_filters(
+    mut req: reqwest::RequestBuilder,
+    mt: &str,
+    year: Option<&str>,
+    genres: Option<&[String]>,
+    sort_by: Option<&str>,
+) -> reqwest::RequestBuilder {
+    let sort = sort_by.filter(|s| !s.trim().is_empty()).unwrap_or("popularity.desc");
+    req = req.query(&[("sort_by", sort)]);
+    if sort == "vote_average.desc" {
+        req = req.query(&[("vote_count.gte", "150")]);
+    }
+
+    if let Some(g_list) = genres {
+        let ids: Vec<String> = g_list
+            .iter()
+            .filter_map(|g| tmdb_genre_id(g, mt).map(|id| id.to_string()))
+            .collect();
+        if !ids.is_empty() {
+            req = req.query(&[("with_genres", ids.join(","))]);
+        }
+    }
+
+    if let Some(y) = year.map(str::trim).filter(|s| !s.is_empty() && *s != "all") {
+        let date_field = if mt == "tv" {
+            "first_air_date"
+        } else {
+            "primary_release_date"
+        };
+        let year_field = if mt == "tv" {
+            "first_air_date_year"
+        } else {
+            "primary_release_year"
+        };
+        if y.ends_with('s') && y.len() == 5 {
+            if let Ok(dec) = y[..4].parse::<i32>() {
+                req = req.query(&[
+                    (format!("{}.gte", date_field), format!("{}-01-01", dec)),
+                    (format!("{}.lte", date_field), format!("{}-12-31", dec + 9)),
+                ]);
+            }
+        } else if y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()) {
+            req = req.query(&[(year_field, y)]);
+        }
+    }
+    req
+}
+
 pub async fn discover_search(
     db: &Database,
     api_key: &str,
     query: &str,
     media_type: &str,
-) -> Result<Vec<crate::models::DiscoverItem>, String> {
+    page: Option<u32>,
+    year: Option<&str>,
+    genres: Option<&[String]>,
+    sort_by: Option<&str>,
+) -> Result<crate::models::DiscoverResponse, String> {
     let client = http_client()?;
     let trimmed = query.trim();
+    let page_num = page.unwrap_or(1).max(1);
+    const TARGET_PAGE_SIZE: u32 = 48;
+    let has_filters = year
+        .map(|y| !y.trim().is_empty() && y != "all")
+        .unwrap_or(false)
+        || genres.map(|g| !g.is_empty()).unwrap_or(false)
+        || sort_by
+            .map(|s| !s.trim().is_empty() && s != "popularity.desc")
+            .unwrap_or(false);
 
-    let path = if trimmed.is_empty() {
-        match media_type {
-            "movie" => "trending/movie/week",
-            "tv" => "trending/tv/week",
-            _ => "trending/all/week",
-        }
-    } else {
-        match media_type {
+    let mut raw_results: Vec<(MultiSearchItem, Option<&'static str>)> = Vec::new();
+    let resp_page = page_num;
+    let mut total_pages = 1u32;
+    let mut total_results = 0u32;
+
+    if !trimmed.is_empty() {
+        let path = match media_type {
             "movie" => "search/movie",
             "tv" => "search/tv",
             _ => "search/multi",
+        };
+        let start_idx = (page_num - 1) * TARGET_PAGE_SIZE;
+        let start_tmdb_page = (start_idx / 20) + 1;
+        let end_tmdb_page = ((start_idx + TARGET_PAGE_SIZE - 1) / 20) + 1;
+        let offset = (start_idx % 20) as usize;
+
+        let mut join_set = tokio::task::JoinSet::new();
+        for tp in start_tmdb_page..=end_tmdb_page {
+            let c = client.clone();
+            let k = api_key.to_string();
+            let p = path.to_string();
+            let q = trimmed.to_string();
+            let y_opt = year
+                .map(str::trim)
+                .filter(|s| s.len() == 4 && s.chars().all(|ch| ch.is_ascii_digit()))
+                .map(|s| s.to_string());
+            let mt = media_type.to_string();
+            join_set.spawn(async move {
+                let mut req = tmdb_get(&c, &k, &p)
+                    .query(&[("query", q.as_str()), ("page", &tp.to_string())]);
+                if let Some(y) = y_opt {
+                    if mt == "movie" {
+                        req = req.query(&[("primary_release_year", y.as_str())]);
+                    } else if mt == "tv" {
+                        req = req.query(&[("first_air_date_year", y.as_str())]);
+                    }
+                }
+                let resp = req.send().await.ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                let parsed: MultiSearchResponse = resp.json().await.ok()?;
+                Some((tp, parsed))
+            });
         }
-    };
+        let mut pages_data: Vec<(u32, MultiSearchResponse)> = Vec::new();
+        while let Some(res) = join_set.join_next().await {
+            if let Ok(Some(pair)) = res {
+                pages_data.push(pair);
+            }
+        }
+        pages_data.sort_by_key(|(tp, _)| *tp);
+        if let Some((_, first)) = pages_data.first() {
+            total_results = first.total_results.unwrap_or(first.results.len() as u32);
+            let max_tmdb_items = first.total_pages.unwrap_or(1).min(500) * 20;
+            let capped = total_results.min(max_tmdb_items);
+            total_pages = ((capped + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE).max(1);
+        }
+        let flat: Vec<MultiSearchItem> = pages_data
+            .into_iter()
+            .flat_map(|(_, p)| p.results.into_iter())
+            .collect();
+        for item in flat.into_iter().skip(offset).take(TARGET_PAGE_SIZE as usize) {
+            raw_results.push((item, None));
+        }
+    } else if has_filters || media_type == "movie" || media_type == "tv" {
+        if media_type == "movie" || media_type == "tv" {
+            let path = if media_type == "tv" {
+                "discover/tv"
+            } else {
+                "discover/movie"
+            };
+            let start_idx = (page_num - 1) * TARGET_PAGE_SIZE;
+            let start_tmdb_page = (start_idx / 20) + 1;
+            let end_tmdb_page = ((start_idx + TARGET_PAGE_SIZE - 1) / 20) + 1;
+            let offset = (start_idx % 20) as usize;
+            let forced_mt = if media_type == "tv" { "tv" } else { "movie" };
 
-    let mut req = tmdb_get(&client, api_key, path);
-    if !trimmed.is_empty() {
-        req = req.query(&[("query", trimmed)]);
+            let mut join_set = tokio::task::JoinSet::new();
+            for tp in start_tmdb_page..=end_tmdb_page {
+                let c = client.clone();
+                let k = api_key.to_string();
+                let p = path.to_string();
+                let mt = media_type.to_string();
+                let yr = year.map(|s| s.to_string());
+                let gn = genres.map(|g| g.to_vec());
+                let sb = sort_by.map(|s| s.to_string());
+                join_set.spawn(async move {
+                    let mut req = tmdb_get(&c, &k, &p)
+                        .query(&[("page", &tp.to_string())]);
+                    req = apply_discover_filters(
+                        req,
+                        &mt,
+                        yr.as_deref(),
+                        gn.as_deref(),
+                        sb.as_deref(),
+                    );
+                    let resp = req.send().await.ok()?;
+                    if !resp.status().is_success() {
+                        return None;
+                    }
+                    let parsed: MultiSearchResponse = resp.json().await.ok()?;
+                    Some((tp, parsed))
+                });
+            }
+            let mut pages_data: Vec<(u32, MultiSearchResponse)> = Vec::new();
+            while let Some(res) = join_set.join_next().await {
+                if let Ok(Some(pair)) = res {
+                    pages_data.push(pair);
+                }
+            }
+            pages_data.sort_by_key(|(tp, _)| *tp);
+            if let Some((_, first)) = pages_data.first() {
+                total_results = first.total_results.unwrap_or(first.results.len() as u32);
+                let max_tmdb_items = first.total_pages.unwrap_or(1).min(500) * 20;
+                let capped = total_results.min(max_tmdb_items);
+                total_pages = ((capped + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE).max(1);
+            }
+            let flat: Vec<MultiSearchItem> = pages_data
+                .into_iter()
+                .flat_map(|(_, p)| p.results.into_iter())
+                .collect();
+            for item in flat.into_iter().skip(offset).take(TARGET_PAGE_SIZE as usize) {
+                raw_results.push((item, Some(forced_mt)));
+            }
+        } else {
+            // "all" with filters: 24 movies + 24 tv shows per page
+            let half = TARGET_PAGE_SIZE / 2;
+            let start_idx = (page_num - 1) * half;
+            let start_tp = (start_idx / 20) + 1;
+            let end_tp = ((start_idx + half - 1) / 20) + 1;
+            let offset = (start_idx % 20) as usize;
+
+            let mut movies_pages: Vec<(u32, MultiSearchResponse)> = Vec::new();
+            let mut tv_pages: Vec<(u32, MultiSearchResponse)> = Vec::new();
+            let mut join_set = tokio::task::JoinSet::new();
+            for tp in start_tp..=end_tp {
+                for mt in ["movie", "tv"] {
+                    let c = client.clone();
+                    let k = api_key.to_string();
+                    let p = if mt == "tv" { "discover/tv" } else { "discover/movie" }.to_string();
+                    let mt_s = mt.to_string();
+                    let yr = year.map(|s| s.to_string());
+                    let gn = genres.map(|g| g.to_vec());
+                    let sb = sort_by.map(|s| s.to_string());
+                    join_set.spawn(async move {
+                        let mut req = tmdb_get(&c, &k, &p).query(&[("page", &tp.to_string())]);
+                        req = apply_discover_filters(
+                            req,
+                            &mt_s,
+                            yr.as_deref(),
+                            gn.as_deref(),
+                            sb.as_deref(),
+                        );
+                        let resp = req.send().await.ok()?;
+                        if !resp.status().is_success() {
+                            return None;
+                        }
+                        let parsed: MultiSearchResponse = resp.json().await.ok()?;
+                        Some((mt_s, tp, parsed))
+                    });
+                }
+            }
+            while let Some(res) = join_set.join_next().await {
+                if let Ok(Some((mt_s, tp, parsed))) = res {
+                    if mt_s == "tv" {
+                        tv_pages.push((tp, parsed));
+                    } else {
+                        movies_pages.push((tp, parsed));
+                    }
+                }
+            }
+            movies_pages.sort_by_key(|(tp, _)| *tp);
+            tv_pages.sort_by_key(|(tp, _)| *tp);
+            let m_total = movies_pages.first().and_then(|(_, p)| p.total_results).unwrap_or(0);
+            let t_total = tv_pages.first().and_then(|(_, p)| p.total_results).unwrap_or(0);
+            total_results = m_total + t_total;
+            let max_tp = movies_pages
+                .first()
+                .and_then(|(_, p)| p.total_pages)
+                .unwrap_or(1)
+                .max(tv_pages.first().and_then(|(_, p)| p.total_pages).unwrap_or(1))
+                .min(500);
+            total_pages = (((max_tp * 20) + half - 1) / half).max(1);
+
+            let m_items: Vec<MultiSearchItem> = movies_pages
+                .into_iter()
+                .flat_map(|(_, p)| p.results.into_iter())
+                .skip(offset)
+                .take(half as usize)
+                .collect();
+            let t_items: Vec<MultiSearchItem> = tv_pages
+                .into_iter()
+                .flat_map(|(_, p)| p.results.into_iter())
+                .skip(offset)
+                .take(half as usize)
+                .collect();
+            let max_len = m_items.len().max(t_items.len());
+            let mut m_iter = m_items.into_iter();
+            let mut t_iter = t_items.into_iter();
+            for _ in 0..max_len {
+                if let Some(m) = m_iter.next() {
+                    raw_results.push((m, Some("movie")));
+                }
+                if let Some(t) = t_iter.next() {
+                    raw_results.push((t, Some("tv")));
+                }
+            }
+        }
+    } else {
+        let start_idx = (page_num - 1) * TARGET_PAGE_SIZE;
+        let start_tmdb_page = (start_idx / 20) + 1;
+        let end_tmdb_page = ((start_idx + TARGET_PAGE_SIZE - 1) / 20) + 1;
+        let offset = (start_idx % 20) as usize;
+
+        let mut join_set = tokio::task::JoinSet::new();
+        for tp in start_tmdb_page..=end_tmdb_page {
+            let c = client.clone();
+            let k = api_key.to_string();
+            join_set.spawn(async move {
+                let resp = tmdb_get(&c, &k, "trending/all/week")
+                    .query(&[("page", &tp.to_string())])
+                    .send()
+                    .await
+                    .ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                let parsed: MultiSearchResponse = resp.json().await.ok()?;
+                Some((tp, parsed))
+            });
+        }
+        let mut pages_data: Vec<(u32, MultiSearchResponse)> = Vec::new();
+        while let Some(res) = join_set.join_next().await {
+            if let Ok(Some(pair)) = res {
+                pages_data.push(pair);
+            }
+        }
+        pages_data.sort_by_key(|(tp, _)| *tp);
+        if let Some((_, first)) = pages_data.first() {
+            total_results = first.total_results.unwrap_or(first.results.len() as u32);
+            let max_tmdb_items = first.total_pages.unwrap_or(1).min(500) * 20;
+            let capped = total_results.min(max_tmdb_items);
+            total_pages = ((capped + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE).max(1);
+        }
+        let flat: Vec<MultiSearchItem> = pages_data
+            .into_iter()
+            .flat_map(|(_, p)| p.results.into_iter())
+            .collect();
+        for item in flat.into_iter().skip(offset).take(TARGET_PAGE_SIZE as usize) {
+            raw_results.push((item, None));
+        }
     }
 
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| format!("TMDB request failed: {}", e))?;
-    if !resp.status().is_success() {
-        return Err(format!("TMDB returned status {}", resp.status()));
-    }
-
-    let parsed: MultiSearchResponse = resp.json().await.map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for item in parsed.results.into_iter().take(30) {
-        let mt = match item.media_type.as_deref() {
-            Some("movie") => "movie",
-            Some("tv") => "tv",
-            Some(_) => continue,
-            None => {
-                if media_type == "tv" {
-                    "tv"
-                } else {
-                    "movie"
+    for (item, forced_mt) in raw_results.into_iter().take(TARGET_PAGE_SIZE as usize) {
+        let mt = if let Some(fmt) = forced_mt {
+            fmt
+        } else {
+            match item.media_type.as_deref() {
+                Some("movie") => "movie",
+                Some("tv") => "tv",
+                Some(_) => continue,
+                None => {
+                    if media_type == "tv" {
+                        "tv"
+                    } else {
+                        "movie"
+                    }
                 }
             }
         };
@@ -1068,7 +1393,12 @@ pub async fn discover_search(
         }
     }
 
-    Ok(out)
+    Ok(crate::models::DiscoverResponse {
+        items: out,
+        page: resp_page,
+        total_pages,
+        total_results,
+    })
 }
 
 pub async fn get_imdb_id(api_key: &str, tmdb_id: i64, media_type: &str) -> Option<String> {
@@ -1186,6 +1516,12 @@ pub async fn fetch_tv_season_episodes(
 }
 
 #[derive(Deserialize)]
+struct PersonKnownForRaw {
+    title: Option<String>,
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct PersonSearchResp {
     #[serde(default)]
     results: Vec<PersonSearchRaw>,
@@ -1197,12 +1533,81 @@ struct PersonSearchRaw {
     name: String,
     #[serde(default)]
     profile_path: Option<String>,
+    #[serde(default)]
+    known_for_department: Option<String>,
+    #[serde(default)]
+    known_for: Vec<PersonKnownForRaw>,
+}
+
+fn format_department_noun(dept: Option<&str>) -> Option<String> {
+    let d = dept?.trim();
+    if d.is_empty() {
+        return None;
+    }
+    let mapped = match d.to_ascii_lowercase().as_str() {
+        "acting" => "Actor",
+        "directing" => "Director",
+        "writing" => "Writer",
+        "production" => "Producer",
+        "editing" => "Editor",
+        "camera" => "Cinematographer",
+        "sound" => "Sound",
+        "art" => "Art Director",
+        _ => d,
+    };
+    Some(mapped.to_string())
+}
+
+pub async fn search_tmdb_people(
+    api_key: &str,
+    query: &str,
+) -> Result<Vec<crate::models::TmdbPersonSearchItem>, String> {
+    let trimmed = query.trim();
+    let client = http_client()?;
+    let resp = if trimmed.is_empty() {
+        tmdb_get(&client, api_key, "person/popular")
+            .send()
+            .await
+            .map_err(|e| format!("TMDB request failed: {}", e))?
+    } else {
+        tmdb_get(&client, api_key, "search/person")
+            .query(&[("query", trimmed)])
+            .send()
+            .await
+            .map_err(|e| format!("TMDB request failed: {}", e))?
+    };
+    if !resp.status().is_success() {
+        return Err(format!("TMDB returned status {}", resp.status()));
+    }
+    let parsed: PersonSearchResp = resp.json().await.map_err(|e| e.to_string())?;
+    let out = parsed
+        .results
+        .into_iter()
+        .take(48)
+        .map(|p| crate::models::TmdbPersonSearchItem {
+            tmdb_id: p.id,
+            name: p.name,
+            department: format_department_noun(p.known_for_department.as_deref()),
+            profile_url: p
+                .profile_path
+                .map(|path| format!("https://image.tmdb.org/t/p/w185{}", path)),
+            known_for: p
+                .known_for
+                .into_iter()
+                .filter_map(|k| k.title.or(k.name))
+                .filter(|t| !t.trim().is_empty())
+                .take(3)
+                .collect(),
+        })
+        .collect();
+    Ok(out)
 }
 
 #[derive(Deserialize)]
 struct PersonDetailResp {
     id: i64,
     name: String,
+    known_for_department: Option<String>,
     biography: Option<String>,
     birthday: Option<String>,
     place_of_birth: Option<String>,
@@ -1248,6 +1653,7 @@ struct PersonCastCredit {
     poster_path: Option<String>,
     #[serde(default)]
     genre_ids: Vec<i64>,
+    popularity: Option<f64>,
     #[serde(default)]
     video: Option<bool>,
 }
@@ -1438,7 +1844,7 @@ pub async fn fetch_person_filmography(
         .filter(|c| {
             matches!(
                 c.job.as_deref(),
-                Some("Director" | "Creator" | "Series Director" | "Executive Producer")
+                Some("Director" | "Creator" | "Series Director")
             )
         })
         .map(|c| PersonCrewCredit {
@@ -1457,10 +1863,6 @@ pub async fn fetch_person_filmography(
         })
         .collect();
 
-    if directed.is_empty() {
-        directed = credits.crew;
-    }
-
     directed.sort_by(|a, b| {
         let ya = parse_year(a.release_date.as_deref().or(a.first_air_date.as_deref())).unwrap_or(0);
         let yb = parse_year(b.release_date.as_deref().or(b.first_air_date.as_deref())).unwrap_or(0);
@@ -1472,9 +1874,25 @@ pub async fn fetch_person_filmography(
         })
     });
 
+    let mut cast_sorted = credits.cast;
+    cast_sorted.sort_by(|a, b| {
+        b.popularity
+            .unwrap_or(0.0)
+            .partial_cmp(&a.popularity.unwrap_or(0.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                let ya = parse_year(a.release_date.as_deref().or(a.first_air_date.as_deref())).unwrap_or(0);
+                let yb = parse_year(b.release_date.as_deref().or(b.first_air_date.as_deref())).unwrap_or(0);
+                yb.cmp(&ya)
+            })
+    });
+
     let mut seen = std::collections::HashSet::new();
     let mut filmography = Vec::new();
+    let mut directed_keys: Vec<String> = Vec::new();
+    let mut acted_keys: Vec<String> = Vec::new();
     let mut movie_meta: Vec<(usize, i64, bool, bool)> = Vec::new();
+
     for c in directed {
         let mt = match c.media_type.as_deref() {
             Some("movie") => "movie",
@@ -1484,6 +1902,8 @@ pub async fn fetch_person_filmography(
         if mt == "movie" && c.video == Some(true) {
             continue;
         }
+        let key = format!("{}-{}", mt, c.id);
+        directed_keys.push(key);
         if !seen.insert((mt.to_string(), c.id)) {
             continue;
         }
@@ -1532,63 +1952,63 @@ pub async fn fetch_person_filmography(
         });
     }
 
-    if filmography.is_empty() {
-        for c in credits.cast {
-            let mt = match c.media_type.as_deref() {
-                Some("movie") => "movie",
-                Some("tv") => "tv",
-                _ => continue,
-            };
-            if mt == "movie" && c.video == Some(true) {
-                continue;
-            }
-            if !seen.insert((mt.to_string(), c.id)) {
-                continue;
-            }
-            let title = match c.title.or(c.name) {
-                Some(t) if !t.trim().is_empty() => t,
-                _ => continue,
-            };
-            let is_music_genre = mt == "movie" && c.genre_ids.contains(&10402);
-            let is_upcoming = mt == "movie" && is_upcoming_release(c.release_date.as_deref());
-            let year = parse_year(c.release_date.as_deref().or(c.first_air_date.as_deref()));
-            let genres = c
-                .genre_ids
-                .into_iter()
-                .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
-                .collect();
-            let poster_url = c
-                .poster_path
-                .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
-            let (in_library_id, on_disk, track_status, want_to_watch, planned_priority, tier) =
-                db.find_discover_library_state(c.id, mt);
-            let in_wishlist = db.is_in_want_to_download(c.id, mt);
-
-            let idx = filmography.len();
-            if mt == "movie" {
-                movie_meta.push((idx, c.id, is_music_genre, is_upcoming));
-            }
-
-            filmography.push(crate::models::DiscoverItem {
-                tmdb_id: c.id,
-                media_type: mt.to_string(),
-                title,
-                year,
-                director: None,
-                genres,
-                runtime: None,
-                overview: c.overview,
-                poster_url,
-                imdb_id: None,
-                in_library_id,
-                on_disk,
-                track_status,
-                want_to_watch,
-                planned_priority,
-                tier,
-                in_wishlist,
-            });
+    for c in cast_sorted.into_iter().take(120) {
+        let mt = match c.media_type.as_deref() {
+            Some("movie") => "movie",
+            Some("tv") => "tv",
+            _ => continue,
+        };
+        if mt == "movie" && c.video == Some(true) {
+            continue;
         }
+        let key = format!("{}-{}", mt, c.id);
+        acted_keys.push(key);
+        if !seen.insert((mt.to_string(), c.id)) {
+            continue;
+        }
+        let title = match c.title.or(c.name) {
+            Some(t) if !t.trim().is_empty() => t,
+            _ => continue,
+        };
+        let is_music_genre = mt == "movie" && c.genre_ids.contains(&10402);
+        let is_upcoming = mt == "movie" && is_upcoming_release(c.release_date.as_deref());
+        let year = parse_year(c.release_date.as_deref().or(c.first_air_date.as_deref()));
+        let genres = c
+            .genre_ids
+            .into_iter()
+            .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
+            .collect();
+        let poster_url = c
+            .poster_path
+            .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
+        let (in_library_id, on_disk, track_status, want_to_watch, planned_priority, tier) =
+            db.find_discover_library_state(c.id, mt);
+        let in_wishlist = db.is_in_want_to_download(c.id, mt);
+
+        let idx = filmography.len();
+        if mt == "movie" && movie_meta.len() < 48 {
+            movie_meta.push((idx, c.id, is_music_genre, is_upcoming));
+        }
+
+        filmography.push(crate::models::DiscoverItem {
+            tmdb_id: c.id,
+            media_type: mt.to_string(),
+            title,
+            year,
+            director: None,
+            genres,
+            runtime: None,
+            overview: c.overview,
+            poster_url,
+            imdb_id: None,
+            in_library_id,
+            on_disk,
+            track_status,
+            want_to_watch,
+            planned_priority,
+            tier,
+            in_wishlist,
+        });
     }
 
     // Filter out short films (< 40 min) and music videos, and populate movie runtimes.
@@ -1653,9 +2073,17 @@ pub async fn fetch_person_filmography(
         });
     }
 
+    let surviving: std::collections::HashSet<String> = filmography
+        .iter()
+        .map(|item| format!("{}-{}", item.media_type, item.tmdb_id))
+        .collect();
+    directed_keys.retain(|k| surviving.contains(k));
+    acted_keys.retain(|k| surviving.contains(k));
+
     Ok(crate::models::TmdbPersonProfile {
         id: detail.id,
         name: detail.name,
+        department: format_department_noun(detail.known_for_department.as_deref()),
         biography: detail.biography.filter(|b| !b.trim().is_empty()),
         birthday: detail.birthday.filter(|b| !b.trim().is_empty()),
         place_of_birth: detail.place_of_birth.filter(|p| !p.trim().is_empty()),
@@ -1663,6 +2091,8 @@ pub async fn fetch_person_filmography(
             .profile_path
             .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p)),
         filmography,
+        directed_keys,
+        acted_keys,
     })
 }
 

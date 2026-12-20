@@ -17,9 +17,9 @@ mod yts;
 
 use db::Database;
 use models::{
-    AiChatMessage, AiChatResponse, AppSettings, DiscoverItem, FilterOptions, MediaDetail,
+    AiChatMessage, AiChatResponse, AppSettings, DiscoverResponse, FilterOptions, MediaDetail,
     MediaItem, MediaQuery, ScanProgress, ScanResult, StreamBufferStatus, StreamSession,
-    SubtitleOption, TmdbPersonProfile, TmdbPosterOption, TmdbSearchCandidate, TmdbTitleDetail,
+    SubtitleOption, TmdbPersonProfile, TmdbPersonSearchItem, TmdbPosterOption, TmdbSearchCandidate, TmdbTitleDetail,
     TmdbTvEpisode, TmdbTvSeason, TorrentItem, TorrentMetadataPreview, UnifiedTorrentOption, WantToDownloadItem,
     WatchedFolder, YtsMovie,
 };
@@ -1418,9 +1418,32 @@ async fn discover_media(
     state: State<'_, AppState>,
     query: String,
     media_type: String,
-) -> Result<Vec<DiscoverItem>, String> {
+    page: Option<u32>,
+    year: Option<String>,
+    genres: Option<Vec<String>>,
+    sort_by: Option<String>,
+) -> Result<DiscoverResponse, String> {
     let settings = state.db.get_settings()?;
-    tmdb::discover_search(&state.db, settings.effective_tmdb_api_key(), &query, &media_type).await
+    tmdb::discover_search(
+        &state.db,
+        settings.effective_tmdb_api_key(),
+        &query,
+        &media_type,
+        page,
+        year.as_deref(),
+        genres.as_deref(),
+        sort_by.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn search_tmdb_people(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<TmdbPersonSearchItem>, String> {
+    let settings = state.db.get_settings()?;
+    tmdb::search_tmdb_people(settings.effective_tmdb_api_key(), &query).await
 }
 
 #[tauri::command]
@@ -3366,6 +3389,7 @@ pub fn run() {
             yts_search_movies,
             yts_preview_torrent,
             discover_media,
+            search_tmdb_people,
             list_want_to_download,
             add_want_to_download,
             remove_want_to_download,

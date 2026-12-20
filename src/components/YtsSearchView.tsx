@@ -413,6 +413,7 @@ export function YtsSearchView({
               poster_url: movie.poster_url || null,
               imdb_id: movie.imdb_code || null,
               in_library_id: libMatch?.id ?? null,
+              on_disk: Boolean(libMatch),
               in_wishlist: false,
             };
 
@@ -425,6 +426,9 @@ export function YtsSearchView({
                 isTogglingWishlist={openingMovieId === movie.id}
                 selectedGenres={ytsGenres}
                 onSelect={() => openYtsTitlePage(movie, libMatch)}
+                onOpenLibrary={
+                  libMatch ? () => onOpenMedia(libMatch.id) : undefined
+                }
                 onSelectYear={(y) =>
                   setYtsYear((prev) => (prev === String(y) ? "all" : String(y)))
                 }

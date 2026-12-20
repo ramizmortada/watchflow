@@ -61,7 +61,7 @@ export function DirectorsView({
   const [sortBy, setSortBy] = useState<DirectorSort>("count_desc");
   const [storageFilter, setStorageFilter] = useState<StorageFilter>("all");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(96);
+  const pageSize = 48;
 
   const { data: qbtTorrents = [] } = useQuery({
     queryKey: ["qbt-torrents"],
@@ -185,6 +185,33 @@ export function DirectorsView({
     staleTime: 30 * 60 * 1000,
   });
 
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed.length < 2) {
+      setDebouncedSearch("");
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedSearch(trimmed), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const { data: tmdbPeople = [], isFetching: searchingPeople } = useQuery({
+    queryKey: ["tmdb-people-search", debouncedSearch],
+    queryFn: () => api.searchTmdbPeople(debouncedSearch),
+    enabled: debouncedSearch.length >= 2,
+    staleTime: 10 * 60 * 1000,
+  });
+
+  const libraryDirectorNameSet = useMemo(
+    () => new Set(directors.map((d) => d.name.toLowerCase())),
+    [directors],
+  );
+  const externalPeople = useMemo(
+    () => tmdbPeople.filter((p) => !libraryDirectorNameSet.has(p.name.toLowerCase())),
+    [tmdbPeople, libraryDirectorNameSet],
+  );
+
   return (
     <div className="flex min-h-full flex-col gap-5">
       {/* Sticky Toolbar */}
@@ -290,7 +317,53 @@ export function DirectorsView({
         </div>
       )}
 
-      {filtered.length > 0 && (totalPages > 1 || filtered.length > 48) && (
+      {debouncedSearch.length >= 2 && (externalPeople.length > 0 || searchingPeople) && (
+        <div className="space-y-3 pt-2">
+          <div className="flex items-center justify-between border-t border-[hsl(var(--border))] pt-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              On TMDB {searchingPeople ? "(Searching...)" : `(${externalPeople.length})`}
+            </h3>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
+            {externalPeople.map((person) => (
+              <button
+                key={person.tmdb_id}
+                type="button"
+                onClick={() => onOpenDirector(person.name)}
+                className="group flex items-center gap-3 rounded-xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 p-2.5 text-left transition-colors hover:border-white/25 hover:bg-[hsl(var(--accent))]/40 cursor-pointer"
+              >
+                <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full border border-[hsl(var(--border))] bg-zinc-900">
+                  {person.profile_url ? (
+                    <img
+                      src={person.profile_url}
+                      alt={person.name}
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-zinc-500">
+                      <User className="h-5 w-5" strokeWidth={1.5} />
+                    </div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div
+                    className="truncate text-sm font-medium text-[hsl(var(--foreground))]"
+                    title={person.name}
+                  >
+                    {person.name}
+                  </div>
+                  <div className="truncate text-xs text-[hsl(var(--muted-foreground))]">
+                    {person.department ?? "TMDB"}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {filtered.length > 0 && totalPages > 1 && (
         <div className="mt-auto flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 text-xs text-[hsl(var(--muted-foreground))]">
           <span>
             Showing {(safePage - 1) * pageSize + 1}–
@@ -298,20 +371,6 @@ export function DirectorsView({
           </span>
 
           <div className="flex items-center gap-2">
-            <Select
-              size="sm"
-              value={String(pageSize)}
-              onChange={(e) => {
-                setPageSize(Number(e.target.value) || 96);
-                setPage(1);
-              }}
-              className="w-24"
-            >
-              <option value="48">48 / page</option>
-              <option value="96">96 / page</option>
-              <option value="144">144 / page</option>
-            </Select>
-
             <Button
               variant="secondary"
               size="sm"

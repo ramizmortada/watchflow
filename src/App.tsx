@@ -49,6 +49,7 @@ import {
   Trash2,
   Tv,
   User,
+  Users,
   X,
   XCircle,
 } from "lucide-react";
@@ -296,6 +297,7 @@ export function App() {
   const [settingsSection, setSettingsSection] = useState<"torrents" | "yts" | null>(null);
   const [downloadsSearch, setDownloadsSearch] = useState("");
   const [wishlistSearch, setWishlistSearch] = useState("");
+  const [discoverType, setDiscoverType] = useState<"all" | "movie" | "tv" | "person">("all");
   const [discoverQuery, setDiscoverQuery] = useState("");
   const [discoverSubmitted, setDiscoverSubmitted] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
@@ -765,7 +767,7 @@ export function App() {
   );
 
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(48);
+  const pageSize = 48;
 
   useEffect(() => {
     setPage(1);
@@ -2278,7 +2280,21 @@ export function App() {
               tab !== "downloads" &&
               tab !== "diary" &&
               tab !== "entries" &&
-              !(tab === "library" && watchStatus === "all" && mood === "all") && (
+              !(tab === "library" && watchStatus === "all" && mood === "all") &&
+              (tab === "discover" ? (
+                <SegmentedTabs
+                  ariaLabel="Discover type"
+                  value={discoverType}
+                  onChange={setDiscoverType}
+                  className="shrink-0"
+                  items={[
+                    { id: "all", label: "All", Icon: Library },
+                    { id: "movie", label: "Movies", Icon: Film },
+                    { id: "tv", label: "Shows", Icon: Tv },
+                    { id: "person", label: "People", Icon: Users },
+                  ]}
+                />
+              ) : (
                 <SegmentedTabs
                   ariaLabel="Media type"
                   value={mediaTypeFilter}
@@ -2290,7 +2306,7 @@ export function App() {
                     { id: "tv", label: "Shows", Icon: Tv },
                   ]}
                 />
-              )}
+              ))}
             {selectedId === null && discoverDetailTarget === null && directorTarget !== null && (
               <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
                 <User className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" />
@@ -2599,7 +2615,7 @@ export function App() {
             />
           ) : tab === "discover" ? (
             <DiscoverView
-              mediaType={mediaTypeFilter}
+              mediaType={discoverType}
               query={discoverQuery}
               onQueryChange={setDiscoverQuery}
               submittedQuery={discoverSubmitted}
@@ -3288,7 +3304,7 @@ export function App() {
                 </div>
               )}
 
-              {!isLoading && sortedItems.length > 0 && (totalPages > 1 || sortedItems.length > 24) && (
+              {!isLoading && sortedItems.length > 0 && totalPages > 1 && (
                 <div
                   className={cn(
                     "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 text-xs text-[hsl(var(--muted-foreground))]",
@@ -3302,20 +3318,6 @@ export function App() {
                   </span>
 
                   <div className="flex items-center gap-2">
-                    <Select
-                      size="sm"
-                      value={String(pageSize)}
-                      onChange={(e) => {
-                        setPageSize(Number(e.target.value) || 48);
-                        setPage(1);
-                      }}
-                      className="w-24"
-                    >
-                      <option value="24">24 / page</option>
-                      <option value="48">48 / page</option>
-                      <option value="96">96 / page</option>
-                    </Select>
-
                     <Button
                       variant="secondary"
                       size="sm"
@@ -3377,6 +3379,8 @@ export function App() {
         onOpenChange={setCmdOpen}
         items={searchableItems}
         onSelect={(item) => openDetail(item.id)}
+        onOpenDiscoverDetail={openDiscoverDetail}
+        onOpenDirector={openDirectorPage}
       />
 
       {/* Right-click Context Menu */}

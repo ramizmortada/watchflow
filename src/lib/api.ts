@@ -9,7 +9,7 @@ import type {
   DiaryQuery,
   DiaryEntryItem,
   DiaryResponse,
-  DiscoverItem,
+  DiscoverResponse,
   EntriesQuery,
   Entry,
   FilterOptions,
@@ -24,6 +24,7 @@ import type {
   StreamSession,
   SubtitleOption,
   TmdbPersonProfile,
+  TmdbPersonSearchItem,
   TmdbPosterOption,
   TmdbSearchCandidate,
   TmdbTitleDetail,
@@ -366,8 +367,26 @@ export const api = {
     }),
   ytsPreviewTorrent: (torrentUrl: string) =>
     invoke<TorrentMetadataPreview>("yts_preview_torrent", { torrentUrl }),
-  discoverMedia: (query: string, mediaType: "all" | "movie" | "tv") =>
-    invoke<DiscoverItem[]>("discover_media", { query, mediaType }),
+  discoverMedia: (
+    query: string,
+    mediaType: "all" | "movie" | "tv",
+    options?: {
+      page?: number;
+      year?: string;
+      genres?: string[];
+      sortBy?: string;
+    },
+  ) =>
+    invoke<DiscoverResponse>("discover_media", {
+      query,
+      mediaType,
+      page: options?.page ?? null,
+      year: options?.year ?? null,
+      genres: options?.genres ?? null,
+      sortBy: options?.sortBy ?? null,
+    }),
+  searchTmdbPeople: (query: string) =>
+    invoke<TmdbPersonSearchItem[]>("search_tmdb_people", { query }),
   listWantToDownload: () =>
     invoke<WantToDownloadItem[]>("list_want_to_download"),
   addWantToDownload: (params: {

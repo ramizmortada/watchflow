@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   CheckSquare,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Download,
   Film,
@@ -1080,6 +1082,18 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
     }
   });
 
+  const [page, setPage] = useState(1);
+  const pageSize = 48;
+  useEffect(() => {
+    setPage(1);
+  }, [searchText, stateFilter, mediaTypeFilter, selectedGenres, selectedYear, sortBy, tableSort]);
+  const totalPages = Math.max(1, Math.ceil(sortedTorrents.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedTorrents = sortedTorrents.slice(
+    (safePage - 1) * pageSize,
+    safePage * pageSize,
+  );
+
   return (
     <div className="space-y-5 pb-12">
       <Toast message={toast} />
@@ -1522,7 +1536,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[hsl(var(--border))]/60">
-                  {sortedTorrents.map((item) => {
+                  {paginatedTorrents.map((item) => {
                     const posterSrc = localImageUrl(item.poster_local_path);
                     const pct = Math.round(item.progress * 100);
                     const badge = stateLabel(item);
@@ -1756,7 +1770,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-              {sortedTorrents.map((item) => {
+              {paginatedTorrents.map((item) => {
                 const posterSrc = localImageUrl(item.poster_local_path);
                 const pct = Math.round(item.progress * 100);
                 const badge = stateLabel(item);
@@ -2159,6 +2173,44 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {sortedTorrents.length > 0 && totalPages > 1 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 text-xs text-[hsl(var(--muted-foreground))]">
+              <span>
+                Showing {(safePage - 1) * pageSize + 1}–
+                {Math.min(safePage * pageSize, sortedTorrents.length)} of{" "}
+                {sortedTorrents.length}
+              </span>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="gap-1 px-2.5"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Prev
+                </Button>
+
+                <span className="px-1.5 font-medium text-[hsl(var(--foreground))]">
+                  Page {safePage} of {totalPages}
+                </span>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="gap-1 px-2.5"
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             </div>
           )}
         </div>

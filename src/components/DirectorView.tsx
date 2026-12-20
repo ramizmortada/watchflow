@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDownWideNarrow,
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Film,
   Library,
   Loader2,
@@ -61,11 +63,14 @@ export function DirectorView({
   const queryClient = useQueryClient();
   const [storageFilter, setStorageFilter] = useState<StorageFilter>("all");
   const [typeFilter, setTypeFilter] = useState<"all" | "movie" | "tv">(mediaType);
+  const [roleFilter, setRoleFilter] = useState<"directed" | "acted" | "all">("all");
   const [sortBy, setSortBy] = useState<DirectorFilmographySort>("year_desc");
   const [trackStatusFilter, setTrackStatusFilter] = useState<string>("all");
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [selectedYear, setSelectedYear] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const pageSize = 48;
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -80,7 +85,7 @@ export function DirectorView({
     isError,
     error,
   } = useQuery({
-    queryKey: ["tmdb-person", directorName],
+    queryKey: ["tmdb-person", "v2", directorName],
     queryFn: () => api.getTmdbPersonFilmography(directorName),
     staleTime: 30 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
@@ -103,6 +108,40 @@ export function DirectorView({
   const heroAvatarSrc = profile?.profile_url || localAvatarSrc;
 
   const items = profile?.filmography ?? [];
+  const directedSet = useMemo(
+    () => new Set(profile?.directed_keys ?? []),
+    [profile?.directed_keys],
+  );
+  const actedSet = useMemo(
+    () => new Set(profile?.acted_keys ?? []),
+    [profile?.acted_keys],
+  );
+
+  useEffect(() => {
+    setTypeFilter(mediaType);
+    setStorageFilter("all");
+    setTrackStatusFilter("all");
+    setSelectedGenres([]);
+    setSelectedYear("all");
+    setSearchQuery("");
+    setPage(1);
+  }, [directorName, mediaType]);
+
+  useEffect(() => {
+    if (!profile) return;
+    const isActorDept = profile.department?.toLowerCase() === "actor";
+    const actedLen = profile.acted_keys?.length ?? 0;
+    const directedLen = profile.directed_keys?.length ?? 0;
+    if (isActorDept && actedLen > 0) {
+      setRoleFilter("acted");
+    } else if (directedLen > 0) {
+      setRoleFilter("directed");
+    } else if (actedLen > 0) {
+      setRoleFilter("acted");
+    } else {
+      setRoleFilter("all");
+    }
+  }, [profile]);
 
   const findInDownloads = (item: DiscoverItem): TorrentItem | undefined => {
     return qbtTorrents.find(
@@ -140,7 +179,16 @@ export function DirectorView({
   );
 
   const filteredItems = useMemo(() => {
+    const hasAnyDirected = items.some((i) => directedSet.has(`${i.media_type}-${i.tmdb_id}`));
+    const hasAnyActed = items.some((i) => actedSet.has(`${i.media_type}-${i.tmdb_id}`));
     const list = items.filter((i) => {
+      const key = `${i.media_type}-${i.tmdb_id}`;
+      if (roleFilter === "directed" && hasAnyDirected && !directedSet.has(key)) {
+        return false;
+      }
+      if (roleFilter === "acted" && hasAnyActed && !actedSet.has(key)) {
+        return false;
+      }
       const dl = findInDownloads(i);
       if (storageFilter === "on_disk" && !i.on_disk) return false;
       if (storageFilter === "not_on_disk" && i.on_disk) return false;
@@ -208,6 +256,17 @@ export function DirectorView({
     selectedYear,
     sortBy,
   ]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [directorName, typeFilter, storageFilter, trackStatusFilter, roleFilter, searchQuery, selectedGenres, selectedYear, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedItems = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredItems.slice(start, start + pageSize);
+  }, [filteredItems, safePage, pageSize]);
 
   async function toggleWishlist(item: DiscoverItem) {
     const key = `${item.media_type}-${item.tmdb_id}`;
@@ -293,7 +352,7 @@ export function DirectorView({
 
           <div className="flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="secondary">Director</Badge>
+              <Badge variant="secondary">{profile.department ?? "Director"}</Badge>
               <Badge variant="outline">{items.length} Titles on TMDB</Badge>
             </div>
             <h1 className="text-3xl font-medium tracking-tight">{profile.name}</h1>
@@ -348,6 +407,25 @@ export function DirectorView({
           <span className="mr-1 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
             {filteredItems.length} title{filteredItems.length === 1 ? "" : "s"}
           </span>
+
+          {(directedSet.size > 0 || actedSet.size > 0) && (
+            <Select
+              size="sm"
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value as "directed" | "acted" | "all")}
+              className="w-36"
+            >
+              {directedSet.size > 0 && (
+                <option value="directed">Directed ({directedSet.size})</option>
+              )}
+              {actedSet.size > 0 && (
+                <option value="acted">Acted In ({actedSet.size})</option>
+              )}
+              {directedSet.size > 0 && actedSet.size > 0 && (
+                <option value="all">All Roles ({items.length})</option>
+              )}
+            </Select>
+          )}
 
           <SegmentedTabs
             ariaLabel="Media type"
@@ -412,7 +490,7 @@ export function DirectorView({
 
       {/* Filmography Grid */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-        {filteredItems.map((item) => {
+        {paginatedItems.map((item) => {
           const key = `${item.media_type}-${item.tmdb_id}`;
           return (
             <MediaCard
@@ -422,6 +500,11 @@ export function DirectorView({
               isTogglingWishlist={togglingId === key}
               selectedGenres={selectedGenres}
               onSelect={() => openDiscoverItem(item)}
+              onOpenLibrary={
+                item.on_disk && item.in_library_id != null
+                  ? () => onOpenMedia(item.in_library_id as number)
+                  : undefined
+              }
               onSelectYear={(y) =>
                 setSelectedYear((prev) => (prev === String(y) ? "all" : String(y)))
               }
@@ -444,6 +527,43 @@ export function DirectorView({
           );
         })}
       </div>
+
+      {filteredItems.length > 0 && totalPages > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 text-xs text-[hsl(var(--muted-foreground))]">
+          <span>
+            Showing {(safePage - 1) * pageSize + 1}–
+            {Math.min(safePage * pageSize, filteredItems.length)} of {filteredItems.length}
+          </span>
+
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="gap-1 px-2.5"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Prev
+            </Button>
+
+            <span className="px-1.5 font-medium text-[hsl(var(--foreground))]">
+              Page {safePage} of {totalPages}
+            </span>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="gap-1 px-2.5"
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+      )}
 
       {contextMenu && (
         <DiscoverContextMenu

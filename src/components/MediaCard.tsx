@@ -1,5 +1,15 @@
 import type React from "react";
-import { Bell, BellRing, Check, Download, Film, Loader2, Play, Tv } from "lucide-react";
+import {
+  Bell,
+  BellRing,
+  Check,
+  Download,
+  Film,
+  Library,
+  Loader2,
+  Play,
+  Tv,
+} from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import { isItemUntracked } from "@/lib/mediaStatus";
 import { useTitleAvailability } from "@/lib/useTitleAvailability";
@@ -147,6 +157,8 @@ export interface MediaCardProps {
   selected?: boolean;
   onToggleSelect?: () => void;
   onSelect: () => void;
+  /** Shows an "Open in Library" footer button on on-disk titles (Discover, director, YTS pages). */
+  onOpenLibrary?: () => void;
   onQuickPlay?: (filePath: string) => void;
   onContextMenu?: (e: React.MouseEvent) => void;
   onSelectYear?: (year: number) => void;
@@ -173,6 +185,7 @@ export function MediaCard({
   selected = false,
   onToggleSelect,
   onSelect,
+  onOpenLibrary,
   onQuickPlay,
   onContextMenu,
   onSelectYear,
@@ -453,6 +466,22 @@ export function MediaCard({
             onClick={(e) => e.stopPropagation()}
           >
             {footer}
+          </div>
+        ) : media.onDisk && onOpenLibrary ? (
+          <div className="flex items-center border-t border-[hsl(var(--border))] pt-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 w-full px-2 text-[11px]"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenLibrary();
+              }}
+            >
+              <Library className="h-3 w-3" />
+              Open in Library
+            </Button>
           </div>
         ) : !media.onDisk && onToggleWishlist ? (
           <div className="flex items-center border-t border-[hsl(var(--border))] pt-2">

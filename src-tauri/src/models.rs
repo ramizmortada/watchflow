@@ -630,6 +630,23 @@ pub struct DiscoverItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoverResponse {
+    pub items: Vec<DiscoverItem>,
+    pub page: u32,
+    pub total_pages: u32,
+    pub total_results: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbPersonSearchItem {
+    pub tmdb_id: i64,
+    pub name: String,
+    pub department: Option<String>,
+    pub profile_url: Option<String>,
+    pub known_for: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnifiedTorrentOption {
     pub title: String,
     pub quality: String,
@@ -681,11 +698,14 @@ pub struct SubtitleOption {
 pub struct TmdbPersonProfile {
     pub id: i64,
     pub name: String,
+    pub department: Option<String>,
     pub biography: Option<String>,
     pub birthday: Option<String>,
     pub place_of_birth: Option<String>,
     pub profile_url: Option<String>,
     pub filmography: Vec<DiscoverItem>,
+    pub directed_keys: Vec<String>,
+    pub acted_keys: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
