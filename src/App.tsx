@@ -48,6 +48,11 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import {
+  GITHUB_RELEASES_URL,
+  getGitHubDownloadStats,
+  type GitHubDownloadStats,
+} from "@/lib/github";
 import type { DiscoverDetailTarget, MediaItem, MediaQuery, ScanProgress, ScanResult } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -319,6 +324,7 @@ export function App() {
     ? "grid grid-cols-2 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4"
     : "grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6";
   const [appVersion, setAppVersion] = useState("");
+  const [downloadStats, setDownloadStats] = useState<GitHubDownloadStats | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
@@ -673,6 +679,7 @@ export function App() {
     });
 
     getVersion().then(setAppVersion).catch(() => {});
+    getGitHubDownloadStats().then(setDownloadStats).catch(() => {});
     check()
       .then((upd) => {
         if (upd) {
@@ -1299,50 +1306,112 @@ export function App() {
       {/* Custom Frameless Window Titlebar */}
       <div
         data-tauri-drag-region
-        className="flex h-9 shrink-0 select-none items-center justify-between border-b border-[hsl(var(--border))] bg-[hsl(var(--sidebar))] px-4"
+        className="flex h-10 shrink-0 select-none items-center justify-between gap-4 border-b border-[hsl(var(--border))] bg-[hsl(var(--sidebar))] pl-4 pr-2"
       >
         <div
           data-tauri-drag-region
-          className="flex items-center gap-2"
+          className="flex min-w-0 items-center gap-3"
         >
           <img
             src="/full-logo.svg"
             alt="Watchflow"
             draggable={false}
             data-tauri-drag-region
-            className="h-4 w-auto select-none"
+            className="h-4 w-auto shrink-0 select-none"
           />
+          {(appVersion || downloadStats) && (
+            <div className="inline-flex h-6 shrink-0 items-center overflow-hidden rounded-md border border-[hsl(var(--border))] bg-white/[0.03] text-[11px] leading-none text-[hsl(var(--muted-foreground))]">
+              {appVersion && (
+                <span
+                  data-tauri-drag-region
+                  className="flex h-full items-center px-2.5 font-mono font-medium tabular-nums"
+                >
+                  v{appVersion}
+                </span>
+              )}
+              {appVersion && downloadStats && (
+                <span
+                  aria-hidden="true"
+                  className="h-3.5 w-px shrink-0 bg-[hsl(var(--border))]"
+                />
+              )}
+              {downloadStats && (
+                <Tooltip
+                  content={`${downloadStats.installers.toLocaleString()} installer downloads across ${downloadStats.releases} GitHub releases`}
+                  side="bottom"
+                  className="h-full"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openUrl(GITHUB_RELEASES_URL).catch(() => {})}
+                    aria-label="Open GitHub releases"
+                    className="inline-flex h-full items-center gap-1.5 px-2 font-mono font-medium transition-colors hover:bg-white/[0.06] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                  >
+                    <Download className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                    <span className="tabular-nums">
+                      {downloadStats.installers.toLocaleString()}
+                    </span>
+                  </button>
+                </Tooltip>
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="flex items-center gap-0.5">
-          <Tooltip content="Minimize" side="bottom">
+        <div className="flex shrink-0 items-center gap-3">
+          {availableUpdate ? (
             <button
-              onClick={() => appWindow.minimize()}
-              className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+              type="button"
+              onClick={() => setUpdateDialogOpen(true)}
+              className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[hsl(var(--primary))]/20 bg-[hsl(var(--primary))]/15 px-2.5 text-[11px] font-medium leading-none text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary))]/25 cursor-pointer"
             >
-              <Minus className="h-3.5 w-3.5" />
+              <Download className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+              Update v{availableUpdate.version}
             </button>
-          </Tooltip>
-          <Tooltip content={isMaximized ? "Restore" : "Maximize"} side="bottom">
-            <button
-              onClick={() => appWindow.toggleMaximize()}
-              className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-            >
-              {isMaximized ? (
-                <Copy className="h-3 w-3 -scale-x-100" />
-              ) : (
-                <Square className="h-3 w-3" />
-              )}
-            </button>
-          </Tooltip>
-          <Tooltip content="Close" side="bottom">
-            <button
-              onClick={() => appWindow.close()}
-              className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-red-500/80 hover:text-white cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
+          ) : (
+            <Tooltip content="You're running the latest version" side="bottom">
+              <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[hsl(var(--border))] bg-white/[0.03] px-2.5 text-[11px] leading-none text-[hsl(var(--muted-foreground))]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#4cc38a]" />
+                Up to date
+              </span>
+            </Tooltip>
+          )}
+          <div className="flex items-center gap-0.5">
+            <Tooltip content="Minimize" side="bottom">
+              <button
+                type="button"
+                aria-label="Minimize"
+                onClick={() => appWindow.minimize()}
+                className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+            <Tooltip content={isMaximized ? "Restore" : "Maximize"} side="bottom">
+              <button
+                type="button"
+                aria-label={isMaximized ? "Restore" : "Maximize"}
+                onClick={() => appWindow.toggleMaximize()}
+                className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+              >
+                {isMaximized ? (
+                  <Copy className="h-3 w-3 -scale-x-100" />
+                ) : (
+                  <Square className="h-3 w-3" />
+                )}
+              </button>
+            </Tooltip>
+            <Tooltip content="Close" side="bottom">
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => appWindow.close()}
+                className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-red-500/80 hover:text-white cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+          </div>
         </div>
       </div>
 
@@ -1579,8 +1648,8 @@ export function App() {
             </div>
           </nav>
 
-          {/* Sidebar Footer: Settings & Version */}
-          <div className="border-t border-[hsl(var(--border))] p-3 space-y-2">
+          {/* Sidebar Footer: Settings */}
+          <div className="border-t border-[hsl(var(--border))] p-3">
             <button
               onClick={() => switchTab("settings")}
               className={cn(
@@ -1593,27 +1662,6 @@ export function App() {
               <Settings className="h-4 w-4 shrink-0" strokeWidth={1.5} />
               <span>Settings</span>
             </button>
-
-            <div className="flex items-center justify-between px-3 text-[11px] text-[hsl(var(--muted-foreground))]">
-              <span className="font-mono tabular-nums">
-                {appVersion ? `v${appVersion}` : "Watchflow"}
-              </span>
-              {availableUpdate ? (
-                <button
-                  type="button"
-                  onClick={() => setUpdateDialogOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-full bg-[hsl(var(--primary))]/15 px-2 py-0.5 font-medium text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary))]/25 cursor-pointer"
-                >
-                  <Download className="h-3 w-3" />
-                  v{availableUpdate.version}
-                </button>
-              ) : (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#4cc38a]" />
-                  Up to date
-                </span>
-              )}
-            </div>
           </div>
         </aside>
 

@@ -1,5 +1,7 @@
 # Watchflow
 
+[![GitHub Downloads](https://img.shields.io/github/downloads/ramizmortada/watchflow/total)](https://github.com/ramizmortada/watchflow/releases)
+
 A fast, local-first desktop media library explorer and torrent client for Windows built with **Tauri v2**, **React**, **TypeScript**, and **Rust**.
 
 Watchflow indexes your local movie and TV show folders, fetches posters and metadata from TMDB, tracks watch progress, downloads and streams torrents natively with a built-in engine, and includes an optional Gemini-powered **AI Companion** sidebar for mood-based recommendations.
