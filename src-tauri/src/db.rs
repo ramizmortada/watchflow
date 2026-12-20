@@ -2964,6 +2964,62 @@ impl Database {
         Ok(conn.last_insert_rowid())
     }
 
+    pub fn ensure_imported_media_item(
+        &self,
+        tmdb_id: Option<i64>,
+        external_id: Option<&str>,
+        media_type: &str,
+        title: &str,
+        year: Option<i32>,
+        overview: Option<&str>,
+    ) -> Result<i64, String> {
+        if let Some(tid) = tmdb_id {
+            return self.ensure_discover_media_item(tid, media_type, title, year, overview);
+        }
+
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let trimmed_ext = external_id.map(str::trim).filter(|s| !s.is_empty());
+
+        if let Some(ext) = trimmed_ext {
+            let existing: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM media_items WHERE external_id = ?1 AND media_type = ?2 LIMIT 1",
+                    params![ext, media_type],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some(id) = existing {
+                return Ok(id);
+            }
+        } else {
+            let existing: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM media_items
+                     WHERE LOWER(title) = LOWER(?1)
+                       AND media_type = ?2
+                       AND (?3 IS NULL OR year = ?3)
+                     LIMIT 1",
+                    params![title, media_type, year],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some(id) = existing {
+                return Ok(id);
+            }
+        }
+
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO media_items (tmdb_id, external_id, media_type, title, year, overview, track_status, want_to_watch, added_at, updated_at)
+             VALUES (NULL, ?1, ?2, ?3, ?4, ?5, 'none', 0, ?6, ?6)",
+            params![trimmed_ext, media_type, title, year, overview, now],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(conn.last_insert_rowid())
+    }
+
     pub fn set_media_status(
         &self,
         media_id: i64,
@@ -3987,23 +4043,25 @@ impl Database {
         media_id: i64,
         status: Option<&str>,
         want_to_watch: Option<bool>,
+        planned_priority: Option<&str>,
         tier: Option<&str>,
         added_at: Option<&str>,
         completed_at: Option<&str>,
         skip_existing: bool,
     ) -> Result<bool, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let (prev_status, prev_want, prev_tier, prev_added, prev_completed): (
+        let (prev_status, prev_want, prev_priority, prev_tier, prev_added, prev_completed): (
             String,
             i64,
+            Option<String>,
             Option<String>,
             String,
             Option<String>,
         ) = conn
             .query_row(
-                "SELECT track_status, want_to_watch, tier, added_at, completed_at FROM media_items WHERE id = ?1",
+                "SELECT track_status, want_to_watch, planned_priority, tier, added_at, completed_at FROM media_items WHERE id = ?1",
                 params![media_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
             )
             .map_err(|e| e.to_string())?;
 
@@ -4028,6 +4086,14 @@ impl Database {
         } else {
             prev_want != 0
         });
+        let is_planned = next_status == "planned" || next_want;
+        let next_priority: Option<&str> = if is_planned {
+            planned_priority
+                .filter(|p| matches!(*p, "up_next" | "high" | "normal"))
+                .or(prev_priority.as_deref())
+        } else {
+            None
+        };
         let next_tier = tier
             .filter(|t| {
                 matches!(
@@ -4055,17 +4121,19 @@ impl Database {
              SET track_status = ?1,
                  watch_status = ?2,
                  want_to_watch = ?3,
-                 tier = ?4,
-                 added_at = ?5,
-                 completed_at = ?6,
-                 last_watched_at = COALESCE(?6, last_watched_at),
-                 updated_at = ?7,
+                 planned_priority = ?4,
+                 tier = ?5,
+                 added_at = ?6,
+                 completed_at = ?7,
+                 last_watched_at = COALESCE(?7, last_watched_at),
+                 updated_at = ?8,
                  sync_dirty = 1
-             WHERE id = ?8",
+             WHERE id = ?9",
             params![
                 next_status,
                 legacy_status,
                 if next_want { 1 } else { 0 },
+                next_priority,
                 next_tier,
                 next_added,
                 next_comp,

@@ -24,6 +24,7 @@ import {
   Subtitles,
   Trash2,
   Tv,
+  Upload,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -428,6 +429,7 @@ export function SettingsView({
     { id: "settings-ai", label: "AI Companion", icon: MessageSquare },
     { id: "settings-torrents", label: "Downloads", icon: Download },
     { id: "settings-yts", label: "Search Providers", icon: Globe },
+    { id: "settings-data", label: "Import & Export", icon: Upload },
     { id: "settings-updates", label: "Updates & Support", icon: RefreshCw },
   ] as const;
 
@@ -1549,7 +1551,9 @@ export function SettingsView({
         </div>
       </div>
 
-      <SettingsDataTab onNotify={(msg) => setMessage(msg)} />
+      <div id="settings-data" className="scroll-mt-10 space-y-6">
+        <SettingsDataTab onNotify={(msg) => setMessage(msg)} />
+      </div>
 
       {/* Footer Credit */}
       <div className="pt-2 text-center text-xs text-[hsl(var(--muted-foreground))]">

@@ -9,6 +9,7 @@ export type MusubiStatus =
   | "on_hold"
   | "dropped";
 export type MusubiTier = "favorite" | "loved" | "liked" | "mixed" | "disliked";
+export type MusubiPlannedPriority = "up_next" | "high" | "normal";
 
 export interface ParsedMusubiItem {
   title: string;
@@ -17,6 +18,7 @@ export interface ParsedMusubiItem {
   mediaType: MusubiMediaType;
   status: MusubiStatus;
   wantToWatch: boolean;
+  plannedPriority?: MusubiPlannedPriority;
   tier?: MusubiTier;
   releaseDate?: string;
   year?: number;
@@ -103,6 +105,14 @@ function normalizeStatus(raw: unknown, wantToWatch: boolean): MusubiStatus {
 function normalizeTier(raw: unknown): MusubiTier | undefined {
   const t = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   return VALID_TIERS.has(t) ? (t as MusubiTier) : undefined;
+}
+
+function normalizePlannedPriority(raw: unknown): MusubiPlannedPriority | undefined {
+  const p = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (p === "up_next" || p === "high" || p === "normal") {
+    return p;
+  }
+  return undefined;
 }
 
 function summarizeMusubiItems(
@@ -231,6 +241,9 @@ export function parseMusubiJSON(jsonContent: string): ParsedMusubiFile {
 
     const wantToWatch = Boolean(row.wantToWatch);
     const status = normalizeStatus(row.status, wantToWatch);
+    const plannedPriority = normalizePlannedPriority(
+      row.plannedPriority ?? row.planned_priority ?? row.priority
+    );
     const tier = normalizeTier(row.tier);
     const releaseDate =
       typeof row.releaseDate === "string" && row.releaseDate.trim()
@@ -253,6 +266,7 @@ export function parseMusubiJSON(jsonContent: string): ParsedMusubiFile {
       mediaType: mediaTypeRaw as MusubiMediaType,
       status,
       wantToWatch,
+      plannedPriority,
       tier,
       releaseDate,
       year,
@@ -292,6 +306,10 @@ export function parseMusubiCSV(csvContent: string): ParsedMusubiFile {
   const iYear = colIdx("year");
   const iStatus = colIdx("status");
   const iWant = colIdx("want to watch");
+  const iPriority =
+    colIdx("planned priority") !== -1
+      ? colIdx("planned priority")
+      : colIdx("priority");
   const iId = colIdx("tmdb id");
   const iRating = colIdx("rating");
   const iTier = colIdx("tier");
@@ -320,6 +338,7 @@ export function parseMusubiCSV(csvContent: string): ParsedMusubiFile {
     const wantRaw = get(iWant).toLowerCase();
     const wantToWatch = wantRaw === "yes" || wantRaw === "true" || wantRaw === "1";
     const status = normalizeStatus(get(iStatus), wantToWatch);
+    const plannedPriority = normalizePlannedPriority(get(iPriority));
     const tier = normalizeTier(get(iTier));
     const yearStr = get(iYear);
     const year = /^\d{4}$/.test(yearStr) ? Number(yearStr) : undefined;
@@ -336,6 +355,7 @@ export function parseMusubiCSV(csvContent: string): ParsedMusubiFile {
       mediaType: mediaTypeRaw as MusubiMediaType,
       status,
       wantToWatch,
+      plannedPriority,
       tier,
       releaseDate: year ? `${year}-01-01` : undefined,
       year,

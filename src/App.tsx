@@ -17,6 +17,7 @@ import {
   ChevronRight,
   CircleDashed,
   Clapperboard,
+  CloudOff,
   CloudRain,
   Compass,
   Copy,
@@ -28,7 +29,9 @@ import {
   Flame,
   FolderCheck,
   FolderPlus,
+  HardDrive,
   Home as HomeIcon,
+  Layers,
   LayoutGrid,
   Library,
   Loader2,
@@ -386,11 +389,62 @@ export function App() {
   const [tierFilter, setTierFilter] = useState<"all" | Tier | "unrated">(
     initialFilters.tierFilter,
   );
-  const effectiveWatchStatus = mood !== "all" ? moodWatchStatus : watchStatus;
-  const [moodsOpen, setMoodsOpen] = useState(true);
-  const [libraryOpen, setLibraryOpen] = useState(true);
-  const [priorityOpen, setPriorityOpen] = useState(true);
-  const [tiersOpen, setTiersOpen] = useState(true);
+  const showInlineStatusFilter = mood !== "all" || (tab === "library" && watchStatus === "all");
+  const effectiveWatchStatus = showInlineStatusFilter ? moodWatchStatus : watchStatus;
+  const [sidebarSections, setSidebarSections] = useState<{
+    moodsOpen: boolean;
+    libraryOpen: boolean;
+    priorityOpen: boolean;
+    tiersOpen: boolean;
+  }>(() => {
+    try {
+      const raw = localStorage.getItem("watchflow_sidebar_sections");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          moodsOpen: parsed.moodsOpen ?? true,
+          libraryOpen: parsed.libraryOpen ?? true,
+          priorityOpen: parsed.priorityOpen ?? true,
+          tiersOpen: parsed.tiersOpen ?? true,
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { moodsOpen: true, libraryOpen: true, priorityOpen: true, tiersOpen: true };
+  });
+  const moodsOpen = sidebarSections.moodsOpen;
+  const libraryOpen = sidebarSections.libraryOpen;
+  const priorityOpen = sidebarSections.priorityOpen;
+  const tiersOpen = sidebarSections.tiersOpen;
+  const setMoodsOpen = (updater: boolean | ((prev: boolean) => boolean)) =>
+    setSidebarSections((s) => ({
+      ...s,
+      moodsOpen: typeof updater === "function" ? updater(s.moodsOpen) : updater,
+    }));
+  const setLibraryOpen = (updater: boolean | ((prev: boolean) => boolean)) =>
+    setSidebarSections((s) => ({
+      ...s,
+      libraryOpen: typeof updater === "function" ? updater(s.libraryOpen) : updater,
+    }));
+  const setPriorityOpen = (updater: boolean | ((prev: boolean) => boolean)) =>
+    setSidebarSections((s) => ({
+      ...s,
+      priorityOpen: typeof updater === "function" ? updater(s.priorityOpen) : updater,
+    }));
+  const setTiersOpen = (updater: boolean | ((prev: boolean) => boolean)) =>
+    setSidebarSections((s) => ({
+      ...s,
+      tiersOpen: typeof updater === "function" ? updater(s.tiersOpen) : updater,
+    }));
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("watchflow_sidebar_sections", JSON.stringify(sidebarSections));
+    } catch {
+      // ignore
+    }
+  }, [sidebarSections]);
   const [categorizingMoods, setCategorizingMoods] = useState(false);
   const [sortBy, setSortBy] = useState<`${SortField}:${SortDirection}`>(initialFilters.sortBy);
 
@@ -615,6 +669,20 @@ export function App() {
     [filteredItems, sortField, sortDir],
   );
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(48);
+
+  useEffect(() => {
+    setPage(1);
+  }, [tab, mediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter, sortField, sortDir]);
+
+  const totalPages = Math.max(1, Math.ceil(sortedItems.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedItems = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return sortedItems.slice(start, start + pageSize);
+  }, [sortedItems, safePage, pageSize]);
+
   // Faceted filter options: only show values available in the current view & active filters
   const filterOptions = useMemo(() => {
     const searchLc = search.trim().toLowerCase();
@@ -622,7 +690,32 @@ export function App() {
       if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
         return false;
       }
-      if (effectiveWatchStatus !== "all" && item.watch_status !== effectiveWatchStatus) {
+      if (activeQuery.track_status) {
+        const ts = item.track_status ?? "none";
+        if (activeQuery.track_status === "planned") {
+          if (ts !== "planned" && !item.want_to_watch) return false;
+        } else if (ts !== activeQuery.track_status) {
+          return false;
+        }
+      }
+      if (activeQuery.planned_priority) {
+        const pp = item.planned_priority ?? "normal";
+        if (pp !== activeQuery.planned_priority) return false;
+      }
+      if (activeQuery.tier) {
+        if (activeQuery.tier === "unrated") {
+          if (item.tier) return false;
+        } else if (item.tier !== activeQuery.tier) {
+          return false;
+        }
+      }
+      if (activeQuery.library_presence === "in_library" && item.file_count === 0) {
+        return false;
+      }
+      if (activeQuery.library_presence === "not_in_library" && item.file_count > 0) {
+        return false;
+      }
+      if (activeQuery.library_presence === "untracked" && !isItemUntracked(item)) {
         return false;
       }
       if (mood !== "all" && item.mood !== mood) {
@@ -689,7 +782,7 @@ export function App() {
         .sort((a, b) => a.name.localeCompare(b.name)),
       years: Array.from(yearSet).sort((a, b) => b - a),
     };
-  }, [allItems, tab, mediaTypeFilter, effectiveWatchStatus, mood, search, genres, year]);
+  }, [allItems, tab, mediaTypeFilter, activeQuery, mood, search, genres, year]);
 
   // Listen for external magnet: links or .torrent files (cold start & warm launch)
   useEffect(() => {
@@ -934,31 +1027,21 @@ export function App() {
     return counts;
   }, [allItems, tab, mediaTypeFilter]);
 
-  const mediaTypeCounts = useMemo(() => {
-    let all = 0;
-    let movie = 0;
-    let tv = 0;
-    for (const item of allItems) {
-      if (effectiveWatchStatus !== "all" && item.watch_status !== effectiveWatchStatus) continue;
-      if (mood !== "all" && item.mood !== mood) continue;
-      all += 1;
-      if (item.media_type === "tv") tv += 1;
-      else movie += 1;
-    }
-    return { all, movie, tv };
-  }, [allItems, effectiveWatchStatus, mood]);
-
   const hasActiveFilters =
     search !== "" ||
     genres.length > 0 ||
     year !== "all" ||
-    (mood !== "all" && moodWatchStatus !== "all");
+    libraryPresence !== "all" ||
+    tierFilter !== "all" ||
+    (showInlineStatusFilter && moodWatchStatus !== "all");
 
   function clearFilters() {
     setSearch("");
     setGenres([]);
     setYear("all");
-    if (mood !== "all") {
+    setLibraryPresence("all");
+    setTierFilter("all");
+    if (showInlineStatusFilter) {
       setMoodWatchStatus("all");
     }
   }
@@ -1121,6 +1204,17 @@ export function App() {
     const ids = Array.from(selectedIds);
     for (const id of ids) {
       await api.setWatchStatus(id, status);
+    }
+    await refreshAllLists();
+  }
+
+  async function handleBulkPlannedPriority(priority: "up_next" | "high" | "normal") {
+    const ids = Array.from(selectedIds);
+    for (const id of ids) {
+      await api.setMediaStatus(id, "planned", {
+        wantToWatch: true,
+        plannedPriority: priority,
+      });
     }
     await refreshAllLists();
   }
@@ -2083,6 +2177,8 @@ export function App() {
             </div>
             {selectedId === null &&
               !discoverDetailTarget &&
+              tab !== "home" &&
+              tab !== "directors" &&
               tab !== "settings" &&
               tab !== "downloads" &&
               tab !== "diary" &&
@@ -2093,19 +2189,11 @@ export function App() {
                   value={mediaTypeFilter}
                   onChange={setMediaTypeFilter}
                   className="shrink-0"
-                  items={
-                    tab === "home"
-                      ? [
-                          { id: "all", label: "All", Icon: Library, count: mediaTypeCounts.all },
-                          { id: "movie", label: "Movies", Icon: Film, count: mediaTypeCounts.movie },
-                          { id: "tv", label: "Shows", Icon: Tv, count: mediaTypeCounts.tv },
-                        ]
-                      : [
-                          { id: "all", label: "All", Icon: Library },
-                          { id: "movie", label: "Movies", Icon: Film },
-                          { id: "tv", label: "Shows", Icon: Tv },
-                        ]
-                  }
+                  items={[
+                    { id: "all", label: "All", Icon: Library },
+                    { id: "movie", label: "Movies", Icon: Film },
+                    { id: "tv", label: "Shows", Icon: Tv },
+                  ]}
                 />
               )}
             {selectedId === null && discoverDetailTarget === null && directorTarget !== null && (
@@ -2721,7 +2809,7 @@ export function App() {
             <div
               className={cn(
                 viewMode === "table"
-                  ? "flex min-h-0 flex-1 flex-col gap-5"
+                  ? "flex min-h-0 flex-1 flex-col gap-3"
                   : "space-y-5 pb-12",
               )}
             >
@@ -2840,7 +2928,7 @@ export function App() {
                       aiOpen ? "hidden" : "hidden 2xl:flex",
                     )}
                   >
-                    {mood !== "all" && (
+                    {showInlineStatusFilter && (
                       <StatusFilterSelect
                         value={moodWatchStatus}
                         onChange={setMoodWatchStatus}
@@ -2849,13 +2937,19 @@ export function App() {
                     <Select
                       size="sm"
                       value={libraryPresence}
+                      icons={{
+                        all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+                        in_library: <HardDrive className="h-3.5 w-3.5 text-emerald-400" />,
+                        not_in_library: <CloudOff className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+                        untracked: <CircleDashed className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+                      }}
                       onChange={(e) =>
                         setLibraryPresence(
                           e.target.value as "all" | "in_library" | "not_in_library" | "untracked",
                         )
                       }
                     >
-                      <option value="all">All Locations</option>
+                      <option value="all">All Storage</option>
                       <option value="in_library">On Disk</option>
                       <option value="not_in_library">Not on Disk</option>
                       <option value="untracked">Untracked</option>
@@ -2893,6 +2987,11 @@ export function App() {
                     <option value="title:desc">Title (Z–A)</option>
                     <option value="director:asc">Director (A–Z)</option>
                     <option value="director:desc">Director (Z–A)</option>
+                    {(effectiveWatchStatus === "to_watch" ||
+                      effectiveWatchStatus === "planned" ||
+                      effectiveWatchStatus.startsWith("prio_")) && (
+                      <option value="planned_priority:asc">Priority (Up Next First)</option>
+                    )}
                     {effectiveWatchStatus !== "to_watch" &&
                       effectiveWatchStatus !== "untracked" && (
                         <>
@@ -2914,7 +3013,9 @@ export function App() {
                   {/* Collapsed Filters Popover on far right when AI sidebar is open or window is narrower */}
                   {(() => {
                     const collapsedFilterCount =
-                      (mood !== "all" && moodWatchStatus !== "all" ? 1 : 0) +
+                      (showInlineStatusFilter && moodWatchStatus !== "all" ? 1 : 0) +
+                      (libraryPresence !== "all" ? 1 : 0) +
+                      (tierFilter !== "all" ? 1 : 0) +
                       (genres.length > 0 ? 1 : 0) +
                       (year !== "all" ? 1 : 0);
                     return (
@@ -2957,7 +3058,7 @@ export function App() {
                               )}
                             </div>
                             <div className="grid grid-cols-[64px_1fr] items-center gap-2">
-                              {mood !== "all" && (
+                              {showInlineStatusFilter && (
                                 <>
                                   <span className="text-xs text-[hsl(var(--muted-foreground))]">
                                     Status
@@ -2970,27 +3071,40 @@ export function App() {
                                 </>
                               )}
                               <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                                Genres
+                                Storage
                               </span>
                               <Select
-                      size="sm"
-                      value={libraryPresence}
-                      onChange={(e) =>
-                        setLibraryPresence(
-                          e.target.value as "all" | "in_library" | "not_in_library" | "untracked",
-                        )
-                      }
-                    >
-                      <option value="all">All Locations</option>
-                      <option value="in_library">On Disk</option>
-                      <option value="not_in_library">Not on Disk</option>
-                      <option value="untracked">Untracked</option>
-                    </Select>
-                    <TierFilterSelect
-                      value={tierFilter}
-                      onChange={setTierFilter}
-                    />
-                    <GenreMultiSelect
+                                size="sm"
+                                value={libraryPresence}
+                                icons={{
+                                  all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+                                  in_library: <HardDrive className="h-3.5 w-3.5 text-emerald-400" />,
+                                  not_in_library: <CloudOff className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+                                  untracked: <CircleDashed className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+                                }}
+                                onChange={(e) =>
+                                  setLibraryPresence(
+                                    e.target.value as "all" | "in_library" | "not_in_library" | "untracked",
+                                  )
+                                }
+                              >
+                                <option value="all">All Storage</option>
+                                <option value="in_library">On Disk</option>
+                                <option value="not_in_library">Not on Disk</option>
+                                <option value="untracked">Untracked</option>
+                              </Select>
+                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                                Tier
+                              </span>
+                              <TierFilterSelect
+                                value={tierFilter}
+                                onChange={setTierFilter}
+                                className="w-full"
+                              />
+                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                                Genres
+                              </span>
+                              <GenreMultiSelect
                                 selected={genres}
                                 onChange={setGenres}
                                 options={filterOptions.genres}
@@ -3035,7 +3149,7 @@ export function App() {
                 </div>
               ) : viewMode === "table" ? (
                 <MediaTable
-                  items={sortedItems}
+                  items={paginatedItems}
                   sortField={sortField}
                   sortDir={sortDir}
                   onSortChange={(f, d) => setSortBy(`${f}:${d}`)}
@@ -3062,7 +3176,7 @@ export function App() {
                 />
               ) : (
                 <div className={gridClass}>
-                  {sortedItems.map((item: MediaItem) => (
+                  {paginatedItems.map((item: MediaItem) => (
                     <MediaCard
                       key={item.id}
                       item={item}
@@ -3080,6 +3194,63 @@ export function App() {
                       dimWatched={dimWatched}
                     />
                   ))}
+                </div>
+              )}
+
+              {!isLoading && sortedItems.length > 0 && (totalPages > 1 || sortedItems.length > 24) && (
+                <div
+                  className={cn(
+                    "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 text-xs text-[hsl(var(--muted-foreground))]",
+                    viewMode === "table" ? "mt-0 shrink-0" : "mt-4",
+                  )}
+                >
+                  <span>
+                    Showing {(safePage - 1) * pageSize + 1}–
+                    {Math.min(safePage * pageSize, sortedItems.length)} of{" "}
+                    {sortedItems.length}
+                  </span>
+
+                  <div className="flex items-center gap-2">
+                    <Select
+                      size="sm"
+                      value={String(pageSize)}
+                      onChange={(e) => {
+                        setPageSize(Number(e.target.value) || 48);
+                        setPage(1);
+                      }}
+                      className="w-24"
+                    >
+                      <option value="24">24 / page</option>
+                      <option value="48">48 / page</option>
+                      <option value="96">96 / page</option>
+                    </Select>
+
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={safePage <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="gap-1 px-2.5"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Prev
+                    </Button>
+
+                    <span className="px-1.5 font-medium text-[hsl(var(--foreground))]">
+                      Page {safePage} of {totalPages}
+                    </span>
+
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      className="gap-1 px-2.5"
+                    >
+                      Next
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
                 </div>
               )}
             </div>
@@ -3372,6 +3543,28 @@ export function App() {
             <option value="watching">Watching</option>
             <option value="watched">Watched</option>
             <option value="untracked">Untracked</option>
+          </Select>
+          <Select
+            size="sm"
+            direction="up"
+            disabled={selectedIds.size === 0}
+            value="placeholder"
+            icons={{
+              up_next: <PlannedPriorityIcon priority="up_next" className="h-3.5 w-3.5 text-amber-400" />,
+              high: <PlannedPriorityIcon priority="high" className="h-3.5 w-3.5 text-amber-400" />,
+              normal: <PlannedPriorityIcon priority="normal" className="h-3.5 w-3.5 text-amber-400" />,
+            }}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val !== "placeholder") {
+                handleBulkPlannedPriority(val as "up_next" | "high" | "normal");
+              }
+            }}
+          >
+            <option value="placeholder">Add to Planned</option>
+            <option value="up_next">Up Next</option>
+            <option value="high">High Priority</option>
+            <option value="normal">Someday</option>
           </Select>
           <Tooltip content="Categorize selected titles with AI Companion" side="top">
             <Button

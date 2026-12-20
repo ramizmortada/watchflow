@@ -13,7 +13,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, localImageUrl } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { DiscoverMediaCard } from "@/components/DiscoverMediaCard";
 import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
@@ -78,6 +78,14 @@ export function DirectorView({
     queryFn: api.qbtListTorrents,
     retry: false,
   });
+
+  const { data: cachedAvatars = {} } = useQuery({
+    queryKey: ["director-avatars", [directorName]],
+    queryFn: () => api.getDirectorAvatars([directorName]),
+    staleTime: 30 * 60 * 1000,
+  });
+  const localAvatarSrc = localImageUrl(cachedAvatars[directorName] ?? null);
+  const heroAvatarSrc = profile?.profile_url || localAvatarSrc;
 
   const items = profile?.filmography ?? [];
 
@@ -262,9 +270,9 @@ export function DirectorView({
       <div className="relative rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 md:p-8">
         <div className="flex flex-col gap-6 md:flex-row">
           <div className="aspect-[2/3] w-36 shrink-0 self-start overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-zinc-900 shadow-xl">
-            {profile.profile_url ? (
+            {heroAvatarSrc ? (
               <img
-                src={profile.profile_url}
+                src={heroAvatarSrc}
                 alt={profile.name}
                 className="h-full w-full object-cover"
               />

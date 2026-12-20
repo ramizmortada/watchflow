@@ -28,6 +28,7 @@ export type SortField =
   | "director"
   | "genres"
   | "watch_status"
+  | "planned_priority"
   | "added_at"
   | "last_watched_at";
 
@@ -145,6 +146,18 @@ export function sortMediaItems(
       case "watch_status": {
         const ao = TRACK_STATUS_META[a.track_status ?? "none"]?.order ?? 99;
         const bo = TRACK_STATUS_META[b.track_status ?? "none"]?.order ?? 99;
+        if (ao !== bo) return (ao - bo) * dir;
+        return b.added_at.localeCompare(a.added_at);
+      }
+      case "planned_priority": {
+        const rank = (item: MediaItem) => {
+          if (!item.want_to_watch && item.track_status !== "planned") return 99;
+          if (item.planned_priority === "up_next") return 0;
+          if (item.planned_priority === "high") return 1;
+          return 2;
+        };
+        const ao = rank(a);
+        const bo = rank(b);
         if (ao !== bo) return (ao - bo) * dir;
         return b.added_at.localeCompare(a.added_at);
       }

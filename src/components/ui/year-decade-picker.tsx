@@ -190,8 +190,8 @@ export function YearDecadePicker({
                   className={cn(
                     "h-7 rounded-md text-xs font-medium tabular-nums transition-colors cursor-pointer disabled:opacity-25 disabled:pointer-events-none",
                     isSelected
-                      ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] font-semibold ring-1 ring-[hsl(var(--border))]"
-                      : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))]",
+                      ? "bg-[hsl(var(--primary))]/15 text-[hsl(var(--primary))] font-semibold ring-1 ring-[hsl(var(--primary))]/40"
+                      : "text-[hsl(var(--foreground))] hover:bg-[hsl(var(--accent))]",
                   )}
                 >
                   {yr}

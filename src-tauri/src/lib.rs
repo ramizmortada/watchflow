@@ -386,47 +386,56 @@ fn list_all_entries(
 #[tauri::command]
 async fn import_tracker_item(
     state: State<'_, AppState>,
-    tmdb_id: i64,
+    tmdb_id: Option<i64>,
+    external_id: Option<String>,
     media_type: String,
     title: String,
     year: Option<i32>,
     status: Option<String>,
     want_to_watch: Option<bool>,
+    planned_priority: Option<String>,
     tier: Option<String>,
     added_at: Option<String>,
     completed_at: Option<String>,
     skip_existing: bool,
 ) -> Result<(i64, bool), String> {
-    let media_id = state.db.ensure_discover_media_item(
+    let media_id = state.db.ensure_imported_media_item(
         tmdb_id,
+        external_id.as_deref(),
         &media_type,
         &title,
         year,
         None,
     )?;
 
-    let needs_enrich = state
-        .db
-        .get_media_detail(media_id)
-        .map(|d| d.item.poster_local_path.is_none() || (media_type == "tv" && d.item.total_episodes_meta.is_none()))
-        .unwrap_or(false);
-    if needs_enrich {
-        let settings = state.db.get_settings()?;
-        let _ = tmdb::apply_tmdb_match(
-            &state.db,
-            &state.cache_dir,
-            settings.effective_tmdb_api_key(),
-            media_id,
-            tmdb_id,
-            &media_type,
-        )
-        .await;
+    if let Some(tid) = tmdb_id {
+        let needs_enrich = state
+            .db
+            .get_media_detail(media_id)
+            .map(|d| {
+                d.item.poster_local_path.is_none()
+                    || (media_type == "tv" && d.item.total_episodes_meta.is_none())
+            })
+            .unwrap_or(false);
+        if needs_enrich {
+            let settings = state.db.get_settings()?;
+            let _ = tmdb::apply_tmdb_match(
+                &state.db,
+                &state.cache_dir,
+                settings.effective_tmdb_api_key(),
+                media_id,
+                tid,
+                &media_type,
+            )
+            .await;
+        }
     }
 
     let updated = state.db.apply_imported_tracker_fields(
         media_id,
         status.as_deref(),
         want_to_watch,
+        planned_priority.as_deref(),
         tier.as_deref(),
         added_at.as_deref(),
         completed_at.as_deref(),

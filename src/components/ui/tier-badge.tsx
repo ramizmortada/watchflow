@@ -1,7 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { Bookmark, Check, ChevronDown, ChevronUp, ChevronsUp, Star, X } from "lucide-react";
-import type { PlannedPriority, Tier } from "@/types";
-import { PLANNED_PRIORITY_CONFIG, PLANNED_PRIORITY_ORDER } from "@/lib/mediaStatus";
+import {
+  Bookmark,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronUp,
+  ChevronsUp,
+  CircleDashed,
+  Pause,
+  Play,
+  Plus,
+  Star,
+  Trash2,
+  X,
+  XCircle,
+} from "lucide-react";
+import type { PlannedPriority, Tier, TrackStatus } from "@/types";
+import { getStatusLabel, PLANNED_PRIORITY_CONFIG, PLANNED_PRIORITY_ORDER } from "@/lib/mediaStatus";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
 
@@ -86,10 +101,11 @@ export function PlannedPriorityIcon({
 interface TierBadgeProps {
   tier: Tier;
   compact?: boolean;
+  solid?: boolean;
   className?: string;
 }
 
-export function TierBadge({ tier, compact = false, className }: TierBadgeProps) {
+export function TierBadge({ tier, compact = false, solid = false, className }: TierBadgeProps) {
   const cfg = TIER_CONFIG[tier];
   if (!cfg) return null;
   return (
@@ -99,6 +115,7 @@ export function TierBadge({ tier, compact = false, className }: TierBadgeProps) 
         "inline-flex items-center gap-1 rounded-md border font-medium leading-none select-none",
         compact ? "h-5 w-5 justify-center px-0" : "h-6 px-2 text-xs",
         cfg.badgeClasses,
+        solid && "bg-zinc-950/95 backdrop-blur-sm shadow-sm",
         className,
       )}
     >
@@ -213,6 +230,9 @@ export function TierFilterSelect({
         {value !== "all" && value !== "unrated" && (
           <TierIcon tier={value} className="h-3 w-3" />
         )}
+        {value === "unrated" && (
+          <CircleDashed className="h-3 w-3 text-[hsl(var(--muted-foreground))]" />
+        )}
         <span>{label}</span>
         <ChevronDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
       </button>
@@ -275,7 +295,10 @@ export function TierFilterSelect({
                   : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
               )}
             >
-              <span>Unrated</span>
+              <span className="flex items-center gap-2">
+                <CircleDashed className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
+                <span>Unrated</span>
+              </span>
               {value === "unrated" && <Check className="h-3.5 w-3.5" />}
             </button>
           </div>
@@ -491,6 +514,148 @@ export function PlannedPriorityMenu({
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-rose-400 hover:bg-rose-500/15 cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
+                  <span>Remove</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const STATUS_MENU_ITEMS: {
+  key: Exclude<TrackStatus, "none" | "planned">;
+  Icon: typeof Play;
+  iconClass: string;
+  buttonClasses: string;
+}[] = [
+  {
+    key: "in_progress",
+    Icon: Play,
+    iconClass: "text-sky-400 fill-sky-400",
+    buttonClasses: "border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25",
+  },
+  {
+    key: "completed",
+    Icon: CheckCheck,
+    iconClass: "text-[#4cc38a]",
+    buttonClasses: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25",
+  },
+  {
+    key: "on_hold",
+    Icon: Pause,
+    iconClass: "text-violet-400",
+    buttonClasses: "border-violet-500/40 bg-violet-500/15 text-violet-300 hover:bg-violet-500/25",
+  },
+  {
+    key: "dropped",
+    Icon: XCircle,
+    iconClass: "text-rose-400",
+    buttonClasses: "border-rose-500/40 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25",
+  },
+];
+
+export function StatusMenu({
+  value,
+  mediaType,
+  onChange,
+  className,
+}: {
+  value: TrackStatus | null | undefined;
+  mediaType: "movie" | "tv";
+  onChange: (status: TrackStatus) => void;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const effectiveStatus =
+    value && value !== "none" && value !== "planned" ? value : null;
+  const activeMeta = effectiveStatus
+    ? STATUS_MENU_ITEMS.find((item) => item.key === effectiveStatus) ?? null
+    : null;
+
+  return (
+    <div ref={ref} className={cn("relative inline-block", className)}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={cn(
+          "inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer",
+          activeMeta
+            ? activeMeta.buttonClasses
+            : "border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] hover:border-white/20 hover:bg-[hsl(var(--accent))]/50",
+        )}
+      >
+        {activeMeta ? (
+          <activeMeta.Icon className={cn("h-3.5 w-3.5", activeMeta.iconClass)} />
+        ) : (
+          <Plus className="h-3.5 w-3.5 text-zinc-400" strokeWidth={2} />
+        )}
+        <span>
+          {effectiveStatus ? getStatusLabel(effectiveStatus, mediaType) : "Set Status"}
+        </span>
+        <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 z-50 mt-1.5 w-48 rounded-xl border border-white/10 bg-[#141416] p-1.5 shadow-2xl">
+          <div className="space-y-0.5">
+            {STATUS_MENU_ITEMS.map(({ key, Icon, iconClass }) => {
+              const active = effectiveStatus === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    if (!active) onChange(key);
+                    setOpen(false);
+                  }}
+                  className={cn(
+                    "flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer",
+                    active
+                      ? "bg-white/[0.08] font-medium text-white"
+                      : "text-zinc-300 hover:bg-white/[0.06] hover:text-white",
+                  )}
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon className={cn("h-3.5 w-3.5", iconClass)} />
+                    <span>{getStatusLabel(key, mediaType)}</span>
+                  </span>
+                  {active && <Check className="h-3.5 w-3.5" />}
+                </button>
+              );
+            })}
+            {effectiveStatus !== null && (
+              <>
+                <div className="my-1 border-t border-white/10" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange("none");
+                    setOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
                   <span>Remove</span>
                 </button>
               </>

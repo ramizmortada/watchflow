@@ -119,24 +119,28 @@ export const api = {
   listAllEntries: (query: EntriesQuery) =>
     invoke<DiaryEntryItem[]>("list_all_entries", { query }),
   importTrackerItem: (params: {
-    tmdbId: number;
+    tmdbId?: number | null;
+    externalId?: string | null;
     mediaType: "movie" | "tv";
     title: string;
     year?: number | null;
     status?: TrackStatus | null;
     wantToWatch?: boolean | null;
+    plannedPriority?: PlannedPriority | null;
     tier?: Tier | null;
     addedAt?: string | null;
     completedAt?: string | null;
     skipExisting: boolean;
   }) =>
     invoke<[number, boolean]>("import_tracker_item", {
-      tmdbId: params.tmdbId,
+      tmdbId: params.tmdbId ?? null,
+      externalId: params.externalId ?? null,
       mediaType: params.mediaType,
       title: params.title,
       year: params.year ?? null,
       status: params.status ?? null,
       wantToWatch: params.wantToWatch ?? null,
+      plannedPriority: params.plannedPriority ?? null,
       tier: params.tier ?? null,
       addedAt: params.addedAt ?? null,
       completedAt: params.completedAt ?? null,

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
-  Ban,
   Bell,
   BellRing,
   Bookmark,
@@ -22,7 +21,6 @@ import {
   Layers,
   Loader2,
   Pause,
-  PauseCircle,
   PenSquare,
   Play,
   Radio,
@@ -39,9 +37,6 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import {
-  getStatusLabel,
-} from "@/lib/mediaStatus";
 import type {
   DiscoverDetailTarget,
   MediaFile,
@@ -55,7 +50,7 @@ import type {
   TrackStatus,
   UnifiedTorrentOption,
 } from "@/types";
-import { PlannedPriorityMenu, TierMenu } from "@/components/ui/tier-badge";
+import { PlannedPriorityMenu, StatusMenu, TierMenu } from "@/components/ui/tier-badge";
 import { EntryComposerDialog } from "@/components/EntryComposerDialog";
 import { MediaLogsSection } from "@/components/MediaLogsSection";
 import { Badge } from "@/components/ui/badge";
@@ -1639,32 +1634,14 @@ export function MediaDetailView({
                 <div className="flex flex-wrap items-center gap-2">
                   {item ? (
                     <>
-                      <Select
-                        value={item.track_status ?? "none"}
-                        onChange={async (e) => {
-                          const next = e.target.value as TrackStatus;
-                          if (next === (item.track_status ?? "none")) return;
+                      <StatusMenu
+                        value={item.track_status}
+                        mediaType={item.media_type}
+                        onChange={async (next: TrackStatus) => {
                           await api.setMediaStatus(item.id, next);
                           await refresh();
                         }}
-                        className="w-40"
-                        icons={{
-                          in_progress: <Play className="h-3.5 w-3.5 text-sky-400" />,
-                          completed: <Eye className="h-3.5 w-3.5 text-[#4cc38a]" />,
-                          on_hold: <PauseCircle className="h-3.5 w-3.5 text-violet-400" />,
-                          dropped: <Ban className="h-3.5 w-3.5 text-rose-400" />,
-                          planned: <Bookmark className="h-3.5 w-3.5 text-amber-400" />,
-                          none: <CircleDashed className="h-3.5 w-3.5 text-zinc-400" />,
-                        }}
-                      >
-                        {(["none", "in_progress", "completed", "on_hold", "dropped"] as TrackStatus[]).map(
-                          (st) => (
-                            <option key={st} value={st}>
-                              {getStatusLabel(st, item.media_type)}
-                            </option>
-                          ),
-                        )}
-                      </Select>
+                      />
 
                       <PlannedPriorityMenu
                         isPlanned={Boolean(item.want_to_watch || item.track_status === "planned")}

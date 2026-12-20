@@ -1,8 +1,19 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpDown, Clapperboard, Search, User, X } from "lucide-react";
+import {
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Clapperboard,
+  HardDrive,
+  Layers,
+  Search,
+  User,
+  X,
+} from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
 import type { MediaItem } from "@/types";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -15,10 +26,12 @@ interface DirectorsViewProps {
 }
 
 type DirectorSort = "count_desc" | "name_asc";
+type DirectorStorageFilter = "all" | "on_disk";
 
 interface DirectorSummary {
   name: string;
   items: MediaItem[];
+  onDiskCount: number;
 }
 
 export function DirectorsView({
@@ -28,6 +41,9 @@ export function DirectorsView({
 }: DirectorsViewProps) {
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<DirectorSort>("count_desc");
+  const [storageFilter, setStorageFilter] = useState<DirectorStorageFilter>("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(48);
 
   const directors = useMemo(() => {
     const map = new Map<string, MediaItem[]>();
@@ -50,35 +66,54 @@ export function DirectorsView({
       const sortedItems = [...dirItems].sort(
         (a, b) => (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title),
       );
-      list.push({ name, items: sortedItems });
+      const onDiskCount = sortedItems.filter((i) => i.file_count > 0).length;
+      list.push({ name, items: sortedItems, onDiskCount });
     }
     return list;
   }, [items, mediaType]);
 
-  const directorNames = useMemo(() => directors.map((d) => d.name), [directors]);
-
-  const { data: avatars = {} } = useQuery({
-    queryKey: ["director-avatars", directorNames],
-    queryFn: () => api.getDirectorAvatars(directorNames),
-    enabled: directorNames.length > 0,
-    staleTime: 30 * 60 * 1000,
-  });
-
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const base = q
-      ? directors.filter(
-          (d) =>
-            d.name.toLowerCase().includes(q) ||
-            d.items.some((i) => i.title.toLowerCase().includes(q)),
-        )
-      : directors;
+    const base = directors.filter((d) => {
+      if (storageFilter === "on_disk" && d.onDiskCount === 0) return false;
+      if (
+        q &&
+        !d.name.toLowerCase().includes(q) &&
+        !d.items.some((i) => i.title.toLowerCase().includes(q))
+      ) {
+        return false;
+      }
+      return true;
+    });
 
     return [...base].sort((a, b) => {
       if (sortBy === "name_asc") return a.name.localeCompare(b.name);
       return b.items.length - a.items.length || a.name.localeCompare(b.name);
     });
-  }, [directors, search, sortBy]);
+  }, [directors, search, sortBy, storageFilter]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, sortBy, storageFilter, mediaType]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedDirectors = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, safePage, pageSize]);
+
+  const pageDirectorNames = useMemo(
+    () => paginatedDirectors.map((d) => d.name),
+    [paginatedDirectors],
+  );
+
+  const { data: avatars = {} } = useQuery({
+    queryKey: ["director-avatars", pageDirectorNames],
+    queryFn: () => api.getDirectorAvatars(pageDirectorNames),
+    enabled: pageDirectorNames.length > 0,
+    staleTime: 30 * 60 * 1000,
+  });
 
   return (
     <div className="space-y-5 pb-12">
@@ -105,6 +140,20 @@ export function DirectorsView({
               </Tooltip>
             )}
           </div>
+
+          <Select
+            size="sm"
+            value={storageFilter}
+            onChange={(e) => setStorageFilter(e.target.value as DirectorStorageFilter)}
+            className="w-36"
+            icons={{
+              all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+              on_disk: <HardDrive className="h-3.5 w-3.5 text-emerald-400" />,
+            }}
+          >
+            <option value="all">All Storage</option>
+            <option value="on_disk">On Disk</option>
+          </Select>
 
           <Select
             size="sm"
@@ -137,7 +186,7 @@ export function DirectorsView({
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
-          {filtered.map((dir) => {
+          {paginatedDirectors.map((dir) => {
             const avatarSrc = localImageUrl(avatars[dir.name] ?? null);
             return (
               <button
@@ -175,6 +224,57 @@ export function DirectorsView({
               </button>
             );
           })}
+        </div>
+      )}
+
+      {filtered.length > 0 && (totalPages > 1 || filtered.length > 24) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 text-xs text-[hsl(var(--muted-foreground))]">
+          <span>
+            Showing {(safePage - 1) * pageSize + 1}–
+            {Math.min(safePage * pageSize, filtered.length)} of {filtered.length}
+          </span>
+
+          <div className="flex items-center gap-2">
+            <Select
+              size="sm"
+              value={String(pageSize)}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value) || 48);
+                setPage(1);
+              }}
+              className="w-24"
+            >
+              <option value="24">24 / page</option>
+              <option value="48">48 / page</option>
+              <option value="96">96 / page</option>
+            </Select>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="gap-1 px-2.5"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Prev
+            </Button>
+
+            <span className="px-1.5 font-medium text-[hsl(var(--foreground))]">
+              Page {safePage} of {totalPages}
+            </span>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="gap-1 px-2.5"
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
         </div>
       )}
     </div>

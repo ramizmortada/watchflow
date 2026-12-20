@@ -22,7 +22,7 @@ import {
 } from "@/lib/letterboxd";
 import { parseMusubiFile, type ParsedMusubiFile } from "@/lib/musubi";
 import { parseTraktFile, type ParsedTraktFile } from "@/lib/trakt";
-import type { MediaItem, Tier, TrackStatus } from "@/types";
+import type { MediaItem, PlannedPriority, Tier, TrackStatus } from "@/types";
 
 type ExportScope = "all" | "movie" | "tv";
 type ImportPlatform = "musubi" | "letterboxd" | "trakt";
@@ -76,6 +76,22 @@ async function runWithConcurrency<T>(
   await Promise.all(runners);
 }
 
+function buildLetterboxdFallbackId(item: {
+  title: string;
+  year?: number;
+  uri?: string;
+}): string {
+  if (item.uri) {
+    const cleaned = item.uri.trim().replace(/^https?:\/\//i, "");
+    if (cleaned) return `letterboxd:${cleaned}`;
+  }
+  const slug = item.title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `letterboxd:${slug || "item"}:${item.year ?? ""}`;
+}
+
 function mapMediaItemToExportShape(item: MediaItem) {
   return {
     title: item.title,
@@ -84,6 +100,7 @@ function mapMediaItemToExportShape(item: MediaItem) {
     mediaType: item.media_type,
     status: item.track_status ?? "none",
     wantToWatch: Boolean(item.want_to_watch),
+    plannedPriority: item.planned_priority,
     tier: item.tier,
     releaseDate: item.year ? String(item.year) : undefined,
     voteAverage: item.rating,
@@ -312,7 +329,12 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
                   ? parseInt(rawId.trim(), 10)
                   : undefined;
 
-            if (!tmdbId) {
+            const customExternalId =
+              !tmdbId && typeof rawId === "string" && rawId.trim().length > 0
+                ? rawId.trim()
+                : null;
+
+            if (!tmdbId && !customExternalId) {
               const candidates = await api.searchTmdb(
                 item.title,
                 item.mediaType as "movie" | "tv",
@@ -322,7 +344,7 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
               tmdbId = best?.tmdb_id;
             }
 
-            if (!tmdbId) {
+            if (!tmdbId && !customExternalId) {
               failed++;
               errors.push(`No TMDB match: ${item.title}`);
               return;
@@ -331,12 +353,14 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
             const status: TrackStatus | null =
               item.status === "none" ? null : (item.status as TrackStatus);
             const [, didUpdate] = await api.importTrackerItem({
-              tmdbId,
+              tmdbId: tmdbId ?? null,
+              externalId: customExternalId,
               mediaType: item.mediaType as "movie" | "tv",
               title: item.title,
               year: item.year ?? null,
               status,
               wantToWatch: item.wantToWatch,
+              plannedPriority: (item.plannedPriority ?? null) as PlannedPriority | null,
               tier: (item.tier ?? null) as Tier | null,
               addedAt:
                 item.addedAt != null
@@ -374,18 +398,13 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
               item.year ?? null
             );
             const best = pickBestTmdbMatch(candidates, item.year);
-            if (!best) {
-              failed++;
-              errors.push(`No TMDB match: ${item.title}`);
-              return;
-            }
-
             const isCompleted = destination === "completed";
             const [, didUpdate] = await api.importTrackerItem({
-              tmdbId: best.tmdb_id,
+              tmdbId: best ? best.tmdb_id : null,
+              externalId: best ? null : buildLetterboxdFallbackId(item),
               mediaType: "movie",
-              title: best.title || item.title,
-              year: best.year ?? item.year ?? null,
+              title: best?.title || item.title,
+              year: best?.year ?? item.year ?? null,
               status: isCompleted ? "completed" : null,
               wantToWatch: !isCompleted,
               tier: (item.tier ?? null) as Tier | null,

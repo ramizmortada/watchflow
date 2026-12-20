@@ -122,7 +122,7 @@ export function MediaCard({
           </div>
 
           <div className="flex items-center gap-1">
-            {item.tier && <TierBadge tier={item.tier} compact />}
+            {item.tier && <TierBadge tier={item.tier} compact solid />}
             {item.want_to_watch && (
               <Tooltip
                 content={
@@ -183,45 +183,45 @@ export function MediaCard({
         )}
 
         {/* Bottom disk / TV progress */}
-        {((item.media_type === "tv" && (item.next_episode_label || item.total_episodes > 0)) ||
-          notOnDisk ||
-          isUntracked ||
-          (item.runtime != null && item.runtime > 0)) && (
-          <div className="absolute inset-x-0 -bottom-px bg-gradient-to-t from-black/90 via-black/45 to-transparent p-2.5 pt-8">
-            <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-200 tabular-nums">
-              <div className="flex items-center gap-1">
-                {notOnDisk && (
-                  <span className="inline-flex items-center gap-1 rounded bg-zinc-900/90 border border-white/15 px-1.5 py-0.5 font-medium text-zinc-300">
-                    <HardDrive className="h-2.5 w-2.5 opacity-70" />
-                    Not on disk
-                  </span>
-                )}
-                {isUntracked && (
-                  <span className="inline-flex items-center rounded bg-zinc-800/90 border border-white/15 px-1.5 py-0.5 font-medium text-zinc-300">
-                    Untracked
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1">
-                {item.media_type === "tv" && item.total_episodes > 0 && (
-                  <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-200">
-                    {item.watched_episodes}/{item.total_episodes}
-                  </span>
-                )}
-                {item.media_type === "tv" && item.next_episode_label && (
-                  <span className="rounded bg-[hsl(var(--primary))] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[hsl(var(--primary-foreground))]">
-                    {item.next_episode_label}
-                  </span>
-                )}
-                {item.media_type === "movie" && item.runtime != null && item.runtime > 0 && (
-                  <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100">
-                    {formatDuration(item.runtime)}
-                  </span>
-                )}
-              </div>
+        <div className="absolute inset-x-0 -bottom-px bg-gradient-to-t from-black/90 via-black/45 to-transparent p-2.5 pt-8">
+          <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-200 tabular-nums">
+            <div className="flex items-center gap-1">
+              {notOnDisk ? (
+                <span className="inline-flex items-center gap-1 rounded bg-zinc-900/90 border border-white/15 px-1.5 py-0.5 font-medium text-zinc-300">
+                  <HardDrive className="h-2.5 w-2.5 opacity-70" />
+                  Not on disk
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded bg-zinc-900/90 border border-emerald-500/35 px-1.5 py-0.5 font-medium text-emerald-300">
+                  <HardDrive className="h-2.5 w-2.5" />
+                  On disk
+                </span>
+              )}
+              {isUntracked && (
+                <span className="inline-flex items-center rounded bg-zinc-800/90 border border-white/15 px-1.5 py-0.5 font-medium text-zinc-300">
+                  Untracked
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1">
+              {item.media_type === "tv" && item.total_episodes > 0 && (
+                <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-200">
+                  {item.watched_episodes}/{item.total_episodes}
+                </span>
+              )}
+              {item.media_type === "tv" && item.next_episode_label && (
+                <span className="rounded bg-[hsl(var(--primary))] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[hsl(var(--primary-foreground))]">
+                  {item.next_episode_label}
+                </span>
+              )}
+              {item.media_type === "movie" && item.runtime != null && item.runtime > 0 && (
+                <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100">
+                  {formatDuration(item.runtime)}
+                </span>
+              )}
             </div>
           </div>
-        )}
+        </div>
       </div>
 
       <div className="flex flex-1 flex-col justify-between p-3">
