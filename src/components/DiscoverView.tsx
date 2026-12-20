@@ -47,7 +47,7 @@ const DISCOVER_GENRES = [
   "Music",
   "Mystery",
   "Romance",
-  "Science Fiction",
+  "Sci-Fi",
   "Thriller",
   "War",
   "Western",

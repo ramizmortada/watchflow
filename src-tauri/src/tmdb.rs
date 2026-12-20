@@ -939,7 +939,7 @@ fn tmdb_genre_id(name: &str, media_type: &str) -> Option<i64> {
         "science fiction" | "sci-fi" => Some(if media_type == "tv" { 10765 } else { 878 }),
         "sci-fi & fantasy" => Some(10765),
         "thriller" => Some(53),
-        "war" => Some(if media_type == "tv" { 10768 } else { 10752 }),
+        "war" | "politics" => Some(if media_type == "tv" { 10768 } else { 10752 }),
         "war & politics" => Some(10768),
         "western" => Some(37),
         _ => None,
@@ -1293,12 +1293,13 @@ pub async fn discover_search(
             _ => continue,
         };
         let year = parse_year(item.release_date.as_deref().or(item.first_air_date.as_deref()));
-        let genres = item
-            .genre_ids
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
-            .collect();
+        let genres = crate::db::normalize_genres(
+            item.genre_ids
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
+                .collect(),
+        );
         let poster_url = item
             .poster_path
             .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
@@ -1956,11 +1957,12 @@ pub async fn fetch_person_filmography(
         let is_music_genre = mt == "movie" && c.genre_ids.contains(&10402);
         let is_upcoming = mt == "movie" && is_upcoming_release(c.release_date.as_deref());
         let year = parse_year(c.release_date.as_deref().or(c.first_air_date.as_deref()));
-        let genres = c
-            .genre_ids
-            .into_iter()
-            .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
-            .collect();
+        let genres = crate::db::normalize_genres(
+            c.genre_ids
+                .into_iter()
+                .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
+                .collect(),
+        );
         let poster_url = c
             .poster_path
             .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
@@ -2015,11 +2017,12 @@ pub async fn fetch_person_filmography(
         let is_music_genre = mt == "movie" && c.genre_ids.contains(&10402);
         let is_upcoming = mt == "movie" && is_upcoming_release(c.release_date.as_deref());
         let year = parse_year(c.release_date.as_deref().or(c.first_air_date.as_deref()));
-        let genres = c
-            .genre_ids
-            .into_iter()
-            .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
-            .collect();
+        let genres = crate::db::normalize_genres(
+            c.genre_ids
+                .into_iter()
+                .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
+                .collect(),
+        );
         let poster_url = c
             .poster_path
             .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
