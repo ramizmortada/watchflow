@@ -1524,6 +1524,10 @@ struct PersonKnownForRaw {
 #[derive(Deserialize)]
 struct PersonSearchResp {
     #[serde(default)]
+    total_pages: Option<u32>,
+    #[serde(default)]
+    total_results: Option<u32>,
+    #[serde(default)]
     results: Vec<PersonSearchRaw>,
 }
 
@@ -1561,29 +1565,61 @@ fn format_department_noun(dept: Option<&str>) -> Option<String> {
 pub async fn search_tmdb_people(
     api_key: &str,
     query: &str,
-) -> Result<Vec<crate::models::TmdbPersonSearchItem>, String> {
+    page: Option<u32>,
+) -> Result<crate::models::TmdbPeopleResponse, String> {
     let trimmed = query.trim();
+    let page_num = page.unwrap_or(1).max(1);
+    const TARGET_PAGE_SIZE: u32 = 48;
     let client = http_client()?;
-    let resp = if trimmed.is_empty() {
-        tmdb_get(&client, api_key, "person/popular")
-            .send()
-            .await
-            .map_err(|e| format!("TMDB request failed: {}", e))?
-    } else {
-        tmdb_get(&client, api_key, "search/person")
-            .query(&[("query", trimmed)])
-            .send()
-            .await
-            .map_err(|e| format!("TMDB request failed: {}", e))?
-    };
-    if !resp.status().is_success() {
-        return Err(format!("TMDB returned status {}", resp.status()));
+
+    let start_idx = (page_num - 1) * TARGET_PAGE_SIZE;
+    let start_tp = (start_idx / 20) + 1;
+    let end_tp = ((start_idx + TARGET_PAGE_SIZE - 1) / 20) + 1;
+    let offset = (start_idx % 20) as usize;
+
+    let mut join_set = tokio::task::JoinSet::new();
+    for tp in start_tp..=end_tp {
+        let c = client.clone();
+        let k = api_key.to_string();
+        let q = trimmed.to_string();
+        join_set.spawn(async move {
+            let req = if q.is_empty() {
+                tmdb_get(&c, &k, "person/popular").query(&[("page", &tp.to_string())])
+            } else {
+                tmdb_get(&c, &k, "search/person")
+                    .query(&[("query", q.as_str()), ("page", &tp.to_string())])
+            };
+            let resp = req.send().await.ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let parsed: PersonSearchResp = resp.json().await.ok()?;
+            Some((tp, parsed))
+        });
     }
-    let parsed: PersonSearchResp = resp.json().await.map_err(|e| e.to_string())?;
-    let out = parsed
-        .results
+
+    let mut pages_data: Vec<(u32, PersonSearchResp)> = Vec::new();
+    while let Some(res) = join_set.join_next().await {
+        if let Ok(Some(pair)) = res {
+            pages_data.push(pair);
+        }
+    }
+    pages_data.sort_by_key(|(tp, _)| *tp);
+
+    let mut total_results = 0u32;
+    let mut total_pages = 1u32;
+    if let Some((_, first)) = pages_data.first() {
+        total_results = first.total_results.unwrap_or(first.results.len() as u32);
+        let max_tmdb_items = first.total_pages.unwrap_or(1).min(500) * 20;
+        let capped = total_results.min(max_tmdb_items);
+        total_pages = ((capped + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE).max(1);
+    }
+
+    let items = pages_data
         .into_iter()
-        .take(48)
+        .flat_map(|(_, p)| p.results.into_iter())
+        .skip(offset)
+        .take(TARGET_PAGE_SIZE as usize)
         .map(|p| crate::models::TmdbPersonSearchItem {
             tmdb_id: p.id,
             name: p.name,
@@ -1600,7 +1636,13 @@ pub async fn search_tmdb_people(
                 .collect(),
         })
         .collect();
-    Ok(out)
+
+    Ok(crate::models::TmdbPeopleResponse {
+        items,
+        page: page_num,
+        total_pages,
+        total_results,
+    })
 }
 
 #[derive(Deserialize)]

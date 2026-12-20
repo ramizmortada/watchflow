@@ -9,14 +9,10 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import type { MediaItem, TorrentItem } from "@/types";
+import type { MediaItem } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import {
-  StorageFilterSelect,
-  type StorageFilter,
-} from "@/components/ui/storage-filter-select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -31,25 +27,6 @@ type DirectorSort = "count_desc" | "name_asc" | "name_desc";
 interface DirectorSummary {
   name: string;
   items: MediaItem[];
-  /** Number of this director's titles matching each availability filter. */
-  counts: Record<StorageFilter, number>;
-}
-
-/** Subtitle shown under a director's name for the active availability filter. */
-function countLabel(count: number, filter: StorageFilter): string {
-  const n = `${count}`;
-  switch (filter) {
-    case "on_disk":
-      return `${n} on disk`;
-    case "not_on_disk":
-      return `${n} not on disk`;
-    case "downloads":
-      return `${n} in downloads`;
-    case "wishlist":
-      return `${n} notifying`;
-    default:
-      return `${n} ${count === 1 ? "title" : "titles"}`;
-  }
 }
 
 export function DirectorsView({
@@ -59,41 +36,10 @@ export function DirectorsView({
 }: DirectorsViewProps) {
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<DirectorSort>("count_desc");
-  const [storageFilter, setStorageFilter] = useState<StorageFilter>("all");
   const [page, setPage] = useState(1);
   const pageSize = 48;
 
-  const { data: qbtTorrents = [] } = useQuery({
-    queryKey: ["qbt-torrents"],
-    queryFn: api.qbtListTorrents,
-    retry: false,
-  });
-
-  const { data: wishlistItems = [] } = useQuery({
-    queryKey: ["want-to-download"],
-    queryFn: api.listWantToDownload,
-    retry: false,
-  });
-
-  const wishlistKeySet = useMemo(() => {
-    const s = new Set<string>();
-    for (const w of wishlistItems) {
-      s.add(`${w.media_type}:${w.tmdb_id}`);
-    }
-    return s;
-  }, [wishlistItems]);
-
   const directors = useMemo(() => {
-    const findInDownloads = (item: MediaItem): TorrentItem | undefined =>
-      qbtTorrents.find(
-        (t) =>
-          t.is_media &&
-          ((t.media_item_id != null && t.media_item_id === item.id) ||
-            (item.tmdb_id != null &&
-              t.tmdb_id === item.tmdb_id &&
-              t.media_type === item.media_type)),
-      );
-
     const map = new Map<string, MediaItem[]>();
     for (const item of items) {
       if (mediaType !== "all" && item.media_type !== mediaType) continue;
@@ -114,57 +60,31 @@ export function DirectorsView({
       const sortedItems = [...dirItems].sort(
         (a, b) => (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title),
       );
-      const counts: Record<StorageFilter, number> = {
-        all: 0,
-        on_disk: 0,
-        not_on_disk: 0,
-        downloads: 0,
-        wishlist: 0,
-      };
-      for (const item of sortedItems) {
-        counts.all += 1;
-        if (item.file_count > 0) counts.on_disk += 1;
-        else counts.not_on_disk += 1;
-        if (findInDownloads(item)) counts.downloads += 1;
-        if (
-          item.tmdb_id != null &&
-          wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`)
-        ) {
-          counts.wishlist += 1;
-        }
-      }
-      list.push({ name, items: sortedItems, counts });
+      list.push({ name, items: sortedItems });
     }
     return list;
-  }, [items, mediaType, qbtTorrents, wishlistKeySet]);
+  }, [items, mediaType]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const base = directors.filter((d) => {
-      if (d.counts[storageFilter] === 0) return false;
-      if (
-        q &&
-        !d.name.toLowerCase().includes(q) &&
-        !d.items.some((i) => i.title.toLowerCase().includes(q))
-      ) {
-        return false;
-      }
-      return true;
-    });
+    const base = q
+      ? directors.filter(
+          (d) =>
+            d.name.toLowerCase().includes(q) ||
+            d.items.some((i) => i.title.toLowerCase().includes(q)),
+        )
+      : directors;
 
     return [...base].sort((a, b) => {
       if (sortBy === "name_asc") return a.name.localeCompare(b.name);
       if (sortBy === "name_desc") return b.name.localeCompare(a.name);
-      return (
-        b.counts[storageFilter] - a.counts[storageFilter] ||
-        a.name.localeCompare(b.name)
-      );
+      return b.items.length - a.items.length || a.name.localeCompare(b.name);
     });
-  }, [directors, search, sortBy, storageFilter]);
+  }, [directors, search, sortBy]);
 
   useEffect(() => {
     setPage(1);
-  }, [search, sortBy, storageFilter, mediaType]);
+  }, [search, sortBy, mediaType]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -196,12 +116,13 @@ export function DirectorsView({
     return () => clearTimeout(timer);
   }, [search]);
 
-  const { data: tmdbPeople = [], isFetching: searchingPeople } = useQuery({
+  const { data: tmdbPeopleRes, isFetching: searchingPeople } = useQuery({
     queryKey: ["tmdb-people-search", debouncedSearch],
-    queryFn: () => api.searchTmdbPeople(debouncedSearch),
+    queryFn: () => api.searchTmdbPeople(debouncedSearch, 1),
     enabled: debouncedSearch.length >= 2,
     staleTime: 10 * 60 * 1000,
   });
+  const tmdbPeople = tmdbPeopleRes?.items ?? [];
 
   const libraryDirectorNameSet = useMemo(
     () => new Set(directors.map((d) => d.name.toLowerCase())),
@@ -237,11 +158,6 @@ export function DirectorsView({
               </Tooltip>
             )}
           </div>
-
-          <StorageFilterSelect
-            value={storageFilter}
-            onChange={setStorageFilter}
-          />
 
           <Select
             size="sm"
@@ -308,7 +224,7 @@ export function DirectorsView({
                     {dir.name}
                   </div>
                   <div className="truncate text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                    {countLabel(dir.counts[storageFilter], storageFilter)}
+                    {dir.items.length} {dir.items.length === 1 ? "title" : "titles"}
                   </div>
                 </div>
               </button>

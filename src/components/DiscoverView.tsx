@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Loader2, Search, Settings, User, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, Search, Settings, X } from "lucide-react";
 import { api } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
@@ -19,7 +19,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 interface DiscoverViewProps {
-  mediaType: "all" | "movie" | "tv" | "person";
+  mediaType: "all" | "movie" | "tv";
   query: string;
   onQueryChange: (q: string) => void;
   submittedQuery: string;
@@ -56,7 +56,7 @@ const DISCOVER_GENRES = [
 const DISCOVER_FILTERS_KEY = "watchflow_discover_filters";
 
 interface SavedDiscoverFilters {
-  mediaType: "all" | "movie" | "tv" | "person";
+  mediaType: "all" | "movie" | "tv";
   storageFilter: StorageFilter;
   trackStatusFilter: string;
   genres: string[];
@@ -158,28 +158,17 @@ export function DiscoverView({
   } = useQuery({
     queryKey: ["discover-media", submittedQuery, mediaType, page, selectedYear, selectedGenres],
     queryFn: () =>
-      api.discoverMedia(submittedQuery, mediaType === "person" ? "all" : mediaType, {
+      api.discoverMedia(submittedQuery, mediaType, {
         page,
         year: selectedYear !== "all" ? selectedYear : undefined,
         genres: selectedGenres.length > 0 ? selectedGenres : undefined,
       }),
-    enabled: mediaType !== "person",
-    retry: false,
-  });
-
-  const {
-    data: peopleResults = [],
-    isLoading: loadingPeople,
-    error: peopleError,
-  } = useQuery({
-    queryKey: ["discover-people", submittedQuery],
-    queryFn: () => api.searchTmdbPeople(submittedQuery),
-    enabled: mediaType === "person",
     retry: false,
   });
 
   const items = discoverData?.items ?? [];
   const totalPages = Math.max(1, discoverData?.total_pages ?? 1);
+  const totalResults = discoverData?.total_results ?? 0;
   const safePage = Math.min(page, totalPages);
 
   const { data: qbtTorrents = [] } = useQuery({
@@ -293,11 +282,7 @@ export function DiscoverView({
               <Input
                 value={query}
                 onChange={(e) => onQueryChange(e.target.value)}
-                placeholder={
-                  mediaType === "person"
-                    ? "Search TMDB actors, directors..."
-                    : "Search movies & TV shows"
-                }
+                placeholder="Search movies & TV shows"
                 className={cn("h-8 text-xs", query ? "pl-8 pr-7" : "pl-8")}
               />
               {query && (
@@ -324,33 +309,29 @@ export function DiscoverView({
             </Button>
           </form>
 
-          {mediaType !== "person" && (
-            <>
-              <StorageFilterSelect
-                value={storageFilter}
-                onChange={setStorageFilter}
-              />
+          <StorageFilterSelect
+            value={storageFilter}
+            onChange={setStorageFilter}
+          />
 
-              <StatusFilterSelect
-                value={trackStatusFilter}
-                onChange={setTrackStatusFilter}
-                mediaType={mediaType}
-              />
+          <StatusFilterSelect
+            value={trackStatusFilter}
+            onChange={setTrackStatusFilter}
+            mediaType={mediaType}
+          />
 
-              <GenreMultiSelect
-                selected={selectedGenres}
-                onChange={setSelectedGenres}
-                options={genreOptions}
-                align="left"
-              />
+          <GenreMultiSelect
+            selected={selectedGenres}
+            onChange={setSelectedGenres}
+            options={genreOptions}
+            align="left"
+          />
 
-              <YearDecadePicker
-                value={selectedYear}
-                onChange={setSelectedYear}
-                align="left"
-              />
-            </>
-          )}
+          <YearDecadePicker
+            value={selectedYear}
+            onChange={setSelectedYear}
+            align="left"
+          />
         </div>
 
         <Button
@@ -364,64 +345,7 @@ export function DiscoverView({
         </Button>
       </div>
 
-      {mediaType === "person" ? (
-        peopleError ? (
-          <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-8 text-center space-y-3">
-            <p className="text-sm text-red-300">{String(peopleError)}</p>
-            <Button size="sm" variant="outline" onClick={onOpenSettings}>
-              Open Settings
-            </Button>
-          </div>
-        ) : loadingPeople ? (
-          <div className="flex items-center justify-center gap-2 py-20 text-sm text-[hsl(var(--muted-foreground))]">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Searching TMDB People...
-          </div>
-        ) : peopleResults.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-10 text-center text-sm text-[hsl(var(--muted-foreground))]">
-            No people found matching your search.
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-            {peopleResults.map((person) => (
-              <button
-                key={person.tmdb_id}
-                type="button"
-                onClick={() => onOpenDirector?.(person.name)}
-                className="group flex items-center gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-2.5 text-left transition-colors hover:border-white/25 hover:bg-[hsl(var(--accent))]/40 cursor-pointer"
-              >
-                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-full border border-[hsl(var(--border))] bg-zinc-900">
-                  {person.profile_url ? (
-                    <img
-                      src={person.profile_url}
-                      alt={person.name}
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-zinc-500">
-                      <User className="h-5 w-5" strokeWidth={1.5} />
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
-                    {person.name}
-                  </div>
-                  <div className="truncate text-xs text-amber-400/90">
-                    {person.department ?? "Person"}
-                  </div>
-                  {person.known_for.length > 0 && (
-                    <div className="truncate text-[11px] text-[hsl(var(--muted-foreground))]">
-                      {person.known_for.join(", ")}
-                    </div>
-                  )}
-                </div>
-              </button>
-            ))}
-          </div>
-        )
-      ) : error ? (
+      {error ? (
         <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-8 text-center space-y-3">
           <p className="text-sm text-red-300">{String(error)}</p>
           <Button size="sm" variant="outline" onClick={onOpenSettings}>
@@ -477,12 +401,12 @@ export function DiscoverView({
         </div>
       )}
 
-      {mediaType !== "person" && !isLoading && !error && totalPages > 1 && (
+      {!isLoading && !error && totalPages > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 text-xs text-[hsl(var(--muted-foreground))]">
           <span>
             Page {safePage} of {totalPages}
-            {discoverData?.total_results
-              ? ` (${discoverData.total_results.toLocaleString()} results)`
+            {totalResults
+              ? ` (${totalResults.toLocaleString()} results)`
               : ""}
           </span>
 

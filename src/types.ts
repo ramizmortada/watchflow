@@ -450,6 +450,13 @@ export interface TmdbPersonSearchItem {
   known_for: string[];
 }
 
+export interface TmdbPeopleResponse {
+  items: TmdbPersonSearchItem[];
+  page: number;
+  total_pages: number;
+  total_results: number;
+}
+
 export interface UnifiedTorrentOption {
   title: string;
   quality: string;

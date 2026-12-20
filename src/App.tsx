@@ -49,7 +49,6 @@ import {
   Trash2,
   Tv,
   User,
-  Users,
   X,
   XCircle,
 } from "lucide-react";
@@ -297,7 +296,6 @@ export function App() {
   const [settingsSection, setSettingsSection] = useState<"torrents" | "yts" | null>(null);
   const [downloadsSearch, setDownloadsSearch] = useState("");
   const [wishlistSearch, setWishlistSearch] = useState("");
-  const [discoverType, setDiscoverType] = useState<"all" | "movie" | "tv" | "person">("all");
   const [discoverQuery, setDiscoverQuery] = useState("");
   const [discoverSubmitted, setDiscoverSubmitted] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
@@ -2280,21 +2278,7 @@ export function App() {
               tab !== "downloads" &&
               tab !== "diary" &&
               tab !== "entries" &&
-              !(tab === "library" && watchStatus === "all" && mood === "all") &&
-              (tab === "discover" ? (
-                <SegmentedTabs
-                  ariaLabel="Discover type"
-                  value={discoverType}
-                  onChange={setDiscoverType}
-                  className="shrink-0"
-                  items={[
-                    { id: "all", label: "All", Icon: Library },
-                    { id: "movie", label: "Movies", Icon: Film },
-                    { id: "tv", label: "Shows", Icon: Tv },
-                    { id: "person", label: "People", Icon: Users },
-                  ]}
-                />
-              ) : (
+              !(tab === "library" && watchStatus === "all" && mood === "all") && (
                 <SegmentedTabs
                   ariaLabel="Media type"
                   value={mediaTypeFilter}
@@ -2306,7 +2290,7 @@ export function App() {
                     { id: "tv", label: "Shows", Icon: Tv },
                   ]}
                 />
-              ))}
+              )}
             {selectedId === null && discoverDetailTarget === null && directorTarget !== null && (
               <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
                 <User className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" />
@@ -2615,7 +2599,7 @@ export function App() {
             />
           ) : tab === "discover" ? (
             <DiscoverView
-              mediaType={discoverType}
+              mediaType={mediaTypeFilter}
               query={discoverQuery}
               onQueryChange={setDiscoverQuery}
               submittedQuery={discoverSubmitted}

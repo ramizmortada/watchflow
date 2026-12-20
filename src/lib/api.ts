@@ -23,8 +23,8 @@ import type {
   StreamBufferStatus,
   StreamSession,
   SubtitleOption,
+  TmdbPeopleResponse,
   TmdbPersonProfile,
-  TmdbPersonSearchItem,
   TmdbPosterOption,
   TmdbSearchCandidate,
   TmdbTitleDetail,
@@ -385,8 +385,11 @@ export const api = {
       genres: options?.genres ?? null,
       sortBy: options?.sortBy ?? null,
     }),
-  searchTmdbPeople: (query: string) =>
-    invoke<TmdbPersonSearchItem[]>("search_tmdb_people", { query }),
+  searchTmdbPeople: (query: string, page?: number) =>
+    invoke<TmdbPeopleResponse>("search_tmdb_people", {
+      query,
+      page: page ?? null,
+    }),
   listWantToDownload: () =>
     invoke<WantToDownloadItem[]>("list_want_to_download"),
   addWantToDownload: (params: {

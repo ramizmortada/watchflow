@@ -647,6 +647,14 @@ pub struct TmdbPersonSearchItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbPeopleResponse {
+    pub items: Vec<TmdbPersonSearchItem>,
+    pub page: u32,
+    pub total_pages: u32,
+    pub total_results: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnifiedTorrentOption {
     pub title: String,
     pub quality: String,

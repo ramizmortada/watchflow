@@ -135,8 +135,8 @@ export function CommandSearch({
     const timer = setTimeout(async () => {
       try {
         if (activeTab === "person") {
-          const res = await api.searchTmdbPeople(trimmed);
-          if (!cancelled) setTmdbPeople(res);
+          const res = await api.searchTmdbPeople(trimmed, 1);
+          if (!cancelled) setTmdbPeople(res.items);
         } else {
           const res = await api.discoverMedia(trimmed, activeTab, { page: 1 });
           if (!cancelled) setTmdbItems(res.items);

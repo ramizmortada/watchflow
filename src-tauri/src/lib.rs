@@ -19,7 +19,7 @@ use db::Database;
 use models::{
     AiChatMessage, AiChatResponse, AppSettings, DiscoverResponse, FilterOptions, MediaDetail,
     MediaItem, MediaQuery, ScanProgress, ScanResult, StreamBufferStatus, StreamSession,
-    SubtitleOption, TmdbPersonProfile, TmdbPersonSearchItem, TmdbPosterOption, TmdbSearchCandidate, TmdbTitleDetail,
+    SubtitleOption, TmdbPeopleResponse, TmdbPersonProfile, TmdbPosterOption, TmdbSearchCandidate, TmdbTitleDetail,
     TmdbTvEpisode, TmdbTvSeason, TorrentItem, TorrentMetadataPreview, UnifiedTorrentOption, WantToDownloadItem,
     WatchedFolder, YtsMovie,
 };
@@ -1441,9 +1441,10 @@ async fn discover_media(
 async fn search_tmdb_people(
     state: State<'_, AppState>,
     query: String,
-) -> Result<Vec<TmdbPersonSearchItem>, String> {
+    page: Option<u32>,
+) -> Result<TmdbPeopleResponse, String> {
     let settings = state.db.get_settings()?;
-    tmdb::search_tmdb_people(settings.effective_tmdb_api_key(), &query).await
+    tmdb::search_tmdb_people(settings.effective_tmdb_api_key(), &query, page).await
 }
 
 #[tauri::command]
