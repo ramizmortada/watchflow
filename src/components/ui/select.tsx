@@ -31,6 +31,7 @@ interface SelectProps extends VariantProps<typeof selectTriggerVariants> {
   align?: "left" | "right";
   disabled?: boolean;
   icons?: Record<string, React.ReactNode>;
+  iconOnly?: boolean;
   className?: string;
   menuClassName?: string;
   children: React.ReactNode;
@@ -75,6 +76,7 @@ export function Select({
   align = "left",
   disabled = false,
   icons,
+  iconOnly = false,
   className,
   menuClassName,
   children,
@@ -113,13 +115,15 @@ export function Select({
         onClick={() => {
           if (!disabled) setOpen((v) => !v);
         }}
-        className={cn(selectTriggerVariants({ size }))}
+        className={cn(selectTriggerVariants({ size }), iconOnly && "px-2 gap-1")}
       >
         <span className="flex items-center gap-1.5 truncate">
           {selected && icons?.[selected.value] && (
             <span className="shrink-0">{icons[selected.value]}</span>
           )}
-          <span className="truncate">{selected?.label ?? "Select"}</span>
+          {!iconOnly && (
+            <span className="truncate">{selected?.label ?? "Select"}</span>
+          )}
         </span>
         <ChevronDown
           className={cn(
@@ -138,7 +142,9 @@ export function Select({
             menuClassName,
           )}
         >
-          {options.map((opt) => {
+          {options
+            .filter((opt) => opt.value !== "placeholder")
+            .map((opt) => {
             const isSelected = opt.value === selected?.value;
             return (
               <button

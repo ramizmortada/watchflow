@@ -3,7 +3,6 @@ import { listen } from "@tauri-apps/api/event";
 import {
   AlertCircle,
   ArrowRight,
-  Bookmark,
   Check,
   CheckCheck,
   ChevronDown,
@@ -11,7 +10,6 @@ import {
   CloudRain,
   Compass,
   Copy,
-  Eye,
   Film,
   Flame,
   Library,
@@ -19,7 +17,6 @@ import {
   MessageSquare,
   PanelRightClose,
   Play,
-  RotateCcw,
   Send,
   Sparkles,
   Square,
@@ -31,7 +28,14 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import type { AiChatMessage, AiMoodSuggestion, MediaItem, Mood } from "@/types";
+import type {
+  AiChatMessage,
+  AiMoodSuggestion,
+  MediaItem,
+  Mood,
+  PlannedPriority,
+} from "@/types";
+import { PlannedPriorityIcon } from "@/components/ui/tier-badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
@@ -97,22 +101,14 @@ const MOOD_PRESETS = [
   "A great rewatch favorite",
 ];
 
-const STATUS_OPTIONS: {
-  id: MediaItem["watch_status"];
+const PLANNED_PRIORITY_OPTIONS: {
+  id: PlannedPriority;
   label: string;
-  Icon: typeof Eye;
   color: string;
 }[] = [
-  { id: "to_watch", label: "To Watch", Icon: Bookmark, color: "text-amber-400" },
-  { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
-  { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
-  { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
-  {
-    id: "untracked",
-    label: "Untracked",
-    Icon: CircleDashed,
-    color: "text-[hsl(var(--muted-foreground))]",
-  },
+  { id: "up_next", label: "Up Next", color: "text-amber-400" },
+  { id: "high", label: "High Priority", color: "text-amber-400" },
+  { id: "normal", label: "Someday", color: "text-amber-400" },
 ];
 
 export function AiAdvisorSidebar({
@@ -284,8 +280,10 @@ export function AiAdvisorSidebar({
   async function applyMoodUpdates() {
     await acceptAllSuggestions();
   }
-  const [selectedStatuses, setSelectedStatuses] = useState<MediaItem["watch_status"][]>([
-    "to_watch",
+  const [selectedPriorities, setSelectedPriorities] = useState<PlannedPriority[]>([
+    "up_next",
+    "high",
+    "normal",
   ]);
   const [allowOutside, setAllowOutside] = useState(false);
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -324,43 +322,43 @@ export function AiAdvisorSidebar({
   }, [messages, loading]);
 
   const scopedItems = useMemo(() => {
-    const allowed = new Set(selectedStatuses);
+    const allowed = new Set(selectedPriorities);
     return allItems.filter((item) => {
       if (mediaFilter !== "all" && item.media_type !== mediaFilter) {
         return false;
       }
-      return allowed.has(item.watch_status);
+      if (!item.want_to_watch) return false;
+      const prio = (item.planned_priority ?? "normal") as PlannedPriority;
+      return allowed.has(prio);
     });
-  }, [allItems, mediaFilter, selectedStatuses]);
+  }, [allItems, mediaFilter, selectedPriorities]);
 
   if (!open) return null;
 
   const itemMap = new Map(allItems.map((i) => [i.id, i]));
 
-  function toggleStatus(st: MediaItem["watch_status"]) {
-    setSelectedStatuses((prev) =>
-      prev.includes(st) ? prev.filter((s) => s !== st) : [...prev, st],
+  function togglePriority(prio: PlannedPriority) {
+    setSelectedPriorities((prev) =>
+      prev.includes(prio) ? prev.filter((p) => p !== prio) : [...prev, prio],
     );
   }
 
   const scopeSummary = (() => {
-    if (selectedStatuses.length === STATUS_OPTIONS.length) {
-      return allowOutside ? "All + Ideas" : "All Library";
+    if (selectedPriorities.length === PLANNED_PRIORITY_OPTIONS.length) {
+      return allowOutside ? "All Planned + Ideas" : "All Planned";
     }
-    if (selectedStatuses.length === 1 && selectedStatuses[0] === "to_watch") {
-      return allowOutside ? "To Watch + Ideas" : "To Watch";
-    }
-    if (selectedStatuses.length === 1) {
+    if (selectedPriorities.length === 1) {
       const label =
-        STATUS_OPTIONS.find((s) => s.id === selectedStatuses[0])?.label ?? "1 status";
+        PLANNED_PRIORITY_OPTIONS.find((p) => p.id === selectedPriorities[0])?.label ??
+        "1 priority";
       return allowOutside ? `${label} + Ideas` : label;
     }
-    if (selectedStatuses.length === 0) {
+    if (selectedPriorities.length === 0) {
       return allowOutside ? "New Ideas Only" : "None selected";
     }
     return allowOutside
-      ? `${selectedStatuses.length} statuses + Ideas`
-      : `${selectedStatuses.length} statuses`;
+      ? `${selectedPriorities.length} priorities + Ideas`
+      : `${selectedPriorities.length} priorities`;
   })();
 
   async function handleCopyPrompt() {
@@ -378,7 +376,8 @@ export function AiAdvisorSidebar({
       const gen = i.genres.length > 0 ? ` | ${i.genres.join(", ")}` : "";
       const rt = i.runtime ? ` | ${formatDuration(i.runtime)}` : "";
       const rat = i.rating ? ` | ★${i.rating.toFixed(1)}` : "";
-      return `- ${i.title}${yr} | ${i.media_type}${dir}${gen}${rt}${rat} | status:${i.watch_status}`;
+      const prio = i.planned_priority ?? "normal";
+      return `- ${i.title}${yr} | ${i.media_type}${dir}${gen}${rt}${rat} | planned:${prio}`;
     });
 
     const prompt = [
@@ -425,7 +424,7 @@ export function AiAdvisorSidebar({
       }));
       const res = await api.chatWithAi(
         apiMessages,
-        selectedStatuses,
+        selectedPriorities,
         allowOutside,
         mediaFilter,
       );
@@ -1008,32 +1007,34 @@ export function AiAdvisorSidebar({
               {scopeOpen && (
                 <div className="absolute bottom-full left-0 z-50 mb-1.5 w-56 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
                   <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-[hsl(var(--muted-foreground))]">
-                    <span>Statuses ({scopedItems.length})</span>
+                    <span>Planned ({scopedItems.length})</span>
                     <button
                       type="button"
                       onClick={() => {
-                        if (selectedStatuses.length === STATUS_OPTIONS.length) {
-                          setSelectedStatuses(["to_watch"]);
+                        if (selectedPriorities.length === PLANNED_PRIORITY_OPTIONS.length) {
+                          setSelectedPriorities(["up_next"]);
                         } else {
-                          setSelectedStatuses(STATUS_OPTIONS.map((s) => s.id));
+                          setSelectedPriorities(
+                            PLANNED_PRIORITY_OPTIONS.map((p) => p.id),
+                          );
                         }
                       }}
                       className="text-[hsl(var(--primary))] hover:underline cursor-pointer"
                     >
-                      {selectedStatuses.length === STATUS_OPTIONS.length
+                      {selectedPriorities.length === PLANNED_PRIORITY_OPTIONS.length
                         ? "Reset"
                         : "Select All"}
                     </button>
                   </div>
 
                   <div className="space-y-0.5">
-                    {STATUS_OPTIONS.map(({ id, label, Icon, color }) => {
-                      const checked = selectedStatuses.includes(id);
+                    {PLANNED_PRIORITY_OPTIONS.map(({ id, label, color }) => {
+                      const checked = selectedPriorities.includes(id);
                       return (
                         <button
                           key={id}
                           type="button"
-                          onClick={() => toggleStatus(id)}
+                          onClick={() => togglePriority(id)}
                           className={cn(
                             "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors cursor-pointer",
                             checked
@@ -1042,7 +1043,10 @@ export function AiAdvisorSidebar({
                           )}
                         >
                           <span className="flex items-center gap-2">
-                            <Icon className={cn("h-3.5 w-3.5 shrink-0", color)} strokeWidth={1.75} />
+                            <PlannedPriorityIcon
+                              priority={id}
+                              className={cn("h-3.5 w-3.5 shrink-0", color)}
+                            />
                             <span>{label}</span>
                           </span>
                           <span

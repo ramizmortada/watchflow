@@ -63,7 +63,7 @@ interface MediaTableProps {
   onContextMenu?: (e: React.MouseEvent, item: MediaItem) => void;
   selectionMode?: boolean;
   selectedIds: Set<number>;
-  onToggleSelect?: (id: number) => void;
+  onToggleSelect?: (id: number, shiftKey?: boolean) => void;
   hideTypeColumn?: boolean;
   hideStatusColumn?: boolean;
   hideLastWatchedColumn?: boolean;
@@ -316,9 +316,9 @@ export function MediaTable({
                 key={item.id}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if ((e.ctrlKey || e.metaKey || selectionMode) && onToggleSelect) {
+                  if ((e.ctrlKey || e.metaKey || e.shiftKey || selectionMode) && onToggleSelect) {
                     e.preventDefault();
-                    onToggleSelect(item.id);
+                    onToggleSelect(item.id, e.shiftKey);
                     return;
                   }
                   onSelect(item);
@@ -343,7 +343,7 @@ export function MediaTable({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onToggleSelect?.(item.id);
+                        onToggleSelect?.(item.id, e.shiftKey);
                       }}
                       className={cn(
                         "flex h-4 w-4 items-center justify-center rounded border cursor-pointer",

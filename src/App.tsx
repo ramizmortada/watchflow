@@ -33,6 +33,7 @@ import {
   Loader2,
   MessageSquare,
   Minus,
+  Pause,
   PauseCircle,
   Play,
   Plus,
@@ -44,6 +45,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Star,
   Sun,
   Table2,
   Trash2,
@@ -69,6 +71,7 @@ import type {
   ScanProgress,
   ScanResult,
   Tier,
+  TrackStatus,
 } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -351,6 +354,8 @@ export function App() {
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const lastSelectedIdRef = useRef<number | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -1316,7 +1321,24 @@ export function App() {
     await queryClient.invalidateQueries({ queryKey: ["media-list"] });
   }
 
-  function toggleSelectId(id: number) {
+  function toggleSelectId(id: number, shiftKey?: boolean) {
+    const prevAnchor = lastSelectedIdRef.current;
+    if (shiftKey && prevAnchor !== null && tab === "library") {
+      const startIdx = paginatedItems.findIndex((i) => i.id === prevAnchor);
+      const endIdx = paginatedItems.findIndex((i) => i.id === id);
+      if (startIdx !== -1 && endIdx !== -1) {
+        const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        const rangeIds = paginatedItems.slice(lo, hi + 1).map((i) => i.id);
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          for (const rid of rangeIds) next.add(rid);
+          if (next.size > 0) setSelectionMode(true);
+          return next;
+        });
+        lastSelectedIdRef.current = id;
+        return;
+      }
+    }
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
@@ -1327,16 +1349,40 @@ export function App() {
       if (next.size > 0) setSelectionMode(true);
       return next;
     });
+    lastSelectedIdRef.current = id;
   }
 
   function clearSelection() {
     setSelectedIds(new Set());
     setSelectionMode(false);
+    lastSelectedIdRef.current = null;
   }
 
   async function refreshAllLists() {
     await queryClient.invalidateQueries({ queryKey: ["media-list"] });
     await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+  }
+
+  async function runBulkInChunks<T>(
+    items: T[],
+    fn: (item: T) => Promise<unknown>,
+    chunkSize = 8,
+  ) {
+    for (let i = 0; i < items.length; i += chunkSize) {
+      await Promise.all(items.slice(i, i + chunkSize).map(fn));
+    }
+  }
+
+  function showBulkFeedback(message: string, total: number, isError = false) {
+    setScanProgress({
+      stage: isError ? "error" : "done",
+      message,
+      current: total,
+      total,
+    });
+    if (!isError) {
+      setTimeout(() => setScanProgress(null), 3000);
+    }
   }
 
   async function handleRematchItems(ids: number[]) {
@@ -1364,36 +1410,117 @@ export function App() {
   }
 
   async function handleRemoveFromLibrary(ids: number[]) {
-    if (ids.length === 0) return;
-    await api.removeMediaItems(ids, true);
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      for (const id of ids) next.delete(id);
-      if (next.size === 0) setSelectionMode(false);
-      return next;
-    });
-    await refreshAllLists();
+    if (bulkBusy || ids.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await api.removeMediaItems(ids, true);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) next.delete(id);
+        if (next.size === 0) setSelectionMode(false);
+        return next;
+      });
+      await refreshAllLists();
+      showBulkFeedback(`Ignored ${ids.length} local title(s)`, ids.length);
+    } catch (err) {
+      showBulkFeedback(String(err), ids.length, true);
+    } finally {
+      setBulkBusy(false);
+    }
   }
 
-  async function handleBulkWatchStatus(
-    status: "untracked" | "to_watch" | "watching" | "watched" | "rewatch",
+  async function handleBulkClearTracking(ids: number[]) {
+    if (bulkBusy || ids.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await runBulkInChunks(ids, (id) => api.clearMediaTracking(id));
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) next.delete(id);
+        if (next.size === 0) setSelectionMode(false);
+        return next;
+      });
+      await refreshAllLists();
+      showBulkFeedback(`Removed ${ids.length} title(s) from tracking`, ids.length);
+    } catch (err) {
+      showBulkFeedback(String(err), ids.length, true);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBulkTrackStatus(status: TrackStatus) {
+    const ids = Array.from(selectedIds);
+    if (bulkBusy || ids.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await runBulkInChunks(ids, (id) => api.setMediaStatus(id, status));
+      await refreshAllLists();
+      const label =
+        status === "in_progress"
+          ? "Watching"
+          : status === "completed"
+            ? "Completed"
+            : status === "on_hold"
+              ? "On Hold"
+              : status === "dropped"
+                ? "Dropped"
+                : "Cleared status";
+      showBulkFeedback(`${label} for ${ids.length} title(s)`, ids.length);
+    } catch (err) {
+      showBulkFeedback(String(err), ids.length, true);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBulkPlannedPriority(
+    priority: "up_next" | "high" | "normal" | "remove",
   ) {
     const ids = Array.from(selectedIds);
-    for (const id of ids) {
-      await api.setWatchStatus(id, status);
+    if (bulkBusy || ids.length === 0) return;
+    setBulkBusy(true);
+    try {
+      if (priority === "remove") {
+        await runBulkInChunks(ids, (id) => api.setPlannedPriority(id, null));
+        await refreshAllLists();
+        showBulkFeedback(`Removed ${ids.length} title(s) from Planned`, ids.length);
+      } else {
+        await runBulkInChunks(ids, (id) =>
+          api.setMediaStatus(id, "planned", {
+            wantToWatch: true,
+            plannedPriority: priority,
+          }),
+        );
+        await refreshAllLists();
+        showBulkFeedback(`Updated Planned priority for ${ids.length} title(s)`, ids.length);
+      }
+    } catch (err) {
+      showBulkFeedback(String(err), ids.length, true);
+    } finally {
+      setBulkBusy(false);
     }
-    await refreshAllLists();
   }
 
-  async function handleBulkPlannedPriority(priority: "up_next" | "high" | "normal") {
+  async function handleBulkTier(tier: Tier | "clear") {
     const ids = Array.from(selectedIds);
-    for (const id of ids) {
-      await api.setMediaStatus(id, "planned", {
-        wantToWatch: true,
-        plannedPriority: priority,
-      });
+    if (bulkBusy || ids.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const nextTier = tier === "clear" ? null : tier;
+      await runBulkInChunks(ids, (id) => api.setMediaTier(id, nextTier));
+      await refreshAllLists();
+      showBulkFeedback(
+        nextTier
+          ? `Set tier to ${TIER_CONFIG[nextTier].label} for ${ids.length} title(s)`
+          : `Cleared rating for ${ids.length} title(s)`,
+        ids.length,
+      );
+    } catch (err) {
+      showBulkFeedback(String(err), ids.length, true);
+    } finally {
+      setBulkBusy(false);
     }
-    await refreshAllLists();
   }
 
   function handleRandomPick() {
@@ -2900,7 +3027,7 @@ export function App() {
                             onToggleGenre={filterByGenre}
                             selectionMode={selectionMode}
                             selected={selectedIds.has(item.id)}
-                            onToggleSelect={() => toggleSelectId(item.id)}
+                            onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
                           />
                         ))}
                       </div>
@@ -2932,7 +3059,7 @@ export function App() {
                             onToggleGenre={filterByGenre}
                             selectionMode={selectionMode}
                             selected={selectedIds.has(item.id)}
-                            onToggleSelect={() => toggleSelectId(item.id)}
+                            onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
                           />
                         ))}
                       </div>
@@ -2964,7 +3091,7 @@ export function App() {
                             onToggleGenre={filterByGenre}
                             selectionMode={selectionMode}
                             selected={selectedIds.has(item.id)}
-                            onToggleSelect={() => toggleSelectId(item.id)}
+                            onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
                           />
                         ))}
                       </div>
@@ -3004,7 +3131,7 @@ export function App() {
                           onToggleGenre={filterByGenre}
                           selectionMode={selectionMode}
                           selected={selectedIds.has(item.id)}
-                          onToggleSelect={() => toggleSelectId(item.id)}
+                          onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
                         />
                       ))}
                     </div>
@@ -3373,7 +3500,7 @@ export function App() {
                       onToggleGenre={filterByGenre}
                       selectionMode={selectionMode}
                       selected={selectedIds.has(item.id)}
-                      onToggleSelect={() => toggleSelectId(item.id)}
+                      onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
                       dimWatched={dimWatched}
                     />
                   ))}
@@ -3736,154 +3863,260 @@ export function App() {
       )}
 
       {/* Floating Multi-Action Bar */}
-      {selectionMode && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="fixed bottom-5 left-1/2 z-40 flex max-w-[95vw] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 overflow-visible whitespace-nowrap rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 py-2 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
-        >
-          <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-[hsl(var(--primary))]/15 px-2 font-mono text-xs font-semibold text-[hsl(var(--primary))] tabular-nums">
-            {selectedIds.size}
-          </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              const source = tab === "library" ? filteredItems : allItems;
-              setSelectedIds(new Set(source.map((i) => i.id)));
-            }}
+      {selectionMode && (() => {
+        const selectAllSource = tab === "library" ? filteredItems : allItems;
+        const allSourceSelected =
+          selectAllSource.length > 0 &&
+          selectAllSource.every((item) => selectedIds.has(item.id));
+        const hasSelectedFiles = allItems.some(
+          (item) => selectedIds.has(item.id) && item.file_count > 0,
+        );
+        return (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed bottom-5 left-1/2 z-40 flex max-w-[95vw] -translate-x-1/2 flex-nowrap items-center gap-1.5 overflow-visible whitespace-nowrap rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
           >
-            Select All
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={selectedIds.size === 0 || scanning}
-            onClick={() => handleRematchItems(Array.from(selectedIds))}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Re-match
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={selectedIds.size === 0 || scanProgress?.stage === "applying_posters"}
-            onClick={async () => {
-              const ids = Array.from(selectedIds);
-              await api.applyFolderPosters(ids);
-            }}
-          >
-            {scanProgress?.stage === "applying_posters" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[hsl(var(--primary))]" />
-            ) : (
-              <FolderCheck className="h-3.5 w-3.5 text-[hsl(var(--primary))]" strokeWidth={1.5} />
+            <span className="inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-full bg-[hsl(var(--primary))]/15 px-2 font-mono text-xs font-semibold text-[hsl(var(--primary))] tabular-nums">
+              {bulkBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+              {selectedIds.size}
+            </span>
+            <Tooltip content={allSourceSelected ? "Deselect All" : "Select All"} side="top">
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8"
+                aria-label={allSourceSelected ? "Deselect All" : "Select All"}
+                disabled={bulkBusy || selectAllSource.length === 0}
+                onClick={() => {
+                  if (allSourceSelected) {
+                    setSelectedIds(new Set());
+                    lastSelectedIdRef.current = null;
+                  } else {
+                    setSelectedIds(new Set(selectAllSource.map((i) => i.id)));
+                  }
+                }}
+              >
+                {allSourceSelected ? (
+                  <Square className="h-3.5 w-3.5" />
+                ) : (
+                  <CheckSquare className="h-3.5 w-3.5" />
+                )}
+              </Button>
+            </Tooltip>
+            <Tooltip content="Re-match metadata" side="top">
+              <Button
+                size="icon"
+                variant="secondary"
+                className="h-8 w-8"
+                aria-label="Re-match metadata"
+                disabled={bulkBusy || selectedIds.size === 0 || scanning}
+                onClick={() => handleRematchItems(Array.from(selectedIds))}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            </Tooltip>
+            <Tooltip content="Apply Folder Posters" side="top">
+              <Button
+                size="icon"
+                variant="outline"
+                className="h-8 w-8"
+                aria-label="Apply Folder Posters"
+                disabled={
+                  bulkBusy ||
+                  selectedIds.size === 0 ||
+                  scanProgress?.stage === "applying_posters"
+                }
+                onClick={async () => {
+                  const ids = Array.from(selectedIds);
+                  await api.applyFolderPosters(ids);
+                }}
+              >
+                {scanProgress?.stage === "applying_posters" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[hsl(var(--primary))]" />
+                ) : (
+                  <FolderCheck className="h-3.5 w-3.5 text-[hsl(var(--primary))]" strokeWidth={1.5} />
+                )}
+              </Button>
+            </Tooltip>
+            <Tooltip content="Reset Folder Posters" side="top">
+              <Button
+                size="icon"
+                variant="outline"
+                className="h-8 w-8"
+                aria-label="Reset Folder Posters"
+                disabled={
+                  bulkBusy ||
+                  selectedIds.size === 0 ||
+                  scanProgress?.stage === "applying_posters"
+                }
+                onClick={async () => {
+                  const ids = Array.from(selectedIds);
+                  const count = await api.resetFolderPosters(ids);
+                  setScanProgress({
+                    stage: "done",
+                    message: `Reset folder posters for ${count} of ${ids.length} item(s)`,
+                    current: count,
+                    total: ids.length,
+                  });
+                  setTimeout(() => setScanProgress(null), 3500);
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </Button>
+            </Tooltip>
+            <Tooltip content="Set Status" side="top">
+              <Select
+                size="sm"
+                direction="up"
+                iconOnly
+                disabled={bulkBusy || selectedIds.size === 0}
+                value="placeholder"
+                icons={{
+                  placeholder: <Plus className="h-3.5 w-3.5 text-[hsl(var(--foreground))]" strokeWidth={1.75} />,
+                  in_progress: <Play className="h-3.5 w-3.5 fill-sky-400 text-sky-400" strokeWidth={1.75} />,
+                  completed: <CheckCheck className="h-3.5 w-3.5 text-[#4cc38a]" strokeWidth={1.75} />,
+                  on_hold: <Pause className="h-3.5 w-3.5 text-violet-400" strokeWidth={1.75} />,
+                  dropped: <XCircle className="h-3.5 w-3.5 text-rose-400" strokeWidth={1.75} />,
+                  none: <CircleDashed className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.75} />,
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val !== "placeholder") {
+                    handleBulkTrackStatus(val as TrackStatus);
+                  }
+                }}
+              >
+                <option value="placeholder">Set Status</option>
+                <option value="in_progress">Watching</option>
+                <option value="completed">Watched / Completed</option>
+                <option value="on_hold">On Hold</option>
+                <option value="dropped">Dropped</option>
+                <option value="none">Clear Status</option>
+              </Select>
+            </Tooltip>
+            <Tooltip content="Add to Planned" side="top">
+              <Select
+                size="sm"
+                direction="up"
+                iconOnly
+                disabled={bulkBusy || selectedIds.size === 0}
+                value="placeholder"
+                icons={{
+                  placeholder: <Bookmark className="h-3.5 w-3.5 text-amber-400" strokeWidth={1.75} />,
+                  up_next: <PlannedPriorityIcon priority="up_next" className="h-3.5 w-3.5 text-amber-400" />,
+                  high: <PlannedPriorityIcon priority="high" className="h-3.5 w-3.5 text-amber-400" />,
+                  normal: <PlannedPriorityIcon priority="normal" className="h-3.5 w-3.5 text-amber-400" />,
+                  remove: <X className="h-3.5 w-3.5 text-rose-400" />,
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val !== "placeholder") {
+                    handleBulkPlannedPriority(
+                      val as "up_next" | "high" | "normal" | "remove",
+                    );
+                  }
+                }}
+              >
+                <option value="placeholder">Add to Planned</option>
+                <option value="up_next">Up Next</option>
+                <option value="high">High Priority</option>
+                <option value="normal">Someday</option>
+                <option value="remove">Remove from Planned</option>
+              </Select>
+            </Tooltip>
+            <Tooltip content="Set Tier" side="top">
+              <Select
+                size="sm"
+                direction="up"
+                iconOnly
+                disabled={bulkBusy || selectedIds.size === 0}
+                value="placeholder"
+                icons={{
+                  placeholder: <Star className="h-3.5 w-3.5 text-amber-400" strokeWidth={1.75} />,
+                  favorite: <TierIcon tier="favorite" className="h-3.5 w-3.5" />,
+                  loved: <TierIcon tier="loved" className="h-3.5 w-3.5" />,
+                  liked: <TierIcon tier="liked" className="h-3.5 w-3.5" />,
+                  mixed: <TierIcon tier="mixed" className="h-3.5 w-3.5" />,
+                  disliked: <TierIcon tier="disliked" className="h-3.5 w-3.5" />,
+                  clear: <X className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val !== "placeholder") {
+                    handleBulkTier(val as Tier | "clear");
+                  }
+                }}
+              >
+                <option value="placeholder">Set Tier</option>
+                {TIERS.map((tier) => (
+                  <option key={tier} value={tier}>
+                    {TIER_CONFIG[tier].label}
+                  </option>
+                ))}
+                <option value="clear">Clear Rating</option>
+              </Select>
+            </Tooltip>
+            {Boolean(settings?.show_mood_filter) && (
+              <Tooltip content="Categorize selected titles with AI Companion" side="top">
+                <Button
+                  size="icon"
+                  variant="outline"
+                  className="h-8 w-8"
+                  aria-label="Categorize with AI Moods"
+                  disabled={bulkBusy || selectedIds.size === 0}
+                  onClick={() => {
+                    setAiOpen(true);
+                    setAiMoodTrigger({
+                      ids: Array.from(selectedIds),
+                      seq: Date.now(),
+                    });
+                  }}
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
+                </Button>
+              </Tooltip>
             )}
-            Folder Posters
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={selectedIds.size === 0 || scanProgress?.stage === "applying_posters"}
-            onClick={async () => {
-              const ids = Array.from(selectedIds);
-              const count = await api.resetFolderPosters(ids);
-              setScanProgress({
-                stage: "done",
-                message: `Reset folder posters for ${count} of ${ids.length} item(s)`,
-                current: count,
-                total: ids.length,
-              });
-              setTimeout(() => setScanProgress(null), 3500);
-            }}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Reset Posters
-          </Button>
-          <Select
-            size="sm"
-            direction="up"
-            disabled={selectedIds.size === 0}
-            value="placeholder"
-            icons={{
-              to_watch: <Bookmark className="h-3.5 w-3.5 text-amber-400" strokeWidth={1.75} />,
-              rewatch: <RotateCcw className="h-3.5 w-3.5 text-violet-400" strokeWidth={1.75} />,
-              watching: <Play className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.75} />,
-              watched: <Eye className="h-3.5 w-3.5 text-[#4cc38a]" strokeWidth={1.75} />,
-              untracked: <CircleDashed className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.75} />,
-            }}
-            onChange={(e) => {
-              const val = e.target.value;
-              if (val !== "placeholder") {
-                handleBulkWatchStatus(
-                  val as
-                    | "untracked"
-                    | "to_watch"
-                    | "watching"
-                    | "watched"
-                    | "rewatch",
-                );
-              }
-            }}
-          >
-            <option value="placeholder">Set Status</option>
-            <option value="to_watch">To Watch</option>
-            <option value="rewatch">To Rewatch</option>
-            <option value="watching">Watching</option>
-            <option value="watched">Watched</option>
-            <option value="untracked">Untracked</option>
-          </Select>
-          <Select
-            size="sm"
-            direction="up"
-            disabled={selectedIds.size === 0}
-            value="placeholder"
-            icons={{
-              up_next: <PlannedPriorityIcon priority="up_next" className="h-3.5 w-3.5 text-amber-400" />,
-              high: <PlannedPriorityIcon priority="high" className="h-3.5 w-3.5 text-amber-400" />,
-              normal: <PlannedPriorityIcon priority="normal" className="h-3.5 w-3.5 text-amber-400" />,
-            }}
-            onChange={(e) => {
-              const val = e.target.value;
-              if (val !== "placeholder") {
-                handleBulkPlannedPriority(val as "up_next" | "high" | "normal");
-              }
-            }}
-          >
-            <option value="placeholder">Add to Planned</option>
-            <option value="up_next">Up Next</option>
-            <option value="high">High Priority</option>
-            <option value="normal">Someday</option>
-          </Select>
-          <Tooltip content="Categorize selected titles with AI Companion" side="top">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={selectedIds.size === 0}
-              onClick={() => {
-                setAiOpen(true);
-                setAiMoodTrigger({
-                  ids: Array.from(selectedIds),
-                  seq: Date.now(),
-                });
-              }}
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
-              AI Moods
-            </Button>
-          </Tooltip>
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={selectedIds.size === 0}
-            onClick={() => handleRemoveFromLibrary(Array.from(selectedIds))}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Remove
-          </Button>
-          <Button size="sm" variant="ghost" onClick={clearSelection}>
-            <X className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      )}
+            <Tooltip content="Remove from Tracking" side="top">
+              <Button
+                size="icon"
+                variant="outline"
+                className="h-8 w-8"
+                aria-label="Remove from Tracking"
+                disabled={bulkBusy || selectedIds.size === 0}
+                onClick={() => handleBulkClearTracking(Array.from(selectedIds))}
+              >
+                <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+              </Button>
+            </Tooltip>
+            {hasSelectedFiles && (
+              <Tooltip content="Ignore Local File(s)" side="top">
+                <Button
+                  size="icon"
+                  variant="destructive"
+                  className="h-8 w-8"
+                  aria-label="Ignore Local File(s)"
+                  disabled={bulkBusy || selectedIds.size === 0}
+                  onClick={() => handleRemoveFromLibrary(Array.from(selectedIds))}
+                >
+                  <EyeOff className="h-3.5 w-3.5" />
+                </Button>
+              </Tooltip>
+            )}
+            <Tooltip content="Exit Selection" side="top">
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8"
+                aria-label="Exit Selection"
+                disabled={bulkBusy}
+                onClick={clearSelection}
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </Tooltip>
+          </div>
+        );
+      })()}
 
       {/* Persistent Scan Progress Toast */}
       {scanProgress && (

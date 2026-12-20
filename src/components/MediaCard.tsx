@@ -155,7 +155,7 @@ export interface MediaCardProps {
   dimWatched?: boolean;
   selectionMode?: boolean;
   selected?: boolean;
-  onToggleSelect?: () => void;
+  onToggleSelect?: (shiftKey?: boolean) => void;
   onSelect: () => void;
   /** Shows an "Open in Library" footer button on on-disk titles (Discover, director, YTS pages). */
   onOpenLibrary?: () => void;
@@ -209,9 +209,10 @@ export function MediaCard({
   });
 
   function handleClick(e: React.MouseEvent) {
-    if ((e.ctrlKey || e.metaKey || selectionMode) && onToggleSelect) {
+    if ((e.ctrlKey || e.metaKey || e.shiftKey || selectionMode) && onToggleSelect) {
       e.preventDefault();
-      onToggleSelect();
+      e.stopPropagation();
+      onToggleSelect(e.shiftKey);
       return;
     }
     onSelect();
@@ -275,7 +276,7 @@ export function MediaCard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onToggleSelect();
+                  onToggleSelect(e.shiftKey);
                 }}
                 className={cn(
                   "flex h-5 w-5 items-center justify-center rounded border cursor-pointer",

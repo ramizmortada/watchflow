@@ -447,7 +447,7 @@ fn build_compact_catalog(
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
     let mut stmt = conn
         .prepare(
-            "SELECT id, media_type, title, year, director, genres_json, runtime, rating, watch_status
+            "SELECT id, media_type, title, year, director, genres_json, runtime, rating, want_to_watch, planned_priority
              FROM media_items
              ORDER BY added_at DESC
              LIMIT 1200",
@@ -465,23 +465,25 @@ fn build_compact_catalog(
                 row.get::<_, String>(5)?,
                 row.get::<_, Option<i32>>(6)?,
                 row.get::<_, Option<f64>>(7)?,
-                row.get::<_, String>(8)?,
+                row.get::<_, i64>(8)?,
+                row.get::<_, Option<String>>(9)?,
             ))
         })
         .map_err(|e| e.to_string())?;
 
     let mut lines = Vec::new();
     for r in rows {
-        let (id, media_type, title, year, director, genres_json, runtime, rating, status) =
+        let (id, media_type, title, year, director, genres_json, runtime, rating, want_to_watch, planned_priority) =
             r.map_err(|e| e.to_string())?;
 
         if (media_filter == "movie" || media_filter == "tv") && media_type != media_filter {
             continue;
         }
-        if !statuses.is_empty() && !statuses.iter().any(|s| s == &status) {
+        if want_to_watch == 0 || statuses.is_empty() {
             continue;
         }
-        if statuses.is_empty() {
+        let prio = planned_priority.as_deref().unwrap_or("normal");
+        if !statuses.iter().any(|s| s == prio) {
             continue;
         }
 
@@ -502,8 +504,8 @@ fn build_compact_catalog(
             .unwrap_or_default();
 
         lines.push(format!(
-            "[id:{}] {}{} | {}{}{}{}{} | status:{}",
-            id, title, yr_str, media_type, dir_str, gen_str, rt_str, rat_str, status
+            "[id:{}] {}{} | {}{}{}{}{} | planned:{}",
+            id, title, yr_str, media_type, dir_str, gen_str, rt_str, rat_str, prio
         ));
     }
 
