@@ -5,18 +5,16 @@ import {
   CheckCircle2,
   Clock,
   Download,
-  Film,
   Loader2,
   RefreshCw,
   Search,
-  Tv,
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "../lib/api";
 import type { AppSettings, DiscoverDetailTarget, WantToDownloadItem } from "../types";
+import { MediaCard, mediaFromWishlistItem } from "./MediaCard";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { MediaTypeBadge } from "./ui/media-type-badge";
 import { Select } from "./ui/select";
 import { Toast, useToast } from "./ui/toast";
 import { Tooltip } from "./ui/tooltip";
@@ -147,7 +145,7 @@ export function WantToDownloadView({
     try {
       await api.removeWantToDownload(item.tmdb_id, item.media_type);
       await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
-      await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+      await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
       showToast(`Removed "${item.title}" from Notifying`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -267,144 +265,40 @@ export function WantToDownloadView({
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {filteredItems.map((item) => {
-            const posterSrc = localImageUrl(item.poster_local_path);
             const key = `${item.tmdb_id}-${item.media_type}`;
             const isRemoving = removingKey === key;
             const isUpcoming =
               !item.is_available &&
               item.year !== null &&
-              item.year >= currentYear;
+              item.year > currentYear;
 
             return (
-              <div
+              <MediaCard
                 key={key}
-                onClick={() => onOpenDiscoverDetail(toDetailTarget(item))}
+                media={mediaFromWishlistItem(item)}
+                availabilityOverride={
+                  item.is_available
+                    ? "available"
+                    : isUpcoming
+                      ? "upcoming"
+                      : "not_available"
+                }
+                onSelect={() => onOpenDiscoverDetail(toDetailTarget(item))}
+                onSelectDirector={onOpenDirector}
                 onContextMenu={(e) => {
-                  e.preventDefault();
                   if (onLibraryContextMenu?.(e, item.tmdb_id, item.media_type)) {
                     return;
                   }
                   setContextMenu({ x: e.clientX, y: e.clientY, item });
                 }}
-                className={`group flex cursor-pointer flex-col overflow-hidden rounded-xl border transition ${
-                  item.is_available
-                    ? "border-emerald-500/35 bg-emerald-500/[0.04] hover:border-emerald-400/60"
-                    : "border-[hsl(var(--border))] bg-[hsl(var(--card))] hover:border-white/20"
-                }`}
-              >
-                <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-900">
-                  {posterSrc ? (
-                    <img
-                      src={posterSrc}
-                      alt={item.title}
-                      loading="lazy"
-                      className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-zinc-600">
-                      {item.media_type === "tv" ? (
-                        <Tv className="h-8 w-8" />
-                      ) : (
-                        <Film className="h-8 w-8" />
-                      )}
-                    </div>
-                  )}
-
-                  <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-1">
-                    <MediaTypeBadge
-                      mediaType={item.media_type === "tv" ? "tv" : "movie"}
-                    />
-
-                    {item.is_available ? (
-                      <span className="inline-flex h-5 items-center gap-1 rounded bg-emerald-500 px-1.5 font-mono text-[10px] font-semibold leading-none text-zinc-950 shadow">
-                        <CheckCircle2 className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                        <span className="leading-none">
-                          {item.media_type === "tv" && item.latest_release_label
-                            ? item.latest_release_label
-                            : "Available"}
-                        </span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex h-5 items-center gap-1 rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-200">
-                        <Clock className="h-3 w-3 shrink-0 text-amber-400" strokeWidth={1.75} />
-                        <span className="leading-none">
-                          {isUpcoming ? "Upcoming" : "Unavailable"}
-                        </span>
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-1 flex-col justify-between gap-2.5 p-3">
-                  <div>
-                    <h3
-                      className="line-clamp-2 text-sm font-semibold leading-snug text-zinc-100"
-                      title={item.title}
-                    >
-                      {item.title}
-                    </h3>
-                    {(item.year !== null || item.director) && (
-                      <p className="mt-1 flex items-center gap-1 text-xs text-[hsl(var(--muted-foreground))] truncate tabular-nums">
-                        {item.year !== null && (
-                          <span className="shrink-0">{item.year}</span>
-                        )}
-                        {item.year !== null && item.director && (
-                          <span className="shrink-0">·</span>
-                        )}
-                        {item.director &&
-                          (onOpenDirector ? (
-                            <span className="flex min-w-0 items-center truncate">
-                              {item.director
-                                .split(",")
-                                .map((d) => d.trim())
-                                .filter(Boolean)
-                                .map((dir, i) => (
-                                  <span key={dir} className="inline-flex min-w-0 items-center">
-                                    {i > 0 && <span className="mr-1 shrink-0">,</span>}
-                                    <Tooltip content={`View ${dir}`} side="top" className="min-w-0">
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          onOpenDirector(dir);
-                                        }}
-                                        className="truncate text-left hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
-                                      >
-                                        {dir}
-                                      </button>
-                                    </Tooltip>
-                                  </span>
-                                ))}
-                            </span>
-                          ) : (
-                            <span className="min-w-0 truncate">{item.director}</span>
-                          ))}
-                      </p>
-                    )}
-                    {item.genres && item.genres.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        {item.genres.slice(0, 3).map((g) => (
-                          <span
-                            key={g}
-                            className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
-                          >
-                            {g}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
+                footer={
                   <div className="flex items-center gap-1.5 pt-1">
                     {item.is_available ? (
                       <Button
                         type="button"
                         size="sm"
                         className="h-7 flex-1 px-2 text-[11px]"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenDiscoverDetail(toDetailTarget(item));
-                        }}
+                        onClick={() => onOpenDiscoverDetail(toDetailTarget(item))}
                       >
                         <Download className="h-3 w-3" />
                         Download
@@ -425,10 +319,7 @@ export function WantToDownloadView({
                       <button
                         type="button"
                         disabled={isRemoving}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleRemove(item);
-                        }}
+                        onClick={() => handleRemove(item)}
                         className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-zinc-400 transition hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-300 disabled:opacity-50 cursor-pointer"
                       >
                         {isRemoving ? (
@@ -439,8 +330,8 @@ export function WantToDownloadView({
                       </button>
                     </Tooltip>
                   </div>
-                </div>
-              </div>
+                }
+              />
             );
           })}
         </div>

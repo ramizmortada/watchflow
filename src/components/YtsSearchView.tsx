@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, MediaItem, YtsMovie } from "@/types";
-import { DiscoverMediaCard } from "@/components/DiscoverMediaCard";
+import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
 import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -417,16 +417,14 @@ export function YtsSearchView({
             };
 
             return (
-              <DiscoverMediaCard
+              <MediaCard
                 key={movie.id}
-                item={discoverItem}
+                media={mediaFromDiscoverItem(discoverItem)}
                 downloadMatch={titleTorrentMatch}
-                isAvailable={true}
+                availabilityOverride="available"
                 isTogglingWishlist={openingMovieId === movie.id}
                 selectedGenres={ytsGenres}
-                selectedYear={ytsYear}
-                onOpenDetail={() => openYtsTitlePage(movie, libMatch)}
-                onOpenLibrary={onOpenMedia}
+                onSelect={() => openYtsTitlePage(movie, libMatch)}
                 onSelectYear={(y) =>
                   setYtsYear((prev) => (prev === String(y) ? "all" : String(y)))
                 }

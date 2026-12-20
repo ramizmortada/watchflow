@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BellRing,
   CloudOff,
@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
-import { DiscoverMediaCard } from "@/components/DiscoverMediaCard";
+import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
 import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -147,50 +147,6 @@ export function DiscoverView({
     queryFn: api.qbtListTorrents,
     retry: false,
   });
-
-  const checkCandidates = useMemo(
-    () =>
-      items
-        .filter((i) => !i.on_disk)
-        .map((i) => ({
-          tmdb_id: i.tmdb_id,
-          media_type: i.media_type,
-          title: i.title,
-          year: i.year,
-        })),
-    [items],
-  );
-
-  const checkChunks = useMemo(() => {
-    const chunks: typeof checkCandidates[] = [];
-    for (let i = 0; i < checkCandidates.length; i += 4) {
-      chunks.push(checkCandidates.slice(i, i + 4));
-    }
-    return chunks;
-  }, [checkCandidates]);
-
-  const availabilityQueries = useQueries({
-    queries: checkChunks.map((chunk) => {
-      const chunkKey = chunk.map((c) => `${c.media_type}-${c.tmdb_id}`).join(",");
-      return {
-        queryKey: ["discover-availability", chunkKey],
-        queryFn: () => api.checkDiscoverAvailability(chunk),
-        staleTime: 30 * 60 * 1000,
-        gcTime: 60 * 60 * 1000,
-        refetchOnWindowFocus: false,
-        refetchOnMount: false,
-        retry: false,
-      };
-    }),
-  });
-
-  const availabilityMap = useMemo(() => {
-    const merged: Record<string, boolean> = {};
-    for (const q of availabilityQueries) {
-      if (q.data) Object.assign(merged, q.data);
-    }
-    return merged;
-  }, [availabilityQueries]);
 
   function findInDownloads(item: DiscoverItem): TorrentItem | undefined {
     const titleLc = item.title.trim().toLowerCase();
@@ -415,17 +371,14 @@ export function DiscoverView({
           {filteredItems.map((item) => {
             const key = `${item.media_type}-${item.tmdb_id}`;
             return (
-              <DiscoverMediaCard
+              <MediaCard
                 key={key}
-                item={item}
+                media={mediaFromDiscoverItem(item)}
                 downloadMatch={findInDownloads(item)}
-                isAvailable={availabilityMap[key] === true}
                 isTogglingWishlist={togglingId === key}
                 selectedGenres={selectedGenres}
-                selectedYear={selectedYear}
-                onOpenDetail={() => openDiscoverItem(item)}
-                onOpenLibrary={onOpenMedia}
-                onOpenDirector={onOpenDirector}
+                onSelect={() => openDiscoverItem(item)}
+                onSelectDirector={onOpenDirector}
                 onSelectYear={(y) => setSelectedYear(String(y))}
                 onToggleGenre={(g) =>
                   setSelectedGenres((prev) =>

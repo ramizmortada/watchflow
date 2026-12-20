@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Bell,
@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
-import { DiscoverMediaCard } from "@/components/DiscoverMediaCard";
+import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
 import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -163,57 +163,6 @@ export function DirectorView({
     }
     return true;
   });
-
-  const availabilityInput = useMemo(
-    () =>
-      items
-        .filter((i) => !i.on_disk)
-        .map((i) => ({
-          tmdb_id: i.tmdb_id,
-          media_type: i.media_type,
-          title: i.title,
-          year: i.year,
-        })),
-    [items],
-  );
-
-  const availabilityKeySet = useMemo(
-    () => new Set(availabilityInput.map((i) => `${i.media_type}-${i.tmdb_id}`)),
-    [availabilityInput],
-  );
-
-  const availabilityChunks = useMemo(() => {
-    const chunks: typeof availabilityInput[] = [];
-    for (let i = 0; i < availabilityInput.length; i += 4) {
-      chunks.push(availabilityInput.slice(i, i + 4));
-    }
-    return chunks;
-  }, [availabilityInput]);
-
-  const availabilityQueries = useQueries({
-    queries: availabilityChunks.map((chunk) => {
-      const chunkKey = chunk.map((i) => `${i.media_type}-${i.tmdb_id}`).join(",");
-      return {
-        queryKey: ["director-availability", directorName, chunkKey],
-        queryFn: () => api.checkDiscoverAvailability(chunk),
-        staleTime: 30 * 60 * 1000,
-        gcTime: 60 * 60 * 1000,
-        refetchOnWindowFocus: false,
-        refetchOnMount: false,
-        retry: false,
-      };
-    }),
-  });
-
-  const availabilityMap = useMemo(() => {
-    const merged: Record<string, boolean> = {};
-    for (const q of availabilityQueries) {
-      if (q.data) Object.assign(merged, q.data);
-    }
-    return merged;
-  }, [availabilityQueries]);
-
-  const checkingAvailability = availabilityQueries.some((q) => q.isFetching);
 
   async function toggleWishlist(item: DiscoverItem) {
     const key = `${item.media_type}-${item.tmdb_id}`;
@@ -411,21 +360,13 @@ export function DirectorView({
         {filteredItems.map((item) => {
           const key = `${item.media_type}-${item.tmdb_id}`;
           return (
-            <DiscoverMediaCard
+            <MediaCard
               key={key}
-              item={item}
+              media={mediaFromDiscoverItem(item)}
               downloadMatch={findInDownloads(item)}
-              isAvailable={availabilityMap[key] === true}
-              isChecking={
-                checkingAvailability &&
-                availabilityKeySet.has(key) &&
-                availabilityMap[key] === undefined
-              }
               isTogglingWishlist={togglingId === key}
               selectedGenres={selectedGenres}
-              selectedYear={selectedYear}
-              onOpenDetail={() => openDiscoverItem(item)}
-              onOpenLibrary={onOpenMedia}
+              onSelect={() => openDiscoverItem(item)}
               onSelectYear={(y) =>
                 setSelectedYear((prev) => (prev === String(y) ? "all" : String(y)))
               }

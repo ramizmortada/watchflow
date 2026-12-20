@@ -89,7 +89,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
-import { MediaCard } from "@/components/MediaCard";
+import { MediaCard, mediaFromLibraryItem } from "@/components/MediaCard";
 import {
   MediaTable,
   sortMediaItems,
@@ -1561,14 +1561,14 @@ export function App() {
       } else if (directorTarget !== null) {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["tmdb-person", directorTarget] }),
-          queryClient.invalidateQueries({ queryKey: ["director-availability", directorTarget] }),
+          queryClient.invalidateQueries({ queryKey: ["title-availability"] }),
           queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
           queryClient.invalidateQueries({ queryKey: ["want-to-download"] }),
         ]);
       } else if (tab === "discover") {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["discover-media"] }),
-          queryClient.invalidateQueries({ queryKey: ["discover-availability"] }),
+          queryClient.invalidateQueries({ queryKey: ["title-availability"] }),
           queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
           queryClient.invalidateQueries({ queryKey: ["want-to-download"] }),
         ]);
@@ -2770,20 +2770,23 @@ export function App() {
                         {continueWatching.map((item) => (
                           <MediaCard
                             key={item.id}
-                            item={item}
+                            media={mediaFromLibraryItem(item, {
+                              inWishlist:
+                                item.tmdb_id != null &&
+                                wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
+                            })}
                             downloadMatch={findDownloadForItem(item)}
-                            inWishlist={item.tmdb_id != null && wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`)}
-                            onSelect={(i) => openDetail(i.id)}
+                            onSelect={() => openDetail(item.id)}
                             onQuickPlay={handleQuickPlay}
-                            onContextMenu={(e, it) =>
-                              setContextMenu({ x: e.clientX, y: e.clientY, item: it })
+                            onContextMenu={(e) =>
+                              setContextMenu({ x: e.clientX, y: e.clientY, item })
                             }
-                            onFilterByYear={filterByYear}
-                            onFilterByDirector={filterByDirector}
-                            onFilterByGenre={filterByGenre}
+                            onSelectYear={filterByYear}
+                            onSelectDirector={filterByDirector}
+                            onToggleGenre={filterByGenre}
                             selectionMode={selectionMode}
                             selected={selectedIds.has(item.id)}
-                            onToggleSelect={toggleSelectId}
+                            onToggleSelect={() => toggleSelectId(item.id)}
                           />
                         ))}
                       </div>
@@ -2799,20 +2802,23 @@ export function App() {
                         {toWatchItems.map((item) => (
                           <MediaCard
                             key={item.id}
-                            item={item}
+                            media={mediaFromLibraryItem(item, {
+                              inWishlist:
+                                item.tmdb_id != null &&
+                                wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
+                            })}
                             downloadMatch={findDownloadForItem(item)}
-                            inWishlist={item.tmdb_id != null && wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`)}
-                            onSelect={(i) => openDetail(i.id)}
+                            onSelect={() => openDetail(item.id)}
                             onQuickPlay={handleQuickPlay}
-                            onContextMenu={(e, it) =>
-                              setContextMenu({ x: e.clientX, y: e.clientY, item: it })
+                            onContextMenu={(e) =>
+                              setContextMenu({ x: e.clientX, y: e.clientY, item })
                             }
-                            onFilterByYear={filterByYear}
-                            onFilterByDirector={filterByDirector}
-                            onFilterByGenre={filterByGenre}
+                            onSelectYear={filterByYear}
+                            onSelectDirector={filterByDirector}
+                            onToggleGenre={filterByGenre}
                             selectionMode={selectionMode}
                             selected={selectedIds.has(item.id)}
-                            onToggleSelect={toggleSelectId}
+                            onToggleSelect={() => toggleSelectId(item.id)}
                           />
                         ))}
                       </div>
@@ -2828,20 +2834,23 @@ export function App() {
                         {rewatchItems.map((item) => (
                           <MediaCard
                             key={item.id}
-                            item={item}
+                            media={mediaFromLibraryItem(item, {
+                              inWishlist:
+                                item.tmdb_id != null &&
+                                wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
+                            })}
                             downloadMatch={findDownloadForItem(item)}
-                            inWishlist={item.tmdb_id != null && wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`)}
-                            onSelect={(i) => openDetail(i.id)}
+                            onSelect={() => openDetail(item.id)}
                             onQuickPlay={handleQuickPlay}
-                            onContextMenu={(e, it) =>
-                              setContextMenu({ x: e.clientX, y: e.clientY, item: it })
+                            onContextMenu={(e) =>
+                              setContextMenu({ x: e.clientX, y: e.clientY, item })
                             }
-                            onFilterByYear={filterByYear}
-                            onFilterByDirector={filterByDirector}
-                            onFilterByGenre={filterByGenre}
+                            onSelectYear={filterByYear}
+                            onSelectDirector={filterByDirector}
+                            onToggleGenre={filterByGenre}
                             selectionMode={selectionMode}
                             selected={selectedIds.has(item.id)}
-                            onToggleSelect={toggleSelectId}
+                            onToggleSelect={() => toggleSelectId(item.id)}
                           />
                         ))}
                       </div>
@@ -2865,20 +2874,23 @@ export function App() {
                       {recentlyAdded.map((item) => (
                         <MediaCard
                           key={item.id}
-                          item={item}
+                          media={mediaFromLibraryItem(item, {
+                            inWishlist:
+                              item.tmdb_id != null &&
+                              wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
+                          })}
                           downloadMatch={findDownloadForItem(item)}
-                          inWishlist={item.tmdb_id != null && wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`)}
-                          onSelect={(i) => openDetail(i.id)}
+                          onSelect={() => openDetail(item.id)}
                           onQuickPlay={handleQuickPlay}
-                          onContextMenu={(e, it) =>
-                            setContextMenu({ x: e.clientX, y: e.clientY, item: it })
+                          onContextMenu={(e) =>
+                            setContextMenu({ x: e.clientX, y: e.clientY, item })
                           }
-                          onFilterByYear={filterByYear}
-                          onFilterByDirector={filterByDirector}
-                          onFilterByGenre={filterByGenre}
+                          onSelectYear={filterByYear}
+                          onSelectDirector={filterByDirector}
+                          onToggleGenre={filterByGenre}
                           selectionMode={selectionMode}
                           selected={selectedIds.has(item.id)}
-                          onToggleSelect={toggleSelectId}
+                          onToggleSelect={() => toggleSelectId(item.id)}
                         />
                       ))}
                     </div>
@@ -3261,20 +3273,23 @@ export function App() {
                   {paginatedItems.map((item: MediaItem) => (
                     <MediaCard
                       key={item.id}
-                      item={item}
+                      media={mediaFromLibraryItem(item, {
+                        inWishlist:
+                          item.tmdb_id != null &&
+                          wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
+                      })}
                       downloadMatch={findDownloadForItem(item)}
-                      inWishlist={item.tmdb_id != null && wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`)}
-                      onSelect={(i) => openDetail(i.id)}
+                      onSelect={() => openDetail(item.id)}
                       onQuickPlay={handleQuickPlay}
-                      onContextMenu={(e, it) =>
-                        setContextMenu({ x: e.clientX, y: e.clientY, item: it })
+                      onContextMenu={(e) =>
+                        setContextMenu({ x: e.clientX, y: e.clientY, item })
                       }
-                      onFilterByYear={filterByYear}
-                      onFilterByDirector={filterByDirector}
-                      onFilterByGenre={filterByGenre}
+                      onSelectYear={filterByYear}
+                      onSelectDirector={filterByDirector}
+                      onToggleGenre={filterByGenre}
                       selectionMode={selectionMode}
                       selected={selectedIds.has(item.id)}
-                      onToggleSelect={toggleSelectId}
+                      onToggleSelect={() => toggleSelectId(item.id)}
                       dimWatched={dimWatched}
                     />
                   ))}

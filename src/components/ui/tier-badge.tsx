@@ -574,67 +574,100 @@ export function TrackStatusIconBadge({
   mediaType?: "movie" | "tv";
   className?: string;
 }) {
-  if (tier) {
-    return <TierBadge tier={tier} compact solid className={className} />;
-  }
+  const isPlanned = Boolean(wantToWatch || status === "planned");
+  const effectivePriority: PlannedPriority | null = isPlanned
+    ? plannedPriority === "up_next" ||
+      plannedPriority === "high" ||
+      plannedPriority === "normal"
+      ? plannedPriority
+      : "normal"
+    : null;
 
   const activeStatus =
     status && status !== "none" && status !== "planned" ? status : null;
-  if (activeStatus) {
-    const meta = STATUS_MENU_ITEMS.find((m) => m.key === activeStatus);
-    if (!meta) return null;
-    const label = getStatusLabel(activeStatus, mediaType);
-    return (
-      <span
-        title={label}
-        className={cn(
-          "inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-zinc-950/90 backdrop-blur-sm",
-          className,
-        )}
-      >
-        <meta.Icon className={cn("h-3 w-3", meta.iconClass)} strokeWidth={2.2} />
-      </span>
-    );
-  }
+  const statusMeta = activeStatus
+    ? STATUS_MENU_ITEMS.find((m) => m.key === activeStatus)
+    : undefined;
 
-  if (wantToWatch || status === "planned") {
-    const prio: PlannedPriority =
-      plannedPriority === "up_next" || plannedPriority === "high" || plannedPriority === "normal"
-        ? plannedPriority
-        : "normal";
-    const prioLabel = PLANNED_PRIORITY_CONFIG[prio].label;
-    return (
+  const badges: React.ReactNode[] = [];
+
+  // Primary badge: tier > active status > planned-only > untracked.
+  if (tier) {
+    badges.push(<TierBadge key="tier" tier={tier} compact solid />);
+  } else if (statusMeta) {
+    badges.push(
       <span
+        key="status"
+        title={getStatusLabel(statusMeta.key, mediaType)}
+        className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-zinc-950/90 backdrop-blur-sm"
+      >
+        <statusMeta.Icon
+          className={cn("h-3 w-3", statusMeta.iconClass)}
+          strokeWidth={2.2}
+        />
+      </span>,
+    );
+  } else if (effectivePriority) {
+    const prioLabel = PLANNED_PRIORITY_CONFIG[effectivePriority].label;
+    badges.push(
+      <span
+        key="planned"
         title={`Planned: ${prioLabel}`}
-        className={cn(
-          "inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-zinc-950/90 text-amber-400 backdrop-blur-sm",
-          className,
-        )}
+        className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-zinc-950/90 text-amber-400 backdrop-blur-sm"
       >
         <PlannedPriorityIcon
-          priority={prio}
-          filled={prio === "normal"}
+          priority={effectivePriority}
+          filled={effectivePriority === "normal"}
           className="h-3 w-3"
         />
-      </span>
+      </span>,
     );
-  }
-
-  if (untracked) {
-    return (
+  } else if (untracked) {
+    badges.push(
       <span
+        key="untracked"
         title="Untracked"
-        className={cn(
-          "inline-flex h-5 w-5 items-center justify-center rounded-md border border-dashed border-white/25 bg-zinc-950/90 text-zinc-400 backdrop-blur-sm",
-          className,
-        )}
+        className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-dashed border-white/25 bg-zinc-950/90 text-zinc-400 backdrop-blur-sm"
       >
         <CircleDashed className="h-3 w-3" strokeWidth={2} />
-      </span>
+      </span>,
     );
   }
 
-  return null;
+  // A planned priority can coexist with a completed/watching/on-hold/dropped
+  // status or a tier — show it alongside the primary badge.
+  if (effectivePriority && (tier || statusMeta)) {
+    const prioLabel = PLANNED_PRIORITY_CONFIG[effectivePriority].label;
+    badges.push(
+      <span
+        key="priority"
+        title={`Planned: ${prioLabel}`}
+        className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-amber-500/30 bg-zinc-950/90 text-amber-400 backdrop-blur-sm"
+      >
+        <PlannedPriorityIcon
+          priority={effectivePriority}
+          filled={effectivePriority === "normal"}
+          className="h-3 w-3"
+        />
+      </span>,
+    );
+  }
+
+  if (badges.length === 0) return null;
+  if (badges.length === 1) {
+    return className ? (
+      <span className={cn("inline-flex items-center", className)}>
+        {badges[0]}
+      </span>
+    ) : (
+      <>{badges[0]}</>
+    );
+  }
+  return (
+    <span className={cn("inline-flex items-center gap-1", className)}>
+      {badges}
+    </span>
+  );
 }
 
 export function StatusMenu({

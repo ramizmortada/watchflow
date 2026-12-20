@@ -7,7 +7,6 @@ import {
   CheckCheck,
   EyeOff,
   Film,
-  HardDrive,
   Pause,
   Play,
   Tv,
@@ -15,10 +14,30 @@ import {
 } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import { getStatusLabel } from "@/lib/mediaStatus";
+import { useTitleAvailability } from "@/lib/useTitleAvailability";
 import type { MediaItem, TrackStatus } from "@/types";
+import { StorageStateBadge } from "@/components/ui/storage-state-badge";
 import { PlannedPriorityIcon, TierBadge } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatDuration } from "@/lib/utils";
+
+/** Off-disk rows use the same availability-aware badge as the cards. */
+function OffDiskStorageBadge({ item }: { item: MediaItem }) {
+  const availability = useTitleAvailability({
+    tmdbId: item.tmdb_id,
+    mediaType: item.media_type,
+    title: item.title,
+    year: item.year,
+    enabled: item.file_count === 0,
+  });
+  return (
+    <StorageStateBadge
+      onDisk={false}
+      availability={availability}
+      className="text-[10px] font-normal"
+    />
+  );
+}
 
 export type SortField =
   | "title"
@@ -503,11 +522,7 @@ export function MediaTable({
                         </Tooltip>
                       )}
                       {item.file_count === 0 && (
-                        <Tooltip content="Not on disk" side="top">
-                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-white/5 text-zinc-400">
-                            <HardDrive className="h-3 w-3" />
-                          </span>
-                        </Tooltip>
+                        <OffDiskStorageBadge item={item} />
                       )}
                     </div>
                   </td>

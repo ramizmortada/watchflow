@@ -36,6 +36,8 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { useTitleAvailability } from "@/lib/useTitleAvailability";
+import { StorageStateBadge } from "@/components/ui/storage-state-badge";
 import type {
   DiscoverDetailTarget,
   MediaFile,
@@ -533,6 +535,16 @@ export function MediaDetailView({
       wishlist.some((w) => w.tmdb_id === tmdbId && w.media_type === mediaType),
     [wishlist, tmdbId, mediaType],
   );
+
+  // Same storage-state badge shown on cards, so the detail page reports the
+  // same Available / Notifying / On disk / Upcoming / Not available state.
+  const offDiskAvailability = useTitleAvailability({
+    tmdbId,
+    mediaType,
+    title,
+    year,
+    enabled: item !== null && item.file_count === 0 && !isInWishlist,
+  });
 
   // Watched folders for Download save path
   const { data: folders = [] } = useQuery({
@@ -1141,7 +1153,7 @@ export function MediaDetailView({
       overview,
     });
     await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-    await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+    await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
     return id;
   }
 
@@ -1226,7 +1238,7 @@ export function MediaDetailView({
         );
       }
       await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
-      await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+      await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
       await queryClient.invalidateQueries({ queryKey: ["discover-media"] });
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -1328,7 +1340,7 @@ export function MediaDetailView({
       }
       queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
       queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
-      queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+      queryClient.invalidateQueries({ queryKey: ["title-availability"] });
       queryClient.invalidateQueries({ queryKey: ["discover-media"] });
     } catch (err) {
       if (previousTorrents) {
@@ -1679,10 +1691,12 @@ export function MediaDetailView({
                       </Button>
 
                       {item.file_count === 0 && (
-                        <span className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 text-xs font-medium text-zinc-300">
-                          <HardDrive className="h-3.5 w-3.5 opacity-70" />
-                          Not on disk
-                        </span>
+                        <StorageStateBadge
+                          onDisk={false}
+                          notifying={isInWishlist}
+                          availability={offDiskAvailability}
+                          className="h-9 gap-1.5 px-3 text-xs"
+                        />
                       )}
 
                       {appSettings?.show_mood_filter && (
@@ -1729,7 +1743,7 @@ export function MediaDetailView({
                             });
                             setTrackedLibraryId(newId);
                             await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-                            await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+                            await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
                             await queryClient.invalidateQueries({ queryKey: ["media-detail", newId] });
                           }}
                         />
@@ -1751,7 +1765,7 @@ export function MediaDetailView({
                             });
                             setTrackedLibraryId(newId);
                             await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-                            await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+                            await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
                             await queryClient.invalidateQueries({ queryKey: ["media-detail", newId] });
                           }}
                         />
@@ -1771,7 +1785,7 @@ export function MediaDetailView({
                             });
                             setTrackedLibraryId(newId);
                             await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-                            await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+                            await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
                             await queryClient.invalidateQueries({ queryKey: ["media-detail", newId] });
                           }}
                         />
