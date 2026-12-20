@@ -1,6 +1,6 @@
 # Watchflow
 
-[![GitHub Downloads](https://img.shields.io/github/downloads/ramizmortada/watchflow/total)](https://github.com/ramizmortada/watchflow/releases)
+[![Release asset downloads](https://img.shields.io/github/downloads/ramizmortada/watchflow/total?label=release%20asset%20downloads)](https://github.com/ramizmortada/watchflow/releases)
 
 A fast, local-first desktop media library explorer and torrent client for Windows built with **Tauri v2**, **React**, **TypeScript**, and **Rust**.
 
