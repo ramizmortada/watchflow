@@ -4,18 +4,19 @@ import {
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
-  Clapperboard,
-  HardDrive,
-  Layers,
   Search,
   User,
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import type { MediaItem } from "@/types";
+import type { MediaItem, TorrentItem } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import {
+  StorageFilterSelect,
+  type StorageFilter,
+} from "@/components/ui/storage-filter-select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -25,13 +26,30 @@ interface DirectorsViewProps {
   onOpenDirector: (director: string) => void;
 }
 
-type DirectorSort = "count_desc" | "name_asc";
-type DirectorStorageFilter = "all" | "on_disk";
+type DirectorSort = "count_desc" | "name_asc" | "name_desc";
 
 interface DirectorSummary {
   name: string;
   items: MediaItem[];
-  onDiskCount: number;
+  /** Number of this director's titles matching each availability filter. */
+  counts: Record<StorageFilter, number>;
+}
+
+/** Subtitle shown under a director's name for the active availability filter. */
+function countLabel(count: number, filter: StorageFilter): string {
+  const n = `${count}`;
+  switch (filter) {
+    case "on_disk":
+      return `${n} on disk`;
+    case "not_on_disk":
+      return `${n} not on disk`;
+    case "downloads":
+      return `${n} in downloads`;
+    case "wishlist":
+      return `${n} notifying`;
+    default:
+      return `${n} ${count === 1 ? "title" : "titles"}`;
+  }
 }
 
 export function DirectorsView({
@@ -41,11 +59,41 @@ export function DirectorsView({
 }: DirectorsViewProps) {
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<DirectorSort>("count_desc");
-  const [storageFilter, setStorageFilter] = useState<DirectorStorageFilter>("all");
+  const [storageFilter, setStorageFilter] = useState<StorageFilter>("all");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(48);
+  const [pageSize, setPageSize] = useState(96);
+
+  const { data: qbtTorrents = [] } = useQuery({
+    queryKey: ["qbt-torrents"],
+    queryFn: api.qbtListTorrents,
+    retry: false,
+  });
+
+  const { data: wishlistItems = [] } = useQuery({
+    queryKey: ["want-to-download"],
+    queryFn: api.listWantToDownload,
+    retry: false,
+  });
+
+  const wishlistKeySet = useMemo(() => {
+    const s = new Set<string>();
+    for (const w of wishlistItems) {
+      s.add(`${w.media_type}:${w.tmdb_id}`);
+    }
+    return s;
+  }, [wishlistItems]);
 
   const directors = useMemo(() => {
+    const findInDownloads = (item: MediaItem): TorrentItem | undefined =>
+      qbtTorrents.find(
+        (t) =>
+          t.is_media &&
+          ((t.media_item_id != null && t.media_item_id === item.id) ||
+            (item.tmdb_id != null &&
+              t.tmdb_id === item.tmdb_id &&
+              t.media_type === item.media_type)),
+      );
+
     const map = new Map<string, MediaItem[]>();
     for (const item of items) {
       if (mediaType !== "all" && item.media_type !== mediaType) continue;
@@ -66,16 +114,34 @@ export function DirectorsView({
       const sortedItems = [...dirItems].sort(
         (a, b) => (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title),
       );
-      const onDiskCount = sortedItems.filter((i) => i.file_count > 0).length;
-      list.push({ name, items: sortedItems, onDiskCount });
+      const counts: Record<StorageFilter, number> = {
+        all: 0,
+        on_disk: 0,
+        not_on_disk: 0,
+        downloads: 0,
+        wishlist: 0,
+      };
+      for (const item of sortedItems) {
+        counts.all += 1;
+        if (item.file_count > 0) counts.on_disk += 1;
+        else counts.not_on_disk += 1;
+        if (findInDownloads(item)) counts.downloads += 1;
+        if (
+          item.tmdb_id != null &&
+          wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`)
+        ) {
+          counts.wishlist += 1;
+        }
+      }
+      list.push({ name, items: sortedItems, counts });
     }
     return list;
-  }, [items, mediaType]);
+  }, [items, mediaType, qbtTorrents, wishlistKeySet]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const base = directors.filter((d) => {
-      if (storageFilter === "on_disk" && d.onDiskCount === 0) return false;
+      if (d.counts[storageFilter] === 0) return false;
       if (
         q &&
         !d.name.toLowerCase().includes(q) &&
@@ -88,7 +154,11 @@ export function DirectorsView({
 
     return [...base].sort((a, b) => {
       if (sortBy === "name_asc") return a.name.localeCompare(b.name);
-      return b.items.length - a.items.length || a.name.localeCompare(b.name);
+      if (sortBy === "name_desc") return b.name.localeCompare(a.name);
+      return (
+        b.counts[storageFilter] - a.counts[storageFilter] ||
+        a.name.localeCompare(b.name)
+      );
     });
   }, [directors, search, sortBy, storageFilter]);
 
@@ -116,7 +186,7 @@ export function DirectorsView({
   });
 
   return (
-    <div className="space-y-5 pb-12">
+    <div className="flex min-h-full flex-col gap-5">
       {/* Sticky Toolbar */}
       <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
         <div className="flex flex-wrap items-center gap-2">
@@ -141,19 +211,10 @@ export function DirectorsView({
             )}
           </div>
 
-          <Select
-            size="sm"
+          <StorageFilterSelect
             value={storageFilter}
-            onChange={(e) => setStorageFilter(e.target.value as DirectorStorageFilter)}
-            className="w-36"
-            icons={{
-              all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-              on_disk: <HardDrive className="h-3.5 w-3.5 text-emerald-400" />,
-            }}
-          >
-            <option value="all">All Storage</option>
-            <option value="on_disk">On Disk</option>
-          </Select>
+            onChange={setStorageFilter}
+          />
 
           <Select
             size="sm"
@@ -163,10 +224,12 @@ export function DirectorsView({
             icons={{
               count_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
               name_asc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+              name_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
             }}
           >
             <option value="count_desc">Sort: Most Titles</option>
             <option value="name_asc">Sort: Name (A–Z)</option>
+            <option value="name_desc">Sort: Name (Z–A)</option>
           </Select>
         </div>
 
@@ -176,8 +239,8 @@ export function DirectorsView({
       </div>
 
       {filtered.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-10 text-center space-y-2">
-          <Clapperboard className="mx-auto h-8 w-8 text-[hsl(var(--muted-foreground))]" />
+        <div className="space-y-2 rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-10 text-center">
+          <User className="mx-auto h-8 w-8 text-[hsl(var(--muted-foreground))]" />
           <p className="text-sm text-[hsl(var(--muted-foreground))]">
             {directors.length === 0
               ? "No directors found in your library yet."
@@ -185,7 +248,7 @@ export function DirectorsView({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
+        <div className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
           {paginatedDirectors.map((dir) => {
             const avatarSrc = localImageUrl(avatars[dir.name] ?? null);
             return (
@@ -193,9 +256,9 @@ export function DirectorsView({
                 key={dir.name}
                 type="button"
                 onClick={() => onOpenDirector(dir.name)}
-                className="group flex items-center gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-2.5 text-left transition-colors hover:border-white/25 hover:bg-[hsl(var(--accent))]/40 cursor-pointer"
+                className="group flex items-center gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 text-left transition-colors hover:border-white/25 hover:bg-[hsl(var(--accent))]/40 cursor-pointer"
               >
-                <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full border border-[hsl(var(--border))] bg-zinc-900">
+                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full border border-[hsl(var(--border))] bg-zinc-900">
                   {avatarSrc ? (
                     <img
                       src={avatarSrc}
@@ -205,7 +268,7 @@ export function DirectorsView({
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-zinc-500">
-                      <User className="h-5 w-5" strokeWidth={1.5} />
+                      <User className="h-6 w-6" strokeWidth={1.5} />
                     </div>
                   )}
                 </div>
@@ -217,8 +280,8 @@ export function DirectorsView({
                   >
                     {dir.name}
                   </div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                    {dir.items.length} {dir.items.length === 1 ? "title" : "titles"}
+                  <div className="truncate text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                    {countLabel(dir.counts[storageFilter], storageFilter)}
                   </div>
                 </div>
               </button>
@@ -227,8 +290,8 @@ export function DirectorsView({
         </div>
       )}
 
-      {filtered.length > 0 && (totalPages > 1 || filtered.length > 24) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 text-xs text-[hsl(var(--muted-foreground))]">
+      {filtered.length > 0 && (totalPages > 1 || filtered.length > 48) && (
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 text-xs text-[hsl(var(--muted-foreground))]">
           <span>
             Showing {(safePage - 1) * pageSize + 1}–
             {Math.min(safePage * pageSize, filtered.length)} of {filtered.length}
@@ -239,14 +302,14 @@ export function DirectorsView({
               size="sm"
               value={String(pageSize)}
               onChange={(e) => {
-                setPageSize(Number(e.target.value) || 48);
+                setPageSize(Number(e.target.value) || 96);
                 setPage(1);
               }}
               className="w-24"
             >
-              <option value="24">24 / page</option>
               <option value="48">48 / page</option>
               <option value="96">96 / page</option>
+              <option value="144">144 / page</option>
             </Select>
 
             <Button

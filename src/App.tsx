@@ -16,8 +16,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleDashed,
-  Clapperboard,
-  CloudOff,
   CloudRain,
   Compass,
   Copy,
@@ -29,9 +27,7 @@ import {
   Flame,
   FolderCheck,
   FolderPlus,
-  HardDrive,
   Home as HomeIcon,
-  Layers,
   LayoutGrid,
   Library,
   Loader2,
@@ -89,6 +85,10 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
+import {
+  StorageFilterSelect,
+  type StorageFilter,
+} from "@/components/ui/storage-filter-select";
 import { MediaCard, mediaFromLibraryItem } from "@/components/MediaCard";
 import {
   MediaTable,
@@ -131,7 +131,7 @@ interface SavedFilters {
   watchStatus: string;
   moodWatchStatus: string;
   mood: string;
-  libraryPresence: "all" | "in_library" | "not_in_library" | "untracked";
+  libraryPresence: StorageFilter;
   tierFilter: "all" | Tier | "unrated";
   sortBy: `${SortField}:${SortDirection}`;
 }
@@ -185,12 +185,14 @@ function loadSavedFilters(): SavedFilters {
       watchStatus,
       moodWatchStatus,
       mood: typeof parsed.mood === "string" ? parsed.mood : "all",
-      libraryPresence:
-        parsed.libraryPresence === "in_library" ||
-        parsed.libraryPresence === "not_in_library" ||
-        parsed.libraryPresence === "untracked"
-          ? parsed.libraryPresence
-          : "all",
+      // Old saved values used the backend library_presence names.
+      libraryPresence: (() => {
+        const p = parsed.libraryPresence as string | undefined;
+        if (p === "on_disk" || p === "in_library") return "on_disk";
+        if (p === "not_on_disk" || p === "not_in_library") return "not_on_disk";
+        if (p === "downloads" || p === "wishlist") return p;
+        return "all";
+      })(),
       tierFilter:
         parsed.tierFilter === "favorite" ||
         parsed.tierFilter === "loved" ||
@@ -437,9 +439,9 @@ export function App() {
   const [watchStatus, setWatchStatus] = useState(initialFilters.watchStatus);
   const [moodWatchStatus, setMoodWatchStatus] = useState(initialFilters.moodWatchStatus);
   const [mood, setMood] = useState(initialFilters.mood);
-  const [libraryPresence, setLibraryPresence] = useState<
-    "all" | "in_library" | "not_in_library" | "untracked"
-  >(initialFilters.libraryPresence);
+  const [libraryPresence, setLibraryPresence] = useState<StorageFilter>(
+    initialFilters.libraryPresence,
+  );
   const [tierFilter, setTierFilter] = useState<"all" | Tier | "unrated">(
     initialFilters.tierFilter,
   );
@@ -540,7 +542,14 @@ export function App() {
     let trackStatusFilter: MediaQuery["track_status"] = undefined;
     let plannedPriorityFilter: MediaQuery["planned_priority"] = undefined;
     let effectiveTier: MediaQuery["tier"] = tierFilter !== "all" ? tierFilter : undefined;
-    let effectivePresence = libraryPresence;
+    // "In downloads" and "Notifying" are filtered client-side below, so the
+    // backend query only narrows by on-disk / not-on-disk.
+    let presenceQuery: MediaQuery["library_presence"] =
+      libraryPresence === "on_disk"
+        ? "in_library"
+        : libraryPresence === "not_on_disk"
+          ? "not_in_library"
+          : undefined;
 
     if (effectiveWatchStatus === "planned" || effectiveWatchStatus === "to_watch") {
       trackStatusFilter = "planned";
@@ -572,7 +581,7 @@ export function App() {
     } else if (effectiveWatchStatus === "dropped") {
       trackStatusFilter = "dropped";
     } else if (effectiveWatchStatus === "untracked") {
-      effectivePresence = "untracked";
+      presenceQuery = "untracked";
     }
 
     return {
@@ -584,7 +593,7 @@ export function App() {
       track_status: trackStatusFilter,
       planned_priority: plannedPriorityFilter,
       mood: mood !== "all" ? mood : undefined,
-      library_presence: effectivePresence !== "all" ? effectivePresence : undefined,
+      library_presence: presenceQuery,
       tier: effectiveTier,
       sort_by: "added_desc",
     };
@@ -736,9 +745,23 @@ export function App() {
     queryFn: () => api.listMedia(activeQuery),
   });
 
+  const presenceFilteredItems = useMemo(() => {
+    if (libraryPresence === "downloads") {
+      return filteredItems.filter((item) => Boolean(findDownloadForItem(item)));
+    }
+    if (libraryPresence === "wishlist") {
+      return filteredItems.filter(
+        (item) =>
+          item.tmdb_id != null &&
+          wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
+      );
+    }
+    return filteredItems;
+  }, [filteredItems, libraryPresence, qbtTorrents, wishlistKeySet]);
+
   const sortedItems = useMemo(
-    () => sortMediaItems(filteredItems, sortField, sortDir),
-    [filteredItems, sortField, sortDir],
+    () => sortMediaItems(presenceFilteredItems, sortField, sortDir),
+    [presenceFilteredItems, sortField, sortDir],
   );
 
   const [page, setPage] = useState(1);
@@ -1898,7 +1921,7 @@ export function App() {
                 )}
               >
                 <span className="flex items-center gap-2.5">
-                  <Clapperboard className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                  <User className="h-4 w-4 shrink-0" strokeWidth={1.5} />
                   <span>Directors</span>
                 </span>
                 <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
@@ -2250,7 +2273,7 @@ export function App() {
             {selectedId === null &&
               !discoverDetailTarget &&
               tab !== "home" &&
-              tab !== "directors" &&
+              (tab !== "directors" || directorTarget === null) &&
               tab !== "settings" &&
               tab !== "downloads" &&
               tab !== "diary" &&
@@ -3028,26 +3051,10 @@ export function App() {
                         onChange={setMoodWatchStatus}
                       />
                     )}
-                    <Select
-                      size="sm"
+                    <StorageFilterSelect
                       value={libraryPresence}
-                      icons={{
-                        all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-                        in_library: <HardDrive className="h-3.5 w-3.5 text-emerald-400" />,
-                        not_in_library: <CloudOff className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-                        untracked: <CircleDashed className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-                      }}
-                      onChange={(e) =>
-                        setLibraryPresence(
-                          e.target.value as "all" | "in_library" | "not_in_library" | "untracked",
-                        )
-                      }
-                    >
-                      <option value="all">All Storage</option>
-                      <option value="in_library">On Disk</option>
-                      <option value="not_in_library">Not on Disk</option>
-                      <option value="untracked">Untracked</option>
-                    </Select>
+                      onChange={setLibraryPresence}
+                    />
                     <TierFilterSelect
                       value={tierFilter}
                       onChange={setTierFilter}
@@ -3167,26 +3174,11 @@ export function App() {
                               <span className="text-xs text-[hsl(var(--muted-foreground))]">
                                 Storage
                               </span>
-                              <Select
-                                size="sm"
+                              <StorageFilterSelect
                                 value={libraryPresence}
-                                icons={{
-                                  all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-                                  in_library: <HardDrive className="h-3.5 w-3.5 text-emerald-400" />,
-                                  not_in_library: <CloudOff className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-                                  untracked: <CircleDashed className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-                                }}
-                                onChange={(e) =>
-                                  setLibraryPresence(
-                                    e.target.value as "all" | "in_library" | "not_in_library" | "untracked",
-                                  )
-                                }
-                              >
-                                <option value="all">All Storage</option>
-                                <option value="in_library">On Disk</option>
-                                <option value="not_in_library">Not on Disk</option>
-                                <option value="untracked">Untracked</option>
-                              </Select>
+                                onChange={setLibraryPresence}
+                                className="w-full"
+                              />
                               <span className="text-xs text-[hsl(var(--muted-foreground))]">
                                 Tier
                               </span>

@@ -1,23 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  BellRing,
-  CloudOff,
-  Download,
-  HardDrive,
-  Layers,
-  Loader2,
-  Search,
-  Settings,
-  X,
-} from "lucide-react";
+import { Loader2, Search, Settings, X } from "lucide-react";
 import { api } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
 import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import {
+  StorageFilterSelect,
+  type StorageFilter,
+} from "@/components/ui/storage-filter-select";
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
@@ -43,7 +36,7 @@ const DISCOVER_FILTERS_KEY = "watchflow_discover_filters";
 
 interface SavedDiscoverFilters {
   mediaType: "all" | "movie" | "tv";
-  storageFilter: "all" | "on_disk" | "not_on_disk" | "downloads" | "wishlist";
+  storageFilter: StorageFilter;
   trackStatusFilter: string;
   genres: string[];
   year: string;
@@ -289,34 +282,10 @@ export function DiscoverView({
             </Button>
           </form>
 
-          <Select
-            size="sm"
+          <StorageFilterSelect
             value={storageFilter}
-            onChange={(e) =>
-              setStorageFilter(
-                e.target.value as
-                  | "all"
-                  | "on_disk"
-                  | "not_on_disk"
-                  | "downloads"
-                  | "wishlist",
-              )
-            }
-            className="w-40"
-            icons={{
-              all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-              on_disk: <HardDrive className="h-3.5 w-3.5 text-emerald-400" />,
-              not_on_disk: <CloudOff className="h-3.5 w-3.5 text-zinc-400" />,
-              downloads: <Download className="h-3.5 w-3.5 text-sky-400" />,
-              wishlist: <BellRing className="h-3.5 w-3.5 text-sky-400" />,
-            }}
-          >
-            <option value="all">All Storage</option>
-            <option value="on_disk">On Disk</option>
-            <option value="not_on_disk">Not on Disk</option>
-            <option value="downloads">In Downloads</option>
-            <option value="wishlist">Notifying</option>
-          </Select>
+            onChange={setStorageFilter}
+          />
 
           <StatusFilterSelect
             value={trackStatusFilter}

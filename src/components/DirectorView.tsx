@@ -1,15 +1,14 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowDownWideNarrow,
   ArrowLeft,
-  Bell,
-  CloudOff,
-  Download,
-  HardDrive,
-  Layers,
+  Film,
+  Library,
   Loader2,
   MapPin,
   Search,
+  Tv,
   User,
   X,
 } from "lucide-react";
@@ -21,12 +20,24 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { Input } from "@/components/ui/input";
+import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Select } from "@/components/ui/select";
+import {
+  StorageFilterSelect,
+  type StorageFilter,
+} from "@/components/ui/storage-filter-select";
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
 import { Toast, useToast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { cn } from "@/lib/utils";
+
+type DirectorFilmographySort =
+  | "year_desc"
+  | "year_asc"
+  | "title_asc"
+  | "title_desc"
+  | "library_first";
 
 interface DirectorViewProps {
   directorName: string;
@@ -48,9 +59,9 @@ export function DirectorView({
   onDiscoverContextMenu,
 }: DirectorViewProps) {
   const queryClient = useQueryClient();
-  const [storageFilter, setStorageFilter] = useState<
-    "all" | "on_disk" | "not_on_disk" | "downloads" | "wishlist"
-  >("all");
+  const [storageFilter, setStorageFilter] = useState<StorageFilter>("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | "movie" | "tv">(mediaType);
+  const [sortBy, setSortBy] = useState<DirectorFilmographySort>("year_desc");
   const [trackStatusFilter, setTrackStatusFilter] = useState<string>("all");
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [selectedYear, setSelectedYear] = useState<string>("all");
@@ -105,6 +116,7 @@ export function DirectorView({
   const genreOptions = useMemo(() => {
     const counts = new Map<string, number>();
     for (const i of items) {
+      if (typeFilter !== "all" && i.media_type !== typeFilter) continue;
       for (const g of i.genres) {
         counts.set(g, (counts.get(g) ?? 0) + 1);
       }
@@ -112,57 +124,90 @@ export function DirectorView({
     return Array.from(counts.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [items]);
+  }, [items, typeFilter]);
 
   const availableYears = useMemo(
     () =>
       Array.from(
         new Set(
           items
+            .filter((i) => typeFilter === "all" || i.media_type === typeFilter)
             .map((i) => i.year)
             .filter((y): y is number => y !== null && y > 0),
         ),
       ).sort((a, b) => b - a),
-    [items],
+    [items, typeFilter],
   );
 
-  const filteredItems = items.filter((i) => {
-    const dl = findInDownloads(i);
-    if (storageFilter === "on_disk" && !i.on_disk) return false;
-    if (storageFilter === "not_on_disk" && i.on_disk) return false;
-    if (storageFilter === "downloads" && !dl) return false;
-    if (storageFilter === "wishlist" && !i.in_wishlist) return false;
+  const filteredItems = useMemo(() => {
+    const list = items.filter((i) => {
+      const dl = findInDownloads(i);
+      if (storageFilter === "on_disk" && !i.on_disk) return false;
+      if (storageFilter === "not_on_disk" && i.on_disk) return false;
+      if (storageFilter === "downloads" && !dl) return false;
+      if (storageFilter === "wishlist" && !i.in_wishlist) return false;
 
-    if (trackStatusFilter !== "all") {
-      const ts = i.track_status ?? "none";
-      const isPlanned = ts === "planned" || Boolean(i.want_to_watch);
-      if (trackStatusFilter === "planned") {
-        if (!isPlanned) return false;
-      } else if (trackStatusFilter === "untracked") {
-        if (ts !== "none" || i.want_to_watch || i.tier) return false;
-      } else if (ts !== trackStatusFilter) {
+      if (trackStatusFilter !== "all") {
+        const ts = i.track_status ?? "none";
+        const isPlanned = ts === "planned" || Boolean(i.want_to_watch);
+        if (trackStatusFilter === "planned") {
+          if (!isPlanned) return false;
+        } else if (trackStatusFilter === "untracked") {
+          if (ts !== "none" || i.want_to_watch || i.tier) return false;
+        } else if (ts !== trackStatusFilter) {
+          return false;
+        }
+      }
+
+      if (typeFilter !== "all" && i.media_type !== typeFilter) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        if (!i.title.toLowerCase().includes(q)) return false;
+      }
+      if (selectedGenres.length > 0 && !selectedGenres.every((g) => i.genres.includes(g))) {
         return false;
       }
-    }
-
-    if (mediaType !== "all" && i.media_type !== mediaType) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      if (!i.title.toLowerCase().includes(q)) return false;
-    }
-    if (selectedGenres.length > 0 && !selectedGenres.every((g) => i.genres.includes(g))) {
-      return false;
-    }
-    if (selectedYear !== "all") {
-      if (/^\d{4}s$/.test(selectedYear)) {
-        const dec = Number(selectedYear.slice(0, 4));
-        if (i.year === null || i.year < dec || i.year > dec + 9) return false;
-      } else if (i.year !== Number(selectedYear)) {
-        return false;
+      if (selectedYear !== "all") {
+        if (/^\d{4}s$/.test(selectedYear)) {
+          const dec = Number(selectedYear.slice(0, 4));
+          if (i.year === null || i.year < dec || i.year > dec + 9) return false;
+        } else if (i.year !== Number(selectedYear)) {
+          return false;
+        }
       }
-    }
-    return true;
-  });
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      switch (sortBy) {
+        case "year_asc":
+          return (a.year ?? 0) - (b.year ?? 0) || a.title.localeCompare(b.title);
+        case "title_asc":
+          return a.title.localeCompare(b.title);
+        case "title_desc":
+          return b.title.localeCompare(a.title);
+        case "library_first":
+          return (
+            Number(Boolean(b.on_disk)) - Number(Boolean(a.on_disk)) ||
+            (b.year ?? 0) - (a.year ?? 0) ||
+            a.title.localeCompare(b.title)
+          );
+        case "year_desc":
+        default:
+          return (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title);
+      }
+    });
+  }, [
+    items,
+    qbtTorrents,
+    storageFilter,
+    trackStatusFilter,
+    typeFilter,
+    searchQuery,
+    selectedGenres,
+    selectedYear,
+    sortBy,
+  ]);
 
   async function toggleWishlist(item: DiscoverItem) {
     const key = `${item.media_type}-${item.tmdb_id}`;
@@ -248,7 +293,7 @@ export function DirectorView({
 
           <div className="flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="secondary">Director / Creator</Badge>
+              <Badge variant="secondary">Director</Badge>
               <Badge variant="outline">{items.length} Titles on TMDB</Badge>
             </div>
             <h1 className="text-3xl font-medium tracking-tight">{profile.name}</h1>
@@ -304,40 +349,50 @@ export function DirectorView({
             {filteredItems.length} title{filteredItems.length === 1 ? "" : "s"}
           </span>
 
-          <Select
-            size="sm"
+          <SegmentedTabs
+            ariaLabel="Media type"
+            value={typeFilter}
+            onChange={setTypeFilter}
+            className="h-8 shrink-0"
+            items={[
+              { id: "all", label: "All", Icon: Library },
+              { id: "movie", label: "Movies", Icon: Film },
+              { id: "tv", label: "Shows", Icon: Tv },
+            ]}
+          />
+
+          <StorageFilterSelect
             value={storageFilter}
-            onChange={(e) =>
-              setStorageFilter(
-                e.target.value as
-                  | "all"
-                  | "on_disk"
-                  | "not_on_disk"
-                  | "downloads"
-                  | "wishlist",
-              )
-            }
-            className="w-40"
-            icons={{
-              all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-              on_disk: <HardDrive className="h-3.5 w-3.5 text-emerald-400" />,
-              not_on_disk: <CloudOff className="h-3.5 w-3.5 text-zinc-400" />,
-              downloads: <Download className="h-3.5 w-3.5 text-sky-400" />,
-              wishlist: <Bell className="h-3.5 w-3.5 text-sky-400" />,
-            }}
-          >
-            <option value="all">All Storage</option>
-            <option value="on_disk">On Disk</option>
-            <option value="not_on_disk">Not on Disk</option>
-            <option value="downloads">In Downloads</option>
-            <option value="wishlist">Notifying</option>
-          </Select>
+            onChange={setStorageFilter}
+            align="right"
+          />
 
           <StatusFilterSelect
             value={trackStatusFilter}
             onChange={setTrackStatusFilter}
-            mediaType={mediaType}
+            mediaType={typeFilter}
           />
+
+          <Select
+            size="sm"
+            align="right"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as DirectorFilmographySort)}
+            className="w-44"
+            icons={{
+              year_desc: <ArrowDownWideNarrow className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+              year_asc: <ArrowDownWideNarrow className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+              title_asc: <ArrowDownWideNarrow className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+              title_desc: <ArrowDownWideNarrow className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+              library_first: <ArrowDownWideNarrow className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+            }}
+          >
+            <option value="year_desc">Sort: Newest First</option>
+            <option value="year_asc">Sort: Oldest First</option>
+            <option value="title_asc">Sort: Title (A–Z)</option>
+            <option value="title_desc">Sort: Title (Z–A)</option>
+            <option value="library_first">Sort: On Disk First</option>
+          </Select>
 
           <GenreMultiSelect
             selected={selectedGenres}
