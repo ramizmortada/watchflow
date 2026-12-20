@@ -1,14 +1,16 @@
-import { Check, CheckCheck, Film, HardDrive, Play, Tv } from "lucide-react";
+import { BellRing, Check, Download, Film, HardDrive, Play, Tv } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import { isItemUntracked } from "@/lib/mediaStatus";
-import type { MediaItem } from "@/types";
-import { PlannedPriorityIcon, TierBadge } from "@/components/ui/tier-badge";
+import type { MediaItem, TorrentItem } from "@/types";
+import { TrackStatusIconBadge } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { cn, formatDuration } from "@/lib/utils";
 
 interface MediaCardProps {
   item: MediaItem;
+  downloadMatch?: TorrentItem;
+  inWishlist?: boolean;
   onSelect: (item: MediaItem) => void;
   onQuickPlay?: (filePath: string) => void;
   onContextMenu?: (e: React.MouseEvent, item: MediaItem) => void;
@@ -23,6 +25,8 @@ interface MediaCardProps {
 
 export function MediaCard({
   item,
+  downloadMatch,
+  inWishlist = false,
   onSelect,
   onQuickPlay,
   onContextMenu,
@@ -50,9 +54,9 @@ export function MediaCard({
     onSelect(item);
   }
 
-  const isCompleted =
-    item.track_status === "completed" ||
-    (!item.track_status && item.watch_status === "watched");
+  const effectiveTrackStatus =
+    item.track_status ?? (item.watch_status === "watched" ? "completed" : item.watch_status === "watching" ? "in_progress" : "none");
+  const isCompleted = effectiveTrackStatus === "completed";
   const isUntracked = isItemUntracked(item);
   const notOnDisk = item.file_count === 0;
 
@@ -69,7 +73,9 @@ export function MediaCard({
         "group relative flex select-none flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))] transition-[colors,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer",
         selected
           ? "border-[hsl(var(--primary))] ring-2 ring-[hsl(var(--primary))]/40"
-          : "border-[hsl(var(--border))] hover:border-white/20",
+          : isUntracked && !notOnDisk
+            ? "border-dashed border-white/25 hover:border-white/40"
+            : "border-[hsl(var(--border))] hover:border-white/20",
         dimWatched && isCompleted && "opacity-45 hover:opacity-100",
       )}
     >
@@ -111,48 +117,47 @@ export function MediaCard({
                 <Check className="h-3.5 w-3.5 stroke-[3]" />
               </button>
             )}
-            {item.resolution && (
-              <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
-                {item.resolution}
-              </span>
-            )}
             <MediaTypeBadge
+              mediaType={item.media_type === "tv" ? "tv" : "movie"}
+            />
+            <TrackStatusIconBadge
+              status={effectiveTrackStatus}
+              wantToWatch={item.want_to_watch}
+              plannedPriority={item.planned_priority}
+              tier={item.tier}
+              untracked={isUntracked}
               mediaType={item.media_type === "tv" ? "tv" : "movie"}
             />
           </div>
 
           <div className="flex items-center gap-1">
-            {item.tier && <TierBadge tier={item.tier} compact solid />}
-            {item.want_to_watch && (
+            {downloadMatch ? (
               <Tooltip
-                content={
-                  item.planned_priority === "up_next"
-                    ? "Want to Watch (Up Next)"
-                    : item.planned_priority === "high"
-                      ? "Want to Watch (High)"
-                      : "Want to Watch"
-                }
+                content={`In Downloads (${Math.round(downloadMatch.progress * 100)}%)`}
                 side="top"
               >
-                <span className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-black/75 text-amber-400 backdrop-blur-sm">
-                  <PlannedPriorityIcon
-                    priority={item.planned_priority}
-                    filled={item.planned_priority !== "up_next" && item.planned_priority !== "high"}
-                    className="h-3 w-3"
-                  />
+                <span
+                  className={cn(
+                    "inline-flex h-5 items-center gap-1 rounded px-1.5 font-mono text-[10px] font-medium leading-none tabular-nums",
+                    downloadMatch.progress >= 1
+                      ? "bg-emerald-500 text-zinc-950"
+                      : "bg-sky-500 text-zinc-950",
+                  )}
+                >
+                  <Download className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  <span className="leading-none">
+                    {downloadMatch.progress >= 1
+                      ? "Downloaded"
+                      : `In Downloads ${Math.round(downloadMatch.progress * 100)}%`}
+                  </span>
                 </span>
               </Tooltip>
-            )}
-            {isCompleted && (
-              <Tooltip
-                content={item.media_type === "tv" ? "Completed" : "Watched"}
-                side="top"
-              >
-                <span className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-black/75 text-[#4cc38a] backdrop-blur-sm">
-                  <CheckCheck className="h-3 w-3" strokeWidth={2.2} />
-                </span>
-              </Tooltip>
-            )}
+            ) : inWishlist && notOnDisk ? (
+              <span className="inline-flex h-5 items-center gap-1 rounded bg-sky-500 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-950">
+                <BellRing className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                <span className="leading-none">Notifying</span>
+              </span>
+            ) : null}
           </div>
         </div>
 
@@ -195,11 +200,6 @@ export function MediaCard({
                 <span className="inline-flex items-center gap-1 rounded bg-zinc-900/90 border border-emerald-500/35 px-1.5 py-0.5 font-medium text-emerald-300">
                   <HardDrive className="h-2.5 w-2.5" />
                   On disk
-                </span>
-              )}
-              {isUntracked && (
-                <span className="inline-flex items-center rounded bg-zinc-800/90 border border-white/15 px-1.5 py-0.5 font-medium text-zinc-300">
-                  Untracked
                 </span>
               )}
             </div>

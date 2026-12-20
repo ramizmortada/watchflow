@@ -978,7 +978,8 @@ pub async fn discover_search(
             .poster_path
             .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
 
-        let in_library_id = db.find_library_id_by_tmdb(item.id, mt);
+        let (in_library_id, on_disk, track_status, want_to_watch, planned_priority, tier) =
+            db.find_discover_library_state(item.id, mt);
         let in_wishlist = db.is_in_want_to_download(item.id, mt);
 
         out.push(crate::models::DiscoverItem {
@@ -993,6 +994,11 @@ pub async fn discover_search(
             poster_url,
             imdb_id: None,
             in_library_id,
+            on_disk,
+            track_status,
+            want_to_watch,
+            planned_priority,
+            tier,
             in_wishlist,
         });
     }
@@ -1496,7 +1502,8 @@ pub async fn fetch_person_filmography(
         let poster_url = c
             .poster_path
             .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
-        let in_library_id = db.find_library_id_by_tmdb(c.id, mt);
+        let (in_library_id, on_disk, track_status, want_to_watch, planned_priority, tier) =
+            db.find_discover_library_state(c.id, mt);
         let in_wishlist = db.is_in_want_to_download(c.id, mt);
 
         let idx = filmography.len();
@@ -1516,6 +1523,11 @@ pub async fn fetch_person_filmography(
             poster_url,
             imdb_id: None,
             in_library_id,
+            on_disk,
+            track_status,
+            want_to_watch,
+            planned_priority,
+            tier,
             in_wishlist,
         });
     }
@@ -1548,7 +1560,8 @@ pub async fn fetch_person_filmography(
             let poster_url = c
                 .poster_path
                 .map(|p| format!("https://image.tmdb.org/t/p/w342{}", p));
-            let in_library_id = db.find_library_id_by_tmdb(c.id, mt);
+            let (in_library_id, on_disk, track_status, want_to_watch, planned_priority, tier) =
+                db.find_discover_library_state(c.id, mt);
             let in_wishlist = db.is_in_want_to_download(c.id, mt);
 
             let idx = filmography.len();
@@ -1568,6 +1581,11 @@ pub async fn fetch_person_filmography(
                 poster_url,
                 imdb_id: None,
                 in_library_id,
+                on_disk,
+                track_status,
+                want_to_watch,
+                planned_priority,
+                tier,
                 in_wishlist,
             });
         }

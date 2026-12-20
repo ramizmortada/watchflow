@@ -427,6 +427,11 @@ export interface DiscoverItem {
   poster_url: string | null;
   imdb_id: string | null;
   in_library_id: number | null;
+  on_disk?: boolean;
+  track_status?: TrackStatus | null;
+  want_to_watch?: boolean;
+  planned_priority?: PlannedPriority | null;
+  tier?: Tier | null;
   in_wishlist: boolean;
 }
 

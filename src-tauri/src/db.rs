@@ -1768,6 +1768,39 @@ impl Database {
         .ok()
     }
 
+    pub fn find_discover_library_state(
+        &self,
+        tmdb_id: i64,
+        media_type: &str,
+    ) -> (Option<i64>, bool, Option<String>, bool, Option<String>, Option<String>) {
+        let Ok(conn) = self.conn.lock() else {
+            return (None, false, None, false, None, None);
+        };
+        conn.query_row(
+            "SELECT m.id,
+                    (SELECT COUNT(*) FROM media_files mf WHERE mf.media_item_id = m.id) > 0,
+                    m.track_status,
+                    m.want_to_watch,
+                    m.planned_priority,
+                    m.tier
+             FROM media_items m
+             WHERE m.tmdb_id = ?1 AND m.media_type = ?2
+             LIMIT 1",
+            params![tmdb_id, media_type],
+            |r| {
+                let id: i64 = r.get(0)?;
+                let on_disk: bool = r.get::<_, i64>(1)? > 0;
+                let ts: Option<String> = r.get(2)?;
+                let wtw: i64 = r.get(3)?;
+                let prio: Option<String> = r.get(4)?;
+                let tier: Option<String> = r.get(5)?;
+                let want_to_watch = wtw != 0 || ts.as_deref() == Some("planned");
+                Ok((Some(id), on_disk, ts, want_to_watch, prio, tier))
+            },
+        )
+        .unwrap_or((None, false, None, false, None, None))
+    }
+
     pub fn find_media_item_by_torrent_path(
         &self,
         hash: &str,

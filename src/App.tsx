@@ -67,6 +67,7 @@ import {
 } from "@/lib/github";
 import type {
   DiscoverDetailTarget,
+  DiscoverItem,
   MediaItem,
   MediaQuery,
   ScanProgress,
@@ -326,7 +327,60 @@ export function App() {
     x: number;
     y: number;
     item: MediaItem;
+    discoverItem?: DiscoverItem;
   } | null>(null);
+
+  function openDiscoverContextMenu(e: React.MouseEvent, dItem: DiscoverItem) {
+    const found = dItem.in_library_id
+      ? allItems.find((i) => i.id === dItem.in_library_id)
+      : undefined;
+    if (found) {
+      setContextMenu({ x: e.clientX, y: e.clientY, item: found, discoverItem: dItem });
+      return;
+    }
+    const now = new Date().toISOString();
+    const synthetic: MediaItem = {
+      id: dItem.in_library_id ?? 0,
+      tmdb_id: dItem.tmdb_id,
+      media_type: dItem.media_type,
+      title: dItem.title,
+      original_title: null,
+      year: dItem.year,
+      overview: dItem.overview,
+      genres: dItem.genres,
+      director: dItem.director,
+      cast_members: [],
+      keywords: [],
+      runtime: dItem.runtime,
+      rating: null,
+      poster_local_path: null,
+      backdrop_local_path: null,
+      watch_status: "untracked",
+      mood: "uncategorized",
+      mood_locked: false,
+      external_id: String(dItem.tmdb_id),
+      track_status: dItem.track_status ?? "none",
+      want_to_watch: Boolean(dItem.want_to_watch || dItem.track_status === "planned"),
+      planned_priority: dItem.planned_priority ?? null,
+      is_favorite: dItem.tier === "favorite",
+      tier: dItem.tier ?? null,
+      added_at: now,
+      completed_at: null,
+      updated_at: now,
+      last_watched_at: null,
+      total_episodes_meta: null,
+      file_count: 0,
+      has_subtitles: false,
+      primary_file_path: null,
+      resolution: null,
+      watched_episodes: 0,
+      total_episodes: 0,
+      next_episode_id: null,
+      next_episode_label: null,
+      next_episode_file_path: null,
+    };
+    setContextMenu({ x: e.clientX, y: e.clientY, item: synthetic, discoverItem: dItem });
+  }
   const [fixMatchItem, setFixMatchItem] = useState<MediaItem | null>(null);
   const [changePosterItem, setChangePosterItem] = useState<MediaItem | null>(null);
   const [logTarget, setLogTarget] = useState<EntryComposerTarget | null>(null);
@@ -552,6 +606,24 @@ export function App() {
     queryFn: api.listWantToDownload,
     retry: false,
   });
+
+  const wishlistKeySet = useMemo(() => {
+    const s = new Set<string>();
+    for (const w of wishlistItems) {
+      s.add(`${w.media_type}:${w.tmdb_id}`);
+    }
+    return s;
+  }, [wishlistItems]);
+
+  const findDownloadForItem = (item: MediaItem) =>
+    qbtTorrents.find(
+      (t) =>
+        t.is_media &&
+        ((t.media_item_id != null && t.media_item_id === item.id) ||
+          (item.tmdb_id != null &&
+            t.tmdb_id === item.tmdb_id &&
+            t.media_type === item.media_type)),
+    );
 
   useQuery({
     queryKey: ["want-to-download-refresh"],
@@ -1986,9 +2058,9 @@ export function App() {
                   <div className="space-y-0.5">
                     {(
                       [
-                        { id: "prio_up_next", prio: "up_next", label: "Up Next", count: priorityCounts.up_next, color: "text-amber-300" },
-                        { id: "prio_high", prio: "high", label: "High Priority", count: priorityCounts.high, color: "text-amber-400/90" },
-                        { id: "prio_normal", prio: "normal", label: "Someday", count: priorityCounts.normal, color: "text-[hsl(var(--muted-foreground))]" },
+                        { id: "prio_up_next", prio: "up_next", label: "Up Next", count: priorityCounts.up_next, color: "text-amber-400" },
+                        { id: "prio_high", prio: "high", label: "High Priority", count: priorityCounts.high, color: "text-amber-400" },
+                        { id: "prio_normal", prio: "normal", label: "Someday", count: priorityCounts.normal, color: "text-amber-400" },
                       ] as const
                     ).map(({ id, prio, label, count, color }) => (
                       <button
@@ -2500,6 +2572,7 @@ export function App() {
                 const found = allItems.find((i) => i.id === mediaId);
                 if (found) setContextMenu({ x: e.clientX, y: e.clientY, item: found });
               }}
+              onDiscoverContextMenu={openDiscoverContextMenu}
             />
           ) : tab === "discover" ? (
             <DiscoverView
@@ -2519,6 +2592,7 @@ export function App() {
                 const found = allItems.find((i) => i.id === mediaId);
                 if (found) setContextMenu({ x: e.clientX, y: e.clientY, item: found });
               }}
+              onDiscoverContextMenu={openDiscoverContextMenu}
             />
           ) : tab === "diary" ? (
             <DiaryView onOpenDetail={(id) => openDetail(id)} />
@@ -2697,6 +2771,8 @@ export function App() {
                           <MediaCard
                             key={item.id}
                             item={item}
+                            downloadMatch={findDownloadForItem(item)}
+                            inWishlist={item.tmdb_id != null && wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`)}
                             onSelect={(i) => openDetail(i.id)}
                             onQuickPlay={handleQuickPlay}
                             onContextMenu={(e, it) =>
@@ -2724,6 +2800,8 @@ export function App() {
                           <MediaCard
                             key={item.id}
                             item={item}
+                            downloadMatch={findDownloadForItem(item)}
+                            inWishlist={item.tmdb_id != null && wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`)}
                             onSelect={(i) => openDetail(i.id)}
                             onQuickPlay={handleQuickPlay}
                             onContextMenu={(e, it) =>
@@ -2751,6 +2829,8 @@ export function App() {
                           <MediaCard
                             key={item.id}
                             item={item}
+                            downloadMatch={findDownloadForItem(item)}
+                            inWishlist={item.tmdb_id != null && wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`)}
                             onSelect={(i) => openDetail(i.id)}
                             onQuickPlay={handleQuickPlay}
                             onContextMenu={(e, it) =>
@@ -2786,6 +2866,8 @@ export function App() {
                         <MediaCard
                           key={item.id}
                           item={item}
+                          downloadMatch={findDownloadForItem(item)}
+                          inWishlist={item.tmdb_id != null && wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`)}
                           onSelect={(i) => openDetail(i.id)}
                           onQuickPlay={handleQuickPlay}
                           onContextMenu={(e, it) =>
@@ -3180,6 +3262,8 @@ export function App() {
                     <MediaCard
                       key={item.id}
                       item={item}
+                      downloadMatch={findDownloadForItem(item)}
+                      inWishlist={item.tmdb_id != null && wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`)}
                       onSelect={(i) => openDetail(i.id)}
                       onQuickPlay={handleQuickPlay}
                       onContextMenu={(e, it) =>
@@ -3305,39 +3389,149 @@ export function App() {
             await refreshAllLists();
           }}
           onSetTrackStatus={async (it, status) => {
-            await api.setMediaStatus(it.id, status);
+            if (it.id > 0) {
+              await api.setMediaStatus(it.id, status);
+            } else if (contextMenu.discoverItem) {
+              const d = contextMenu.discoverItem;
+              await api.trackDiscoverTitle({
+                tmdbId: d.tmdb_id,
+                mediaType: d.media_type,
+                title: d.title,
+                year: d.year,
+                overview: d.overview,
+                status,
+              });
+            }
             await refreshAllLists();
           }}
           onToggleWantToWatch={async (it) => {
-            await api.toggleWantToWatch(it.id);
+            if (it.id > 0) {
+              await api.toggleWantToWatch(it.id);
+            } else if (contextMenu.discoverItem) {
+              const d = contextMenu.discoverItem;
+              await api.trackDiscoverTitle({
+                tmdbId: d.tmdb_id,
+                mediaType: d.media_type,
+                title: d.title,
+                year: d.year,
+                overview: d.overview,
+                wantToWatch: true,
+                status: "planned",
+              });
+            }
             await refreshAllLists();
           }}
           onSetPlannedPriority={async (it, prio) => {
-            await api.setPlannedPriority(it.id, prio);
+            if (it.id > 0) {
+              await api.setPlannedPriority(it.id, prio);
+            } else if (contextMenu.discoverItem && prio) {
+              const d = contextMenu.discoverItem;
+              await api.trackDiscoverTitle({
+                tmdbId: d.tmdb_id,
+                mediaType: d.media_type,
+                title: d.title,
+                year: d.year,
+                overview: d.overview,
+                wantToWatch: true,
+                status: "planned",
+                plannedPriority: prio,
+              });
+            }
             await refreshAllLists();
           }}
           onSetTier={async (it, tier) => {
-            await api.setMediaTier(it.id, tier);
+            if (it.id > 0) {
+              await api.setMediaTier(it.id, tier);
+            } else if (contextMenu.discoverItem && tier) {
+              const d = contextMenu.discoverItem;
+              await api.trackDiscoverTitle({
+                tmdbId: d.tmdb_id,
+                mediaType: d.media_type,
+                title: d.title,
+                year: d.year,
+                overview: d.overview,
+                status: "completed",
+                tier,
+              });
+            }
             await refreshAllLists();
           }}
           onToggleFavorite={async (it) => {
-            await api.toggleFavorite(it.id);
-            await refreshAllLists();
+            if (it.id > 0) {
+              await api.toggleFavorite(it.id);
+              await refreshAllLists();
+            }
           }}
           onClearTracking={async (it) => {
-            await api.clearMediaTracking(it.id);
-            await refreshAllLists();
+            if (it.id > 0) {
+              await api.clearMediaTracking(it.id);
+              await refreshAllLists();
+            }
           }}
-          onLogEntry={(it) =>
+          onLogEntry={async (it) => {
+            let targetId = it.id;
+            if (targetId <= 0 && contextMenu.discoverItem) {
+              const d = contextMenu.discoverItem;
+              targetId = await api.trackDiscoverTitle({
+                tmdbId: d.tmdb_id,
+                mediaType: d.media_type,
+                title: d.title,
+                year: d.year,
+                overview: d.overview,
+              });
+              await refreshAllLists();
+            }
             setLogTarget({
-              mediaItemId: it.id,
+              mediaItemId: targetId,
               mediaType: it.media_type === "tv" ? "tv" : "movie",
               title: it.title,
               year: it.year,
               posterLocalPath: it.poster_local_path,
               currentStatus: it.track_status,
               currentTier: it.tier,
-            })
+            });
+          }}
+          onOpenDetail={
+            contextMenu.discoverItem
+              ? () => {
+                  const d = contextMenu.discoverItem!;
+                  openDiscoverDetail({
+                    tmdbId: d.tmdb_id,
+                    mediaType: d.media_type,
+                    title: d.title,
+                    year: d.year,
+                    overview: d.overview,
+                    posterSrc: d.poster_url,
+                    director: d.director,
+                    genres: d.genres,
+                    runtime: d.runtime,
+                    inLibraryId: d.in_library_id,
+                  });
+                }
+              : undefined
+          }
+          onOpenDirector={(dir) => openDirectorPage(dir)}
+          inWishlist={contextMenu.discoverItem?.in_wishlist}
+          onToggleWishlist={
+            contextMenu.discoverItem && !contextMenu.discoverItem.on_disk
+              ? async () => {
+                  const d = contextMenu.discoverItem!;
+                  if (d.in_wishlist) {
+                    await api.removeWantToDownload(d.tmdb_id, d.media_type);
+                  } else {
+                    await api.addWantToDownload({
+                      tmdbId: d.tmdb_id,
+                      mediaType: d.media_type,
+                      title: d.title,
+                      year: d.year,
+                      overview: d.overview,
+                    });
+                  }
+                  await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
+                  await queryClient.invalidateQueries({ queryKey: ["tmdb-discover"] });
+                  await queryClient.invalidateQueries({ queryKey: ["tmdb-person"] });
+                }
+              : undefined
           }
           showMoodFilter={Boolean(settings?.show_mood_filter)}
           onSetMood={async (it, nextMood) => {

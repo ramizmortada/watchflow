@@ -3,13 +3,14 @@ import {
   BellRing,
   Download,
   Film,
-  Library,
+  HardDrive,
   Loader2,
   Tv,
 } from "lucide-react";
 import type { DiscoverItem, TorrentItem } from "@/types";
 import { Button } from "@/components/ui/button";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
+import { TrackStatusIconBadge } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatDuration } from "@/lib/utils";
 
@@ -39,7 +40,7 @@ export function DiscoverMediaCard({
   selectedGenres = [],
   selectedYear = "all",
   onOpenDetail,
-  onOpenLibrary,
+  onOpenLibrary: _onOpenLibrary,
   onOpenDirector,
   onSelectYear,
   onToggleGenre,
@@ -55,89 +56,106 @@ export function DiscoverMediaCard({
         }
       }}
       className={cn(
-        "group flex flex-col overflow-hidden rounded-xl border transition-colors",
-        item.in_library_id
-          ? "border-emerald-500/35 bg-emerald-500/[0.06]"
-          : "border-[hsl(var(--border))] bg-[hsl(var(--card))] hover:border-white/20",
+        "group relative flex select-none flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))] transition-[colors,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+        item.on_disk && (!item.track_status || item.track_status === "none") && !item.want_to_watch && !item.tier
+          ? "border-dashed border-white/25 hover:border-white/40"
+          : "border-[hsl(var(--border))] hover:border-white/20",
       )}
     >
       <div
-        className="relative aspect-[2/3] w-full cursor-pointer overflow-hidden bg-zinc-900"
+        className="relative aspect-[2/3] w-full cursor-pointer overflow-hidden isolate bg-[hsl(var(--card))]"
         onClick={onOpenDetail}
       >
         {item.poster_url ? (
           <img
             src={item.poster_url}
             alt={item.title}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            className="block h-full w-full object-cover"
             loading="lazy"
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-3 text-center text-[hsl(var(--muted-foreground))]">
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-[hsl(var(--muted-foreground))]">
             {item.media_type === "tv" ? (
-              <Tv className="h-8 w-8 opacity-40" />
+              <Tv className="h-10 w-10 opacity-40" />
             ) : (
-              <Film className="h-8 w-8 opacity-40" />
+              <Film className="h-10 w-10 opacity-40" />
             )}
-            <span className="line-clamp-3 text-[11px] leading-tight">
+            <span className="line-clamp-2 text-xs font-medium">
               {item.title}
             </span>
           </div>
         )}
 
-        <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-1">
+        <div className="absolute inset-x-2 top-2 flex items-center justify-between gap-1">
           <div className="flex items-center gap-1">
             <MediaTypeBadge
               mediaType={item.media_type === "tv" ? "tv" : "movie"}
             />
-            {item.runtime && item.runtime > 0 ? (
-              <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
-                {formatDuration(item.runtime)}
+            <TrackStatusIconBadge
+              status={item.track_status}
+              wantToWatch={item.want_to_watch}
+              plannedPriority={item.planned_priority}
+              tier={item.tier}
+              untracked={Boolean(item.on_disk && (!item.track_status || item.track_status === "none") && !item.want_to_watch && !item.tier)}
+              mediaType={item.media_type === "tv" ? "tv" : "movie"}
+            />
+          </div>
+
+          <div className="flex items-center gap-1">
+            {downloadMatch ? (
+              <Tooltip
+                content={`In Downloads (${Math.round(downloadMatch.progress * 100)}%)`}
+                side="top"
+              >
+                <span
+                  className={cn(
+                    "inline-flex h-5 items-center gap-1 rounded px-1.5 font-mono text-[10px] font-medium leading-none tabular-nums",
+                    downloadMatch.progress >= 1
+                      ? "bg-emerald-500 text-zinc-950"
+                      : "bg-sky-500 text-zinc-950",
+                  )}
+                >
+                  <Download className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  <span className="leading-none">
+                    {downloadMatch.progress >= 1
+                      ? "Downloaded"
+                      : `In Downloads ${Math.round(downloadMatch.progress * 100)}%`}
+                  </span>
+                </span>
+              </Tooltip>
+            ) : item.in_wishlist && !item.on_disk ? (
+              <span className="inline-flex h-5 items-center gap-1 rounded bg-sky-500 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-950">
+                <BellRing className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                <span className="leading-none">Notifying</span>
               </span>
             ) : null}
           </div>
+        </div>
 
-          {item.in_library_id ? (
-            <Tooltip content="Open in Library" side="top">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenLibrary(item.in_library_id!);
-                }}
-                className="inline-flex h-5 items-center gap-1 rounded bg-emerald-500 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-950 hover:bg-emerald-400 cursor-pointer"
-              >
-                <Library className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                <span className="leading-none">In Library</span>
-              </button>
-            </Tooltip>
-          ) : downloadMatch ? (
-            <Tooltip
-              content={`In Downloads (${Math.round(downloadMatch.progress * 100)}%)`}
-              side="top"
-            >
-              <span
-                className={cn(
-                  "inline-flex h-5 items-center gap-1 rounded px-1.5 font-mono text-[10px] font-medium leading-none tabular-nums",
-                  downloadMatch.progress >= 1
-                    ? "bg-emerald-500 text-zinc-950"
-                    : "bg-sky-500 text-zinc-950",
-                )}
-              >
-                <Download className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                <span className="leading-none">
-                  {downloadMatch.progress >= 1
-                    ? "Downloaded"
-                    : `In Downloads ${Math.round(downloadMatch.progress * 100)}%`}
+        {/* Bottom disk & runtime bar (unified with MediaCard) */}
+        <div className="absolute inset-x-0 -bottom-px bg-gradient-to-t from-black/90 via-black/45 to-transparent p-2.5 pt-8">
+          <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-200 tabular-nums">
+            <div className="flex items-center gap-1">
+              {item.on_disk ? (
+                <span className="inline-flex items-center gap-1 rounded bg-zinc-900/90 border border-emerald-500/35 px-1.5 py-0.5 font-medium text-emerald-300">
+                  <HardDrive className="h-2.5 w-2.5" />
+                  On disk
                 </span>
-              </span>
-            </Tooltip>
-          ) : item.in_wishlist ? (
-            <span className="inline-flex h-5 items-center gap-1 rounded bg-sky-500 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-950">
-              <BellRing className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-              <span className="leading-none">Notifying</span>
-            </span>
-          ) : null}
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded bg-zinc-900/90 border border-white/15 px-1.5 py-0.5 font-medium text-zinc-300">
+                  <HardDrive className="h-2.5 w-2.5 opacity-70" />
+                  Not on disk
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1">
+              {item.runtime != null && item.runtime > 0 && (
+                <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100">
+                  {formatDuration(item.runtime)}
+                </span>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -242,69 +260,57 @@ export function DiscoverMediaCard({
           )}
         </div>
 
-        <div className="flex items-center border-t border-[hsl(var(--border))] pt-2">
-          {item.in_library_id ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 w-full border-emerald-500/40 px-2 text-[11px] text-emerald-300"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenLibrary(item.in_library_id!);
-              }}
-            >
-              <Library className="h-3 w-3" />
-              Open in Library
-            </Button>
-          ) : isAvailable || !onToggleWishlist ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 w-full px-2 text-[11px]"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenDetail();
-              }}
-            >
-              <Download className="h-3 w-3" />
-              Download
-            </Button>
-          ) : isChecking ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 w-full px-2 text-[11px]"
-              disabled
-            >
-              <Loader2 className="h-3 w-3 animate-spin" />
-              <span>Checking...</span>
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant={item.in_wishlist ? "secondary" : "outline"}
-              className="h-7 w-full px-2 text-[11px]"
-              disabled={isTogglingWishlist}
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleWishlist();
-              }}
-            >
-              {isTogglingWishlist ? (
+        {!item.on_disk && onToggleWishlist && (
+          <div className="flex items-center border-t border-[hsl(var(--border))] pt-2">
+            {isAvailable ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 w-full px-2 text-[11px]"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenDetail();
+                }}
+              >
+                <Download className="h-3 w-3" />
+                Download
+              </Button>
+            ) : isChecking ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 w-full px-2 text-[11px]"
+                disabled
+              >
                 <Loader2 className="h-3 w-3 animate-spin" />
-              ) : item.in_wishlist ? (
-                <BellRing className="h-3 w-3 text-sky-400" />
-              ) : (
-                <Bell className="h-3 w-3" />
-              )}
-              <span>{item.in_wishlist ? "Notifying" : "Notify Me"}</span>
-            </Button>
-          )}
-        </div>
+                <span>Checking...</span>
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant={item.in_wishlist ? "secondary" : "outline"}
+                className="h-7 w-full px-2 text-[11px]"
+                disabled={isTogglingWishlist}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleWishlist();
+                }}
+              >
+                {isTogglingWishlist ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : item.in_wishlist ? (
+                  <BellRing className="h-3 w-3 text-sky-400" />
+                ) : (
+                  <Bell className="h-3 w-3" />
+                )}
+                <span>{item.in_wishlist ? "Notifying" : "Notify Me"}</span>
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

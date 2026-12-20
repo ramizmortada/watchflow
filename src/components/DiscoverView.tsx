@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BellRing,
-  CircleDashed,
+  CloudOff,
   Download,
+  HardDrive,
   Layers,
-  Library,
   Loader2,
   Search,
   Settings,
@@ -18,6 +18,7 @@ import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { StatusFilterSelect } from "@/components/ui/status-filter-select";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { Toast, useToast } from "@/components/ui/toast";
@@ -35,13 +36,15 @@ interface DiscoverViewProps {
   onOpenDiscoverDetail: (target: DiscoverDetailTarget) => void;
   onOpenDirector?: (director: string) => void;
   onLibraryContextMenu?: (e: React.MouseEvent, mediaId: number) => void;
+  onDiscoverContextMenu?: (e: React.MouseEvent, item: DiscoverItem) => void;
 }
 
 const DISCOVER_FILTERS_KEY = "watchflow_discover_filters";
 
 interface SavedDiscoverFilters {
   mediaType: "all" | "movie" | "tv";
-  statusFilter: "all" | "not_added" | "library" | "downloads" | "wishlist";
+  storageFilter: "all" | "on_disk" | "not_on_disk" | "downloads" | "wishlist";
+  trackStatusFilter: string;
   genres: string[];
   year: string;
 }
@@ -49,7 +52,8 @@ interface SavedDiscoverFilters {
 function loadSavedDiscoverFilters(): SavedDiscoverFilters {
   const defaults: SavedDiscoverFilters = {
     mediaType: "all",
-    statusFilter: "all",
+    storageFilter: "all",
+    trackStatusFilter: "all",
     genres: [],
     year: "all",
   };
@@ -59,7 +63,8 @@ function loadSavedDiscoverFilters(): SavedDiscoverFilters {
     const p = JSON.parse(raw) as Partial<SavedDiscoverFilters>;
     return {
       mediaType: p.mediaType ?? "all",
-      statusFilter: p.statusFilter ?? "all",
+      storageFilter: p.storageFilter ?? "all",
+      trackStatusFilter: typeof p.trackStatusFilter === "string" ? p.trackStatusFilter : "all",
       genres: Array.isArray(p.genres) ? p.genres.filter((g) => typeof g === "string") : [],
       year: typeof p.year === "string" ? p.year : "all",
     };
@@ -79,12 +84,16 @@ export function DiscoverView({
   onOpenDiscoverDetail,
   onOpenDirector,
   onLibraryContextMenu,
+  onDiscoverContextMenu,
 }: DiscoverViewProps) {
   const queryClient = useQueryClient();
   const [initialFilters] = useState<SavedDiscoverFilters>(() => loadSavedDiscoverFilters());
-  const [statusFilter, setStatusFilter] = useState<
-    "all" | "not_added" | "library" | "downloads" | "wishlist"
-  >(initialFilters.statusFilter);
+  const [storageFilter, setStorageFilter] = useState<
+    "all" | "on_disk" | "not_on_disk" | "downloads" | "wishlist"
+  >(initialFilters.storageFilter);
+  const [trackStatusFilter, setTrackStatusFilter] = useState<string>(
+    initialFilters.trackStatusFilter,
+  );
   const [selectedGenres, setSelectedGenres] = useState<string[]>(initialFilters.genres);
   const [selectedYear, setSelectedYear] = useState<string>(initialFilters.year);
 
@@ -92,7 +101,8 @@ export function DiscoverView({
     try {
       const payload: SavedDiscoverFilters = {
         mediaType,
-        statusFilter,
+        storageFilter,
+        trackStatusFilter,
         genres: selectedGenres,
         year: selectedYear,
       };
@@ -100,7 +110,7 @@ export function DiscoverView({
     } catch {
       // ignore storage errors
     }
-  }, [mediaType, statusFilter, selectedGenres, selectedYear]);
+  }, [mediaType, storageFilter, trackStatusFilter, selectedGenres, selectedYear]);
   const { toast, showToast } = useToast(3500);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -141,7 +151,7 @@ export function DiscoverView({
   const checkCandidates = useMemo(
     () =>
       items
-        .filter((i) => !i.in_library_id)
+        .filter((i) => !i.on_disk)
         .map((i) => ({
           tmdb_id: i.tmdb_id,
           media_type: i.media_type,
@@ -222,12 +232,22 @@ export function DiscoverView({
 
   const filteredItems = items.filter((i) => {
     const dl = findInDownloads(i);
-    if (statusFilter === "not_added" && (i.in_library_id || dl || i.in_wishlist)) {
-      return false;
+    if (storageFilter === "on_disk" && !i.on_disk) return false;
+    if (storageFilter === "not_on_disk" && i.on_disk) return false;
+    if (storageFilter === "downloads" && !dl) return false;
+    if (storageFilter === "wishlist" && !i.in_wishlist) return false;
+
+    if (trackStatusFilter !== "all") {
+      const ts = i.track_status ?? "none";
+      const isPlanned = ts === "planned" || Boolean(i.want_to_watch);
+      if (trackStatusFilter === "planned") {
+        if (!isPlanned) return false;
+      } else if (trackStatusFilter === "untracked") {
+        if (ts !== "none" || i.want_to_watch || i.tier) return false;
+      } else if (ts !== trackStatusFilter) {
+        return false;
+      }
     }
-    if (statusFilter === "library" && !i.in_library_id) return false;
-    if (statusFilter === "downloads" && !dl) return false;
-    if (statusFilter === "wishlist" && !i.in_wishlist) return false;
 
     if (selectedGenres.length > 0 && !selectedGenres.every((g) => i.genres.includes(g))) {
       return false;
@@ -315,32 +335,38 @@ export function DiscoverView({
 
           <Select
             size="sm"
-            value={statusFilter}
+            value={storageFilter}
             onChange={(e) =>
-              setStatusFilter(
+              setStorageFilter(
                 e.target.value as
                   | "all"
-                  | "not_added"
-                  | "library"
+                  | "on_disk"
+                  | "not_on_disk"
                   | "downloads"
                   | "wishlist",
               )
             }
-            className="w-44"
+            className="w-40"
             icons={{
               all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-              not_added: <CircleDashed className="h-3.5 w-3.5 text-zinc-400" />,
-              library: <Library className="h-3.5 w-3.5 text-emerald-400" />,
+              on_disk: <HardDrive className="h-3.5 w-3.5 text-emerald-400" />,
+              not_on_disk: <CloudOff className="h-3.5 w-3.5 text-zinc-400" />,
               downloads: <Download className="h-3.5 w-3.5 text-sky-400" />,
               wishlist: <BellRing className="h-3.5 w-3.5 text-sky-400" />,
             }}
           >
-            <option value="all">All Status</option>
-            <option value="not_added">Not Added</option>
-            <option value="library">In Library</option>
+            <option value="all">All Storage</option>
+            <option value="on_disk">On Disk</option>
+            <option value="not_on_disk">Not on Disk</option>
             <option value="downloads">In Downloads</option>
             <option value="wishlist">Notifying</option>
           </Select>
+
+          <StatusFilterSelect
+            value={trackStatusFilter}
+            onChange={setTrackStatusFilter}
+            mediaType={mediaType}
+          />
 
           <GenreMultiSelect
             selected={selectedGenres}
@@ -408,7 +434,9 @@ export function DiscoverView({
                 }
                 onToggleWishlist={() => toggleWishlist(item)}
                 onContextMenu={(e) => {
-                  if (item.in_library_id && onLibraryContextMenu) {
+                  if (onDiscoverContextMenu) {
+                    onDiscoverContextMenu(e, item);
+                  } else if (item.in_library_id && onLibraryContextMenu) {
                     onLibraryContextMenu(e, item.in_library_id);
                   } else {
                     setContextMenu({ x: e.clientX, y: e.clientY, item });

@@ -557,6 +557,86 @@ const STATUS_MENU_ITEMS: {
   },
 ];
 
+export function TrackStatusIconBadge({
+  status,
+  wantToWatch = false,
+  plannedPriority = null,
+  tier = null,
+  untracked = false,
+  mediaType = "movie",
+  className,
+}: {
+  status?: TrackStatus | null;
+  wantToWatch?: boolean;
+  plannedPriority?: PlannedPriority | null;
+  tier?: Tier | null;
+  untracked?: boolean;
+  mediaType?: "movie" | "tv";
+  className?: string;
+}) {
+  if (tier) {
+    return <TierBadge tier={tier} compact solid className={className} />;
+  }
+
+  const activeStatus =
+    status && status !== "none" && status !== "planned" ? status : null;
+  if (activeStatus) {
+    const meta = STATUS_MENU_ITEMS.find((m) => m.key === activeStatus);
+    if (!meta) return null;
+    const label = getStatusLabel(activeStatus, mediaType);
+    return (
+      <span
+        title={label}
+        className={cn(
+          "inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-zinc-950/90 backdrop-blur-sm",
+          className,
+        )}
+      >
+        <meta.Icon className={cn("h-3 w-3", meta.iconClass)} strokeWidth={2.2} />
+      </span>
+    );
+  }
+
+  if (wantToWatch || status === "planned") {
+    const prio: PlannedPriority =
+      plannedPriority === "up_next" || plannedPriority === "high" || plannedPriority === "normal"
+        ? plannedPriority
+        : "normal";
+    const prioLabel = PLANNED_PRIORITY_CONFIG[prio].label;
+    return (
+      <span
+        title={`Planned: ${prioLabel}`}
+        className={cn(
+          "inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-zinc-950/90 text-amber-400 backdrop-blur-sm",
+          className,
+        )}
+      >
+        <PlannedPriorityIcon
+          priority={prio}
+          filled={prio === "normal"}
+          className="h-3 w-3"
+        />
+      </span>
+    );
+  }
+
+  if (untracked) {
+    return (
+      <span
+        title="Untracked"
+        className={cn(
+          "inline-flex h-5 w-5 items-center justify-center rounded-md border border-dashed border-white/25 bg-zinc-950/90 text-zinc-400 backdrop-blur-sm",
+          className,
+        )}
+      >
+        <CircleDashed className="h-3 w-3" strokeWidth={2} />
+      </span>
+    );
+  }
+
+  return null;
+}
+
 export function StatusMenu({
   value,
   mediaType,

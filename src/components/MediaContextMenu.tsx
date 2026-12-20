@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  Bell,
+  BellOff,
   CheckCheck,
   CheckSquare,
+  ExternalLink,
   EyeOff,
   FolderCheck,
   FolderOpen,
@@ -12,6 +15,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  User,
   XCircle,
 } from "lucide-react";
 import type { MediaItem, Mood, PlannedPriority, Tier, TrackStatus } from "@/types";
@@ -48,6 +52,10 @@ interface MediaContextMenuProps {
   onResetFolderPoster: (item: MediaItem) => void;
   onToggleSelect: (id: number) => void;
   onRemoveFromLibrary: (item: MediaItem) => void;
+  onOpenDetail?: (item: MediaItem) => void;
+  onOpenDirector?: (director: string) => void;
+  inWishlist?: boolean;
+  onToggleWishlist?: () => void;
 }
 
 export function MediaContextMenu({
@@ -72,6 +80,10 @@ export function MediaContextMenu({
   onResetFolderPoster,
   onToggleSelect,
   onRemoveFromLibrary,
+  onOpenDetail,
+  onOpenDirector,
+  inWishlist,
+  onToggleWishlist,
 }: MediaContextMenuProps) {
   useEffect(() => {
     const close = () => onClose();
@@ -119,8 +131,16 @@ export function MediaContextMenu({
       : item.primary_file_path;
 
   const currentStatus = item.track_status ?? "none";
+  const isLibraryItem = item.id > 0;
   const hasTrackingState =
-    currentStatus !== "none" || Boolean(item.want_to_watch) || Boolean(item.tier);
+    isLibraryItem &&
+    (currentStatus !== "none" || Boolean(item.want_to_watch) || Boolean(item.tier));
+  const primaryDirector = item.director
+    ? item.director
+        .split(",")
+        .map((d) => d.trim())
+        .filter(Boolean)[0] ?? null
+    : null;
 
   function applyTrackStatus(next: TrackStatus) {
     if (onSetTrackStatus) {
@@ -298,6 +318,20 @@ export function MediaContextMenu({
 
       {/* Action Rows */}
       <div className="space-y-0.5">
+        {onOpenDetail && (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenDetail(item);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-100 hover:bg-white/[0.06] cursor-pointer"
+          >
+            <ExternalLink className="h-3.5 w-3.5 text-[hsl(var(--primary))]" strokeWidth={1.75} />
+            <span>Open Details</span>
+          </button>
+        )}
+
         {playTarget && (
           <button
             type="button"
@@ -326,131 +360,175 @@ export function MediaContextMenu({
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={() => {
-            onChangePoster(item);
-            onClose();
-          }}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-amber-300 hover:bg-white/[0.06] cursor-pointer"
-        >
-          <ImageIcon className="h-3.5 w-3.5 text-amber-400" strokeWidth={1.75} />
-          <span>Change Poster</span>
-        </button>
+        {onToggleWishlist && (
+          <button
+            type="button"
+            onClick={() => {
+              onToggleWishlist();
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-sky-300 hover:bg-white/[0.06] cursor-pointer"
+          >
+            {inWishlist ? (
+              <BellOff className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+            ) : (
+              <Bell className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.75} />
+            )}
+            <span>{inWishlist ? "Stop Notifying" : "Notify Me"}</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={() => {
-            onFixMatch(item);
-            onClose();
-          }}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
-        >
-          <Search className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
-          <span>Fix Match</span>
-        </button>
+        {primaryDirector && onOpenDirector && (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenDirector(primaryDirector);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+          >
+            <User className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+            <span className="truncate">View {primaryDirector}</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={() => {
-            onRematchAuto(item);
-            onClose();
-          }}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
-        >
-          <RefreshCw className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
-          <span>Re-scan & Match</span>
-        </button>
+        {isLibraryItem && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                onChangePoster(item);
+                onClose();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-amber-300 hover:bg-white/[0.06] cursor-pointer"
+            >
+              <ImageIcon className="h-3.5 w-3.5 text-amber-400" strokeWidth={1.75} />
+              <span>Change Poster</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onFixMatch(item);
+                onClose();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+            >
+              <Search className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+              <span>Fix Match</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onRematchAuto(item);
+                onClose();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+              <span>Re-scan & Match</span>
+            </button>
+          </>
+        )}
       </div>
 
       {/* Local File & Selection Actions */}
-      <div className="my-1.5 border-t border-white/10" />
-      <div className="space-y-0.5">
-        {playTarget && (
-          <button
-            type="button"
-            onClick={() => {
-              onOpenExplorer(playTarget);
-              onClose();
-            }}
-            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
-          >
-            <FolderOpen className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
-            <span>Show in Explorer</span>
-          </button>
-        )}
+      {isLibraryItem && (
+        <>
+          <div className="my-1.5 border-t border-white/10" />
+          <div className="space-y-0.5">
+            {playTarget && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenExplorer(playTarget);
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+                <span>Show in Explorer</span>
+              </button>
+            )}
 
-        {item.poster_local_path && playTarget && (
-          <button
-            type="button"
-            onClick={() => {
-              onApplyFolderPoster(item);
-              onClose();
-            }}
-            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
-          >
-            <FolderCheck className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.75} />
-            <span>Apply Folder Poster</span>
-          </button>
-        )}
+            {item.poster_local_path && playTarget && (
+              <button
+                type="button"
+                onClick={() => {
+                  onApplyFolderPoster(item);
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+              >
+                <FolderCheck className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.75} />
+                <span>Apply Folder Poster</span>
+              </button>
+            )}
 
-        {playTarget && (
-          <button
-            type="button"
-            onClick={() => {
-              onResetFolderPoster(item);
-              onClose();
-            }}
-            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
-          >
-            <RotateCcw className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
-            <span>Reset Folder Icon</span>
-          </button>
-        )}
+            {playTarget && (
+              <button
+                type="button"
+                onClick={() => {
+                  onResetFolderPoster(item);
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+                <span>Reset Folder Icon</span>
+              </button>
+            )}
 
-        <button
-          type="button"
-          onClick={() => {
-            onToggleSelect(item.id);
-            onClose();
-          }}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
-        >
-          <CheckSquare className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
-          <span>{selected ? "Deselect" : "Select"}</span>
-        </button>
-      </div>
+            <button
+              type="button"
+              onClick={() => {
+                onToggleSelect(item.id);
+                onClose();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+            >
+              <CheckSquare className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+              <span>{selected ? "Deselect" : "Select"}</span>
+            </button>
+          </div>
+        </>
+      )}
 
       {/* Danger Zone: Separated Tracking vs. Local File Actions */}
-      <div className="my-1.5 border-t border-white/10" />
-      <div className="space-y-0.5">
-        {hasTrackingState && onClearTracking && (
-          <button
-            type="button"
-            onClick={() => {
-              onClearTracking(item);
-              onClose();
-            }}
-            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-          >
-            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>Remove from Tracking</span>
-          </button>
-        )}
-        {playTarget && (
-          <button
-            type="button"
-            onClick={() => {
-              onRemoveFromLibrary(item);
-              onClose();
-            }}
-            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200 cursor-pointer"
-          >
-            <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>Ignore Local File(s)</span>
-          </button>
-        )}
-      </div>
+      {(hasTrackingState && onClearTracking) || (isLibraryItem && playTarget) ? (
+        <>
+          <div className="my-1.5 border-t border-white/10" />
+          <div className="space-y-0.5">
+            {hasTrackingState && onClearTracking && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClearTracking(item);
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Remove from Tracking</span>
+              </button>
+            )}
+            {isLibraryItem && playTarget && (
+              <button
+                type="button"
+                onClick={() => {
+                  onRemoveFromLibrary(item);
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200 cursor-pointer"
+              >
+                <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Ignore Local File(s)</span>
+              </button>
+            )}
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }

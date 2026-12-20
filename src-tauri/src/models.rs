@@ -621,6 +621,11 @@ pub struct DiscoverItem {
     pub poster_url: Option<String>,
     pub imdb_id: Option<String>,
     pub in_library_id: Option<i64>,
+    pub on_disk: bool,
+    pub track_status: Option<String>,
+    pub want_to_watch: bool,
+    pub planned_priority: Option<String>,
+    pub tier: Option<String>,
     pub in_wishlist: bool,
 }
 

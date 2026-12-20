@@ -4,7 +4,6 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   Bell,
   BellRing,
-  Bookmark,
   Check,
   CheckCircle2,
   CircleDashed,
@@ -253,7 +252,12 @@ export function MediaDetailView({
     );
     return match?.media_item_id ?? null;
   }, [qbtTorrents, discoverTarget]);
-  const effectiveMediaId = mediaId ?? discoverTarget?.inLibraryId ?? torrentLibraryId ?? null;
+  const [trackedLibraryId, setTrackedLibraryId] = useState<number | null>(null);
+  useEffect(() => {
+    setTrackedLibraryId(null);
+  }, [mediaId, discoverTarget?.tmdbId, discoverTarget?.mediaType]);
+  const effectiveMediaId =
+    mediaId ?? discoverTarget?.inLibraryId ?? trackedLibraryId ?? torrentLibraryId ?? null;
   const downloadSectionRef = useRef<HTMLDivElement>(null);
   const [activeSectionTab, setActiveSectionTab] = useState<"episodes" | "active" | "downloads" | "subtitles">(
     mediaId !== null || discoverTarget?.inLibraryId != null || discoverTarget?.mediaType === "tv"
@@ -1710,12 +1714,32 @@ export function MediaDetailView({
                   ) : (
                     tmdbId !== null && (
                       <>
-                        <Button
-                          variant="outline"
-                          size="default"
-                          className="h-9 px-3.5"
-                          onClick={async () => {
-                            await api.trackDiscoverTitle({
+                        <StatusMenu
+                          value="none"
+                          mediaType={mediaType}
+                          onChange={async (next: TrackStatus) => {
+                            if (next === "none") return;
+                            const newId = await api.trackDiscoverTitle({
+                              tmdbId,
+                              mediaType,
+                              title,
+                              year,
+                              overview,
+                              status: next,
+                            });
+                            setTrackedLibraryId(newId);
+                            await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+                            await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+                            await queryClient.invalidateQueries({ queryKey: ["media-detail", newId] });
+                          }}
+                        />
+
+                        <PlannedPriorityMenu
+                          isPlanned={false}
+                          priority={null}
+                          onSelect={async (prio: PlannedPriority | null) => {
+                            if (prio === null) return;
+                            const newId = await api.trackDiscoverTitle({
                               tmdbId,
                               mediaType,
                               title,
@@ -1723,43 +1747,39 @@ export function MediaDetailView({
                               overview,
                               wantToWatch: true,
                               status: "planned",
+                              plannedPriority: prio,
                             });
+                            setTrackedLibraryId(newId);
                             await queryClient.invalidateQueries({ queryKey: ["media-list"] });
                             await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
-                            showToast(`Added "${title}" to Want to Watch`);
+                            await queryClient.invalidateQueries({ queryKey: ["media-detail", newId] });
                           }}
-                        >
-                          <Bookmark className="h-4 w-4" />
-                          Want to Watch
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="default"
-                          className="h-9 px-3.5"
-                          onClick={async () => {
-                            await api.trackDiscoverTitle({
+                        />
+
+                        <TierMenu
+                          value={null}
+                          onChange={async (next: Tier | null) => {
+                            if (next === null) return;
+                            const newId = await api.trackDiscoverTitle({
                               tmdbId,
                               mediaType,
                               title,
                               year,
                               overview,
                               status: "completed",
+                              tier: next,
                             });
+                            setTrackedLibraryId(newId);
                             await queryClient.invalidateQueries({ queryKey: ["media-list"] });
                             await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
-                            showToast(
-                              `Marked "${title}" as ${mediaType === "tv" ? "Completed" : "Watched"}`,
-                            );
+                            await queryClient.invalidateQueries({ queryKey: ["media-detail", newId] });
                           }}
-                        >
-                          <Eye className="h-4 w-4" />
-                          {mediaType === "tv" ? "Mark Completed" : "Mark Watched"}
-                        </Button>
+                        />
                       </>
                     )
                   )}
 
-                  {tmdbId !== null && (mediaType === "tv" || !isInLibrary) && (
+                  {tmdbId !== null && (mediaType === "tv" || !item || item.file_count === 0) && (
                     <Button
                       variant={isInWishlist ? "secondary" : "outline"}
                       size="default"
