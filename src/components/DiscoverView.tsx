@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Loader2, Search, Settings, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, Settings, X } from "lucide-react";
 import { api } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
+import { MediaGridSkeleton } from "@/components/ui/skeleton";
 import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -353,10 +354,7 @@ export function DiscoverView({
           </Button>
         </div>
       ) : isLoading ? (
-        <div className="flex items-center justify-center gap-2 py-20 text-sm text-[hsl(var(--muted-foreground))]">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Searching TMDB...
-        </div>
+        <MediaGridSkeleton count={18} />
       ) : filteredItems.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-10 text-center text-sm text-[hsl(var(--muted-foreground))]">
           No Movies or TV Shows found matching your search.

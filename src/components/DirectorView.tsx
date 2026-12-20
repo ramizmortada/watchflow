@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  Loader2,
   MapPin,
   Search,
   User,
@@ -14,6 +13,7 @@ import {
 import { api, localImageUrl } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
+import { MediaDetailSkeleton } from "@/components/ui/skeleton";
 import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -300,12 +300,7 @@ export function DirectorView({
   };
 
   if (isLoading) {
-    return (
-      <div className="flex h-64 items-center justify-center gap-2 text-sm text-[hsl(var(--muted-foreground))]">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        Loading {directorName} on TMDB...
-      </div>
-    );
+    return <MediaDetailSkeleton />;
   }
 
   if (isError || !profile) {

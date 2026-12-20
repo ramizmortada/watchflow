@@ -13,6 +13,7 @@ import {
 import { api, localImageUrl } from "../lib/api";
 import type { AppSettings, DiscoverDetailTarget, WantToDownloadItem } from "../types";
 import { MediaCard, mediaFromWishlistItem } from "./MediaCard";
+import { MediaGridSkeleton } from "./ui/skeleton";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
@@ -240,10 +241,7 @@ export function WantToDownloadView({
 
       {/* Content */}
       {isLoading ? (
-        <div className="flex items-center justify-center gap-2 py-20 text-sm text-zinc-400">
-          <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
-          Loading Notifying list...
-        </div>
+        <MediaGridSkeleton count={12} />
       ) : isError ? (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
           Failed to load wishlist:{" "}

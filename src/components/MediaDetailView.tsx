@@ -54,6 +54,7 @@ import type {
 import { PlannedPriorityMenu, StatusMenu, TierMenu } from "@/components/ui/tier-badge";
 import { EntryComposerDialog } from "@/components/EntryComposerDialog";
 import { MediaLogsSection } from "@/components/MediaLogsSection";
+import { MediaDetailSkeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
@@ -1126,11 +1127,7 @@ export function MediaDetailView({
   }, [seasons, tmdbSeasons, files]);
 
   if (effectiveMediaId !== null && (isLoading || !data)) {
-    return (
-      <div className="flex h-64 items-center justify-center text-sm text-[hsl(var(--muted-foreground))]">
-        Loading details...
-      </div>
-    );
+    return <MediaDetailSkeleton />;
   }
 
   async function refresh() {

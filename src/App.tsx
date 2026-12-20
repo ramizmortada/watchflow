@@ -90,6 +90,7 @@ import {
   type StorageFilter,
 } from "@/components/ui/storage-filter-select";
 import { MediaCard, mediaFromLibraryItem } from "@/components/MediaCard";
+import { MediaGridSkeleton } from "@/components/ui/skeleton";
 import {
   MediaTable,
   sortMediaItems,
@@ -2658,13 +2659,7 @@ export function App() {
                   : "overflow-y-auto scroll-gutter-stable p-6",
           )}
         >
-          <Suspense
-            fallback={
-              <div className="flex flex-1 items-center justify-center py-20 text-sm text-[hsl(var(--muted-foreground))]">
-                Loading…
-              </div>
-            }
-          >
+          <Suspense fallback={<MediaGridSkeleton count={12} showSectionTitle />}>
           {selectedId !== null || discoverDetailTarget !== null ? (
             <MediaDetailView
               mediaId={selectedId}
@@ -2762,7 +2757,9 @@ export function App() {
           directorTarget === null &&
           tab === "home" ? (
             <div className="space-y-8 pb-12">
-              {allItems.length === 0 ? (
+              {isLoading && allItems.length === 0 ? (
+                <MediaGridSkeleton count={12} showSectionTitle />
+              ) : allItems.length === 0 ? (
                 <div className="mx-auto mt-12 max-w-xl rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-8 space-y-6">
                   <div className="text-center space-y-2">
                     <img
@@ -3015,7 +3012,10 @@ export function App() {
                 </>
               )}
             </div>
-          ) : (
+          ) : selectedId === null &&
+            discoverDetailTarget === null &&
+            directorTarget === null &&
+            tab === "library" ? (
             /* Unified Library View */
             <div
               className={cn(
@@ -3309,9 +3309,7 @@ export function App() {
               </div>
 
               {isLoading ? (
-                <div className="py-16 text-center text-sm text-[hsl(var(--muted-foreground))]">
-                  Loading library
-                </div>
+                <MediaGridSkeleton count={18} />
               ) : sortedItems.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] py-16 text-center text-sm text-[hsl(var(--muted-foreground))]">
                   <p>No items match your current filters</p>
@@ -3425,7 +3423,7 @@ export function App() {
                 </div>
               )}
             </div>
-          )}
+          ) : null}
         </main>
       </div>
 
