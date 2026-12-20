@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
+  Ban,
   Bell,
   BellRing,
   Bookmark,
@@ -21,6 +22,8 @@ import {
   Layers,
   Loader2,
   Pause,
+  PauseCircle,
+  PenSquare,
   Play,
   Radio,
   RefreshCw,
@@ -36,16 +39,25 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import {
+  getStatusLabel,
+} from "@/lib/mediaStatus";
 import type {
   DiscoverDetailTarget,
   MediaFile,
+  PlannedPriority,
   StreamBufferStatus,
   StreamSession,
   SubtitleOption,
+  Tier,
   TorrentItem,
   TorrentMetadataPreview,
+  TrackStatus,
   UnifiedTorrentOption,
 } from "@/types";
+import { PlannedPriorityMenu, TierMenu } from "@/components/ui/tier-badge";
+import { EntryComposerDialog } from "@/components/EntryComposerDialog";
+import { MediaLogsSection } from "@/components/MediaLogsSection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
@@ -180,39 +192,6 @@ interface MediaDetailViewProps {
   onFilterByGenre: (genre: string) => void;
 }
 
-const DETAIL_STATUS_TABS = [
-  {
-    id: "to_watch" as const,
-    label: "To Watch",
-    Icon: Bookmark,
-    activeClass: "border-amber-500/30 bg-amber-500/15 text-amber-400",
-  },
-  {
-    id: "rewatch" as const,
-    label: "To Rewatch",
-    Icon: RotateCcw,
-    activeClass: "border-violet-500/30 bg-violet-500/15 text-violet-400",
-  },
-  {
-    id: "watching" as const,
-    label: "Watching",
-    Icon: Play,
-    activeClass: "border-sky-500/30 bg-sky-500/15 text-sky-400",
-  },
-  {
-    id: "watched" as const,
-    label: "Watched",
-    Icon: Eye,
-    activeClass: "border-[#4cc38a]/30 bg-[#4cc38a]/15 text-[#4cc38a]",
-  },
-  {
-    id: "untracked" as const,
-    label: "Untracked",
-    Icon: CircleDashed,
-    activeClass: "border-white/15 bg-white/10 text-[hsl(var(--foreground))]",
-  },
-];
-
 const DETAIL_MOOD_TABS = [
   {
     id: "light" as const,
@@ -295,6 +274,7 @@ export function MediaDetailView({
 
   const [fixMatchOpen, setFixMatchOpen] = useState(false);
   const [changePosterOpen, setChangePosterOpen] = useState(false);
+  const [logComposerOpen, setLogComposerOpen] = useState(false);
   const [activeSeason, setActiveSeason] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [showDownloadOptions, setShowDownloadOptions] = useState(false);
@@ -526,6 +506,20 @@ export function MediaDetailView({
     enabled: mediaType === "tv" && tmdbId !== null && tmdbId > 0 && currentSeason > 0,
     staleTime: 10 * 60 * 1000,
   });
+
+  const { data: watchedEpisodes = [] } = useQuery({
+    queryKey: ["watched-episodes", effectiveMediaId],
+    queryFn: () => api.getWatchedEpisodes(effectiveMediaId!),
+    enabled: mediaType === "tv" && effectiveMediaId !== null,
+  });
+
+  const watchedEpSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const we of watchedEpisodes) {
+      s.add(`${we.season_number}:${we.episode_number}`);
+    }
+    return s;
+  }, [watchedEpisodes]);
 
   // Wishlist state
   const { data: wishlist = [] } = useQuery({
@@ -1131,9 +1125,69 @@ export function MediaDetailView({
   async function refresh() {
     if (effectiveMediaId !== null) {
       await queryClient.invalidateQueries({ queryKey: ["media-detail", effectiveMediaId] });
+      await queryClient.invalidateQueries({ queryKey: ["watched-episodes", effectiveMediaId] });
     }
     await queryClient.invalidateQueries({ queryKey: ["media-list"] });
     await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+  }
+
+  async function ensureTrackedMediaId(): Promise<number | null> {
+    if (effectiveMediaId !== null) return effectiveMediaId;
+    if (tmdbId === null) return null;
+    const id = await api.trackDiscoverTitle({
+      tmdbId,
+      mediaType,
+      title,
+      year,
+      overview,
+    });
+    await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+    await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+    return id;
+  }
+
+  async function handleToggleShowEpisode(
+    seasonNumber: number,
+    episodeNumber: number,
+    episodeTitle?: string | null,
+    epRuntime?: number | null,
+  ) {
+    const targetId = await ensureTrackedMediaId();
+    if (targetId === null) return;
+    await api.toggleEpisodeWatched({
+      mediaItemId: targetId,
+      seasonNumber,
+      episodeNumber,
+      episodeTitle: episodeTitle ?? null,
+      runtime: epRuntime ?? null,
+    });
+    await queryClient.invalidateQueries({ queryKey: ["watched-episodes", targetId] });
+    await queryClient.invalidateQueries({ queryKey: ["media-detail", targetId] });
+    await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+  }
+
+  async function handleMarkSeasonWatched(watched: boolean) {
+    if (tmdbEpisodes.length === 0) return;
+    const targetId = await ensureTrackedMediaId();
+    if (targetId === null) return;
+    await api.markSeasonWatched({
+      mediaItemId: targetId,
+      seasonNumber: currentSeason,
+      episodes: tmdbEpisodes.map((ep) => ({
+        episode_number: ep.episode_number,
+        episode_title: ep.name,
+        runtime: ep.runtime,
+      })),
+      watched,
+    });
+    await queryClient.invalidateQueries({ queryKey: ["watched-episodes", targetId] });
+    await queryClient.invalidateQueries({ queryKey: ["media-detail", targetId] });
+    await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+    showToast(
+      watched
+        ? `Marked Season ${currentSeason} as watched`
+        : `Unmarked Season ${currentSeason}`,
+    );
   }
 
   async function handlePlay(path: string) {
@@ -1581,60 +1635,154 @@ export function MediaDetailView({
               )}
 
               {/* Actions */}
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                {item && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Select
-                      value={item.watch_status}
-                      onChange={async (e) => {
-                        const next = e.target.value;
-                        if (next === item.watch_status) return;
-                        await api.setWatchStatus(item.id, next);
-                        await refresh();
-                      }}
-                      className="w-40"
-                      icons={{
-                        to_watch: <Bookmark className="h-3.5 w-3.5 text-amber-400" />,
-                        rewatch: <RotateCcw className="h-3.5 w-3.5 text-violet-400" />,
-                        watching: <Play className="h-3.5 w-3.5 text-sky-400" />,
-                        watched: <Eye className="h-3.5 w-3.5 text-[#4cc38a]" />,
-                        untracked: <CircleDashed className="h-3.5 w-3.5 text-zinc-400" />,
-                      }}
-                    >
-                      {DETAIL_STATUS_TABS.map(({ id, label }) => (
-                        <option key={id} value={id}>
-                          {label}
-                        </option>
-                      ))}
-                    </Select>
+              <div className="flex flex-col gap-2.5 pt-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {item ? (
+                    <>
+                      <Select
+                        value={item.track_status ?? "none"}
+                        onChange={async (e) => {
+                          const next = e.target.value as TrackStatus;
+                          if (next === (item.track_status ?? "none")) return;
+                          await api.setMediaStatus(item.id, next);
+                          await refresh();
+                        }}
+                        className="w-40"
+                        icons={{
+                          in_progress: <Play className="h-3.5 w-3.5 text-sky-400" />,
+                          completed: <Eye className="h-3.5 w-3.5 text-[#4cc38a]" />,
+                          on_hold: <PauseCircle className="h-3.5 w-3.5 text-violet-400" />,
+                          dropped: <Ban className="h-3.5 w-3.5 text-rose-400" />,
+                          planned: <Bookmark className="h-3.5 w-3.5 text-amber-400" />,
+                          none: <CircleDashed className="h-3.5 w-3.5 text-zinc-400" />,
+                        }}
+                      >
+                        {(["none", "in_progress", "completed", "on_hold", "dropped"] as TrackStatus[]).map(
+                          (st) => (
+                            <option key={st} value={st}>
+                              {getStatusLabel(st, item.media_type)}
+                            </option>
+                          ),
+                        )}
+                      </Select>
 
-                    <Select
-                      value={item.mood}
-                      onChange={async (e) => {
-                        const next = e.target.value;
-                        if (next === item.mood) return;
-                        await api.setMood(item.id, next);
-                        await refresh();
-                      }}
-                      className="w-44"
-                      icons={{
-                        light: <Sun className="h-3.5 w-3.5 text-amber-300" />,
-                        heavy: <CloudRain className="h-3.5 w-3.5 text-blue-400" />,
-                        intense: <Flame className="h-3.5 w-3.5 text-rose-400" />,
-                        curious: <Compass className="h-3.5 w-3.5 text-teal-400" />,
-                        uncategorized: <CircleDashed className="h-3.5 w-3.5 text-zinc-400" />,
-                      }}
-                    >
-                      {DETAIL_MOOD_TABS.map(({ id, label }) => (
-                        <option key={id} value={id}>
-                          {label}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                )}
+                      <PlannedPriorityMenu
+                        isPlanned={Boolean(item.want_to_watch || item.track_status === "planned")}
+                        priority={item.planned_priority}
+                        onSelect={async (prio: PlannedPriority | null) => {
+                          if (prio === null) {
+                            await api.toggleWantToWatch(item.id, null);
+                          } else {
+                            await api.setPlannedPriority(item.id, prio);
+                          }
+                          await refresh();
+                        }}
+                      />
 
-                {tmdbId !== null && (mediaType === "tv" || !isInLibrary) && (
+                      <TierMenu
+                        value={item.tier ?? null}
+                        onChange={async (next: Tier | null) => {
+                          await api.setMediaTier(item.id, next);
+                          await refresh();
+                        }}
+                      />
+
+                      <Button
+                        variant="outline"
+                        size="default"
+                        className="h-9 gap-1.5 border-emerald-500/30 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+                        onClick={() => setLogComposerOpen(true)}
+                      >
+                        <PenSquare className="h-3.5 w-3.5" />
+                        Log / Review
+                      </Button>
+
+                      {item.file_count === 0 && (
+                        <span className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 text-xs font-medium text-zinc-300">
+                          <HardDrive className="h-3.5 w-3.5 opacity-70" />
+                          Not on disk
+                        </span>
+                      )}
+
+                      {appSettings?.show_mood_filter && (
+                        <Select
+                          value={item.mood}
+                          onChange={async (e) => {
+                            const next = e.target.value;
+                            if (next === item.mood) return;
+                            await api.setMood(item.id, next);
+                            await refresh();
+                          }}
+                          className="w-44"
+                          icons={{
+                            light: <Sun className="h-3.5 w-3.5 text-amber-300" />,
+                            heavy: <CloudRain className="h-3.5 w-3.5 text-blue-400" />,
+                            intense: <Flame className="h-3.5 w-3.5 text-rose-400" />,
+                            curious: <Compass className="h-3.5 w-3.5 text-teal-400" />,
+                            uncategorized: <CircleDashed className="h-3.5 w-3.5 text-zinc-400" />,
+                          }}
+                        >
+                          {DETAIL_MOOD_TABS.map(({ id, label }) => (
+                            <option key={id} value={id}>
+                              {label}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </>
+                  ) : (
+                    tmdbId !== null && (
+                      <>
+                        <Button
+                          variant="outline"
+                          size="default"
+                          className="h-9 px-3.5"
+                          onClick={async () => {
+                            await api.trackDiscoverTitle({
+                              tmdbId,
+                              mediaType,
+                              title,
+                              year,
+                              overview,
+                              wantToWatch: true,
+                              status: "planned",
+                            });
+                            await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+                            await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+                            showToast(`Added "${title}" to Want to Watch`);
+                          }}
+                        >
+                          <Bookmark className="h-4 w-4" />
+                          Want to Watch
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="default"
+                          className="h-9 px-3.5"
+                          onClick={async () => {
+                            await api.trackDiscoverTitle({
+                              tmdbId,
+                              mediaType,
+                              title,
+                              year,
+                              overview,
+                              status: "completed",
+                            });
+                            await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+                            await queryClient.invalidateQueries({ queryKey: ["discover-availability"] });
+                            showToast(
+                              `Marked "${title}" as ${mediaType === "tv" ? "Completed" : "Watched"}`,
+                            );
+                          }}
+                        >
+                          <Eye className="h-4 w-4" />
+                          {mediaType === "tv" ? "Mark Completed" : "Mark Watched"}
+                        </Button>
+                      </>
+                    )
+                  )}
+
+                  {tmdbId !== null && (mediaType === "tv" || !isInLibrary) && (
                     <Button
                       variant={isInWishlist ? "secondary" : "outline"}
                       size="default"
@@ -1658,6 +1806,8 @@ export function MediaDetailView({
                           : "Notify Me"}
                     </Button>
                   )}
+                </div>
+
               </div>
 
               {actionError && (
@@ -1776,6 +1926,29 @@ export function MediaDetailView({
                 })}
               />
             )}
+            {mediaType === "tv" && tmdbEpisodes.length > 0 && (() => {
+              const seasonWatchedCount = tmdbEpisodes.filter((ep) =>
+                watchedEpSet.has(`${currentSeason}:${ep.episode_number}`),
+              ).length;
+              const allSeasonWatched = seasonWatchedCount >= tmdbEpisodes.length;
+              return (
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                    {seasonWatchedCount}/{tmdbEpisodes.length} watched
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1.5 text-xs"
+                    onClick={() => handleMarkSeasonWatched(!allSeasonWatched)}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    {allSeasonWatched ? "Unmark Season" : "Mark Season Watched"}
+                  </Button>
+                </div>
+              );
+            })()}
           </div>
 
           {mediaType === "tv" && loadingEpisodes && tmdbEpisodes.length === 0 && extraLocalFiles.length === 0 ? (
@@ -1791,6 +1964,10 @@ export function MediaDetailView({
                     ep.episode_number,
                   ).padStart(2, "0")}`;
 
+                  const epWatched = watchedEpSet.has(
+                    `${ep.season_number}:${ep.episode_number}`,
+                  );
+
                   if (file) {
                     const cardTitle = file.episode_title || ep.name || file.file_name;
                     const showSubtitle = cardTitle !== file.file_name;
@@ -1804,7 +1981,7 @@ export function MediaDetailView({
                         key={`ep-${ep.episode_number}-file-${file.id}`}
                         className={cn(
                           "group flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] transition-[border-color,opacity] duration-150 hover:border-white/20",
-                          file.watched && "opacity-55 hover:opacity-95",
+                          epWatched && "opacity-55 hover:opacity-95",
                         )}
                       >
                         <div className="relative">
@@ -1815,18 +1992,23 @@ export function MediaDetailView({
                             onPlay={() => handlePlay(file.file_path)}
                           />
                           <Tooltip
-                            content={file.watched ? "Mark Unwatched" : "Mark Watched"}
+                            content={epWatched ? "Mark Unwatched" : "Mark Watched"}
                             side="top"
                           >
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleToggleEpisode(file.id, file.watched);
+                                handleToggleShowEpisode(
+                                  ep.season_number,
+                                  ep.episode_number,
+                                  ep.name,
+                                  ep.runtime,
+                                );
                               }}
                               className={cn(
                                 "absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-sm transition-colors cursor-pointer",
-                                file.watched
+                                epWatched
                                   ? "border-emerald-400/50 bg-emerald-500/25 text-emerald-300"
                                   : "border-white/15 bg-black/60 text-zinc-300 hover:bg-black/80 hover:text-white",
                               )}
@@ -1924,7 +2106,10 @@ export function MediaDetailView({
                       onClick={() =>
                         handleJumpToEpisodeDownload(ep.season_number, ep.episode_number)
                       }
-                      className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 transition hover:border-white/20"
+                      className={cn(
+                        "group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 transition hover:border-white/20",
+                        epWatched && "opacity-55 hover:opacity-95",
+                      )}
                     >
                       <div className="relative aspect-video w-full overflow-hidden bg-zinc-900">
                         {ep.still_url || backdropUrl ? (
@@ -1945,6 +2130,31 @@ export function MediaDetailView({
                             Download {epCode}
                           </span>
                         </div>
+                        <Tooltip
+                          content={epWatched ? "Mark Unwatched" : "Mark Watched"}
+                          side="top"
+                        >
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleShowEpisode(
+                                ep.season_number,
+                                ep.episode_number,
+                                ep.name,
+                                ep.runtime,
+                              );
+                            }}
+                            className={cn(
+                              "absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-sm transition-colors cursor-pointer",
+                              epWatched
+                                ? "border-emerald-400/50 bg-emerald-500/25 text-emerald-300"
+                                : "border-white/15 bg-black/60 text-zinc-300 hover:bg-black/80 hover:text-white",
+                            )}
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </button>
+                        </Tooltip>
                         <Badge
                           variant="outline"
                           className="pointer-events-none absolute right-2 top-2 z-10 border-white/15 bg-black/70 text-white backdrop-blur-sm"
@@ -3136,7 +3346,40 @@ export function MediaDetailView({
         onAddPaused={() => handleAddTorrent(true)}
       />
 
+      {item && (
+        <MediaLogsSection
+          mediaItemId={item.id}
+          mediaType={item.media_type === "tv" ? "tv" : "movie"}
+          title={item.title}
+          year={item.year}
+          posterLocalPath={item.poster_local_path}
+          currentStatus={item.track_status}
+          currentTier={item.tier}
+          onChanged={() => refresh()}
+        />
+      )}
+
       </div>
+      {item && (
+        <EntryComposerDialog
+          open={logComposerOpen}
+          onOpenChange={setLogComposerOpen}
+          target={{
+            mediaItemId: item.id,
+            mediaType: item.media_type === "tv" ? "tv" : "movie",
+            title: item.title,
+            year: item.year,
+            posterLocalPath: item.poster_local_path,
+            currentStatus: item.track_status,
+            currentTier: item.tier,
+          }}
+          onSaved={() => {
+            refresh();
+            showToast("Entry saved to Diary");
+          }}
+        />
+      )}
+
       <Toast message={toastMessage} />
     </div>
   );

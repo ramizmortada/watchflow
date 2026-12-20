@@ -8,7 +8,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] hover:bg-[hsl(var(--primary))]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]",
+          "border border-[hsl(var(--primary))]/30 bg-[hsl(var(--primary))]/15 text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary))]/25 font-medium",
         secondary:
           "bg-[hsl(var(--secondary))] text-[hsl(var(--secondary-foreground))] hover:bg-[hsl(var(--secondary))]/80 border border-[hsl(var(--border))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]",
         outline:
@@ -16,7 +16,7 @@ const buttonVariants = cva(
         ghost:
           "hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--accent-foreground))]",
         destructive:
-          "bg-[hsl(var(--destructive))] text-[hsl(var(--destructive-foreground))] hover:bg-[hsl(var(--destructive))]/90",
+          "border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 font-medium",
       },
       size: {
         default: "h-9 px-4 py-2",

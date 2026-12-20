@@ -31,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Toast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
+import { SettingsDataTab } from "@/components/SettingsDataTab";
 import type { ScanResult } from "@/types";
 
 interface SettingsViewProps {
@@ -138,6 +139,8 @@ export function SettingsView({
   const [notificationQuality, setNotificationQuality] = useState<
     "any" | "720p+" | "1080p+" | "1080p" | "2160p" | "720p"
   >("any");
+  const [showMoodFilter, setShowMoodFilter] = useState(false);
+  const [autoNotifyUpNext, setAutoNotifyUpNext] = useState(false);
   const [activeSection, setActiveSection] = useState<string>("settings-folders");
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -205,6 +208,8 @@ export function SettingsView({
           ? settings.notification_quality
           : "any";
       setNotificationQuality(nq);
+      setShowMoodFilter(Boolean(settings.show_mood_filter));
+      setAutoNotifyUpNext(Boolean(settings.auto_notify_up_next));
       lastNotificationQualityRef.current = nq;
       lastSavedJsonRef.current = JSON.stringify({
         tmdb_api_key: settings.tmdb_api_key,
@@ -242,6 +247,8 @@ export function SettingsView({
           settings.subtitle_download_mode === "fallback" ? "fallback" : "both",
         subdl_api_key: settings.subdl_api_key || "",
         notification_quality: nq,
+        show_mood_filter: Boolean(settings.show_mood_filter),
+        auto_notify_up_next: Boolean(settings.auto_notify_up_next),
       });
     }
   }, [settings]);
@@ -279,6 +286,8 @@ export function SettingsView({
       subtitle_download_mode: subtitleDownloadMode,
       subdl_api_key: subdlApiKey,
       notification_quality: notificationQuality,
+      show_mood_filter: showMoodFilter,
+      auto_notify_up_next: autoNotifyUpNext,
     }),
     [
       tmdbKey,
@@ -306,6 +315,8 @@ export function SettingsView({
       subtitleDownloadMode,
       subdlApiKey,
       notificationQuality,
+      showMoodFilter,
+      autoNotifyUpNext,
     ],
   );
 
@@ -793,6 +804,78 @@ export function SettingsView({
             <span
               className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
                 autoApplyFolderPosters ? "translate-x-4" : "translate-x-0.5"
+              }`}
+            />
+          </span>
+        </div>
+
+        <div
+          role="switch"
+          aria-checked={showMoodFilter}
+          tabIndex={0}
+          onClick={() => setShowMoodFilter((v) => !v)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setShowMoodFilter((v) => !v);
+            }
+          }}
+          className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 cursor-pointer"
+        >
+          <div className="space-y-0.5">
+            <div className="text-sm font-medium">
+              Show Mood Filter
+            </div>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Optional legacy 4-mood filter (Light, Heavy, Intense, Curious). Off by default in favor of 5-tier ratings and Custom Lists.
+            </p>
+          </div>
+          <span
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+              showMoodFilter
+                ? "bg-[hsl(var(--primary))]"
+                : "bg-zinc-700"
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                showMoodFilter ? "translate-x-4" : "translate-x-0.5"
+              }`}
+            />
+          </span>
+        </div>
+
+        <div
+          role="switch"
+          aria-checked={autoNotifyUpNext}
+          tabIndex={0}
+          onClick={() => setAutoNotifyUpNext((v) => !v)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setAutoNotifyUpNext((v) => !v);
+            }
+          }}
+          className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 cursor-pointer"
+        >
+          <div className="space-y-0.5">
+            <div className="text-sm font-medium">
+              Auto-notify when priority is Up Next
+            </div>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Automatically add titles marked as Up Next priority to Notifying release alerts.
+            </p>
+          </div>
+          <span
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+              autoNotifyUpNext
+                ? "bg-[hsl(var(--primary))]"
+                : "bg-zinc-700"
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                autoNotifyUpNext ? "translate-x-4" : "translate-x-0.5"
               }`}
             />
           </span>
@@ -1465,6 +1548,8 @@ export function SettingsView({
           </Button>
         </div>
       </div>
+
+      <SettingsDataTab onNotify={(msg) => setMessage(msg)} />
 
       {/* Footer Credit */}
       <div className="pt-2 text-center text-xs text-[hsl(var(--muted-foreground))]">

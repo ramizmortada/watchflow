@@ -4,15 +4,19 @@ import {
   ArrowUpDown,
   Bookmark,
   Check,
-  CircleDashed,
-  Eye,
+  CheckCheck,
+  EyeOff,
   Film,
+  HardDrive,
+  Pause,
   Play,
-  RotateCcw,
   Tv,
+  XCircle,
 } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
-import type { MediaItem } from "@/types";
+import { getStatusLabel } from "@/lib/mediaStatus";
+import type { MediaItem, TrackStatus } from "@/types";
+import { PlannedPriorityIcon, TierBadge } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatDuration } from "@/lib/utils";
 
@@ -51,38 +55,38 @@ interface MediaTableProps {
   onSelectGenre?: (genre: string) => void;
 }
 
-const STATUS_META: Record<
-  MediaItem["watch_status"],
-  { label: string; order: number; Icon: typeof Eye; className: string }
+const TRACK_STATUS_META: Record<
+  TrackStatus,
+  { order: number; Icon: typeof CheckCheck; className: string }
 > = {
-  to_watch: {
-    label: "To Watch",
+  planned: {
     order: 0,
     Icon: Bookmark,
     className: "text-amber-400 bg-amber-500/10 border-amber-500/20",
   },
-  rewatch: {
-    label: "To Rewatch",
+  in_progress: {
     order: 1,
-    Icon: RotateCcw,
-    className: "text-violet-400 bg-violet-500/10 border-violet-500/20",
-  },
-  watching: {
-    label: "Watching",
-    order: 2,
     Icon: Play,
     className: "text-sky-400 bg-sky-500/10 border-sky-500/20",
   },
-  watched: {
-    label: "Watched",
-    order: 3,
-    Icon: Eye,
+  completed: {
+    order: 2,
+    Icon: CheckCheck,
     className: "text-[#4cc38a] bg-[#4cc38a]/10 border-[#4cc38a]/25",
   },
-  untracked: {
-    label: "Untracked",
+  on_hold: {
+    order: 3,
+    Icon: Pause,
+    className: "text-violet-400 bg-violet-500/10 border-violet-500/20",
+  },
+  dropped: {
     order: 4,
-    Icon: CircleDashed,
+    Icon: XCircle,
+    className: "text-rose-400 bg-rose-500/10 border-rose-500/20",
+  },
+  none: {
+    order: 5,
+    Icon: EyeOff,
     className: "text-[hsl(var(--muted-foreground))] bg-white/5 border-white/10",
   },
 };
@@ -139,18 +143,18 @@ export function sortMediaItems(
         return ag.localeCompare(bg) * dir;
       }
       case "watch_status": {
-        const ao = STATUS_META[a.watch_status]?.order ?? 99;
-        const bo = STATUS_META[b.watch_status]?.order ?? 99;
+        const ao = TRACK_STATUS_META[a.track_status ?? "none"]?.order ?? 99;
+        const bo = TRACK_STATUS_META[b.track_status ?? "none"]?.order ?? 99;
         if (ao !== bo) return (ao - bo) * dir;
         return b.added_at.localeCompare(a.added_at);
       }
       case "last_watched_at": {
         const al =
-          a.watch_status === "to_watch" || a.watch_status === "untracked"
+          (a.track_status ?? "none") === "planned" || (a.track_status ?? "none") === "none"
             ? ""
             : (a.last_watched_at ?? "");
         const bl =
-          b.watch_status === "to_watch" || b.watch_status === "untracked"
+          (b.track_status ?? "none") === "planned" || (b.track_status ?? "none") === "none"
             ? ""
             : (b.last_watched_at ?? "");
         if (!al && !bl) return 0;
@@ -266,7 +270,9 @@ export function MediaTable({
           {items.map((item) => {
             const posterUrl = localImageUrl(item.poster_local_path);
             const selected = selectedIds.has(item.id);
-            const statusMeta = STATUS_META[item.watch_status];
+            const ts = item.track_status ?? "none";
+            const statusMeta = TRACK_STATUS_META[ts];
+            const statusLabel = getStatusLabel(ts, item.media_type);
             const StatusIcon = statusMeta.Icon;
             const playTarget =
               item.media_type === "tv"
@@ -296,7 +302,7 @@ export function MediaTable({
                   selected
                     ? "bg-[hsl(var(--primary))]/10 hover:bg-[hsl(var(--primary))]/15"
                     : "hover:bg-[hsl(var(--accent))]/40",
-                  dimWatched && item.watch_status === "watched" && "opacity-45 hover:opacity-100",
+                  dimWatched && ts === "completed" && "opacity-45 hover:opacity-100",
                 )}
               >
                 {showCheckboxes && (
@@ -456,24 +462,41 @@ export function MediaTable({
                   )}
                 </td>
 
-                {/* Status */}
+                {/* Status + Tier + Want/Disk */}
                 {!hideStatusColumn && (
                   <td className="px-3 py-2.5">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectStatus?.(item.watch_status);
-                      }}
-                      title={`Filter by ${statusMeta.label}`}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium transition-all hover:brightness-125 cursor-pointer",
-                        statusMeta.className,
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectStatus?.(item.watch_status);
+                        }}
+                        title={`Filter by ${statusLabel}`}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium transition-all hover:brightness-125 cursor-pointer",
+                          statusMeta.className,
+                        )}
+                      >
+                        <StatusIcon className="h-3 w-3 shrink-0" strokeWidth={2} />
+                        {statusLabel}
+                      </button>
+                      {item.tier && <TierBadge tier={item.tier} compact />}
+                      {item.want_to_watch && ts !== "planned" && (
+                        <Tooltip content="Want to Watch" side="top">
+                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-400">
+                            <PlannedPriorityIcon priority={item.planned_priority} className="h-3 w-3" />
+                          </span>
+                        </Tooltip>
                       )}
-                    >
-                      <StatusIcon className="h-3 w-3 shrink-0" strokeWidth={2} />
-                      {statusMeta.label}
-                    </button>
+                      {item.file_count === 0 && (
+                        <Tooltip content="Not on disk" side="top">
+                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-white/5 text-zinc-400">
+                            <HardDrive className="h-3 w-3" />
+                          </span>
+                        </Tooltip>
+                      )}
+                    </div>
                   </td>
                 )}
 
@@ -485,8 +508,7 @@ export function MediaTable({
                 {/* Last Watched */}
                 {!hideLastWatchedColumn && (
                   <td className="px-3 py-2.5 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                    {item.watch_status === "to_watch" ||
-                    item.watch_status === "untracked"
+                    {ts === "planned" || ts === "none"
                       ? "—"
                       : formatShortDate(item.last_watched_at)}
                   </td>

@@ -1,6 +1,8 @@
-import { Check, Eye, Film, Play, RotateCcw, Tv } from "lucide-react";
+import { Check, CheckCheck, Film, HardDrive, Play, Tv } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
+import { isItemUntracked } from "@/lib/mediaStatus";
 import type { MediaItem } from "@/types";
+import { PlannedPriorityIcon, TierBadge } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { cn, formatDuration } from "@/lib/utils";
@@ -48,6 +50,12 @@ export function MediaCard({
     onSelect(item);
   }
 
+  const isCompleted =
+    item.track_status === "completed" ||
+    (!item.track_status && item.watch_status === "watched");
+  const isUntracked = isItemUntracked(item);
+  const notOnDisk = item.file_count === 0;
+
   return (
     <div
       onClick={handleClick}
@@ -62,7 +70,7 @@ export function MediaCard({
         selected
           ? "border-[hsl(var(--primary))] ring-2 ring-[hsl(var(--primary))]/40"
           : "border-[hsl(var(--border))] hover:border-white/20",
-        dimWatched && item.watch_status === "watched" && "opacity-45 hover:opacity-100",
+        dimWatched && isCompleted && "opacity-45 hover:opacity-100",
       )}
     >
       <div className="relative aspect-[2/3] w-full overflow-hidden isolate bg-[hsl(var(--card))]">
@@ -114,22 +122,34 @@ export function MediaCard({
           </div>
 
           <div className="flex items-center gap-1">
-            {item.runtime != null && item.runtime > 0 && (
-              <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
-                {formatDuration(item.runtime)}
-              </span>
-            )}
-            {item.watch_status === "watched" && (
-              <Tooltip content="Watched" side="top">
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#4cc38a] text-zinc-950">
-                  <Eye className="h-3 w-3" strokeWidth={2} />
+            {item.tier && <TierBadge tier={item.tier} compact />}
+            {item.want_to_watch && (
+              <Tooltip
+                content={
+                  item.planned_priority === "up_next"
+                    ? "Want to Watch (Up Next)"
+                    : item.planned_priority === "high"
+                      ? "Want to Watch (High)"
+                      : "Want to Watch"
+                }
+                side="top"
+              >
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-black/75 text-amber-400 backdrop-blur-sm">
+                  <PlannedPriorityIcon
+                    priority={item.planned_priority}
+                    filled={item.planned_priority !== "up_next" && item.planned_priority !== "high"}
+                    className="h-3 w-3"
+                  />
                 </span>
               </Tooltip>
             )}
-            {item.watch_status === "rewatch" && (
-              <Tooltip content="To Rewatch" side="top">
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-300 text-zinc-950">
-                  <RotateCcw className="h-3 w-3" strokeWidth={2} />
+            {isCompleted && (
+              <Tooltip
+                content={item.media_type === "tv" ? "Completed" : "Watched"}
+                side="top"
+              >
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-black/75 text-[#4cc38a] backdrop-blur-sm">
+                  <CheckCheck className="h-3 w-3" strokeWidth={2.2} />
                 </span>
               </Tooltip>
             )}
@@ -162,13 +182,43 @@ export function MediaCard({
           </div>
         )}
 
-        {/* Bottom TV progress */}
-        {item.media_type === "tv" && item.next_episode_label && (
-          <div className="absolute inset-x-0 -bottom-px bg-gradient-to-t from-black/90 via-black/40 to-transparent p-2.5 pt-8">
-            <div className="flex items-center justify-end text-[11px] text-zinc-200 tabular-nums">
-              <span className="rounded bg-[hsl(var(--primary))] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[hsl(var(--primary-foreground))]">
-                {item.next_episode_label}
-              </span>
+        {/* Bottom disk / TV progress */}
+        {((item.media_type === "tv" && (item.next_episode_label || item.total_episodes > 0)) ||
+          notOnDisk ||
+          isUntracked ||
+          (item.runtime != null && item.runtime > 0)) && (
+          <div className="absolute inset-x-0 -bottom-px bg-gradient-to-t from-black/90 via-black/45 to-transparent p-2.5 pt-8">
+            <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-200 tabular-nums">
+              <div className="flex items-center gap-1">
+                {notOnDisk && (
+                  <span className="inline-flex items-center gap-1 rounded bg-zinc-900/90 border border-white/15 px-1.5 py-0.5 font-medium text-zinc-300">
+                    <HardDrive className="h-2.5 w-2.5 opacity-70" />
+                    Not on disk
+                  </span>
+                )}
+                {isUntracked && (
+                  <span className="inline-flex items-center rounded bg-zinc-800/90 border border-white/15 px-1.5 py-0.5 font-medium text-zinc-300">
+                    Untracked
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                {item.media_type === "tv" && item.total_episodes > 0 && (
+                  <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-200">
+                    {item.watched_episodes}/{item.total_episodes}
+                  </span>
+                )}
+                {item.media_type === "tv" && item.next_episode_label && (
+                  <span className="rounded bg-[hsl(var(--primary))] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[hsl(var(--primary-foreground))]">
+                    {item.next_episode_label}
+                  </span>
+                )}
+                {item.media_type === "movie" && item.runtime != null && item.runtime > 0 && (
+                  <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100">
+                    {formatDuration(item.runtime)}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         )}

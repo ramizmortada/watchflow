@@ -30,6 +30,8 @@ export interface AppSettings {
   subtitle_download_mode: "both" | "fallback";
   subdl_api_key: string;
   notification_quality: "any" | "720p+" | "1080p+" | "1080p" | "2160p" | "720p";
+  show_mood_filter?: boolean;
+  auto_notify_up_next?: boolean;
 }
 
 export interface AiChatMessage {
@@ -51,6 +53,143 @@ export interface WatchedFolder {
 
 export type Mood = "uncategorized" | "light" | "heavy" | "intense" | "curious";
 
+export type TrackStatus =
+  | "none"
+  | "in_progress"
+  | "planned"
+  | "completed"
+  | "on_hold"
+  | "dropped";
+
+export type PlannedPriority = "up_next" | "high" | "normal";
+
+export type Tier = "favorite" | "loved" | "liked" | "mixed" | "disliked";
+
+export interface WatchedEpisode {
+  id: number;
+  media_item_id: number;
+  season_number: number;
+  episode_number: number;
+  episode_title: string | null;
+  runtime: number | null;
+  watched_at: string;
+}
+
+export interface CustomList {
+  id: number;
+  name: string;
+  slug: string;
+  description: string | null;
+  list_mode: "standard" | "ranked" | "tiered";
+  default_view_mode: "minimal" | "detailed" | "mini" | "notes";
+  default_group_by: "none" | "curator_tier" | "status" | "media_type" | "decade";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CustomListItem {
+  id: number;
+  list_id: number;
+  media_item_id: number;
+  notes: string | null;
+  tier: Tier | null;
+  sort_order: number;
+  added_at: string;
+}
+
+export type EntryKind = "log" | "note" | "review";
+export type DatePrecision = "day" | "month" | "year";
+
+export interface Entry {
+  id: number;
+  media_item_id: number;
+  status: TrackStatus | null;
+  logged_date: string | null;
+  date_precision: DatePrecision | null;
+  is_rewatch: boolean;
+  tier: Tier | null;
+  body: string | null;
+  is_review: boolean;
+  has_spoilers: boolean;
+  entry_kind: EntryKind;
+  created_at: string;
+  updated_at: string;
+  sync_dirty: boolean;
+}
+
+export interface DiaryEntryItem {
+  id: number;
+  media_item_id: number;
+  media_type: "movie" | "tv";
+  title: string;
+  year: number | null;
+  poster_local_path: string | null;
+  status: TrackStatus | null;
+  logged_date: string | null;
+  date_precision: DatePrecision | null;
+  is_rewatch: boolean;
+  tier: Tier | null;
+  body: string | null;
+  is_review: boolean;
+  has_spoilers: boolean;
+  entry_kind: EntryKind;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SaveEntryInput {
+  entry_id?: number | null;
+  media_item_id: number;
+  status?: TrackStatus | null;
+  logged_date?: string | null;
+  date_precision?: DatePrecision | null;
+  is_rewatch?: boolean;
+  tier?: Tier | null;
+  body?: string | null;
+  is_review?: boolean;
+  has_spoilers?: boolean;
+}
+
+export interface RewatchInfo {
+  is_rewatch: boolean;
+  previous_count: number;
+  suggested_watch_number: number;
+}
+
+export interface DiaryQuery {
+  media_type?: "all" | "movie" | "tv";
+  entry_type?: "all" | "logs_only" | "reviews_only";
+  tier?: "all" | Tier | "unrated";
+  year?: number;
+  month?: string;
+  rewatches_only?: boolean;
+  search?: string;
+}
+
+export interface DiaryMonthOption {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export interface DiaryResponse {
+  items: DiaryEntryItem[];
+  available_years: number[];
+  available_months: DiaryMonthOption[];
+  total_logs: number;
+  total_reviews: number;
+  total_rewatches: number;
+}
+
+export interface EntriesQuery {
+  media_type?: "all" | "movie" | "tv";
+  entry_type?: "all" | "reviews_only" | "logs_only";
+  status?: string;
+  tier?: "all" | Tier | "unrated";
+  sort_by?: "newest" | "oldest";
+  search?: string;
+}
+
 export interface MediaItem {
   id: number;
   tmdb_id: number | null;
@@ -68,6 +207,20 @@ export interface MediaItem {
   poster_local_path: string | null;
   backdrop_local_path: string | null;
   watch_status: "untracked" | "to_watch" | "watching" | "watched" | "rewatch";
+  external_id?: string | null;
+  track_status?: TrackStatus;
+  want_to_watch?: boolean;
+  planned_priority?: PlannedPriority | null;
+  is_favorite?: boolean;
+  tier?: Tier | null;
+  total_seasons?: number | null;
+  total_episodes_meta?: number | null;
+  last_watched_season?: number | null;
+  last_watched_episode?: number | null;
+  completed_at?: string | null;
+  updated_at?: string | null;
+  sync_dirty?: boolean;
+  synced_at?: string | null;
   mood: Mood;
   mood_locked: boolean;
   last_watched_at: string | null;
@@ -125,6 +278,12 @@ export interface MediaQuery {
   mood?: string;
   resolution?: string;
   folder_id?: number;
+  library_presence?: "all" | "in_library" | "not_in_library" | "untracked";
+  track_status?: "all" | TrackStatus;
+  want_to_watch?: boolean;
+  planned_priority?: "all" | PlannedPriority;
+  is_favorite?: boolean;
+  tier?: "all" | Tier | "unrated";
   sort_by?: string;
 }
 

@@ -8,6 +8,8 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
   Bell,
   Bookmark,
+  BookOpen,
+  CheckCheck,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
@@ -21,6 +23,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileText,
   Film,
   Flame,
   FolderCheck,
@@ -31,7 +34,9 @@ import {
   Loader2,
   MessageSquare,
   Minus,
+  PauseCircle,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -46,14 +51,25 @@ import {
   Tv,
   User,
   X,
+  XCircle,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { isItemUntracked } from "@/lib/mediaStatus";
+import { PlannedPriorityIcon, TierFilterSelect, TierIcon } from "@/components/ui/tier-badge";
+import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import {
   GITHUB_RELEASES_URL,
   getGitHubDownloadStats,
   type GitHubDownloadStats,
 } from "@/lib/github";
-import type { DiscoverDetailTarget, MediaItem, MediaQuery, ScanProgress, ScanResult } from "@/types";
+import type {
+  DiscoverDetailTarget,
+  MediaItem,
+  MediaQuery,
+  ScanProgress,
+  ScanResult,
+  Tier,
+} from "@/types";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -84,15 +100,18 @@ import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { AddTitleFolderDialog } from "@/components/AddTitleFolderDialog";
 import { AddExternalTorrentDialog } from "@/components/AddExternalTorrentDialog";
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
+import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { AiAdvisorSidebar } from "@/components/AiAdvisorSidebar";
 import { DownloadsView } from "@/components/DownloadsView";
 import { DiscoverView } from "@/components/DiscoverView";
 import { DirectorView } from "@/components/DirectorView";
 import { DirectorsView } from "@/components/DirectorsView";
 import { WantToDownloadView } from "@/components/WantToDownloadView";
+import { DiaryView } from "@/components/DiaryView";
+import { EntriesView } from "@/components/EntriesView";
 import { cn } from "@/lib/utils";
 
-type NavTab = "home" | "library" | "directors" | "discover" | "wishlist" | "downloads" | "settings";
+type NavTab = "home" | "library" | "diary" | "entries" | "directors" | "discover" | "wishlist" | "downloads" | "settings";
 type MediaTypeFilter = "all" | "movie" | "tv";
 type ViewMode = "table" | "medium";
 
@@ -108,6 +127,8 @@ interface SavedFilters {
   watchStatus: string;
   moodWatchStatus: string;
   mood: string;
+  libraryPresence: "all" | "in_library" | "not_in_library" | "untracked";
+  tierFilter: "all" | Tier | "unrated";
   sortBy: `${SortField}:${SortDirection}`;
 }
 
@@ -122,6 +143,8 @@ function loadSavedFilters(): SavedFilters {
     watchStatus: "all",
     moodWatchStatus: "all",
     mood: "all",
+    libraryPresence: "all",
+    tierFilter: "all",
     sortBy: "added_at:desc",
   };
   try {
@@ -158,6 +181,21 @@ function loadSavedFilters(): SavedFilters {
       watchStatus,
       moodWatchStatus,
       mood: typeof parsed.mood === "string" ? parsed.mood : "all",
+      libraryPresence:
+        parsed.libraryPresence === "in_library" ||
+        parsed.libraryPresence === "not_in_library" ||
+        parsed.libraryPresence === "untracked"
+          ? parsed.libraryPresence
+          : "all",
+      tierFilter:
+        parsed.tierFilter === "favorite" ||
+        parsed.tierFilter === "loved" ||
+        parsed.tierFilter === "liked" ||
+        parsed.tierFilter === "mixed" ||
+        parsed.tierFilter === "disliked" ||
+        parsed.tierFilter === "unrated"
+          ? parsed.tierFilter
+          : "all",
       sortBy,
     };
   } catch {
@@ -288,6 +326,8 @@ export function App() {
   } | null>(null);
   const [fixMatchItem, setFixMatchItem] = useState<MediaItem | null>(null);
   const [changePosterItem, setChangePosterItem] = useState<MediaItem | null>(null);
+  const [logTarget, setLogTarget] = useState<EntryComposerTarget | null>(null);
+  const [globalLogOpen, setGlobalLogOpen] = useState(false);
   const [addFolderOpen, setAddFolderOpen] = useState(false);
   const [externalTorrentSource, setExternalTorrentSource] = useState<string | null>(null);
   const [, setExternalTorrentQueue] = useState<string[]>([]);
@@ -327,6 +367,8 @@ export function App() {
   const [downloadStats, setDownloadStats] = useState<GitHubDownloadStats | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateUpToDateFlash, setUpdateUpToDateFlash] = useState(false);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -338,9 +380,17 @@ export function App() {
   const [watchStatus, setWatchStatus] = useState(initialFilters.watchStatus);
   const [moodWatchStatus, setMoodWatchStatus] = useState(initialFilters.moodWatchStatus);
   const [mood, setMood] = useState(initialFilters.mood);
+  const [libraryPresence, setLibraryPresence] = useState<
+    "all" | "in_library" | "not_in_library" | "untracked"
+  >(initialFilters.libraryPresence);
+  const [tierFilter, setTierFilter] = useState<"all" | Tier | "unrated">(
+    initialFilters.tierFilter,
+  );
   const effectiveWatchStatus = mood !== "all" ? moodWatchStatus : watchStatus;
   const [moodsOpen, setMoodsOpen] = useState(true);
   const [libraryOpen, setLibraryOpen] = useState(true);
+  const [priorityOpen, setPriorityOpen] = useState(true);
+  const [tiersOpen, setTiersOpen] = useState(true);
   const [categorizingMoods, setCategorizingMoods] = useState(false);
   const [sortBy, setSortBy] = useState<`${SortField}:${SortDirection}`>(initialFilters.sortBy);
 
@@ -350,6 +400,8 @@ export function App() {
         tab === "settings" ||
         tab === "downloads" ||
         tab === "discover" ||
+        tab === "diary" ||
+        tab === "entries" ||
         tab === "wishlist"
           ? "home"
           : tab,
@@ -361,6 +413,8 @@ export function App() {
       watchStatus,
       moodWatchStatus,
       mood,
+      libraryPresence,
+      tierFilter,
       sortBy,
     };
     try {
@@ -368,24 +422,65 @@ export function App() {
     } catch {
       // ignore storage quota errors
     }
-  }, [tab, mediaTypeFilter, search, genres, year, watchStatus, moodWatchStatus, mood, sortBy]);
+  }, [tab, mediaTypeFilter, search, genres, year, watchStatus, moodWatchStatus, mood, libraryPresence, tierFilter, sortBy]);
 
   const [sortField, sortDir] = sortBy.split(":") as [SortField, SortDirection];
 
   const activeQuery: MediaQuery = useMemo(() => {
     const isDecade = /^\d{4}s$/.test(year);
     const isSingleYear = /^\d{4}$/.test(year);
+    let trackStatusFilter: MediaQuery["track_status"] = undefined;
+    let plannedPriorityFilter: MediaQuery["planned_priority"] = undefined;
+    let effectiveTier: MediaQuery["tier"] = tierFilter !== "all" ? tierFilter : undefined;
+    let effectivePresence = libraryPresence;
+
+    if (effectiveWatchStatus === "planned" || effectiveWatchStatus === "to_watch") {
+      trackStatusFilter = "planned";
+    } else if (effectiveWatchStatus === "prio_up_next") {
+      trackStatusFilter = "planned";
+      plannedPriorityFilter = "up_next";
+    } else if (effectiveWatchStatus === "prio_high") {
+      trackStatusFilter = "planned";
+      plannedPriorityFilter = "high";
+    } else if (effectiveWatchStatus === "prio_normal") {
+      trackStatusFilter = "planned";
+      plannedPriorityFilter = "normal";
+    } else if (effectiveWatchStatus === "tier_unrated") {
+      effectiveTier = "unrated";
+    } else if (effectiveWatchStatus.startsWith("tier_")) {
+      effectiveTier = effectiveWatchStatus.slice(5) as Tier;
+    } else if (
+      effectiveWatchStatus === "in_progress" ||
+      effectiveWatchStatus === "watching"
+    ) {
+      trackStatusFilter = "in_progress";
+    } else if (
+      effectiveWatchStatus === "completed" ||
+      effectiveWatchStatus === "watched"
+    ) {
+      trackStatusFilter = "completed";
+    } else if (effectiveWatchStatus === "on_hold") {
+      trackStatusFilter = "on_hold";
+    } else if (effectiveWatchStatus === "dropped") {
+      trackStatusFilter = "dropped";
+    } else if (effectiveWatchStatus === "untracked") {
+      effectivePresence = "untracked";
+    }
+
     return {
       media_type: tab === "library" ? mediaTypeFilter : "all",
       search: search.trim() || undefined,
       genres: genres.length > 0 ? genres : undefined,
       year: isSingleYear ? Number(year) : undefined,
       decade: isDecade ? Number(year.slice(0, 4)) : undefined,
-      watch_status: effectiveWatchStatus !== "all" ? effectiveWatchStatus : undefined,
+      track_status: trackStatusFilter,
+      planned_priority: plannedPriorityFilter,
       mood: mood !== "all" ? mood : undefined,
+      library_presence: effectivePresence !== "all" ? effectivePresence : undefined,
+      tier: effectiveTier,
       sort_by: "added_desc",
     };
-  }, [tab, mediaTypeFilter, search, genres, year, effectiveWatchStatus, mood]);
+  }, [tab, mediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter]);
 
   const { data: allItems = [] } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
@@ -727,12 +822,22 @@ export function App() {
   );
 
   const toWatchItems = useMemo(
-    () => allItems.filter((i) => i.watch_status === "to_watch").slice(0, 12),
+    () =>
+      allItems
+        .filter((i) => i.want_to_watch || i.track_status === "planned")
+        .slice(0, 12),
     [allItems],
   );
 
   const rewatchItems = useMemo(
-    () => allItems.filter((i) => i.watch_status === "rewatch").slice(0, 12),
+    () =>
+      allItems
+        .filter(
+          (i) =>
+            (i.want_to_watch || i.track_status === "planned") &&
+            i.planned_priority === "up_next",
+        )
+        .slice(0, 12),
     [allItems],
   );
 
@@ -741,10 +846,12 @@ export function App() {
   const sidebarCounts = useMemo(() => {
     const counts = {
       all: 0,
-      to_watch: 0,
-      rewatch: 0,
-      watching: 0,
-      watched: 0,
+      planned: 0,
+      favorites: 0,
+      in_progress: 0,
+      completed: 0,
+      on_hold: 0,
+      dropped: 0,
       untracked: 0,
     };
     for (const item of allItems) {
@@ -752,9 +859,53 @@ export function App() {
         continue;
       }
       counts.all += 1;
-      const st = item.watch_status as keyof typeof counts;
-      if (st in counts && st !== "all") {
-        counts[st] += 1;
+      const ts = item.track_status ?? "none";
+      if (ts === "planned" || item.want_to_watch) counts.planned += 1;
+      if (item.is_favorite || item.tier === "favorite") counts.favorites += 1;
+      if (ts === "in_progress") counts.in_progress += 1;
+      if (ts === "completed") counts.completed += 1;
+      if (ts === "on_hold") counts.on_hold += 1;
+      if (ts === "dropped") counts.dropped += 1;
+      if (isItemUntracked(item)) counts.untracked += 1;
+    }
+    return counts;
+  }, [allItems, tab, mediaTypeFilter]);
+
+  const priorityCounts = useMemo(() => {
+    const counts = {
+      up_next: 0,
+      high: 0,
+      normal: 0,
+    };
+    for (const item of allItems) {
+      if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
+        continue;
+      }
+      if (!item.want_to_watch && item.track_status !== "planned") continue;
+      if (item.planned_priority === "up_next") counts.up_next += 1;
+      else if (item.planned_priority === "high") counts.high += 1;
+      else counts.normal += 1;
+    }
+    return counts;
+  }, [allItems, tab, mediaTypeFilter]);
+
+  const tierCounts = useMemo(() => {
+    const counts: Record<Tier | "unrated", number> = {
+      favorite: 0,
+      loved: 0,
+      liked: 0,
+      mixed: 0,
+      disliked: 0,
+      unrated: 0,
+    };
+    for (const item of allItems) {
+      if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
+        continue;
+      }
+      if (item.tier && item.tier in counts) {
+        counts[item.tier] += 1;
+      } else {
+        counts.unrated += 1;
       }
     }
     return counts;
@@ -848,7 +999,7 @@ export function App() {
           mediaType === "movie"
             ? "Scanning movie folders..."
             : mediaType === "tv"
-              ? "Scanning TV show folders..."
+              ? "Scanning show folders..."
               : "Starting library scan...",
         current: 0,
         total: 0,
@@ -1363,18 +1514,53 @@ export function App() {
             <button
               type="button"
               onClick={() => setUpdateDialogOpen(true)}
-              className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[hsl(var(--primary))]/20 bg-[hsl(var(--primary))]/15 px-2.5 text-[11px] font-medium leading-none text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary))]/25 cursor-pointer"
+              className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[hsl(var(--primary))]/25 bg-[hsl(var(--primary))]/15 px-2.5 text-[11px] font-medium leading-none text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary))]/25 cursor-pointer"
             >
               <Download className="h-3 w-3 shrink-0" strokeWidth={1.75} />
               Update v{availableUpdate.version}
             </button>
           ) : (
-            <Tooltip content="You're running the latest version" side="bottom">
-              <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[hsl(var(--border))] bg-white/[0.03] px-2.5 text-[11px] leading-none text-[hsl(var(--muted-foreground))]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#4cc38a]" />
-                Up to date
-              </span>
-            </Tooltip>
+            <button
+              type="button"
+              disabled={checkingUpdate}
+              onClick={async () => {
+                setCheckingUpdate(true);
+                setUpdateUpToDateFlash(false);
+                try {
+                  const upd = await check();
+                  if (upd) {
+                    setAvailableUpdate(upd);
+                    setUpdateDialogOpen(true);
+                  } else {
+                    setUpdateUpToDateFlash(true);
+                    setTimeout(() => setUpdateUpToDateFlash(false), 3000);
+                  }
+                } catch {
+                  setUpdateUpToDateFlash(true);
+                  setTimeout(() => setUpdateUpToDateFlash(false), 3000);
+                } finally {
+                  setCheckingUpdate(false);
+                }
+              }}
+              className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[hsl(var(--border))] bg-white/[0.03] px-2.5 text-[11px] leading-none text-[hsl(var(--muted-foreground))] transition-colors hover:bg-white/[0.07] hover:text-[hsl(var(--foreground))] disabled:opacity-60 cursor-pointer"
+            >
+              {checkingUpdate ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+                  Checking...
+                </>
+              ) : updateUpToDateFlash ? (
+                <>
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#4cc38a]" />
+                  Up to date
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  Check for update
+                </>
+              )}
+            </button>
           )}
           <div className="flex items-center gap-0.5">
             <Tooltip content="Minimize" side="bottom">
@@ -1417,13 +1603,13 @@ export function App() {
 
       <div className="flex flex-1 overflow-hidden">
         {/* Sidebar */}
-        <aside className="flex w-64 shrink-0 flex-col border-r border-[hsl(var(--border))] bg-[hsl(var(--sidebar))]">
-          {/* Sidebar Quick Search */}
-          <div className="border-b border-[hsl(var(--border))] p-3">
+        <aside className="flex w-[272px] shrink-0 flex-col border-r border-[hsl(var(--border))] bg-[hsl(var(--sidebar))]">
+          {/* Sidebar Quick Search + Add Entry (+) */}
+          <div className="flex h-16 shrink-0 items-center gap-2 border-b border-[hsl(var(--border))] px-3">
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="flex h-9 w-full items-center justify-between rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 text-sm text-[hsl(var(--muted-foreground))] transition-colors duration-150 hover:border-white/15 hover:text-[hsl(var(--foreground))] cursor-pointer"
+              className="flex h-9 min-w-0 flex-1 items-center justify-between rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 text-sm text-[hsl(var(--muted-foreground))] transition-colors duration-150 hover:border-white/15 hover:text-[hsl(var(--foreground))] cursor-pointer"
             >
               <span className="flex items-center gap-2.5">
                 <Search className="h-4 w-4 shrink-0" strokeWidth={1.5} />
@@ -1438,23 +1624,91 @@ export function App() {
                 </kbd>
               </span>
             </button>
+            <Tooltip content="Add Entry (Log / Review)" side="bottom">
+              <Button
+                type="button"
+                size="icon"
+                aria-label="Add Entry"
+                className="h-9 w-9 shrink-0"
+                onClick={() => {
+                  setLogTarget(null);
+                  setGlobalLogOpen(true);
+                }}
+              >
+                <Plus className="h-4 w-4" />
+              </Button>
+            </Tooltip>
           </div>
 
-          <nav className="flex-1 overflow-y-auto px-3 py-4">
-            <div className="space-y-0.5">
-              <button
-                onClick={() => switchTab("home")}
-                className={cn(
-                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "home" && selectedId === null
-                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                )}
-              >
-                <HomeIcon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                <span>Home</span>
-              </button>
+          {/* Utility Icon Row: Home, Notifying, Downloads, Settings */}
+          <div className="grid shrink-0 grid-cols-4 gap-1 border-b border-[hsl(var(--border))] px-3 py-2">
+            {(
+              [
+                {
+                  id: "home" as const,
+                  label: "Home",
+                  Icon: HomeIcon,
+                  badge: 0,
+                  highlight: false,
+                },
+                {
+                  id: "wishlist" as const,
+                  label: "Notifying",
+                  Icon: Bell,
+                  badge: unreadNotifications.length,
+                  highlight: unreadNotifications.length > 0,
+                },
+                {
+                  id: "downloads" as const,
+                  label: "Downloads",
+                  Icon: Download,
+                  badge: qbtTorrents.length,
+                  highlight: false,
+                },
+                {
+                  id: "settings" as const,
+                  label: "Settings",
+                  Icon: Settings,
+                  badge: 0,
+                  highlight: false,
+                },
+              ] as const
+            ).map(({ id, label, Icon, badge, highlight }) => {
+              const active = tab === id && selectedId === null;
+              return (
+                <Tooltip key={id} content={label} side="bottom">
+                  <button
+                    type="button"
+                    aria-label={label}
+                    onClick={() => switchTab(id)}
+                    className={cn(
+                      "relative flex h-8 w-full items-center justify-center rounded-lg border transition-colors duration-150 cursor-pointer",
+                      active
+                        ? "border-white/[0.06] bg-gradient-to-b from-white/[0.08] to-white/[0.03] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                    {badge > 0 && (
+                      <span
+                        className={cn(
+                          "absolute right-1.5 top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 font-mono text-[9px] font-semibold leading-none tabular-nums",
+                          highlight
+                            ? "bg-sky-500 text-zinc-950"
+                            : "bg-white/15 text-[hsl(var(--foreground))]",
+                        )}
+                      >
+                        {badge > 99 ? "99+" : badge}
+                      </span>
+                    )}
+                  </button>
+                </Tooltip>
+              );
+            })}
+          </div>
 
+          <nav className="flex-1 overflow-y-auto px-3 py-4 [scrollbar-gutter:stable]">
+            <div className="space-y-0.5">
               <button
                 onClick={() => switchTab("discover")}
                 className={cn(
@@ -1496,51 +1750,90 @@ export function App() {
                   })()}
                 </span>
               </button>
+            </div>
 
+            {/* Library (Movies & Shows) */}
+            <div className="space-y-0.5 pt-3">
+              <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                Library
+              </div>
               <button
-                onClick={() => switchTab("wishlist")}
+                onClick={() => {
+                  setMediaTypeFilter("movie");
+                  switchTab("library", "all", "all");
+                }}
                 className={cn(
                   "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "wishlist" && selectedId === null
+                  tab === "library" && mediaTypeFilter === "movie" && watchStatus === "all" && selectedId === null
                     ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                     : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                 )}
               >
                 <span className="flex items-center gap-2.5">
-                  <Bell className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  <span>Notifying</span>
+                  <Film className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                  <span>Movies</span>
                 </span>
                 <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                  {wishlistItems.length}
+                  {allItems.filter((i) => i.media_type === "movie").length}
                 </span>
               </button>
 
               <button
-                onClick={() => switchTab("downloads")}
+                onClick={() => {
+                  setMediaTypeFilter("tv");
+                  switchTab("library", "all", "all");
+                }}
                 className={cn(
                   "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "downloads" && selectedId === null
+                  tab === "library" && mediaTypeFilter === "tv" && watchStatus === "all" && selectedId === null
                     ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                     : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                 )}
               >
                 <span className="flex items-center gap-2.5">
-                  <Download className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  <span>Downloads</span>
+                  <Tv className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                  <span>Shows</span>
                 </span>
                 <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                  {qbtTorrents.length}
+                  {allItems.filter((i) => i.media_type === "tv").length}
                 </span>
+              </button>
+
+              <button
+                onClick={() => switchTab("diary")}
+                className={cn(
+                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "diary" && selectedId === null
+                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <BookOpen className="h-4 w-4 shrink-0 text-emerald-400" strokeWidth={1.5} />
+                <span>Diary</span>
+              </button>
+
+              <button
+                onClick={() => switchTab("entries")}
+                className={cn(
+                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "entries" && selectedId === null
+                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <FileText className="h-4 w-4 shrink-0 text-sky-400" strokeWidth={1.5} />
+                <span>Entries</span>
               </button>
             </div>
 
+            {/* Status */}
             <div className="space-y-0.5 pt-3">
               <button
                 type="button"
                 onClick={() => setLibraryOpen((o) => !o)}
                 className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
               >
-                <span>Library</span>
+                <span>Status</span>
                 {libraryOpen ? (
                   <ChevronDown className="h-3.5 w-3.5" />
                 ) : (
@@ -1549,29 +1842,13 @@ export function App() {
               </button>
               {libraryOpen && (
                 <div className="space-y-0.5">
-                <button
-                  onClick={() => switchTab("library", "all", "all")}
-                  className={cn(
-                    "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                    tab === "library" && watchStatus === "all" && mood === "all" && selectedId === null
-                      ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                      : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                  )}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Library className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                    <span>All Titles</span>
-                  </span>
-                  <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                    {sidebarCounts.all}
-                  </span>
-                </button>
                 {(
                   [
-                    { id: "to_watch", label: "To Watch", Icon: Bookmark, color: "text-amber-400" },
-                    { id: "rewatch", label: "To Rewatch", Icon: RotateCcw, color: "text-violet-400" },
-                    { id: "watching", label: "Watching", Icon: Play, color: "text-sky-400" },
-                    { id: "watched", label: "Watched", Icon: Eye, color: "text-[#4cc38a]" },
+                    { id: "planned", label: "Planned", Icon: Bookmark, color: "text-amber-400" },
+                    { id: "in_progress", label: "Watching", Icon: Play, color: "text-sky-400" },
+                    { id: "completed", label: "Completed", Icon: CheckCheck, color: "text-[#4cc38a]" },
+                    { id: "on_hold", label: "On Hold", Icon: PauseCircle, color: "text-violet-400" },
+                    { id: "dropped", label: "Dropped", Icon: XCircle, color: "text-rose-400/80" },
                     { id: "untracked", label: "Untracked", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
                   ] as const
                 ).map(({ id, label, Icon, color }) => (
@@ -1597,7 +1874,115 @@ export function App() {
                 </div>
               )}
 
-              {/* Moods */}
+              {/* Priority */}
+              <div className="space-y-0.5 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setPriorityOpen((o) => !o)}
+                  className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                >
+                  <span>Priority</span>
+                  {priorityOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {priorityOpen && (
+                  <div className="space-y-0.5">
+                    {(
+                      [
+                        { id: "prio_up_next", prio: "up_next", label: "Up Next", count: priorityCounts.up_next, color: "text-amber-300" },
+                        { id: "prio_high", prio: "high", label: "High Priority", count: priorityCounts.high, color: "text-amber-400/90" },
+                        { id: "prio_normal", prio: "normal", label: "Someday", count: priorityCounts.normal, color: "text-[hsl(var(--muted-foreground))]" },
+                      ] as const
+                    ).map(({ id, prio, label, count, color }) => (
+                      <button
+                        key={id}
+                        onClick={() => switchTab("library", id, "all")}
+                        className={cn(
+                          "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                          tab === "library" && watchStatus === id && mood === "all" && selectedId === null
+                            ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                            : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                        )}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <PlannedPriorityIcon priority={prio} className={cn("h-4 w-4 shrink-0", color)} />
+                          <span>{label}</span>
+                        </span>
+                        <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                          {count}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Tiers */}
+              <div className="space-y-0.5 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setTiersOpen((o) => !o)}
+                  className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                >
+                  <span>Tiers</span>
+                  {tiersOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {tiersOpen && (
+                  <div className="space-y-0.5">
+                    {TIERS.map((tierKey) => {
+                      const cfg = TIER_CONFIG[tierKey];
+                      const id = `tier_${tierKey}`;
+                      return (
+                        <button
+                          key={tierKey}
+                          onClick={() => switchTab("library", id, "all")}
+                          className={cn(
+                            "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                            tab === "library" && watchStatus === id && mood === "all" && selectedId === null
+                              ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                              : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                          )}
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <TierIcon tier={tierKey} className="h-3.5 w-3.5 shrink-0" />
+                            <span>{cfg.label}</span>
+                          </span>
+                          <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                            {tierCounts[tierKey]}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    <button
+                      onClick={() => switchTab("library", "tier_unrated", "all")}
+                      className={cn(
+                        "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                        tab === "library" && watchStatus === "tier_unrated" && mood === "all" && selectedId === null
+                          ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                          : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                      )}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <CircleDashed className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+                        <span>Unrated</span>
+                      </span>
+                      <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                        {tierCounts.unrated}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Moods (optional, hidden unless enabled in Settings) */}
+              {settings?.show_mood_filter && (
               <div className="space-y-0.5 pt-3">
                 <button
                   type="button"
@@ -1645,24 +2030,9 @@ export function App() {
                     );
                   })}
               </div>
+              )}
             </div>
           </nav>
-
-          {/* Sidebar Footer: Settings */}
-          <div className="border-t border-[hsl(var(--border))] p-3">
-            <button
-              onClick={() => switchTab("settings")}
-              className={cn(
-                "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                tab === "settings" && selectedId === null
-                  ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                  : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-              )}
-            >
-              <Settings className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-              <span>Settings</span>
-            </button>
-          </div>
         </aside>
 
       {/* Main Content */}
@@ -1714,23 +2084,26 @@ export function App() {
             {selectedId === null &&
               !discoverDetailTarget &&
               tab !== "settings" &&
-              tab !== "downloads" && (
+              tab !== "downloads" &&
+              tab !== "diary" &&
+              tab !== "entries" &&
+              !(tab === "library" && watchStatus === "all" && mood === "all") && (
                 <SegmentedTabs
                   ariaLabel="Media type"
                   value={mediaTypeFilter}
                   onChange={setMediaTypeFilter}
                   className="shrink-0"
                   items={
-                    tab === "home" || tab === "library"
+                    tab === "home"
                       ? [
                           { id: "all", label: "All", Icon: Library, count: mediaTypeCounts.all },
                           { id: "movie", label: "Movies", Icon: Film, count: mediaTypeCounts.movie },
-                          { id: "tv", label: "TV Shows", Icon: Tv, count: mediaTypeCounts.tv },
+                          { id: "tv", label: "Shows", Icon: Tv, count: mediaTypeCounts.tv },
                         ]
                       : [
                           { id: "all", label: "All", Icon: Library },
                           { id: "movie", label: "Movies", Icon: Film },
-                          { id: "tv", label: "TV Shows", Icon: Tv },
+                          { id: "tv", label: "Shows", Icon: Tv },
                         ]
                   }
                 />
@@ -1771,7 +2144,7 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2">
-            <Tooltip content="Scan a specific folder as one Movie or TV Show" side="bottom">
+            <Tooltip content="Scan a specific folder as one Movie or Show" side="bottom">
               <Button
                 variant="outline"
                 onClick={() => setAddFolderOpen(true)}
@@ -2059,6 +2432,10 @@ export function App() {
                 if (found) setContextMenu({ x: e.clientX, y: e.clientY, item: found });
               }}
             />
+          ) : tab === "diary" ? (
+            <DiaryView onOpenDetail={(id) => openDetail(id)} />
+          ) : tab === "entries" ? (
+            <EntriesView onOpenDetail={(id) => openDetail(id)} />
           ) : tab === "wishlist" ? (
             <WantToDownloadView
               mediaType={mediaTypeFilter}
@@ -2135,7 +2512,7 @@ export function App() {
                         )}
                         <div>
                           <div className="text-sm font-medium">
-                            Add Movie or TV Show folders
+                            Add Movie or Show folders
                           </div>
                           <p className="text-xs text-[hsl(var(--muted-foreground))]">
                             {folders.length > 0
@@ -2279,7 +2656,7 @@ export function App() {
                   {rewatchItems.length > 0 && (
                     <section className="space-y-3">
                       <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
-                        To Rewatch
+                        Up Next
                       </h2>
                       <div className={gridClass}>
                         {rewatchItems.map((item) => (
@@ -2469,6 +2846,24 @@ export function App() {
                         onChange={setMoodWatchStatus}
                       />
                     )}
+                    <Select
+                      size="sm"
+                      value={libraryPresence}
+                      onChange={(e) =>
+                        setLibraryPresence(
+                          e.target.value as "all" | "in_library" | "not_in_library" | "untracked",
+                        )
+                      }
+                    >
+                      <option value="all">All Locations</option>
+                      <option value="in_library">On Disk</option>
+                      <option value="not_in_library">Not on Disk</option>
+                      <option value="untracked">Untracked</option>
+                    </Select>
+                    <TierFilterSelect
+                      value={tierFilter}
+                      onChange={setTierFilter}
+                    />
                     <GenreMultiSelect
                       selected={genres}
                       onChange={setGenres}
@@ -2577,7 +2972,25 @@ export function App() {
                               <span className="text-xs text-[hsl(var(--muted-foreground))]">
                                 Genres
                               </span>
-                              <GenreMultiSelect
+                              <Select
+                      size="sm"
+                      value={libraryPresence}
+                      onChange={(e) =>
+                        setLibraryPresence(
+                          e.target.value as "all" | "in_library" | "not_in_library" | "untracked",
+                        )
+                      }
+                    >
+                      <option value="all">All Locations</option>
+                      <option value="in_library">On Disk</option>
+                      <option value="not_in_library">Not on Disk</option>
+                      <option value="untracked">Untracked</option>
+                    </Select>
+                    <TierFilterSelect
+                      value={tierFilter}
+                      onChange={setTierFilter}
+                    />
+                    <GenreMultiSelect
                                 selected={genres}
                                 onChange={setGenres}
                                 options={filterOptions.genres}
@@ -2720,6 +3133,42 @@ export function App() {
             await api.setWatchStatus(it.id, status);
             await refreshAllLists();
           }}
+          onSetTrackStatus={async (it, status) => {
+            await api.setMediaStatus(it.id, status);
+            await refreshAllLists();
+          }}
+          onToggleWantToWatch={async (it) => {
+            await api.toggleWantToWatch(it.id);
+            await refreshAllLists();
+          }}
+          onSetPlannedPriority={async (it, prio) => {
+            await api.setPlannedPriority(it.id, prio);
+            await refreshAllLists();
+          }}
+          onSetTier={async (it, tier) => {
+            await api.setMediaTier(it.id, tier);
+            await refreshAllLists();
+          }}
+          onToggleFavorite={async (it) => {
+            await api.toggleFavorite(it.id);
+            await refreshAllLists();
+          }}
+          onClearTracking={async (it) => {
+            await api.clearMediaTracking(it.id);
+            await refreshAllLists();
+          }}
+          onLogEntry={(it) =>
+            setLogTarget({
+              mediaItemId: it.id,
+              mediaType: it.media_type === "tv" ? "tv" : "movie",
+              title: it.title,
+              year: it.year,
+              posterLocalPath: it.poster_local_path,
+              currentStatus: it.track_status,
+              currentTier: it.tier,
+            })
+          }
+          showMoodFilter={Boolean(settings?.show_mood_filter)}
           onSetMood={async (it, nextMood) => {
             await api.setMood(it.id, nextMood);
             await refreshAllLists();
@@ -2768,7 +3217,7 @@ export function App() {
         />
       )}
 
-      {/* Import Specific Folder as Movie / TV Show */}
+      {/* Import Specific Folder as Movie / Show */}
       <AddTitleFolderDialog
         open={addFolderOpen}
         onOpenChange={setAddFolderOpen}
@@ -2800,6 +3249,18 @@ export function App() {
       />
 
       {/* Change Poster Modal (opened from Context Menu) */}
+      <EntryComposerDialog
+        open={logTarget !== null || globalLogOpen}
+        onOpenChange={(o) => {
+          if (!o) {
+            setLogTarget(null);
+            setGlobalLogOpen(false);
+          }
+        }}
+        target={logTarget}
+        onSaved={() => refreshAllLists()}
+      />
+
       {changePosterItem && (
         <ChangePosterDialog
           item={changePosterItem}

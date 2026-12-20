@@ -77,6 +77,8 @@ struct DetailResponse {
     vote_average: Option<f64>,
     runtime: Option<i32>,
     episode_run_time: Option<Vec<i32>>,
+    number_of_seasons: Option<i32>,
+    number_of_episodes: Option<i32>,
     poster_path: Option<String>,
     backdrop_path: Option<String>,
     genres: Option<Vec<GenreItem>>,
@@ -404,10 +406,23 @@ pub async fn apply_tmdb_match(
     let cast_json = serde_json::to_string(&cast_members).unwrap_or_else(|_| "[]".to_string());
     let auto_mood = crate::db::classify_mood(&genres, &keywords);
 
+    let external_id = detail.id.to_string();
+    let total_seasons = if endpoint == "tv" {
+        detail.number_of_seasons
+    } else {
+        None
+    };
+    let total_episodes = if endpoint == "tv" {
+        detail.number_of_episodes
+    } else {
+        None
+    };
+    let now = chrono::Utc::now().to_rfc3339();
+
     let final_item_id = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
 
-        // If another media_item already owns this (tmdb_id, media_type), merge files into it
+        // If another media_item already owns this (tmdb_id, media_type), merge files and tracker data into it
         let existing_owner: Option<i64> = conn
             .query_row(
                 "SELECT id FROM media_items WHERE tmdb_id = ?1 AND media_type = ?2 AND id != ?3",
@@ -423,6 +438,58 @@ pub async fn apply_tmdb_match(
                 params![target_id, item_id],
             )
             .map_err(|e| e.to_string())?;
+            conn.execute(
+                "INSERT OR IGNORE INTO watched_episodes
+                    (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
+                 SELECT ?1, season_number, episode_number, episode_title, runtime, watched_at
+                 FROM watched_episodes WHERE media_item_id = ?2",
+                params![target_id, item_id],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.execute(
+                "INSERT OR IGNORE INTO custom_list_items
+                    (list_id, media_item_id, notes, tier, sort_order, added_at)
+                 SELECT list_id, ?1, notes, tier, sort_order, added_at
+                 FROM custom_list_items WHERE media_item_id = ?2",
+                params![target_id, item_id],
+            )
+            .map_err(|e| e.to_string())?;
+            // If target had no tracking state yet, preserve any tracking state from the source item
+            let target_untracked: bool = conn
+                .query_row(
+                    "SELECT track_status = 'none' AND want_to_watch = 0 AND is_favorite = 0 AND tier IS NULL
+                     FROM media_items WHERE id = ?1",
+                    params![target_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(false);
+            if target_untracked {
+                let _ = conn.execute(
+                    "UPDATE media_items SET
+                        watch_status = (SELECT watch_status FROM media_items WHERE id = ?2),
+                        track_status = (SELECT track_status FROM media_items WHERE id = ?2),
+                        want_to_watch = (SELECT want_to_watch FROM media_items WHERE id = ?2),
+                        planned_priority = (SELECT planned_priority FROM media_items WHERE id = ?2),
+                        is_favorite = (SELECT is_favorite FROM media_items WHERE id = ?2),
+                        tier = (SELECT tier FROM media_items WHERE id = ?2),
+                        completed_at = (SELECT completed_at FROM media_items WHERE id = ?2),
+                        last_watched_at = (SELECT last_watched_at FROM media_items WHERE id = ?2),
+                        updated_at = ?3,
+                        sync_dirty = 1
+                     WHERE id = ?1",
+                    params![target_id, item_id, now],
+                );
+            }
+            conn.execute(
+                "UPDATE media_items SET
+                    external_id = COALESCE(external_id, ?1),
+                    total_seasons = COALESCE(?2, total_seasons),
+                    total_episodes = COALESCE(?3, total_episodes),
+                    updated_at = ?4
+                 WHERE id = ?5",
+                params![external_id, total_seasons, total_episodes, now, target_id],
+            )
+            .map_err(|e| e.to_string())?;
             conn.execute("DELETE FROM media_items WHERE id = ?1", params![item_id])
                 .map_err(|e| e.to_string())?;
             target_id
@@ -430,6 +497,7 @@ pub async fn apply_tmdb_match(
             conn.execute(
                 "UPDATE media_items SET
                     tmdb_id = ?1,
+                    external_id = ?17,
                     media_type = ?2,
                     title = ?3,
                     original_title = ?4,
@@ -441,9 +509,12 @@ pub async fn apply_tmdb_match(
                     cast_json = ?10,
                     rating = ?11,
                     runtime = ?12,
+                    total_seasons = COALESCE(?18, total_seasons),
+                    total_episodes = COALESCE(?19, total_episodes),
                     poster_local_path = COALESCE(?13, poster_local_path),
                     backdrop_local_path = COALESCE(?14, backdrop_local_path),
-                    mood = CASE WHEN mood_locked = 0 AND mood = 'uncategorized' THEN ?15 ELSE mood END
+                    mood = CASE WHEN mood_locked = 0 AND mood = 'uncategorized' THEN ?15 ELSE mood END,
+                    updated_at = ?20
                  WHERE id = ?16",
                 params![
                     detail.id,
@@ -461,7 +532,11 @@ pub async fn apply_tmdb_match(
                     poster_local,
                     backdrop_local,
                     auto_mood,
-                    item_id
+                    item_id,
+                    external_id,
+                    total_seasons,
+                    total_episodes,
+                    now
                 ],
             )
             .map_err(|e| e.to_string())?;

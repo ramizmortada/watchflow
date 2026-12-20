@@ -6,12 +6,19 @@ import type {
   AppSettings,
   AutoCategorizeResult,
   DetectedPlayer,
+  DiaryQuery,
+  DiaryEntryItem,
+  DiaryResponse,
   DiscoverItem,
+  EntriesQuery,
+  Entry,
   FilterOptions,
   MediaDetail,
   MediaItem,
   MediaQuery,
   MoodUpdateItem,
+  RewatchInfo,
+  SaveEntryInput,
   ScanResult,
   StreamBufferStatus,
   StreamSession,
@@ -24,6 +31,10 @@ import type {
   TmdbTvSeason,
   TorrentItem,
   TorrentMetadataPreview,
+  TrackStatus,
+  PlannedPriority,
+  Tier,
+  WatchedEpisode,
   UnifiedTorrentOption,
   WantToDownloadItem,
   WatchedFolder,
@@ -64,6 +75,153 @@ export const api = {
     }),
   setWatchStatus: (mediaId: number, status: string) =>
     invoke<void>("set_watch_status", { mediaId, status }),
+  setMediaStatus: (
+    mediaId: number,
+    status: TrackStatus,
+    options?: { wantToWatch?: boolean; plannedPriority?: PlannedPriority | null },
+  ) =>
+    invoke<void>("set_media_status", {
+      mediaId,
+      status,
+      wantToWatch: options?.wantToWatch ?? null,
+      plannedPriority: options?.plannedPriority ?? null,
+    }),
+  toggleWantToWatch: (
+    mediaId: number,
+    plannedPriority?: PlannedPriority | null,
+  ) =>
+    invoke<boolean>("toggle_want_to_watch", {
+      mediaId,
+      plannedPriority: plannedPriority === undefined ? null : plannedPriority,
+    }),
+  setPlannedPriority: (
+    mediaId: number,
+    priority: PlannedPriority | null,
+  ) => invoke<void>("set_planned_priority", { mediaId, priority }),
+  toggleFavorite: (mediaId: number) =>
+    invoke<boolean>("toggle_favorite", { mediaId }),
+  setMediaTier: (mediaId: number, tier: Tier | null) =>
+    invoke<void>("set_media_tier", { mediaId, tier }),
+  clearMediaTracking: (mediaId: number) =>
+    invoke<void>("clear_media_tracking", { mediaId }),
+  unlinkMediaFile: (fileId: number) =>
+    invoke<number>("unlink_media_file", { fileId }),
+  ignoreMediaFile: (fileId: number) =>
+    invoke<void>("ignore_media_file", { fileId }),
+  checkRewatchStatus: (mediaItemId: number) =>
+    invoke<RewatchInfo>("check_rewatch_status", { mediaItemId }),
+  saveEntry: (input: SaveEntryInput) => invoke<number>("save_entry", { input }),
+  deleteEntry: (entryId: number) => invoke<void>("delete_entry", { entryId }),
+  listEntriesForMedia: (mediaItemId: number) =>
+    invoke<Entry[]>("list_entries_for_media", { mediaItemId }),
+  getUnifiedDiary: (query: DiaryQuery) =>
+    invoke<DiaryResponse>("get_unified_diary", { query }),
+  listAllEntries: (query: EntriesQuery) =>
+    invoke<DiaryEntryItem[]>("list_all_entries", { query }),
+  importTrackerItem: (params: {
+    tmdbId: number;
+    mediaType: "movie" | "tv";
+    title: string;
+    year?: number | null;
+    status?: TrackStatus | null;
+    wantToWatch?: boolean | null;
+    tier?: Tier | null;
+    addedAt?: string | null;
+    completedAt?: string | null;
+    skipExisting: boolean;
+  }) =>
+    invoke<[number, boolean]>("import_tracker_item", {
+      tmdbId: params.tmdbId,
+      mediaType: params.mediaType,
+      title: params.title,
+      year: params.year ?? null,
+      status: params.status ?? null,
+      wantToWatch: params.wantToWatch ?? null,
+      tier: params.tier ?? null,
+      addedAt: params.addedAt ?? null,
+      completedAt: params.completedAt ?? null,
+      skipExisting: params.skipExisting,
+    }),
+  importWatchedEpisodes: (
+    mediaItemId: number,
+    episodes: {
+      season_number: number;
+      episode_number: number;
+      episode_title?: string | null;
+      watched_at?: string | null;
+    }[],
+  ) =>
+    invoke<number>("import_watched_episodes", {
+      mediaItemId,
+      episodes: episodes.map((e) => ({
+        season_number: e.season_number,
+        episode_number: e.episode_number,
+        episode_title: e.episode_title ?? null,
+        watched_at: e.watched_at ?? null,
+      })),
+    }),
+  saveTextFile: (path: string, content: string) =>
+    invoke<void>("save_text_file", { path, content }),
+  getWatchedEpisodes: (mediaItemId: number) =>
+    invoke<WatchedEpisode[]>("get_watched_episodes", { mediaItemId }),
+  toggleEpisodeWatched: (params: {
+    mediaItemId: number;
+    seasonNumber: number;
+    episodeNumber: number;
+    episodeTitle?: string | null;
+    runtime?: number | null;
+  }) =>
+    invoke<boolean>("toggle_episode_watched", {
+      mediaItemId: params.mediaItemId,
+      seasonNumber: params.seasonNumber,
+      episodeNumber: params.episodeNumber,
+      episodeTitle: params.episodeTitle ?? null,
+      runtime: params.runtime ?? null,
+    }),
+  markSeasonWatched: (params: {
+    mediaItemId: number;
+    seasonNumber: number;
+    episodes: {
+      episode_number: number;
+      episode_title?: string | null;
+      runtime?: number | null;
+    }[];
+    watched: boolean;
+  }) =>
+    invoke<void>("mark_season_watched", {
+      mediaItemId: params.mediaItemId,
+      seasonNumber: params.seasonNumber,
+      episodes: params.episodes.map((e) => ({
+        episode_number: e.episode_number,
+        episode_title: e.episode_title ?? null,
+        runtime: e.runtime ?? null,
+      })),
+      watched: params.watched,
+    }),
+  trackDiscoverTitle: (params: {
+    tmdbId: number;
+    mediaType: "movie" | "tv";
+    title: string;
+    year?: number | null;
+    overview?: string | null;
+    status?: TrackStatus;
+    wantToWatch?: boolean;
+    plannedPriority?: PlannedPriority;
+    tier?: Tier;
+    toggleFav?: boolean;
+  }) =>
+    invoke<number>("track_discover_title", {
+      tmdbId: params.tmdbId,
+      mediaType: params.mediaType,
+      title: params.title,
+      year: params.year ?? null,
+      overview: params.overview ?? null,
+      status: params.status ?? null,
+      wantToWatch: params.wantToWatch ?? null,
+      plannedPriority: params.plannedPriority ?? null,
+      tier: params.tier ?? null,
+      toggleFav: params.toggleFav ?? null,
+    }),
   setMood: (mediaId: number, mood: string) =>
     invoke<void>("set_mood", { mediaId, mood }),
   autoCategorizeMoods: () =>

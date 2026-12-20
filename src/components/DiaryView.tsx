@@ -1,0 +1,428 @@
+import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Calendar,
+  Edit3,
+  Film,
+  Loader2,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  Tv,
+  X,
+} from "lucide-react";
+import { api, localImageUrl } from "@/lib/api";
+import type { DiaryEntryItem, Entry, Tier } from "@/types";
+import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { MediaTypeBadge } from "@/components/ui/media-type-badge";
+import { Select } from "@/components/ui/select";
+import { TierBadge, TierFilterSelect } from "@/components/ui/tier-badge";
+import { Tooltip } from "@/components/ui/tooltip";
+
+interface DiaryViewProps {
+  onOpenDetail: (mediaItemId: number) => void;
+}
+
+function formatMonthHeading(ym: string): string {
+  if (ym.length < 7) return ym;
+  const year = ym.slice(0, 4);
+  const monthIdx = Number(ym.slice(5, 7)) - 1;
+  const d = new Date(Number(year), monthIdx, 1);
+  if (Number.isNaN(d.getTime())) return ym;
+  return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+}
+
+function getDayAndWeekday(
+  loggedDate: string | null,
+  precision: string | null,
+): { day: string; weekday: string } {
+  if (!loggedDate) return { day: "—", weekday: "" };
+  if (precision === "year" || loggedDate.length === 4) {
+    return { day: loggedDate, weekday: "YR" };
+  }
+  if (precision === "month" || loggedDate.length === 7) {
+    const d = new Date(Number(loggedDate.slice(0, 4)), Number(loggedDate.slice(5, 7)) - 1, 1);
+    const mo = Number.isNaN(d.getTime())
+      ? ""
+      : d.toLocaleDateString(undefined, { month: "short" }).toUpperCase();
+    return { day: mo || loggedDate.slice(5, 7), weekday: loggedDate.slice(0, 4) };
+  }
+  const parts = loggedDate.slice(0, 10).split("-");
+  const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  const weekday = Number.isNaN(d.getTime())
+    ? ""
+    : d.toLocaleDateString(undefined, { weekday: "short" }).toUpperCase();
+  return { day: String(Number(parts[2] || "0")), weekday };
+}
+
+function toEditableEntry(item: DiaryEntryItem): Entry {
+  return {
+    id: item.id,
+    media_item_id: item.media_item_id,
+    status: item.status,
+    logged_date: item.logged_date,
+    date_precision: item.date_precision,
+    is_rewatch: item.is_rewatch,
+    tier: item.tier,
+    body: item.body,
+    is_review: item.is_review,
+    has_spoilers: item.has_spoilers,
+    entry_kind: item.entry_kind,
+    created_at: item.created_at,
+    updated_at: item.updated_at,
+    sync_dirty: false,
+  };
+}
+
+export function DiaryView({ onOpenDetail }: DiaryViewProps) {
+  const queryClient = useQueryClient();
+  const [mediaType, setMediaType] = useState<"all" | "movie" | "tv">("all");
+  const [entryType, setEntryType] = useState<"all" | "logs_only" | "reviews_only">("all");
+  const [tierFilter, setTierFilter] = useState<"all" | Tier | "unrated">("all");
+  const [selectedMonth, setSelectedMonth] = useState<string>("all");
+  const [rewatchesOnly, setRewatchesOnly] = useState(false);
+  const [search, setSearch] = useState("");
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<DiaryEntryItem | null>(null);
+
+  const { data: diary, isLoading } = useQuery({
+    queryKey: ["diary", mediaType, entryType, tierFilter, selectedMonth, rewatchesOnly, search],
+    queryFn: () =>
+      api.getUnifiedDiary({
+        media_type: mediaType,
+        entry_type: entryType,
+        tier: tierFilter,
+        month: selectedMonth !== "all" ? selectedMonth : undefined,
+        rewatches_only: rewatchesOnly,
+        search: search.trim() || undefined,
+      }),
+  });
+
+  const grouped = useMemo(() => {
+    const items = diary?.items ?? [];
+    const groups: { key: string; label: string; items: DiaryEntryItem[] }[] = [];
+    const map = new Map<string, DiaryEntryItem[]>();
+    for (const item of items) {
+      const ym = item.logged_date ? item.logged_date.slice(0, 7) : "unknown";
+      if (!map.has(ym)) {
+        map.set(ym, []);
+        groups.push({ key: ym, label: formatMonthHeading(ym), items: map.get(ym)! });
+      }
+      map.get(ym)!.push(item);
+    }
+    return groups;
+  }, [diary]);
+
+  async function handleDelete(entryId: number, mediaItemId: number) {
+    await api.deleteEntry(entryId);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["diary"] }),
+      queryClient.invalidateQueries({ queryKey: ["entries"] }),
+      queryClient.invalidateQueries({ queryKey: ["media-entries", mediaItemId] }),
+    ]);
+  }
+
+  const editTarget: EntryComposerTarget | null = editingItem
+    ? {
+        mediaItemId: editingItem.media_item_id,
+        mediaType: editingItem.media_type,
+        title: editingItem.title,
+        year: editingItem.year,
+        posterLocalPath: editingItem.poster_local_path,
+        currentStatus: editingItem.status ?? undefined,
+        currentTier: editingItem.tier,
+      }
+    : null;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      {/* Compact Header Toolbar */}
+      <div className="-mx-6 -mt-6 flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] px-6 py-3">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search diary..."
+            className="h-8 w-56 pl-8 pr-7 text-xs"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Select
+            size="sm"
+            value={entryType}
+            onChange={(e) => setEntryType(e.target.value as "all" | "logs_only" | "reviews_only")}
+          >
+            <option value="all">All Entries</option>
+            <option value="logs_only">Logs Only</option>
+            <option value="reviews_only">Reviews & Notes</option>
+          </Select>
+
+          <Select
+            size="sm"
+            value={mediaType}
+            onChange={(e) => setMediaType(e.target.value as "all" | "movie" | "tv")}
+          >
+            <option value="all">All Types</option>
+            <option value="movie">Movies</option>
+            <option value="tv">Shows</option>
+          </Select>
+
+          <TierFilterSelect value={tierFilter} onChange={setTierFilter} />
+
+          <Select
+            size="sm"
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+          >
+            <option value="all">All Dates</option>
+            {(diary?.available_months ?? []).map((m) => (
+              <option key={m.key} value={m.key}>
+                {m.label} ({m.count})
+              </option>
+            ))}
+          </Select>
+
+          <button
+            type="button"
+            onClick={() => setRewatchesOnly((v) => !v)}
+            className={
+              rewatchesOnly
+                ? "inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 text-xs font-medium text-sky-300 cursor-pointer"
+                : "inline-flex h-8 items-center gap-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 text-xs font-medium text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+            }
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Rewatches
+          </button>
+
+          <Button
+            type="button"
+            size="sm"
+            className="h-8 gap-1.5"
+            onClick={() => {
+              setEditingItem(null);
+              setComposerOpen(true);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Entry
+          </Button>
+        </div>
+      </div>
+
+      {/* Month-grouped Table Ledger (Musubi style) */}
+      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+        {isLoading ? (
+          <div className="flex h-48 items-center justify-center gap-2 text-sm text-[hsl(var(--muted-foreground))]">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Loading diary...
+          </div>
+        ) : grouped.length === 0 ? (
+          <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[hsl(var(--border))] text-center">
+            <Calendar className="h-8 w-8 text-[hsl(var(--muted-foreground))]/60" />
+            <p className="text-sm font-medium text-[hsl(var(--foreground))]">
+              No diary entries yet
+            </p>
+            <p className="max-w-sm text-xs text-[hsl(var(--muted-foreground))]">
+              Click <span className="text-[hsl(var(--primary))]">New Entry</span> or right-click any movie or show to log it.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-5 pb-8">
+            {grouped.map((group) => (
+              <section key={group.key} className="space-y-2.5">
+                {/* Month Pill Bar */}
+                <div className="flex items-center justify-between rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5">
+                  <div className="flex items-center gap-2.5 text-sm font-medium text-[hsl(var(--foreground))]">
+                    <Calendar className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+                    <span>{group.label}</span>
+                  </div>
+                  <span className="text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                    {group.items.length} {group.items.length === 1 ? "entry" : "entries"}
+                  </span>
+                </div>
+
+                {/* Table */}
+                <div className="overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-[hsl(var(--border))] text-[10px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                        <th className="w-20 px-4 py-2.5">Day</th>
+                        <th className="px-3 py-2.5">Title</th>
+                        <th className="w-28 px-3 py-2.5 text-center">Type</th>
+                        <th className="w-32 px-3 py-2.5 text-center">Rating</th>
+                        <th className="hidden md:table-cell w-56 px-3 py-2.5">Note</th>
+                        <th className="w-24 px-4 py-2.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[hsl(var(--border))]">
+                      {group.items.map((item) => {
+                        const posterUrl = localImageUrl(item.poster_local_path);
+                        const { day, weekday } = getDayAndWeekday(
+                          item.logged_date,
+                          item.date_precision,
+                        );
+                        const hasBody = Boolean(item.body && item.body.trim().length > 0);
+                        return (
+                          <tr
+                            key={item.id}
+                            className="group transition-colors hover:bg-[hsl(var(--accent))]/30"
+                          >
+                            {/* DAY */}
+                            <td className="px-4 py-2.5">
+                              <div className="flex h-11 w-11 flex-col items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] leading-tight tabular-nums">
+                                <span className="text-sm font-semibold text-[hsl(var(--foreground))]">
+                                  {day}
+                                </span>
+                                <span className="text-[9px] font-medium uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                                  {weekday}
+                                </span>
+                              </div>
+                            </td>
+
+                            {/* TITLE */}
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenDetail(item.media_item_id)}
+                                  className="h-12 w-8 shrink-0 overflow-hidden rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] cursor-pointer"
+                                >
+                                  {posterUrl ? (
+                                    <img
+                                      src={posterUrl}
+                                      alt={item.title}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : item.media_type === "tv" ? (
+                                    <div className="flex h-full w-full items-center justify-center text-[hsl(var(--muted-foreground))]">
+                                      <Tv className="h-3.5 w-3.5" />
+                                    </div>
+                                  ) : (
+                                    <div className="flex h-full w-full items-center justify-center text-[hsl(var(--muted-foreground))]">
+                                      <Film className="h-3.5 w-3.5" />
+                                    </div>
+                                  )}
+                                </button>
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenDetail(item.media_item_id)}
+                                    className="truncate text-sm font-semibold text-[hsl(var(--foreground))] hover:text-[hsl(var(--primary))] cursor-pointer"
+                                  >
+                                    {item.title}
+                                  </button>
+                                  {item.year && (
+                                    <span className="shrink-0 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                                      {item.year}
+                                    </span>
+                                  )}
+                                  {item.is_rewatch && (
+                                    <Tooltip content="Rewatch" side="top">
+                                      <RotateCcw className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                                    </Tooltip>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+
+                            {/* TYPE */}
+                            <td className="px-3 py-2.5 text-center">
+                              <div className="flex justify-center">
+                                <MediaTypeBadge mediaType={item.media_type} />
+                              </div>
+                            </td>
+
+                            {/* RATING */}
+                            <td className="px-3 py-2.5 text-center">
+                              <div className="flex justify-center">
+                                {item.tier ? (
+                                  <TierBadge tier={item.tier} />
+                                ) : (
+                                  <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                                    —
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* NOTE */}
+                            <td className="hidden md:table-cell px-3 py-2.5">
+                              {hasBody ? (
+                                <p
+                                  className="max-w-[210px] truncate text-xs text-[hsl(var(--muted-foreground))]"
+                                  title={item.body ?? undefined}
+                                >
+                                  {item.body}
+                                </p>
+                              ) : (
+                                <span className="block text-center text-xs text-[hsl(var(--muted-foreground))]/60">
+                                  —
+                                </span>
+                              )}
+                            </td>
+
+                            {/* ACTIONS */}
+                            <td className="px-4 py-2.5 text-right">
+                              <div className="inline-flex items-center gap-1">
+                                <Tooltip content="Edit Entry" side="top">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingItem(item);
+                                      setComposerOpen(true);
+                                    }}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] transition-colors hover:border-white/20 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" />
+                                  </button>
+                                </Tooltip>
+                                <Tooltip content="Delete Entry" side="top">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDelete(item.id, item.media_item_id)}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-400 cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </Tooltip>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <EntryComposerDialog
+        open={composerOpen}
+        onOpenChange={(o) => {
+          setComposerOpen(o);
+          if (!o) setEditingItem(null);
+        }}
+        target={editTarget}
+        initialEntry={editingItem ? toEditableEntry(editingItem) : null}
+      />
+    </div>
+  );
+}

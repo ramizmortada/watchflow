@@ -1,6 +1,8 @@
 use crate::models::{
-    AppSettings, AutoCategorizeResult, FilterOptions, MediaDetail, MediaFile, MediaItem,
-    MediaQuery, MoodUpdateItem, TorrentMatch, WantToDownloadItem, WatchedFolder,
+    AppSettings, AutoCategorizeResult, DiaryEntryItem, DiaryMonthOption, DiaryQuery, DiaryResponse,
+    EntriesQuery, Entry, EpisodeRefInput, FilterOptions, ImportEpisodeInput, MediaDetail,
+    MediaFile, MediaItem, MediaQuery, MoodUpdateItem, RewatchInfo, SaveEntryInput, TorrentMatch,
+    WantToDownloadItem, WatchedEpisode, WatchedFolder,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -180,6 +182,109 @@ pub fn normalize_genres(raw: Vec<String>) -> Vec<String> {
     out
 }
 
+pub fn next_completed_at(
+    prev_status: &str,
+    next_status: &str,
+    prev_completed_at: Option<&str>,
+    now: &str,
+) -> Option<String> {
+    if next_status != "completed" {
+        return None;
+    }
+    if prev_status != "completed" {
+        return Some(now.to_string());
+    }
+    prev_completed_at
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| Some(now.to_string()))
+}
+
+pub fn legacy_status_to_tracker(watch_status: &str) -> (&'static str, bool) {
+    match watch_status {
+        "to_watch" | "plan_to_watch" | "unwatched" | "up_next" => ("planned", true),
+        "watching" => ("in_progress", false),
+        "watched" => ("completed", false),
+        "rewatch" => ("completed", true),
+        _ => ("none", false),
+    }
+}
+
+pub fn tracker_to_legacy_status(track_status: &str, want_to_watch: bool) -> &'static str {
+    match track_status {
+        "in_progress" => "watching",
+        "completed" if want_to_watch => "rewatch",
+        "completed" => "watched",
+        "planned" => "to_watch",
+        _ if want_to_watch => "to_watch",
+        _ => "untracked",
+    }
+}
+
+pub fn prune_untracked_orphans(conn: &Connection) -> Result<usize, String> {
+    conn.execute(
+        "DELETE FROM media_items
+         WHERE id NOT IN (SELECT DISTINCT media_item_id FROM media_files)
+           AND track_status = 'none'
+           AND want_to_watch = 0
+           AND is_favorite = 0
+           AND tier IS NULL
+           AND id NOT IN (SELECT DISTINCT media_item_id FROM custom_list_items)
+           AND id NOT IN (SELECT DISTINCT media_item_id FROM watched_episodes)
+           AND id NOT IN (SELECT DISTINCT media_item_id FROM entries)",
+        [],
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub fn derive_entry_kind(body: Option<&str>, tier: Option<&str>, is_review: bool) -> &'static str {
+    let has_text = body.map(|b| !b.trim().is_empty()).unwrap_or(false);
+    if has_text && (is_review || tier.map(|t| !t.trim().is_empty()).unwrap_or(false)) {
+        "review"
+    } else if has_text {
+        "note"
+    } else {
+        "log"
+    }
+}
+
+fn format_month_label(ym: &str) -> String {
+    if ym.len() < 7 {
+        return ym.to_string();
+    }
+    let year = &ym[0..4];
+    let month_name = match &ym[5..7] {
+        "01" => "January",
+        "02" => "February",
+        "03" => "March",
+        "04" => "April",
+        "05" => "May",
+        "06" => "June",
+        "07" => "July",
+        "08" => "August",
+        "09" => "September",
+        "10" => "October",
+        "11" => "November",
+        "12" => "December",
+        _ => return ym.to_string(),
+    };
+    format!("{} {}", month_name, year)
+}
+
+pub fn is_derived_untracked(
+    file_count: i64,
+    track_status: &str,
+    want_to_watch: bool,
+    is_favorite: bool,
+    tier: Option<&str>,
+) -> bool {
+    file_count > 0
+        && track_status == "none"
+        && !want_to_watch
+        && !is_favorite
+        && tier.map(|t| t.trim().is_empty()).unwrap_or(true)
+}
+
 pub struct Database {
     pub conn: Mutex<Connection>,
 }
@@ -189,7 +294,26 @@ impl Database {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+        // Write a one-time safety backup before running schema v2 migration on an existing DB
+        let backup_path = db_path.with_file_name("watchflow.db.bak");
+        let db_existed = db_path.exists();
+        let conn = Connection::open(&db_path).map_err(|e| e.to_string())?;
+        if db_existed && !backup_path.exists() {
+            let already_migrated: bool = conn
+                .query_row(
+                    "SELECT value FROM settings WHERE key = 'schema_v2_tracker_migrated'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .ok()
+                .flatten()
+                .map(|v| v == "true")
+                .unwrap_or(false);
+            if !already_migrated {
+                let _ = std::fs::copy(&db_path, &backup_path);
+            }
+        }
         conn.execute_batch(
             "
             PRAGMA foreign_keys = ON;
@@ -274,6 +398,66 @@ impl Database {
                 files_checked INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS watched_episodes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                media_item_id INTEGER NOT NULL,
+                season_number INTEGER NOT NULL,
+                episode_number INTEGER NOT NULL,
+                episode_title TEXT,
+                runtime INTEGER,
+                watched_at TEXT NOT NULL,
+                FOREIGN KEY (media_item_id) REFERENCES media_items(id) ON DELETE CASCADE,
+                UNIQUE(media_item_id, season_number, episode_number)
+            );
+
+            CREATE TABLE IF NOT EXISTS custom_lists (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                slug TEXT NOT NULL UNIQUE,
+                description TEXT,
+                list_mode TEXT NOT NULL DEFAULT 'standard',
+                default_view_mode TEXT NOT NULL DEFAULT 'minimal',
+                default_group_by TEXT NOT NULL DEFAULT 'none',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS custom_list_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                list_id INTEGER NOT NULL,
+                media_item_id INTEGER NOT NULL,
+                notes TEXT,
+                tier TEXT,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                added_at TEXT NOT NULL,
+                FOREIGN KEY (list_id) REFERENCES custom_lists(id) ON DELETE CASCADE,
+                FOREIGN KEY (media_item_id) REFERENCES media_items(id) ON DELETE CASCADE,
+                UNIQUE(list_id, media_item_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                media_item_id INTEGER NOT NULL,
+                status TEXT,
+                logged_date TEXT,
+                date_precision TEXT,
+                is_rewatch INTEGER NOT NULL DEFAULT 0,
+                tier TEXT,
+                body TEXT,
+                is_review INTEGER NOT NULL DEFAULT 0,
+                has_spoilers INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                sync_dirty INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY (media_item_id) REFERENCES media_items(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_entries_media
+                ON entries(media_item_id, logged_date DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_entries_date
+                ON entries(logged_date DESC, created_at DESC);
 
             CREATE TABLE IF NOT EXISTS want_to_download (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -468,6 +652,37 @@ impl Database {
             .map_err(|e| e.to_string())?;
         }
 
+        // Schema v2 tracker columns (Musubi-aligned, non-destructive)
+        for (col_name, col_def) in [
+            ("external_id", "TEXT"),
+            ("track_status", "TEXT NOT NULL DEFAULT 'none'"),
+            ("want_to_watch", "INTEGER NOT NULL DEFAULT 0"),
+            ("planned_priority", "TEXT"),
+            ("is_favorite", "INTEGER NOT NULL DEFAULT 0"),
+            ("tier", "TEXT"),
+            ("total_seasons", "INTEGER"),
+            ("total_episodes", "INTEGER"),
+            ("last_watched_season", "INTEGER"),
+            ("last_watched_episode", "INTEGER"),
+            ("completed_at", "TEXT"),
+            ("updated_at", "TEXT"),
+            ("sync_dirty", "INTEGER NOT NULL DEFAULT 0"),
+            ("synced_at", "TEXT"),
+        ] {
+            if !media_cols.iter().any(|n| n == col_name) {
+                let sql = format!("ALTER TABLE media_items ADD COLUMN {} {}", col_name, col_def);
+                conn.execute(&sql, []).map_err(|e| e.to_string())?;
+            }
+        }
+
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_media_external_type
+             ON media_items(external_id, media_type)
+             WHERE external_id IS NOT NULL",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+
         // Migrate legacy watch_status values to updated terminology
         conn.execute_batch(
             "
@@ -475,6 +690,79 @@ impl Database {
             ",
         )
         .map_err(|e| e.to_string())?;
+
+        // One-time v2 tracker data backfill (guarded so future runs never overwrite user changes)
+        let v2_migrated: bool = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'schema_v2_tracker_migrated'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .map(|v| v == "true")
+            .unwrap_or(false);
+
+        if !v2_migrated {
+            conn.execute_batch(
+                "
+                UPDATE media_items
+                SET external_id = CAST(tmdb_id AS TEXT)
+                WHERE tmdb_id IS NOT NULL AND external_id IS NULL;
+
+                UPDATE media_items
+                SET updated_at = COALESCE(last_watched_at, added_at)
+                WHERE updated_at IS NULL;
+
+                UPDATE media_items
+                SET track_status = 'none', want_to_watch = 0
+                WHERE watch_status = 'untracked';
+
+                UPDATE media_items
+                SET track_status = 'planned', want_to_watch = 1
+                WHERE watch_status = 'to_watch';
+
+                UPDATE media_items
+                SET track_status = 'in_progress', want_to_watch = 0
+                WHERE watch_status = 'watching';
+
+                UPDATE media_items
+                SET track_status = 'completed',
+                    want_to_watch = 0,
+                    completed_at = COALESCE(completed_at, last_watched_at, added_at)
+                WHERE watch_status = 'watched';
+
+                UPDATE media_items
+                SET track_status = 'completed',
+                    want_to_watch = 1,
+                    completed_at = COALESCE(completed_at, last_watched_at, added_at)
+                WHERE watch_status = 'rewatch';
+
+                INSERT OR IGNORE INTO watched_episodes
+                    (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
+                SELECT
+                    mf.media_item_id,
+                    mf.season,
+                    mf.episode,
+                    mf.episode_title,
+                    CASE WHEN mf.duration_secs IS NOT NULL AND mf.duration_secs > 0
+                         THEN CAST(ROUND(mf.duration_secs / 60.0) AS INTEGER)
+                         ELSE NULL END,
+                    COALESCE(mf.last_watched_at, mi.last_watched_at, mf.added_at)
+                FROM media_files mf
+                JOIN media_items mi ON mi.id = mf.media_item_id
+                WHERE mi.media_type = 'tv'
+                  AND mf.watched = 1
+                  AND mf.season IS NOT NULL
+                  AND mf.episode IS NOT NULL;
+
+                INSERT INTO settings (key, value)
+                VALUES ('schema_v2_tracker_migrated', 'true')
+                ON CONFLICT(key) DO UPDATE SET value = 'true';
+                ",
+            )
+            .map_err(|e| e.to_string())?;
+        }
 
         // Standardize combined TMDB TV genres and simplify "Science Fiction" -> "Sci-Fi"
         {
@@ -827,6 +1115,28 @@ impl Database {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "any".to_string());
 
+        let show_mood_filter = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'show_mood_filter'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .map(|v| v == "true")
+            .unwrap_or(false);
+
+        let auto_notify_up_next = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'auto_notify_up_next'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .map(|v| v == "true")
+            .unwrap_or(false);
+
         Ok(AppSettings {
             tmdb_api_key,
             use_custom_tmdb_key,
@@ -859,6 +1169,8 @@ impl Database {
             subtitle_download_mode,
             subdl_api_key,
             notification_quality,
+            show_mood_filter,
+            auto_notify_up_next,
         })
     }
 
@@ -1031,6 +1343,18 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('notification_quality', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![nq],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('show_mood_filter', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![if settings.show_mood_filter { "true" } else { "false" }],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('auto_notify_up_next', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![if settings.auto_notify_up_next { "true" } else { "false" }],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
@@ -1557,12 +1881,8 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM watched_folders WHERE id = ?1", params![folder_id])
             .map_err(|e| e.to_string())?;
-        // Clean up orphaned media_items that no longer have any files
-        conn.execute(
-            "DELETE FROM media_items WHERE id NOT IN (SELECT DISTINCT media_item_id FROM media_files)",
-            [],
-        )
-        .map_err(|e| e.to_string())?;
+        // Only prune completely untracked orphaned media_items
+        prune_untracked_orphans(&conn)?;
         Ok(())
     }
 
@@ -1570,10 +1890,10 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM media_files", [])
             .map_err(|e| e.to_string())?;
-        conn.execute("DELETE FROM media_items", [])
-            .map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM ignored_paths", [])
             .map_err(|e| e.to_string())?;
+        // Preserve tracked titles (they remain in tracker as Not on Disk)
+        prune_untracked_orphans(&conn)?;
         Ok(())
     }
 
@@ -1651,7 +1971,10 @@ impl Database {
                 "SELECT id, tmdb_id, media_type, title, original_title, year, overview,
                         director, genres_json, keywords_json, cast_json, rating, runtime,
                         poster_local_path, backdrop_local_path, watch_status, mood, mood_locked,
-                        last_watched_at, added_at
+                        last_watched_at, added_at,
+                        external_id, track_status, want_to_watch, planned_priority, is_favorite,
+                        tier, total_seasons, total_episodes, last_watched_season, last_watched_episode,
+                        completed_at, updated_at, sync_dirty, synced_at
                  FROM media_items",
             )
             .map_err(|e| e.to_string())?;
@@ -1678,6 +2001,20 @@ impl Database {
                     poster_local_path: row.get(13)?,
                     backdrop_local_path: row.get(14)?,
                     watch_status: row.get(15)?,
+                    external_id: row.get(20)?,
+                    track_status: row.get(21)?,
+                    want_to_watch: row.get::<_, i64>(22)? != 0,
+                    planned_priority: row.get(23)?,
+                    is_favorite: row.get::<_, i64>(24)? != 0,
+                    tier: row.get(25)?,
+                    total_seasons: row.get(26)?,
+                    total_episodes_meta: row.get(27)?,
+                    last_watched_season: row.get(28)?,
+                    last_watched_episode: row.get(29)?,
+                    completed_at: row.get(30)?,
+                    updated_at: row.get(31)?,
+                    sync_dirty: row.get::<_, i64>(32)? != 0,
+                    synced_at: row.get(33)?,
                     mood: row.get(16)?,
                     mood_locked: row.get::<_, i64>(17)? != 0,
                     last_watched_at: row.get(18)?,
@@ -1713,6 +2050,64 @@ impl Database {
             if let Some(ws) = &query.watch_status {
                 if !ws.is_empty() && ws != "all" && item.watch_status != *ws {
                     return false;
+                }
+            }
+            if let Some(lp) = &query.library_presence {
+                match lp.as_str() {
+                    "in_library" if item.file_count == 0 => return false,
+                    "not_in_library" if item.file_count > 0 => return false,
+                    "untracked"
+                        if !is_derived_untracked(
+                            item.file_count,
+                            &item.track_status,
+                            item.want_to_watch,
+                            item.is_favorite,
+                            item.tier.as_deref(),
+                        ) =>
+                    {
+                        return false
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(ts) = &query.track_status {
+                if !ts.is_empty() && ts != "all" {
+                    if ts == "planned" {
+                        if item.track_status != "planned" && !item.want_to_watch {
+                            return false;
+                        }
+                    } else if item.track_status != *ts {
+                        return false;
+                    }
+                }
+            }
+            if let Some(wtw) = query.want_to_watch {
+                if item.want_to_watch != wtw {
+                    return false;
+                }
+            }
+            if let Some(pp) = &query.planned_priority {
+                if !pp.is_empty() && pp != "all" {
+                    let effective = item.planned_priority.as_deref().unwrap_or("normal");
+                    if effective != pp.as_str() {
+                        return false;
+                    }
+                }
+            }
+            if let Some(fav) = query.is_favorite {
+                if item.is_favorite != fav {
+                    return false;
+                }
+            }
+            if let Some(t) = &query.tier {
+                if !t.is_empty() && t != "all" {
+                    if t == "unrated" {
+                        if item.tier.is_some() {
+                            return false;
+                        }
+                    } else if item.tier.as_deref() != Some(t.as_str()) {
+                        return false;
+                    }
                 }
             }
             if let Some(m) = &query.mood {
@@ -1839,8 +2234,22 @@ impl Database {
             })
             .map_err(|e| e.to_string())?;
 
+        let watched_ep_set: std::collections::HashSet<(i32, i32)> = if item.media_type == "tv" {
+            let mut ep_stmt = conn
+                .prepare("SELECT season_number, episode_number FROM watched_episodes WHERE media_item_id = ?1")
+                .map_err(|e| e.to_string())?;
+            let set = ep_stmt
+                .query_map(params![item.id], |r| Ok((r.get::<_, i32>(0)?, r.get::<_, i32>(1)?)))
+                .map_err(|e| e.to_string())?
+                .filter_map(|r| r.ok())
+                .collect();
+            set
+        } else {
+            std::collections::HashSet::new()
+        };
+
         let mut file_count = 0i64;
-        let mut watched_eps = 0i64;
+        let mut movie_watched = false;
         let mut any_subs = false;
         let mut best_res: Option<String> = None;
         let mut first_path: Option<String> = None;
@@ -1859,21 +2268,40 @@ impl Database {
             if best_res.is_none() && res.is_some() {
                 best_res = res;
             }
-            if watched {
-                watched_eps += 1;
-            } else if item.media_type == "tv" && next_ep.is_none() {
-                let label = match (season, episode) {
-                    (Some(s), Some(e)) => format!("S{:02}E{:02}", s, e),
-                    (None, Some(e)) => format!("E{:02}", e),
-                    _ => "Next Episode".to_string(),
+            if item.media_type == "tv" {
+                let is_ep_watched = match (season, episode) {
+                    (Some(s), Some(e)) => watched_ep_set.contains(&(s, e)),
+                    _ => watched,
                 };
-                next_ep = Some((fid, label, fpath));
+                if !is_ep_watched && next_ep.is_none() {
+                    let label = match (season, episode) {
+                        (Some(s), Some(e)) => format!("S{:02}E{:02}", s, e),
+                        (None, Some(e)) => format!("E{:02}", e),
+                        _ => "Next Episode".to_string(),
+                    };
+                    next_ep = Some((fid, label, fpath));
+                }
+            } else if watched {
+                movie_watched = true;
             }
         }
 
         item.file_count = file_count;
-        item.total_episodes = if item.media_type == "tv" { file_count } else { 0 };
-        item.watched_episodes = watched_eps;
+        item.total_episodes = if item.media_type == "tv" {
+            item.total_episodes_meta
+                .map(|n| n as i64)
+                .filter(|&n| n > 0)
+                .unwrap_or(file_count)
+        } else {
+            0
+        };
+        item.watched_episodes = if item.media_type == "tv" {
+            watched_ep_set.len() as i64
+        } else if movie_watched {
+            1
+        } else {
+            0
+        };
         item.has_subtitles = any_subs;
         item.resolution = best_res;
         item.primary_file_path = first_path;
@@ -1892,7 +2320,10 @@ impl Database {
                 "SELECT id, tmdb_id, media_type, title, original_title, year, overview,
                         director, genres_json, keywords_json, cast_json, rating, runtime,
                         poster_local_path, backdrop_local_path, watch_status, mood, mood_locked,
-                        last_watched_at, added_at
+                        last_watched_at, added_at,
+                        external_id, track_status, want_to_watch, planned_priority, is_favorite,
+                        tier, total_seasons, total_episodes, last_watched_season, last_watched_episode,
+                        completed_at, updated_at, sync_dirty, synced_at
                  FROM media_items WHERE id = ?1",
                 params![media_id],
                 |row| {
@@ -1916,6 +2347,20 @@ impl Database {
                         poster_local_path: row.get(13)?,
                         backdrop_local_path: row.get(14)?,
                         watch_status: row.get(15)?,
+                        external_id: row.get(20)?,
+                        track_status: row.get(21)?,
+                        want_to_watch: row.get::<_, i64>(22)? != 0,
+                        planned_priority: row.get(23)?,
+                        is_favorite: row.get::<_, i64>(24)? != 0,
+                        tier: row.get(25)?,
+                        total_seasons: row.get(26)?,
+                        total_episodes_meta: row.get(27)?,
+                        last_watched_season: row.get(28)?,
+                        last_watched_episode: row.get(29)?,
+                        completed_at: row.get(30)?,
+                        updated_at: row.get(31)?,
+                        sync_dirty: row.get::<_, i64>(32)? != 0,
+                        synced_at: row.get(33)?,
                         mood: row.get(16)?,
                         mood_locked: row.get::<_, i64>(17)? != 0,
                         last_watched_at: row.get(18)?,
@@ -2047,24 +2492,83 @@ impl Database {
 
     pub fn set_watch_status(&self, media_id: i64, status: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let (prev_track_status, prev_completed_at): (String, Option<String>) = conn
+            .query_row(
+                "SELECT track_status, completed_at FROM media_items WHERE id = ?1",
+                params![media_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or_else(|_| ("none".to_string(), None));
+        let (next_track_status, next_want_to_watch) = legacy_status_to_tracker(status);
+        let next_comp = next_completed_at(
+            &prev_track_status,
+            next_track_status,
+            prev_completed_at.as_deref(),
+            &now,
+        );
+
         if status == "to_watch" || status == "untracked" {
             conn.execute(
-                "UPDATE media_items SET watch_status = ?1, last_watched_at = NULL WHERE id = ?2",
-                params![status, media_id],
+                "UPDATE media_items
+                 SET watch_status = ?1,
+                     track_status = ?2,
+                     want_to_watch = ?3,
+                     completed_at = ?4,
+                     updated_at = ?5,
+                     sync_dirty = 1,
+                     last_watched_at = NULL
+                 WHERE id = ?6",
+                params![
+                    status,
+                    next_track_status,
+                    if next_want_to_watch { 1 } else { 0 },
+                    next_comp,
+                    now,
+                    media_id
+                ],
             )
             .map_err(|e| e.to_string())?;
         } else if status == "watching" || status == "watched" {
-            let now = Utc::now().to_rfc3339();
             conn.execute(
-                "UPDATE media_items SET watch_status = ?1, last_watched_at = ?2 WHERE id = ?3",
-                params![status, now, media_id],
+                "UPDATE media_items
+                 SET watch_status = ?1,
+                     track_status = ?2,
+                     want_to_watch = ?3,
+                     completed_at = ?4,
+                     updated_at = ?5,
+                     sync_dirty = 1,
+                     last_watched_at = ?5
+                 WHERE id = ?6",
+                params![
+                    status,
+                    next_track_status,
+                    if next_want_to_watch { 1 } else { 0 },
+                    next_comp,
+                    now,
+                    media_id
+                ],
             )
             .map_err(|e| e.to_string())?;
         } else {
             // For rewatch, preserve existing last_watched_at (do not fabricate a watch date)
             conn.execute(
-                "UPDATE media_items SET watch_status = ?1 WHERE id = ?2",
-                params![status, media_id],
+                "UPDATE media_items
+                 SET watch_status = ?1,
+                     track_status = ?2,
+                     want_to_watch = ?3,
+                     completed_at = ?4,
+                     updated_at = ?5,
+                     sync_dirty = 1
+                 WHERE id = ?6",
+                params![
+                    status,
+                    next_track_status,
+                    if next_want_to_watch { 1 } else { 0 },
+                    next_comp,
+                    now,
+                    media_id
+                ],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -2182,13 +2686,47 @@ impl Database {
         )
         .map_err(|e| e.to_string())?;
 
-        let media_item_id: i64 = conn
+        let (media_item_id, season, episode, ep_title, dur_secs, media_type): (
+            i64,
+            Option<i32>,
+            Option<i32>,
+            Option<String>,
+            Option<i64>,
+            String,
+        ) = conn
             .query_row(
-                "SELECT media_item_id FROM media_files WHERE id = ?1",
+                "SELECT mf.media_item_id, mf.season, mf.episode, mf.episode_title, mf.duration_secs, mi.media_type
+                 FROM media_files mf
+                 JOIN media_items mi ON mi.id = mf.media_item_id
+                 WHERE mf.id = ?1",
                 params![file_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
             )
             .map_err(|e| e.to_string())?;
+
+        if media_type == "tv" {
+            if let (Some(s), Some(e)) = (season, episode) {
+                if watched {
+                    let runtime_min = dur_secs.filter(|&d| d > 0).map(|d| ((d as f64) / 60.0).round() as i32);
+                    conn.execute(
+                        "INSERT INTO watched_episodes (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                         ON CONFLICT(media_item_id, season_number, episode_number) DO UPDATE SET
+                            watched_at = excluded.watched_at,
+                            episode_title = COALESCE(excluded.episode_title, watched_episodes.episode_title),
+                            runtime = COALESCE(excluded.runtime, watched_episodes.runtime)",
+                        params![media_item_id, s, e, ep_title, runtime_min, now],
+                    )
+                    .map_err(|e| e.to_string())?;
+                } else {
+                    conn.execute(
+                        "DELETE FROM watched_episodes WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+                        params![media_item_id, s, e],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+        }
 
         self.recompute_media_watch_status(&conn, media_item_id, if watched { Some(&now) } else { None })
     }
@@ -2226,35 +2764,1374 @@ impl Database {
         media_item_id: i64,
         watched_at: Option<&str>,
     ) -> Result<(), String> {
-        let (total, watched_count): (i64, i64) = conn
+        let (media_type, prev_track_status, prev_want_to_watch, prev_completed_at, total_eps_meta): (
+            String,
+            String,
+            i64,
+            Option<String>,
+            Option<i32>,
+        ) = conn
             .query_row(
+                "SELECT media_type, track_status, want_to_watch, completed_at, total_episodes
+                 FROM media_items WHERE id = ?1",
+                params![media_item_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .map_err(|e| e.to_string())?;
+
+        // Never overwrite manual on_hold / dropped status during recompute
+        if prev_track_status == "on_hold" || prev_track_status == "dropped" {
+            return Ok(());
+        }
+
+        let (total, watched_count): (i64, i64) = if media_type == "tv" {
+            let file_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM media_files WHERE media_item_id = ?1",
+                    params![media_item_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let watched_eps: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM watched_episodes WHERE media_item_id = ?1",
+                    params![media_item_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let effective_total = total_eps_meta
+                .map(|n| n as i64)
+                .filter(|&n| n > 0)
+                .unwrap_or(file_count);
+            (effective_total, watched_eps)
+        } else {
+            conn.query_row(
                 "SELECT COUNT(*), COALESCE(SUM(watched), 0) FROM media_files WHERE media_item_id = ?1",
                 params![media_item_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .map_err(|e| e.to_string())?;
-
-        let status = if watched_count == 0 {
-            "to_watch"
-        } else if watched_count >= total {
-            "watched"
-        } else {
-            "watching"
+            .map_err(|e| e.to_string())?
         };
 
-        if status == "to_watch" || status == "untracked" {
+        let (next_track_status, next_want_to_watch): (&str, bool) = if watched_count == 0 {
+            if prev_want_to_watch != 0 || prev_track_status == "planned" {
+                ("planned", true)
+            } else {
+                ("none", false)
+            }
+        } else if total > 0 && watched_count >= total {
+            ("completed", false)
+        } else {
+            ("in_progress", prev_want_to_watch != 0)
+        };
+
+        let legacy_status = tracker_to_legacy_status(next_track_status, next_want_to_watch);
+        let now = Utc::now().to_rfc3339();
+        let next_comp = next_completed_at(
+            &prev_track_status,
+            next_track_status,
+            prev_completed_at.as_deref(),
+            watched_at.unwrap_or(&now),
+        );
+
+        if next_track_status == "none" || next_track_status == "planned" {
             conn.execute(
-                "UPDATE media_items SET watch_status = ?1, last_watched_at = NULL WHERE id = ?2",
-                params![status, media_item_id],
+                "UPDATE media_items
+                 SET watch_status = ?1,
+                     track_status = ?2,
+                     want_to_watch = ?3,
+                     completed_at = ?4,
+                     updated_at = ?5,
+                     sync_dirty = 1,
+                     last_watched_at = NULL
+                 WHERE id = ?6",
+                params![
+                    legacy_status,
+                    next_track_status,
+                    if next_want_to_watch { 1 } else { 0 },
+                    next_comp,
+                    now,
+                    media_item_id
+                ],
             )
             .map_err(|e| e.to_string())?;
         } else {
             conn.execute(
-                "UPDATE media_items SET watch_status = ?1, last_watched_at = COALESCE(?2, last_watched_at) WHERE id = ?3",
-                params![status, watched_at, media_item_id],
+                "UPDATE media_items
+                 SET watch_status = ?1,
+                     track_status = ?2,
+                     want_to_watch = ?3,
+                     completed_at = ?4,
+                     updated_at = ?5,
+                     sync_dirty = 1,
+                     last_watched_at = COALESCE(?6, last_watched_at)
+                 WHERE id = ?7",
+                params![
+                    legacy_status,
+                    next_track_status,
+                    if next_want_to_watch { 1 } else { 0 },
+                    next_comp,
+                    now,
+                    watched_at,
+                    media_item_id
+                ],
             )
             .map_err(|e| e.to_string())?;
         }
         Ok(())
+    }
+
+    fn maybe_auto_notify_up_next(&self, conn: &Connection, media_id: i64) -> Result<(), String> {
+        let enabled: bool = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'auto_notify_up_next'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .map(|v| v == "true")
+            .unwrap_or(false);
+        if !enabled {
+            return Ok(());
+        }
+
+        let row: Option<(Option<i64>, String, String, Option<i32>, Option<String>, String, Option<i32>, Option<String>, Option<String>)> = conn
+            .query_row(
+                "SELECT tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview
+                 FROM media_items WHERE id = ?1",
+                params![media_id],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+
+        if let Some((Some(tmdb_id), media_type, title, year, director, genres_json, runtime, poster_local_path, overview)) = row {
+            let now = Utc::now().to_rfc3339();
+            conn.execute(
+                "INSERT INTO want_to_download
+                    (tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, added_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(tmdb_id, media_type) DO NOTHING",
+                params![tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, now],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn ensure_discover_media_item(
+        &self,
+        tmdb_id: i64,
+        media_type: &str,
+        title: &str,
+        year: Option<i32>,
+        overview: Option<&str>,
+    ) -> Result<i64, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let existing: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM media_items WHERE tmdb_id = ?1 AND media_type = ?2 LIMIT 1",
+                params![tmdb_id, media_type],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(id) = existing {
+            return Ok(id);
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let ext_id = tmdb_id.to_string();
+        conn.execute(
+            "INSERT INTO media_items (tmdb_id, external_id, media_type, title, year, overview, track_status, want_to_watch, added_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'none', 0, ?7, ?7)",
+            params![tmdb_id, ext_id, media_type, title, year, overview, now],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn set_media_status(
+        &self,
+        media_id: i64,
+        status: &str,
+        want_to_watch_override: Option<bool>,
+        planned_priority_override: Option<&str>,
+    ) -> Result<(), String> {
+        let valid = matches!(
+            status,
+            "none" | "in_progress" | "planned" | "completed" | "on_hold" | "dropped"
+        );
+        if !valid {
+            return Err(format!("Invalid track_status: {}", status));
+        }
+
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let (prev_status, prev_want, prev_priority, prev_completed): (
+            String,
+            i64,
+            Option<String>,
+            Option<String>,
+        ) = conn
+            .query_row(
+                "SELECT track_status, want_to_watch, planned_priority, completed_at
+                 FROM media_items WHERE id = ?1",
+                params![media_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let mut next_want = want_to_watch_override.unwrap_or(prev_want != 0);
+        if status == "completed" && want_to_watch_override.is_none() {
+            next_want = false;
+        } else if status == "planned" && want_to_watch_override.is_none() {
+            next_want = true;
+        }
+
+        let is_planned = status == "planned" || next_want;
+        let next_priority: Option<String> = if is_planned {
+            match planned_priority_override {
+                Some("up_next") | Some("high") | Some("normal") => {
+                    planned_priority_override.map(|s| s.to_string())
+                }
+                _ => prev_priority,
+            }
+        } else {
+            None
+        };
+
+        let next_comp = next_completed_at(&prev_status, status, prev_completed.as_deref(), &now);
+        let legacy_status = tracker_to_legacy_status(status, next_want);
+        let next_last_watched: Option<String> = match status {
+            "in_progress" | "completed" => Some(now.clone()),
+            "none" | "planned" => None,
+            _ => conn
+                .query_row(
+                    "SELECT last_watched_at FROM media_items WHERE id = ?1",
+                    params![media_id],
+                    |r| r.get(0),
+                )
+                .ok()
+                .flatten(),
+        };
+
+        conn.execute(
+            "UPDATE media_items
+             SET track_status = ?1,
+                 want_to_watch = ?2,
+                 planned_priority = ?3,
+                 watch_status = ?4,
+                 completed_at = ?5,
+                 last_watched_at = ?6,
+                 updated_at = ?7,
+                 sync_dirty = 1
+             WHERE id = ?8",
+            params![
+                status,
+                if next_want { 1 } else { 0 },
+                next_priority,
+                legacy_status,
+                next_comp,
+                next_last_watched,
+                now,
+                media_id
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        if status == "completed" {
+            conn.execute(
+                "UPDATE media_files SET watched = 1 WHERE media_item_id = ?1",
+                params![media_id],
+            )
+            .map_err(|e| e.to_string())?;
+        } else if status == "none" || status == "planned" {
+            conn.execute(
+                "UPDATE media_files SET watched = 0, last_watched_at = NULL WHERE media_item_id = ?1",
+                params![media_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        if next_priority.as_deref() == Some("up_next") {
+            let _ = self.maybe_auto_notify_up_next(&conn, media_id);
+        }
+        Ok(())
+    }
+
+    pub fn toggle_want_to_watch(
+        &self,
+        media_id: i64,
+        planned_priority: Option<Option<&str>>,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let (prev_status, prev_want, prev_priority, prev_completed): (
+            String,
+            i64,
+            Option<String>,
+            Option<String>,
+        ) = conn
+            .query_row(
+                "SELECT track_status, want_to_watch, planned_priority, completed_at
+                 FROM media_items WHERE id = ?1",
+                params![media_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let current_want = prev_want != 0 || prev_status == "planned";
+        let next_want = match planned_priority {
+            Some(None) => false,
+            Some(Some(_)) => true,
+            None => !current_want,
+        };
+
+        let next_status = if !next_want && (prev_status == "planned" || prev_status == "none") {
+            "none".to_string()
+        } else {
+            prev_status.clone()
+        };
+
+        let next_priority: Option<String> = if next_want {
+            match planned_priority {
+                Some(Some(p)) if matches!(p, "up_next" | "high" | "normal") => Some(p.to_string()),
+                _ => prev_priority,
+            }
+        } else {
+            None
+        };
+
+        let legacy_status = tracker_to_legacy_status(&next_status, next_want);
+        let next_comp =
+            next_completed_at(&prev_status, &next_status, prev_completed.as_deref(), &now);
+
+        conn.execute(
+            "UPDATE media_items
+             SET want_to_watch = ?1,
+                 planned_priority = ?2,
+                 track_status = ?3,
+                 watch_status = ?4,
+                 completed_at = ?5,
+                 updated_at = ?6,
+                 sync_dirty = 1
+             WHERE id = ?7",
+            params![
+                if next_want { 1 } else { 0 },
+                next_priority,
+                next_status,
+                legacy_status,
+                next_comp,
+                now,
+                media_id
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        if next_want && next_priority.as_deref() == Some("up_next") {
+            let _ = self.maybe_auto_notify_up_next(&conn, media_id);
+        }
+        Ok(next_want)
+    }
+
+    pub fn set_planned_priority(
+        &self,
+        media_id: i64,
+        priority: Option<&str>,
+    ) -> Result<(), String> {
+        let valid = match priority {
+            None => true,
+            Some("up_next") | Some("high") | Some("normal") => true,
+            _ => false,
+        };
+        if !valid {
+            return Err("Invalid planned_priority".to_string());
+        }
+
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let (prev_status, prev_want): (String, i64) = conn
+            .query_row(
+                "SELECT track_status, want_to_watch FROM media_items WHERE id = ?1",
+                params![media_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let next_want = priority.is_some() || prev_want != 0;
+        let legacy_status = tracker_to_legacy_status(&prev_status, next_want);
+
+        conn.execute(
+            "UPDATE media_items
+             SET planned_priority = ?1,
+                 want_to_watch = ?2,
+                 watch_status = ?3,
+                 updated_at = ?4,
+                 sync_dirty = 1
+             WHERE id = ?5",
+            params![
+                priority,
+                if next_want { 1 } else { 0 },
+                legacy_status,
+                now,
+                media_id
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        if priority == Some("up_next") {
+            let _ = self.maybe_auto_notify_up_next(&conn, media_id);
+        }
+        Ok(())
+    }
+
+    pub fn toggle_favorite(&self, media_id: i64) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let current: i64 = conn
+            .query_row(
+                "SELECT is_favorite FROM media_items WHERE id = ?1",
+                params![media_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let next = current == 0;
+        conn.execute(
+            "UPDATE media_items SET is_favorite = ?1, updated_at = ?2, sync_dirty = 1 WHERE id = ?3",
+            params![if next { 1 } else { 0 }, now, media_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(next)
+    }
+
+    pub fn set_media_tier(&self, media_id: i64, tier: Option<&str>) -> Result<(), String> {
+        let valid = match tier {
+            None | Some("") => true,
+            Some("favorite") | Some("loved") | Some("liked") | Some("mixed") | Some("disliked") => {
+                true
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err("Invalid tier".to_string());
+        }
+        let norm_tier = tier.filter(|s| !s.is_empty());
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE media_items SET tier = ?1, updated_at = ?2, sync_dirty = 1 WHERE id = ?3",
+            params![norm_tier, now, media_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_watched_episodes(&self, media_item_id: i64) -> Result<Vec<WatchedEpisode>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, media_item_id, season_number, episode_number, episode_title, runtime, watched_at
+                 FROM watched_episodes
+                 WHERE media_item_id = ?1
+                 ORDER BY season_number ASC, episode_number ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![media_item_id], |r| {
+                Ok(WatchedEpisode {
+                    id: r.get(0)?,
+                    media_item_id: r.get(1)?,
+                    season_number: r.get(2)?,
+                    episode_number: r.get(3)?,
+                    episode_title: r.get(4)?,
+                    runtime: r.get(5)?,
+                    watched_at: r.get(6)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn toggle_episode_watched(
+        &self,
+        media_item_id: i64,
+        season_number: i32,
+        episode_number: i32,
+        episode_title: Option<&str>,
+        runtime: Option<i32>,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM watched_episodes WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3)",
+                params![media_item_id, season_number, episode_number],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let now = Utc::now().to_rfc3339();
+        let next_watched = !exists;
+
+        if next_watched {
+            conn.execute(
+                "INSERT INTO watched_episodes (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(media_item_id, season_number, episode_number) DO UPDATE SET
+                    watched_at = excluded.watched_at,
+                    episode_title = COALESCE(excluded.episode_title, watched_episodes.episode_title),
+                    runtime = COALESCE(excluded.runtime, watched_episodes.runtime)",
+                params![media_item_id, season_number, episode_number, episode_title, runtime, now],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE media_files SET watched = 1, last_watched_at = ?1
+                 WHERE media_item_id = ?2 AND season = ?3 AND episode = ?4",
+                params![now, media_item_id, season_number, episode_number],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE media_items SET last_watched_season = ?1, last_watched_episode = ?2 WHERE id = ?3",
+                params![season_number, episode_number, media_item_id],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute(
+                "DELETE FROM watched_episodes WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+                params![media_item_id, season_number, episode_number],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE media_files SET watched = 0
+                 WHERE media_item_id = ?1 AND season = ?2 AND episode = ?3",
+                params![media_item_id, season_number, episode_number],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        self.recompute_media_watch_status(
+            &conn,
+            media_item_id,
+            if next_watched { Some(&now) } else { None },
+        )?;
+        Ok(next_watched)
+    }
+
+    pub fn mark_season_watched(
+        &self,
+        media_item_id: i64,
+        season_number: i32,
+        episodes: &[EpisodeRefInput],
+        watched: bool,
+    ) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        if watched {
+            let mut max_ep = 0i32;
+            for ep in episodes {
+                if ep.episode_number > max_ep {
+                    max_ep = ep.episode_number;
+                }
+                tx.execute(
+                    "INSERT INTO watched_episodes (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(media_item_id, season_number, episode_number) DO UPDATE SET
+                        watched_at = excluded.watched_at,
+                        episode_title = COALESCE(excluded.episode_title, watched_episodes.episode_title),
+                        runtime = COALESCE(excluded.runtime, watched_episodes.runtime)",
+                    params![
+                        media_item_id,
+                        season_number,
+                        ep.episode_number,
+                        ep.episode_title,
+                        ep.runtime,
+                        now
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+                tx.execute(
+                    "UPDATE media_files SET watched = 1, last_watched_at = ?1
+                     WHERE media_item_id = ?2 AND season = ?3 AND episode = ?4",
+                    params![now, media_item_id, season_number, ep.episode_number],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            if max_ep > 0 {
+                tx.execute(
+                    "UPDATE media_items SET last_watched_season = ?1, last_watched_episode = ?2 WHERE id = ?3",
+                    params![season_number, max_ep, media_item_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        } else {
+            tx.execute(
+                "DELETE FROM watched_episodes WHERE media_item_id = ?1 AND season_number = ?2",
+                params![media_item_id, season_number],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute(
+                "UPDATE media_files SET watched = 0 WHERE media_item_id = ?1 AND season = ?2",
+                params![media_item_id, season_number],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
+        self.recompute_media_watch_status(&conn, media_item_id, if watched { Some(&now) } else { None })
+    }
+
+    pub fn clear_media_tracking(&self, media_id: i64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE media_items
+             SET track_status = 'none',
+                 watch_status = 'untracked',
+                 want_to_watch = 0,
+                 planned_priority = NULL,
+                 is_favorite = 0,
+                 tier = NULL,
+                 last_watched_season = NULL,
+                 last_watched_episode = NULL,
+                 completed_at = NULL,
+                 last_watched_at = NULL,
+                 updated_at = ?1,
+                 sync_dirty = 1
+             WHERE id = ?2",
+            params![now, media_id],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM watched_episodes WHERE media_item_id = ?1",
+            params![media_id],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE media_files SET watched = 0, last_watched_at = NULL WHERE media_item_id = ?1",
+            params![media_id],
+        )
+        .map_err(|e| e.to_string())?;
+        prune_untracked_orphans(&conn)?;
+        Ok(())
+    }
+
+    pub fn unlink_media_file(&self, file_id: i64) -> Result<i64, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let (file_name, media_type): (String, String) = conn
+            .query_row(
+                "SELECT mf.file_name, mi.media_type
+                 FROM media_files mf
+                 JOIN media_items mi ON mi.id = mf.media_item_id
+                 WHERE mf.id = ?1",
+                params![file_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let clean_title = std::path::Path::new(&file_name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&file_name)
+            .to_string();
+        conn.execute(
+            "INSERT INTO media_items (media_type, title, track_status, watch_status, want_to_watch, added_at, updated_at)
+             VALUES (?1, ?2, 'none', 'untracked', 0, ?3, ?3)",
+            params![media_type, clean_title, now],
+        )
+        .map_err(|e| e.to_string())?;
+        let new_item_id = conn.last_insert_rowid();
+        conn.execute(
+            "UPDATE media_files SET media_item_id = ?1 WHERE id = ?2",
+            params![new_item_id, file_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(new_item_id)
+    }
+
+    pub fn ignore_media_file(&self, file_id: i64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let file_path: String = conn
+            .query_row(
+                "SELECT file_path FROM media_files WHERE id = ?1",
+                params![file_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT OR IGNORE INTO ignored_paths (file_path, created_at) VALUES (?1, ?2)",
+            params![file_path, now],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM media_files WHERE id = ?1", params![file_id])
+            .map_err(|e| e.to_string())?;
+        prune_untracked_orphans(&conn)?;
+        Ok(())
+    }
+
+    pub fn check_rewatch_status(&self, media_item_id: i64) -> Result<RewatchInfo, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let previous_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM entries
+                 WHERE media_item_id = ?1 AND status IS NOT NULL AND status != ''",
+                params![media_item_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let is_completed: bool = conn
+            .query_row(
+                "SELECT track_status = 'completed' FROM media_items WHERE id = ?1",
+                params![media_item_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        let is_rewatch = previous_count > 0 || is_completed;
+        Ok(RewatchInfo {
+            is_rewatch,
+            previous_count,
+            suggested_watch_number: previous_count + 1,
+        })
+    }
+
+    pub fn save_entry(&self, input: &SaveEntryInput) -> Result<i64, String> {
+        if let Some(ref b) = input.body {
+            if b.len() > 20_000 {
+                return Err("Entry body too long (max 20,000 chars).".to_string());
+            }
+        }
+        let now = Utc::now().to_rfc3339();
+        let logged_date = input
+            .logged_date
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let date_precision = logged_date.map(|d| {
+            input
+                .date_precision
+                .as_deref()
+                .filter(|p| matches!(*p, "day" | "month" | "year"))
+                .unwrap_or(if d.len() == 4 {
+                    "year"
+                } else if d.len() == 7 {
+                    "month"
+                } else {
+                    "day"
+                })
+        });
+        let status = input
+            .status
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let tier = input
+            .tier
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let body = input
+            .body
+            .as_deref()
+            .map(|s| s.to_string())
+            .filter(|s| !s.trim().is_empty());
+        let is_rewatch = input.is_rewatch.unwrap_or(false);
+        let is_review = input.is_review.unwrap_or(false);
+        let has_spoilers = input.has_spoilers.unwrap_or(false);
+
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let entry_id = if let Some(eid) = input.entry_id {
+            conn.execute(
+                "UPDATE entries
+                 SET status = ?1,
+                     logged_date = ?2,
+                     date_precision = ?3,
+                     is_rewatch = ?4,
+                     tier = ?5,
+                     body = ?6,
+                     is_review = ?7,
+                     has_spoilers = ?8,
+                     updated_at = ?9,
+                     sync_dirty = 1
+                 WHERE id = ?10",
+                params![
+                    status,
+                    logged_date,
+                    date_precision,
+                    if is_rewatch { 1 } else { 0 },
+                    tier,
+                    body,
+                    if is_review { 1 } else { 0 },
+                    if has_spoilers { 1 } else { 0 },
+                    now,
+                    eid
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            eid
+        } else {
+            conn.execute(
+                "INSERT INTO entries
+                    (media_item_id, status, logged_date, date_precision, is_rewatch, tier, body, is_review, has_spoilers, created_at, updated_at, sync_dirty)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, 1)",
+                params![
+                    input.media_item_id,
+                    status,
+                    logged_date,
+                    date_precision,
+                    if is_rewatch { 1 } else { 0 },
+                    tier,
+                    body,
+                    if is_review { 1 } else { 0 },
+                    if has_spoilers { 1 } else { 0 },
+                    now
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.last_insert_rowid()
+        };
+
+        // Sync entry → media_items (Musubi rule: rating with no status implies completed)
+        let (prev_status, prev_want, prev_completed): (String, i64, Option<String>) = conn
+            .query_row(
+                "SELECT track_status, want_to_watch, completed_at FROM media_items WHERE id = ?1",
+                params![input.media_item_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let mut effective_status = status.unwrap_or("none");
+        if tier.is_some() && effective_status == "none" && prev_status == "none" {
+            effective_status = "completed";
+        }
+        let next_status = if effective_status != "none" {
+            effective_status
+        } else {
+            prev_status.as_str()
+        };
+        let next_want = if next_status == "completed" {
+            false
+        } else {
+            prev_want != 0
+        };
+        let next_comp = next_completed_at(&prev_status, next_status, prev_completed.as_deref(), &now);
+        let legacy_status = tracker_to_legacy_status(next_status, next_want);
+
+        conn.execute(
+            "UPDATE media_items
+             SET track_status = ?1,
+                 watch_status = ?2,
+                 want_to_watch = ?3,
+                 tier = COALESCE(?4, tier),
+                 completed_at = ?5,
+                 last_watched_at = CASE WHEN ?1 IN ('in_progress', 'completed') THEN ?6 ELSE last_watched_at END,
+                 updated_at = ?6,
+                 sync_dirty = 1
+             WHERE id = ?7",
+            params![
+                next_status,
+                legacy_status,
+                if next_want { 1 } else { 0 },
+                tier,
+                next_comp,
+                now,
+                input.media_item_id
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        Ok(entry_id)
+    }
+
+    pub fn delete_entry(&self, entry_id: i64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        // Deleting an entry never deletes the title or alters its current status/tier (Musubi rule)
+        conn.execute("DELETE FROM entries WHERE id = ?1", params![entry_id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_entries_for_media(&self, media_item_id: i64) -> Result<Vec<Entry>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, media_item_id, status, logged_date, date_precision, is_rewatch,
+                        tier, body, is_review, has_spoilers, created_at, updated_at, sync_dirty
+                 FROM entries
+                 WHERE media_item_id = ?1
+                 ORDER BY COALESCE(logged_date, created_at) DESC, created_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![media_item_id], |r| {
+                let body: Option<String> = r.get(7)?;
+                let tier: Option<String> = r.get(6)?;
+                let is_review = r.get::<_, i64>(8)? != 0;
+                let entry_kind =
+                    derive_entry_kind(body.as_deref(), tier.as_deref(), is_review).to_string();
+                Ok(Entry {
+                    id: r.get(0)?,
+                    media_item_id: r.get(1)?,
+                    status: r.get(2)?,
+                    logged_date: r.get(3)?,
+                    date_precision: r.get(4)?,
+                    is_rewatch: r.get::<_, i64>(5)? != 0,
+                    tier,
+                    body,
+                    is_review,
+                    has_spoilers: r.get::<_, i64>(9)? != 0,
+                    entry_kind,
+                    created_at: r.get(10)?,
+                    updated_at: r.get(11)?,
+                    sync_dirty: r.get::<_, i64>(12)? != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_unified_diary(&self, query: &DiaryQuery) -> Result<DiaryResponse, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT e.id, e.media_item_id, mi.media_type, mi.title, mi.year, mi.poster_local_path,
+                        e.status, e.logged_date, e.date_precision, e.is_rewatch,
+                        e.tier, e.body, e.is_review, e.has_spoilers, e.created_at, e.updated_at
+                 FROM entries e
+                 JOIN media_items mi ON mi.id = e.media_item_id
+                 WHERE e.status IS NOT NULL AND e.status != ''
+                   AND e.logged_date IS NOT NULL AND e.logged_date != ''
+                 ORDER BY e.logged_date DESC, e.created_at DESC
+                 LIMIT 500",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                let body: Option<String> = r.get(11)?;
+                let tier: Option<String> = r.get(10)?;
+                let is_review = r.get::<_, i64>(12)? != 0;
+                let entry_kind =
+                    derive_entry_kind(body.as_deref(), tier.as_deref(), is_review).to_string();
+                Ok(DiaryEntryItem {
+                    id: r.get(0)?,
+                    media_item_id: r.get(1)?,
+                    media_type: r.get(2)?,
+                    title: r.get(3)?,
+                    year: r.get(4)?,
+                    poster_local_path: r.get(5)?,
+                    status: r.get(6)?,
+                    logged_date: r.get(7)?,
+                    date_precision: r.get(8)?,
+                    is_rewatch: r.get::<_, i64>(9)? != 0,
+                    tier,
+                    body,
+                    is_review,
+                    has_spoilers: r.get::<_, i64>(13)? != 0,
+                    entry_kind,
+                    created_at: r.get(14)?,
+                    updated_at: r.get(15)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut all_items = Vec::new();
+        for r in rows {
+            all_items.push(r.map_err(|e| e.to_string())?);
+        }
+
+        let mut years_set = BTreeSet::<i32>::new();
+        let mut months_map = std::collections::BTreeMap::<String, usize>::new();
+        let mut total_logs = 0usize;
+        let mut total_reviews = 0usize;
+        let mut total_rewatches = 0usize;
+
+        for item in &all_items {
+            if let Some(ref d) = item.logged_date {
+                if d.len() >= 4 {
+                    if let Ok(y) = d[0..4].parse::<i32>() {
+                        years_set.insert(y);
+                    }
+                }
+                if d.len() >= 7 {
+                    let ym = d[0..7].to_string();
+                    *months_map.entry(ym).or_insert(0) += 1;
+                }
+            }
+            if item.entry_kind == "log" {
+                total_logs += 1;
+            } else {
+                total_reviews += 1;
+            }
+            if item.is_rewatch {
+                total_rewatches += 1;
+            }
+        }
+
+        let available_years: Vec<i32> = years_set.into_iter().rev().collect();
+        let available_months: Vec<DiaryMonthOption> = months_map
+            .into_iter()
+            .rev()
+            .map(|(key, count)| DiaryMonthOption {
+                label: format_month_label(&key),
+                key,
+                count,
+            })
+            .collect();
+
+        let search_lc = query.search.as_ref().map(|s| s.trim().to_lowercase());
+        let items: Vec<DiaryEntryItem> = all_items
+            .into_iter()
+            .filter(|e| {
+                if let Some(ref mt) = query.media_type {
+                    if !mt.is_empty() && mt != "all" && e.media_type != *mt {
+                        return false;
+                    }
+                }
+                if let Some(ref et) = query.entry_type {
+                    match et.as_str() {
+                        "logs_only" if e.entry_kind != "log" => return false,
+                        "reviews_only" if e.entry_kind == "log" => return false,
+                        _ => {}
+                    }
+                }
+                if let Some(ref t) = query.tier {
+                    if !t.is_empty() && t != "all" {
+                        if t == "unrated" {
+                            if e.tier.is_some() {
+                                return false;
+                            }
+                        } else if e.tier.as_deref() != Some(t.as_str()) {
+                            return false;
+                        }
+                    }
+                }
+                if let Some(ref m) = query.month {
+                    if !m.is_empty() && m != "all" {
+                        if !e
+                            .logged_date
+                            .as_deref()
+                            .map(|d| d.starts_with(m.as_str()))
+                            .unwrap_or(false)
+                        {
+                            return false;
+                        }
+                    }
+                } else if let Some(y) = query.year {
+                    let prefix = y.to_string();
+                    if !e
+                        .logged_date
+                        .as_deref()
+                        .map(|d| d.starts_with(&prefix))
+                        .unwrap_or(false)
+                    {
+                        return false;
+                    }
+                }
+                if query.rewatches_only == Some(true) && !e.is_rewatch {
+                    return false;
+                }
+                if let Some(ref q) = search_lc {
+                    if !q.is_empty() {
+                        let in_title = e.title.to_lowercase().contains(q);
+                        let in_body = e
+                            .body
+                            .as_deref()
+                            .map(|b| b.to_lowercase().contains(q))
+                            .unwrap_or(false);
+                        if !in_title && !in_body {
+                            return false;
+                        }
+                    }
+                }
+                true
+            })
+            .collect();
+
+        Ok(DiaryResponse {
+            items,
+            available_years,
+            available_months,
+            total_logs,
+            total_reviews,
+            total_rewatches,
+        })
+    }
+
+    pub fn list_all_entries(&self, query: &EntriesQuery) -> Result<Vec<DiaryEntryItem>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let order_sql = if query.sort_by.as_deref() == Some("oldest") {
+            "ORDER BY e.created_at ASC"
+        } else {
+            "ORDER BY e.created_at DESC"
+        };
+        let sql = format!(
+            "SELECT e.id, e.media_item_id, mi.media_type, mi.title, mi.year, mi.poster_local_path,
+                    e.status, e.logged_date, e.date_precision, e.is_rewatch,
+                    e.tier, e.body, e.is_review, e.has_spoilers, e.created_at, e.updated_at
+             FROM entries e
+             JOIN media_items mi ON mi.id = e.media_item_id
+             {}
+             LIMIT 500",
+            order_sql
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                let body: Option<String> = r.get(11)?;
+                let tier: Option<String> = r.get(10)?;
+                let is_review = r.get::<_, i64>(12)? != 0;
+                let entry_kind =
+                    derive_entry_kind(body.as_deref(), tier.as_deref(), is_review).to_string();
+                Ok(DiaryEntryItem {
+                    id: r.get(0)?,
+                    media_item_id: r.get(1)?,
+                    media_type: r.get(2)?,
+                    title: r.get(3)?,
+                    year: r.get(4)?,
+                    poster_local_path: r.get(5)?,
+                    status: r.get(6)?,
+                    logged_date: r.get(7)?,
+                    date_precision: r.get(8)?,
+                    is_rewatch: r.get::<_, i64>(9)? != 0,
+                    tier,
+                    body,
+                    is_review,
+                    has_spoilers: r.get::<_, i64>(13)? != 0,
+                    entry_kind,
+                    created_at: r.get(14)?,
+                    updated_at: r.get(15)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut all_items = Vec::new();
+        for r in rows {
+            all_items.push(r.map_err(|e| e.to_string())?);
+        }
+
+        let search_lc = query.search.as_ref().map(|s| s.trim().to_lowercase());
+        let filtered = all_items
+            .into_iter()
+            .filter(|e| {
+                if let Some(ref mt) = query.media_type {
+                    if !mt.is_empty() && mt != "all" && e.media_type != *mt {
+                        return false;
+                    }
+                }
+                if let Some(ref et) = query.entry_type {
+                    match et.as_str() {
+                        "logs_only" if e.entry_kind != "log" => return false,
+                        "reviews_only" if e.entry_kind == "log" => return false,
+                        _ => {}
+                    }
+                }
+                if let Some(ref st) = query.status {
+                    if !st.is_empty() && st != "all" && e.status.as_deref() != Some(st.as_str()) {
+                        return false;
+                    }
+                }
+                if let Some(ref t) = query.tier {
+                    if !t.is_empty() && t != "all" {
+                        if t == "unrated" {
+                            if e.tier.is_some() {
+                                return false;
+                            }
+                        } else if e.tier.as_deref() != Some(t.as_str()) {
+                            return false;
+                        }
+                    }
+                }
+                if let Some(ref q) = search_lc {
+                    if !q.is_empty() {
+                        let in_title = e.title.to_lowercase().contains(q);
+                        let in_body = e
+                            .body
+                            .as_deref()
+                            .map(|b| b.to_lowercase().contains(q))
+                            .unwrap_or(false);
+                        if !in_title && !in_body {
+                            return false;
+                        }
+                    }
+                }
+                true
+            })
+            .collect();
+        Ok(filtered)
+    }
+
+    pub fn apply_imported_tracker_fields(
+        &self,
+        media_id: i64,
+        status: Option<&str>,
+        want_to_watch: Option<bool>,
+        tier: Option<&str>,
+        added_at: Option<&str>,
+        completed_at: Option<&str>,
+        skip_existing: bool,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let (prev_status, prev_want, prev_tier, prev_added, prev_completed): (
+            String,
+            i64,
+            Option<String>,
+            String,
+            Option<String>,
+        ) = conn
+            .query_row(
+                "SELECT track_status, want_to_watch, tier, added_at, completed_at FROM media_items WHERE id = ?1",
+                params![media_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let already_tracked = prev_status != "none" || prev_want != 0 || prev_tier.is_some();
+        if skip_existing && already_tracked {
+            return Ok(false);
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let next_status = status
+            .filter(|s| {
+                matches!(
+                    *s,
+                    "none" | "in_progress" | "planned" | "completed" | "on_hold" | "dropped"
+                )
+            })
+            .unwrap_or(prev_status.as_str());
+        let next_want = want_to_watch.unwrap_or(if next_status == "completed" {
+            false
+        } else if next_status == "planned" {
+            true
+        } else {
+            prev_want != 0
+        });
+        let next_tier = tier
+            .filter(|t| {
+                matches!(
+                    *t,
+                    "favorite" | "loved" | "liked" | "mixed" | "disliked"
+                )
+            })
+            .or(prev_tier.as_deref());
+        let next_added = added_at
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(prev_added.as_str());
+        let next_comp = if next_status == "completed" {
+            completed_at
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.to_string())
+                .or(prev_completed)
+                .or_else(|| Some(now.clone()))
+        } else {
+            None
+        };
+        let legacy_status = tracker_to_legacy_status(next_status, next_want);
+
+        conn.execute(
+            "UPDATE media_items
+             SET track_status = ?1,
+                 watch_status = ?2,
+                 want_to_watch = ?3,
+                 tier = ?4,
+                 added_at = ?5,
+                 completed_at = ?6,
+                 last_watched_at = COALESCE(?6, last_watched_at),
+                 updated_at = ?7,
+                 sync_dirty = 1
+             WHERE id = ?8",
+            params![
+                next_status,
+                legacy_status,
+                if next_want { 1 } else { 0 },
+                next_tier,
+                next_added,
+                next_comp,
+                now,
+                media_id
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+
+    pub fn import_watched_episodes(
+        &self,
+        media_item_id: i64,
+        episodes: &[ImportEpisodeInput],
+    ) -> Result<usize, String> {
+        if episodes.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut inserted = 0usize;
+        let mut latest_pair: Option<(i32, i32)> = None;
+
+        for ep in episodes {
+            let wat = ep
+                .watched_at
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&now);
+            let changed = tx
+                .execute(
+                    "INSERT OR IGNORE INTO watched_episodes
+                        (media_item_id, season_number, episode_number, episode_title, watched_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        media_item_id,
+                        ep.season_number,
+                        ep.episode_number,
+                        ep.episode_title,
+                        wat
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            inserted += changed;
+            tx.execute(
+                "UPDATE media_files SET watched = 1, last_watched_at = ?1
+                 WHERE media_item_id = ?2 AND season = ?3 AND episode = ?4",
+                params![wat, media_item_id, ep.season_number, ep.episode_number],
+            )
+            .map_err(|e| e.to_string())?;
+            let cand = (ep.season_number, ep.episode_number);
+            if latest_pair.map(|p| cand > p).unwrap_or(true) {
+                latest_pair = Some(cand);
+            }
+        }
+        if let Some((ls, le)) = latest_pair {
+            tx.execute(
+                "UPDATE media_items SET last_watched_season = ?1, last_watched_episode = ?2 WHERE id = ?3",
+                params![ls, le, media_item_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        self.recompute_media_watch_status(&conn, media_item_id, Some(&now))?;
+        Ok(inserted)
     }
 }

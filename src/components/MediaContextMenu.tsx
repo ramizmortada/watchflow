@@ -1,24 +1,23 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  Bookmark,
+  CheckCheck,
   CheckSquare,
-  CircleDashed,
-  CloudRain,
-  Compass,
-  Eye,
-  Flame,
+  EyeOff,
   FolderCheck,
   FolderOpen,
   Image as ImageIcon,
+  PenSquare,
   Play,
   RefreshCw,
   RotateCcw,
   Search,
-  Sun,
   Trash2,
+  XCircle,
 } from "lucide-react";
-import type { MediaItem, Mood } from "@/types";
-import { Tooltip } from "@/components/ui/tooltip";
+import type { MediaItem, Mood, PlannedPriority, Tier, TrackStatus } from "@/types";
+import { getStatusLabel, PLANNED_PRIORITY_CONFIG, PLANNED_PRIORITY_ORDER } from "@/lib/mediaStatus";
+import { PlannedPriorityIcon, TierIcon } from "@/components/ui/tier-badge";
+import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
 
 interface MediaContextMenuProps {
@@ -35,6 +34,14 @@ interface MediaContextMenuProps {
     item: MediaItem,
     status: MediaItem["watch_status"],
   ) => void;
+  onSetTrackStatus?: (item: MediaItem, status: TrackStatus) => void;
+  onToggleWantToWatch?: (item: MediaItem) => void;
+  onSetPlannedPriority?: (item: MediaItem, priority: PlannedPriority | null) => void;
+  onSetTier?: (item: MediaItem, tier: Tier | null) => void;
+  onToggleFavorite?: (item: MediaItem) => void;
+  onClearTracking?: (item: MediaItem) => void;
+  onLogEntry?: (item: MediaItem) => void;
+  showMoodFilter?: boolean;
   onSetMood: (item: MediaItem, mood: Mood) => void;
   onOpenExplorer: (filePath: string) => void;
   onApplyFolderPoster: (item: MediaItem) => void;
@@ -42,72 +49,6 @@ interface MediaContextMenuProps {
   onToggleSelect: (id: number) => void;
   onRemoveFromLibrary: (item: MediaItem) => void;
 }
-
-const STATUS_TABS = [
-  {
-    id: "to_watch" as const,
-    label: "To Watch",
-    Icon: Bookmark,
-    activeClass: "bg-amber-500/20 text-amber-400",
-  },
-  {
-    id: "rewatch" as const,
-    label: "To Rewatch",
-    Icon: RotateCcw,
-    activeClass: "bg-violet-500/20 text-violet-400",
-  },
-  {
-    id: "watching" as const,
-    label: "Watching",
-    Icon: Play,
-    activeClass: "bg-[hsl(var(--primary))]/20 text-[hsl(var(--primary))]",
-  },
-  {
-    id: "watched" as const,
-    label: "Watched",
-    Icon: Eye,
-    activeClass: "bg-[#4cc38a]/20 text-[#4cc38a]",
-  },
-  {
-    id: "untracked" as const,
-    label: "Untracked",
-    Icon: CircleDashed,
-    activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--muted-foreground))]",
-  },
-];
-
-const MOOD_TABS = [
-  {
-    id: "light" as const,
-    label: "Light (Effortless / Playful)",
-    Icon: Sun,
-    activeClass: "bg-amber-400/20 text-amber-300",
-  },
-  {
-    id: "heavy" as const,
-    label: "Heavy (Emotional / Reflective)",
-    Icon: CloudRain,
-    activeClass: "bg-blue-400/20 text-blue-400",
-  },
-  {
-    id: "intense" as const,
-    label: "Intense (Visceral / Adrenaline)",
-    Icon: Flame,
-    activeClass: "bg-rose-400/20 text-rose-400",
-  },
-  {
-    id: "curious" as const,
-    label: "Curious (Mental / Investigative)",
-    Icon: Compass,
-    activeClass: "bg-teal-400/20 text-teal-400",
-  },
-  {
-    id: "uncategorized" as const,
-    label: "Uncategorized",
-    Icon: CircleDashed,
-    activeClass: "bg-[hsl(var(--accent))] text-[hsl(var(--muted-foreground))]",
-  },
-];
 
 export function MediaContextMenu({
   x,
@@ -120,7 +61,12 @@ export function MediaContextMenu({
   onChangePoster,
   onRematchAuto,
   onSetStatus,
-  onSetMood,
+  onSetTrackStatus,
+  onToggleWantToWatch,
+  onSetPlannedPriority,
+  onSetTier,
+  onClearTracking,
+  onLogEntry,
   onOpenExplorer,
   onApplyFolderPoster,
   onResetFolderPoster,
@@ -140,183 +86,371 @@ export function MediaContextMenu({
     };
   }, [onClose]);
 
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number }>({
+    left: x,
+    top: y,
+  });
+
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const margin = 12;
+    const maxW = window.innerWidth - margin;
+    const maxH = window.innerHeight - margin;
+    let nextLeft = x;
+    let nextTop = y;
+    if (nextLeft + rect.width > maxW) {
+      nextLeft = Math.max(margin, maxW - rect.width);
+    }
+    if (nextTop + rect.height > maxH) {
+      nextTop = y - rect.height;
+      if (nextTop < margin) {
+        nextTop = Math.max(margin, maxH - rect.height);
+      }
+    }
+    setPos({ left: Math.max(margin, nextLeft), top: Math.max(margin, nextTop) });
+  }, [x, y, item.want_to_watch]);
+
   const playTarget =
     item.media_type === "tv"
       ? item.next_episode_file_path || item.primary_file_path
       : item.primary_file_path;
 
-  const left = Math.min(x, window.innerWidth - 240);
-  const top = Math.min(y, window.innerHeight - 360);
+  const currentStatus = item.track_status ?? "none";
+  const hasTrackingState =
+    currentStatus !== "none" || Boolean(item.want_to_watch) || Boolean(item.tier);
+
+  function applyTrackStatus(next: TrackStatus) {
+    if (onSetTrackStatus) {
+      onSetTrackStatus(item, currentStatus === next ? "none" : next);
+    } else {
+      const legacy =
+        next === "in_progress"
+          ? "watching"
+          : next === "completed"
+            ? "watched"
+            : "untracked";
+      onSetStatus(item, legacy);
+    }
+    onClose();
+  }
 
   return (
     <div
-      style={{ left, top }}
+      ref={menuRef}
+      style={{ left: pos.left, top: pos.top }}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-50 w-56 overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+      className="fixed z-50 w-64 max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-2 shadow-[0_18px_48px_rgba(0,0,0,0.65)]"
     >
-      <div className="mb-1.5 truncate border-b border-[hsl(var(--border))] px-2 py-1 text-[11px] font-medium text-[hsl(var(--muted-foreground))]">
-        {item.title}
+      {/* Section 1: LIBRARY STATUS */}
+      <div className="mb-2">
+        <div className="mb-1 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+          Library Status
+        </div>
+        <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-black/45 p-0.5">
+          {(
+            [
+              {
+                id: "in_progress" as const,
+                label: "Active",
+                Icon: Play,
+                activeClass: "bg-sky-500/20 text-sky-300",
+                fillActive: true,
+              },
+              {
+                id: "completed" as const,
+                label: getStatusLabel("completed", item.media_type),
+                Icon: CheckCheck,
+                activeClass: "bg-emerald-500/20 text-emerald-300",
+                fillActive: false,
+              },
+              {
+                id: "dropped" as const,
+                label: "Drop",
+                Icon: XCircle,
+                activeClass: "bg-rose-500/20 text-rose-300",
+                fillActive: false,
+              },
+            ] as const
+          ).map(({ id, label, Icon, activeClass, fillActive }) => {
+            const active = currentStatus === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => applyTrackStatus(id)}
+                className={cn(
+                  "flex flex-col items-center justify-center gap-0.5 rounded-md py-1.5 text-[10px] font-medium transition-colors cursor-pointer",
+                  active
+                    ? activeClass
+                    : "text-zinc-300 hover:bg-white/[0.06] hover:text-white",
+                )}
+              >
+                <Icon
+                  className={cn(
+                    "h-3.5 w-3.5",
+                    active && fillActive && "fill-current",
+                    !active && fillActive && "fill-zinc-300/80",
+                  )}
+                  strokeWidth={1.75}
+                />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Compact Icon-Only Status Tabs */}
-      <div className="mb-1.5 grid grid-cols-5 gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-1">
-        {STATUS_TABS.map(({ id, label, Icon, activeClass }) => {
-          const isActive = item.watch_status === id;
-          return (
-            <Tooltip key={id} content={label} side="top" className="w-full">
+      {/* Section 2: WANT TO WATCH */}
+      {(onSetPlannedPriority || onToggleWantToWatch) && (
+        <div className="mb-2">
+          <div className="mb-1 flex items-center justify-between px-0.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              Want to Watch
+            </span>
+            {item.want_to_watch && onToggleWantToWatch && (
               <button
                 type="button"
                 onClick={() => {
-                  onSetStatus(item, id);
+                  onToggleWantToWatch(item);
                   onClose();
                 }}
-                className={cn(
-                  "flex h-7 w-full items-center justify-center rounded-md transition-colors cursor-pointer",
-                  isActive
-                    ? activeClass
-                    : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/70 hover:text-[hsl(var(--foreground))]",
-                )}
+                className="text-[10px] font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
               >
-                <Icon className="h-3.5 w-3.5" />
+                Remove
               </button>
-            </Tooltip>
-          );
-        })}
+            )}
+          </div>
+          <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-black/45 p-0.5">
+            {PLANNED_PRIORITY_ORDER.map((prio) => {
+              const cfg = PLANNED_PRIORITY_CONFIG[prio];
+              const active =
+                item.want_to_watch &&
+                (item.planned_priority === prio ||
+                  (!item.planned_priority && prio === "normal"));
+              return (
+                <button
+                  key={prio}
+                  type="button"
+                  onClick={() => {
+                    if (onSetPlannedPriority) {
+                      onSetPlannedPriority(item, active ? null : prio);
+                    } else if (onToggleWantToWatch) {
+                      onToggleWantToWatch(item);
+                    }
+                    onClose();
+                  }}
+                  className={cn(
+                    "inline-flex items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10px] font-medium transition-colors cursor-pointer",
+                    active
+                      ? "bg-amber-500/20 text-amber-300"
+                      : "text-zinc-300 hover:bg-white/[0.06] hover:text-white",
+                  )}
+                >
+                  <PlannedPriorityIcon
+                    priority={prio}
+                    filled={active && prio === "normal"}
+                    className="h-3 w-3 shrink-0"
+                  />
+                  <span className="truncate">{cfg.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Section 3: RATING TIER */}
+      {onSetTier && (
+        <div className="mb-1.5">
+          <div className="mb-1 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+            Rating Tier
+          </div>
+          <div className="grid grid-cols-5 gap-0.5 rounded-lg bg-black/45 p-0.5">
+            {TIERS.map((tierKey) => {
+              const cfg = TIER_CONFIG[tierKey];
+              const active = item.tier === tierKey;
+              return (
+                <button
+                  key={tierKey}
+                  type="button"
+                  title={`${cfg.label} — ${cfg.description}`}
+                  onClick={() => {
+                    onSetTier(item, active ? null : tierKey);
+                    onClose();
+                  }}
+                  className={cn(
+                    "flex h-7 items-center justify-center rounded-md transition-colors cursor-pointer",
+                    active ? cfg.badgeClasses : "hover:bg-white/[0.08]",
+                  )}
+                >
+                  <TierIcon tier={tierKey} className="h-3.5 w-3.5" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="my-1.5 border-t border-white/10" />
+
+      {/* Action Rows */}
+      <div className="space-y-0.5">
+        {playTarget && (
+          <button
+            type="button"
+            onClick={() => {
+              onPlay(playTarget);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-100 hover:bg-white/[0.06] cursor-pointer"
+          >
+            <Play className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.75} />
+            <span>Play Video</span>
+          </button>
+        )}
+
+        {onLogEntry && (
+          <button
+            type="button"
+            onClick={() => {
+              onLogEntry(item);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-emerald-300 hover:bg-white/[0.06] cursor-pointer"
+          >
+            <PenSquare className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.75} />
+            <span>Log or Review...</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            onChangePoster(item);
+            onClose();
+          }}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-amber-300 hover:bg-white/[0.06] cursor-pointer"
+        >
+          <ImageIcon className="h-3.5 w-3.5 text-amber-400" strokeWidth={1.75} />
+          <span>Change Poster</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onFixMatch(item);
+            onClose();
+          }}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+        >
+          <Search className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+          <span>Fix Match</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onRematchAuto(item);
+            onClose();
+          }}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+        >
+          <RefreshCw className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+          <span>Re-scan & Match</span>
+        </button>
       </div>
 
-      {/* Mood quick-bar */}
-      <div className="mb-1 flex items-center gap-0.5 border-b border-[hsl(var(--border))] pb-1.5 px-0.5">
-        {MOOD_TABS.map(({ id, label, Icon, activeClass }) => {
-          const active = item.mood === id;
-          return (
-            <Tooltip key={id} content={`Mood: ${label}`} side="top" className="flex-1">
-              <button
-                onClick={() => {
-                  onSetMood(item, id);
-                  onClose();
-                }}
-                className={cn(
-                  "flex w-full items-center justify-center rounded-md py-1.5 transition-colors cursor-pointer",
-                  active
-                    ? activeClass
-                    : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))]",
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" />
-              </button>
-            </Tooltip>
-          );
-        })}
+      {/* Local File & Selection Actions */}
+      <div className="my-1.5 border-t border-white/10" />
+      <div className="space-y-0.5">
+        {playTarget && (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenExplorer(playTarget);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+            <span>Show in Explorer</span>
+          </button>
+        )}
+
+        {item.poster_local_path && playTarget && (
+          <button
+            type="button"
+            onClick={() => {
+              onApplyFolderPoster(item);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+          >
+            <FolderCheck className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.75} />
+            <span>Apply Folder Poster</span>
+          </button>
+        )}
+
+        {playTarget && (
+          <button
+            type="button"
+            onClick={() => {
+              onResetFolderPoster(item);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+            <span>Reset Folder Icon</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            onToggleSelect(item.id);
+            onClose();
+          }}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+        >
+          <CheckSquare className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+          <span>{selected ? "Deselect" : "Select"}</span>
+        </button>
       </div>
 
-      {playTarget && (
-        <button
-          onClick={() => {
-            onPlay(playTarget);
-            onClose();
-          }}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
-        >
-          <Play className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
-          Play Video
-        </button>
-      )}
-
-      <button
-        onClick={() => {
-          onFixMatch(item);
-          onClose();
-        }}
-        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
-      >
-        <Search className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
-        Fix Match
-      </button>
-
-      <button
-        onClick={() => {
-          onChangePoster(item);
-          onClose();
-        }}
-        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
-      >
-        <ImageIcon className="h-3.5 w-3.5 text-purple-400" />
-        Change Poster...
-      </button>
-
-      <button
-        onClick={() => {
-          onRematchAuto(item);
-          onClose();
-        }}
-        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
-      >
-        <RefreshCw className="h-3.5 w-3.5" />
-        Re-scan & Match
-      </button>
-
-      <div className="my-1 border-t border-[hsl(var(--border))]" />
-
-      {playTarget && (
-        <button
-          onClick={() => {
-            onOpenExplorer(playTarget);
-            onClose();
-          }}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
-        >
-          <FolderOpen className="h-3.5 w-3.5" />
-          Show in Explorer
-        </button>
-      )}
-
-      {item.poster_local_path && (
-        <button
-          onClick={() => {
-            onApplyFolderPoster(item);
-            onClose();
-          }}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
-        >
-          <FolderCheck className="h-3.5 w-3.5 text-emerald-400" />
-          Apply Folder Poster
-        </button>
-      )}
-
-      <button
-        onClick={() => {
-          onResetFolderPoster(item);
-          onClose();
-        }}
-        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
-      >
-        <RotateCcw className="h-3.5 w-3.5" />
-        Reset Folder Icon
-      </button>
-
-      <button
-        onClick={() => {
-          onToggleSelect(item.id);
-          onClose();
-        }}
-        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-[hsl(var(--accent))] cursor-pointer"
-      >
-        <CheckSquare className="h-3.5 w-3.5" />
-        {selected ? "Deselect" : "Select"}
-      </button>
-
-      <div className="my-1 border-t border-[hsl(var(--border))]" />
-
-      <button
-        onClick={() => {
-          onRemoveFromLibrary(item);
-          onClose();
-        }}
-        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/15 cursor-pointer"
-      >
-        <Trash2 className="h-3.5 w-3.5" />
-        Remove from Library
-      </button>
+      {/* Danger Zone: Separated Tracking vs. Local File Actions */}
+      <div className="my-1.5 border-t border-white/10" />
+      <div className="space-y-0.5">
+        {hasTrackingState && onClearTracking && (
+          <button
+            type="button"
+            onClick={() => {
+              onClearTracking(item);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+          >
+            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <span>Remove from Tracking</span>
+          </button>
+        )}
+        {playTarget && (
+          <button
+            type="button"
+            onClick={() => {
+              onRemoveFromLibrary(item);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200 cursor-pointer"
+          >
+            <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <span>Ignore Local File(s)</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 }

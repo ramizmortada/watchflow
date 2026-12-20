@@ -275,6 +275,287 @@ fn set_watch_status(
 }
 
 #[tauri::command]
+fn set_media_status(
+    state: State<AppState>,
+    media_id: i64,
+    status: String,
+    want_to_watch: Option<bool>,
+    planned_priority: Option<String>,
+) -> Result<(), String> {
+    state.db.set_media_status(
+        media_id,
+        &status,
+        want_to_watch,
+        planned_priority.as_deref(),
+    )
+}
+
+#[tauri::command]
+fn toggle_want_to_watch(
+    state: State<AppState>,
+    media_id: i64,
+    planned_priority: Option<Option<String>>,
+) -> Result<bool, String> {
+    let prio = planned_priority.as_ref().map(|inner| inner.as_deref());
+    state.db.toggle_want_to_watch(media_id, prio)
+}
+
+#[tauri::command]
+fn set_planned_priority(
+    state: State<AppState>,
+    media_id: i64,
+    priority: Option<String>,
+) -> Result<(), String> {
+    state
+        .db
+        .set_planned_priority(media_id, priority.as_deref())
+}
+
+#[tauri::command]
+fn toggle_favorite(state: State<AppState>, media_id: i64) -> Result<bool, String> {
+    state.db.toggle_favorite(media_id)
+}
+
+#[tauri::command]
+fn set_media_tier(
+    state: State<AppState>,
+    media_id: i64,
+    tier: Option<String>,
+) -> Result<(), String> {
+    state.db.set_media_tier(media_id, tier.as_deref())
+}
+
+#[tauri::command]
+fn clear_media_tracking(state: State<AppState>, media_id: i64) -> Result<(), String> {
+    state.db.clear_media_tracking(media_id)
+}
+
+#[tauri::command]
+fn unlink_media_file(state: State<AppState>, file_id: i64) -> Result<i64, String> {
+    state.db.unlink_media_file(file_id)
+}
+
+#[tauri::command]
+fn ignore_media_file(state: State<AppState>, file_id: i64) -> Result<(), String> {
+    state.db.ignore_media_file(file_id)
+}
+
+#[tauri::command]
+fn check_rewatch_status(
+    state: State<AppState>,
+    media_item_id: i64,
+) -> Result<models::RewatchInfo, String> {
+    state.db.check_rewatch_status(media_item_id)
+}
+
+#[tauri::command]
+fn save_entry(state: State<AppState>, input: models::SaveEntryInput) -> Result<i64, String> {
+    state.db.save_entry(&input)
+}
+
+#[tauri::command]
+fn delete_entry(state: State<AppState>, entry_id: i64) -> Result<(), String> {
+    state.db.delete_entry(entry_id)
+}
+
+#[tauri::command]
+fn list_entries_for_media(
+    state: State<AppState>,
+    media_item_id: i64,
+) -> Result<Vec<models::Entry>, String> {
+    state.db.list_entries_for_media(media_item_id)
+}
+
+#[tauri::command]
+fn get_unified_diary(
+    state: State<AppState>,
+    query: models::DiaryQuery,
+) -> Result<models::DiaryResponse, String> {
+    state.db.get_unified_diary(&query)
+}
+
+#[tauri::command]
+fn list_all_entries(
+    state: State<AppState>,
+    query: models::EntriesQuery,
+) -> Result<Vec<models::DiaryEntryItem>, String> {
+    state.db.list_all_entries(&query)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn import_tracker_item(
+    state: State<'_, AppState>,
+    tmdb_id: i64,
+    media_type: String,
+    title: String,
+    year: Option<i32>,
+    status: Option<String>,
+    want_to_watch: Option<bool>,
+    tier: Option<String>,
+    added_at: Option<String>,
+    completed_at: Option<String>,
+    skip_existing: bool,
+) -> Result<(i64, bool), String> {
+    let media_id = state.db.ensure_discover_media_item(
+        tmdb_id,
+        &media_type,
+        &title,
+        year,
+        None,
+    )?;
+
+    let needs_enrich = state
+        .db
+        .get_media_detail(media_id)
+        .map(|d| d.item.poster_local_path.is_none() || (media_type == "tv" && d.item.total_episodes_meta.is_none()))
+        .unwrap_or(false);
+    if needs_enrich {
+        let settings = state.db.get_settings()?;
+        let _ = tmdb::apply_tmdb_match(
+            &state.db,
+            &state.cache_dir,
+            settings.effective_tmdb_api_key(),
+            media_id,
+            tmdb_id,
+            &media_type,
+        )
+        .await;
+    }
+
+    let updated = state.db.apply_imported_tracker_fields(
+        media_id,
+        status.as_deref(),
+        want_to_watch,
+        tier.as_deref(),
+        added_at.as_deref(),
+        completed_at.as_deref(),
+        skip_existing,
+    )?;
+    Ok((media_id, updated))
+}
+
+#[tauri::command]
+fn import_watched_episodes(
+    state: State<AppState>,
+    media_item_id: i64,
+    episodes: Vec<models::ImportEpisodeInput>,
+) -> Result<usize, String> {
+    state.db.import_watched_episodes(media_item_id, &episodes)
+}
+
+#[tauri::command]
+fn save_text_file(path: String, content: String) -> Result<(), String> {
+    std::fs::write(&path, content.as_bytes()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_watched_episodes(
+    state: State<AppState>,
+    media_item_id: i64,
+) -> Result<Vec<models::WatchedEpisode>, String> {
+    state.db.get_watched_episodes(media_item_id)
+}
+
+#[tauri::command]
+fn toggle_episode_watched(
+    state: State<AppState>,
+    media_item_id: i64,
+    season_number: i32,
+    episode_number: i32,
+    episode_title: Option<String>,
+    runtime: Option<i32>,
+) -> Result<bool, String> {
+    state.db.toggle_episode_watched(
+        media_item_id,
+        season_number,
+        episode_number,
+        episode_title.as_deref(),
+        runtime,
+    )
+}
+
+#[tauri::command]
+fn mark_season_watched(
+    state: State<AppState>,
+    media_item_id: i64,
+    season_number: i32,
+    episodes: Vec<models::EpisodeRefInput>,
+    watched: bool,
+) -> Result<(), String> {
+    state
+        .db
+        .mark_season_watched(media_item_id, season_number, &episodes, watched)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn track_discover_title(
+    state: State<'_, AppState>,
+    tmdb_id: i64,
+    media_type: String,
+    title: String,
+    year: Option<i32>,
+    overview: Option<String>,
+    status: Option<String>,
+    want_to_watch: Option<bool>,
+    planned_priority: Option<String>,
+    tier: Option<String>,
+    toggle_fav: Option<bool>,
+) -> Result<i64, String> {
+    let media_id = state.db.ensure_discover_media_item(
+        tmdb_id,
+        &media_type,
+        &title,
+        year,
+        overview.as_deref(),
+    )?;
+
+    // Fetch full TMDB metadata + cache poster/backdrop locally for offline use
+    let needs_enrich = state
+        .db
+        .get_media_detail(media_id)
+        .map(|d| d.item.poster_local_path.is_none() || (media_type == "tv" && d.item.total_episodes_meta.is_none()))
+        .unwrap_or(false);
+    if needs_enrich {
+        let settings = state.db.get_settings()?;
+        let _ = tmdb::apply_tmdb_match(
+            &state.db,
+            &state.cache_dir,
+            settings.effective_tmdb_api_key(),
+            media_id,
+            tmdb_id,
+            &media_type,
+        )
+        .await;
+    }
+
+    if let Some(st) = status {
+        state.db.set_media_status(
+            media_id,
+            &st,
+            want_to_watch,
+            planned_priority.as_deref(),
+        )?;
+    } else if want_to_watch == Some(true) {
+        let prio_arg = planned_priority.as_deref().map(Some);
+        state.db.toggle_want_to_watch(media_id, prio_arg)?;
+    } else if let Some(ref prio) = planned_priority {
+        state.db.set_planned_priority(media_id, Some(prio))?;
+    }
+
+    if let Some(t) = tier {
+        state.db.set_media_tier(media_id, Some(&t))?;
+    }
+
+    if toggle_fav == Some(true) {
+        state.db.toggle_favorite(media_id)?;
+    }
+
+    Ok(media_id)
+}
+
+#[tauri::command]
 fn set_mood(state: State<AppState>, media_id: i64, mood: String) -> Result<(), String> {
     state.db.set_mood(media_id, &mood)
 }
@@ -3024,6 +3305,27 @@ pub fn run() {
             get_media_detail,
             get_filter_options,
             set_watch_status,
+            set_media_status,
+            toggle_want_to_watch,
+            set_planned_priority,
+            toggle_favorite,
+            set_media_tier,
+            clear_media_tracking,
+            unlink_media_file,
+            ignore_media_file,
+            check_rewatch_status,
+            save_entry,
+            delete_entry,
+            list_entries_for_media,
+            get_unified_diary,
+            list_all_entries,
+            import_tracker_item,
+            import_watched_episodes,
+            save_text_file,
+            get_watched_episodes,
+            toggle_episode_watched,
+            mark_season_watched,
+            track_discover_title,
             set_mood,
             auto_categorize_moods,
             suggest_moods_with_ai,

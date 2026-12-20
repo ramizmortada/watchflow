@@ -703,12 +703,8 @@ pub async fn import_folder_as_title(
             .map_err(|e| e.to_string())?;
         }
 
-        // Remove any now-empty items left behind after moving files
-        conn.execute(
-            "DELETE FROM media_items WHERE id NOT IN (SELECT DISTINCT media_item_id FROM media_files)",
-            [],
-        )
-        .map_err(|e| e.to_string())?;
+        // Only prune completely untracked orphaned items left behind after moving files
+        crate::db::prune_untracked_orphans(&conn)?;
 
         (mid, matched)
     };
@@ -918,11 +914,7 @@ fn prune_missing_files(
             .map_err(|e| e.to_string())?;
     }
     if count > 0 {
-        conn.execute(
-            "DELETE FROM media_items WHERE id NOT IN (SELECT DISTINCT media_item_id FROM media_files)",
-            [],
-        )
-        .map_err(|e| e.to_string())?;
+        crate::db::prune_untracked_orphans(&conn)?;
     }
     Ok(count)
 }

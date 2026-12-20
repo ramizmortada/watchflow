@@ -62,6 +62,10 @@ pub struct AppSettings {
     pub subdl_api_key: String,
     #[serde(default = "default_notification_quality")]
     pub notification_quality: String, // "any" | "720p+" | "1080p+" | "1080p" | "2160p" | "720p"
+    #[serde(default)]
+    pub show_mood_filter: bool,
+    #[serde(default)]
+    pub auto_notify_up_next: bool,
 }
 
 fn default_notification_quality() -> String {
@@ -171,7 +175,35 @@ pub struct MediaItem {
     pub runtime: Option<i32>,
     pub poster_local_path: Option<String>,
     pub backdrop_local_path: Option<String>,
-    pub watch_status: String, // "untracked" | "to_watch" | "watching" | "watched" | "rewatch"
+    pub watch_status: String, // Legacy: "untracked" | "to_watch" | "watching" | "watched" | "rewatch"
+    #[serde(default)]
+    pub external_id: Option<String>,
+    #[serde(default = "default_track_status")]
+    pub track_status: String, // "none" | "in_progress" | "planned" | "completed" | "on_hold" | "dropped"
+    #[serde(default)]
+    pub want_to_watch: bool,
+    #[serde(default)]
+    pub planned_priority: Option<String>, // "up_next" | "high" | "normal"
+    #[serde(default)]
+    pub is_favorite: bool,
+    #[serde(default)]
+    pub tier: Option<String>, // "favorite" | "loved" | "liked" | "mixed" | "disliked"
+    #[serde(default)]
+    pub total_seasons: Option<i32>,
+    #[serde(default)]
+    pub total_episodes_meta: Option<i32>,
+    #[serde(default)]
+    pub last_watched_season: Option<i32>,
+    #[serde(default)]
+    pub last_watched_episode: Option<i32>,
+    #[serde(default)]
+    pub completed_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub sync_dirty: bool,
+    #[serde(default)]
+    pub synced_at: Option<String>,
     pub mood: String,         // "uncategorized" | "light" | "heavy" | "intense" | "curious"
     pub mood_locked: bool,
     pub last_watched_at: Option<String>,
@@ -233,6 +265,12 @@ pub struct MediaQuery {
     pub mood: Option<String>,
     pub resolution: Option<String>,
     pub folder_id: Option<i64>,
+    pub library_presence: Option<String>, // "all" | "in_library" | "not_in_library" | "untracked"
+    pub track_status: Option<String>, // "all" | "none" | "in_progress" | "planned" | "completed" | "on_hold" | "dropped"
+    pub want_to_watch: Option<bool>,
+    pub planned_priority: Option<String>, // "all" | "up_next" | "high" | "normal"
+    pub is_favorite: Option<bool>,
+    pub tier: Option<String>, // "all" | "favorite" | "loved" | "liked" | "mixed" | "disliked" | "unrated"
     pub sort_by: Option<String>, // "added_desc" | "year_desc" | "rating_desc" | "title_asc" | "last_watched_desc"
 }
 
@@ -316,6 +354,158 @@ pub struct TorrentMatch {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_track_status() -> String {
+    "none".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WatchedEpisode {
+    pub id: i64,
+    pub media_item_id: i64,
+    pub season_number: i32,
+    pub episode_number: i32,
+    pub episode_title: Option<String>,
+    pub runtime: Option<i32>,
+    pub watched_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomList {
+    pub id: i64,
+    pub name: String,
+    pub slug: String,
+    pub description: Option<String>,
+    pub list_mode: String, // "standard" | "ranked" | "tiered"
+    pub default_view_mode: String, // "minimal" | "detailed" | "mini" | "notes"
+    pub default_group_by: String, // "none" | "curator_tier" | "status" | "media_type" | "decade"
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomListItem {
+    pub id: i64,
+    pub list_id: i64,
+    pub media_item_id: i64,
+    pub notes: Option<String>,
+    pub tier: Option<String>,
+    pub sort_order: i32,
+    pub added_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EpisodeRefInput {
+    pub episode_number: i32,
+    pub episode_title: Option<String>,
+    pub runtime: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: i64,
+    pub media_item_id: i64,
+    pub status: Option<String>,
+    pub logged_date: Option<String>,
+    pub date_precision: Option<String>,
+    pub is_rewatch: bool,
+    pub tier: Option<String>,
+    pub body: Option<String>,
+    pub is_review: bool,
+    pub has_spoilers: bool,
+    pub entry_kind: String, // "log" | "note" | "review"
+    pub created_at: String,
+    pub updated_at: String,
+    pub sync_dirty: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiaryEntryItem {
+    pub id: i64,
+    pub media_item_id: i64,
+    pub media_type: String,
+    pub title: String,
+    pub year: Option<i32>,
+    pub poster_local_path: Option<String>,
+    pub status: Option<String>,
+    pub logged_date: Option<String>,
+    pub date_precision: Option<String>,
+    pub is_rewatch: bool,
+    pub tier: Option<String>,
+    pub body: Option<String>,
+    pub is_review: bool,
+    pub has_spoilers: bool,
+    pub entry_kind: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaveEntryInput {
+    pub entry_id: Option<i64>,
+    pub media_item_id: i64,
+    pub status: Option<String>,
+    pub logged_date: Option<String>,
+    pub date_precision: Option<String>,
+    pub is_rewatch: Option<bool>,
+    pub tier: Option<String>,
+    pub body: Option<String>,
+    pub is_review: Option<bool>,
+    pub has_spoilers: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RewatchInfo {
+    pub is_rewatch: bool,
+    pub previous_count: i64,
+    pub suggested_watch_number: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiaryQuery {
+    pub media_type: Option<String>,
+    pub entry_type: Option<String>, // "all" | "logs_only" | "reviews_only"
+    pub tier: Option<String>,
+    pub year: Option<i32>,
+    pub month: Option<String>, // "YYYY-MM"
+    pub rewatches_only: Option<bool>,
+    pub search: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiaryMonthOption {
+    pub key: String,   // "YYYY-MM"
+    pub label: String, // "December 2026"
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiaryResponse {
+    pub items: Vec<DiaryEntryItem>,
+    pub available_years: Vec<i32>,
+    pub available_months: Vec<DiaryMonthOption>,
+    pub total_logs: usize,
+    pub total_reviews: usize,
+    pub total_rewatches: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EntriesQuery {
+    pub media_type: Option<String>,
+    pub entry_type: Option<String>, // "all" | "reviews_only" | "logs_only"
+    pub status: Option<String>,
+    pub tier: Option<String>,
+    pub sort_by: Option<String>, // "newest" | "oldest"
+    pub search: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportEpisodeInput {
+    pub season_number: i32,
+    pub episode_number: i32,
+    pub episode_title: Option<String>,
+    pub watched_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
