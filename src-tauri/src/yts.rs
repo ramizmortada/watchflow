@@ -168,10 +168,7 @@ pub async fn search_movies(
         trimmed_base
     };
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::shared_http_client();
 
     let limit_str = limit.unwrap_or(30).min(50).to_string();
     let endpoint = format!("{}/api/v2/list_movies.json", base);
@@ -362,10 +359,7 @@ pub async fn download_torrent_bytes(torrent_url: &str) -> Result<Vec<u8>, String
     if url.is_empty() {
         return Err("Empty torrent URL".to_string());
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::shared_http_client();
 
     let resp = client
         .get(url)

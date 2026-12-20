@@ -251,6 +251,7 @@ export function MediaCard({
             src={media.posterUrl}
             alt={media.title}
             loading="lazy"
+            decoding="async"
             className="block h-full w-full object-cover"
           />
         ) : (

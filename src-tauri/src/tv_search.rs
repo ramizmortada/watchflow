@@ -88,10 +88,7 @@ pub async fn search_eztv(
     let base = base_url.trim().trim_end_matches('/');
     let base = if base.is_empty() { "https://eztvx.to" } else { base };
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::shared_http_client();
 
     let mut all_raw = Vec::new();
     for page in 1..=3 {

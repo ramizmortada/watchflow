@@ -317,6 +317,11 @@ impl Database {
         conn.execute_batch(
             "
             PRAGMA foreign_keys = ON;
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA cache_size = -16000;
+            PRAGMA busy_timeout = 5000;
 
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
@@ -458,6 +463,24 @@ impl Database {
 
             CREATE INDEX IF NOT EXISTS idx_entries_date
                 ON entries(logged_date DESC, created_at DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_media_files_item
+                ON media_files(media_item_id);
+
+            CREATE INDEX IF NOT EXISTS idx_watched_episodes_item
+                ON watched_episodes(media_item_id);
+
+            CREATE INDEX IF NOT EXISTS idx_media_items_tmdb
+                ON media_items(tmdb_id, media_type);
+
+            CREATE TABLE IF NOT EXISTS response_cache (
+                cache_key TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                expires_at INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_response_cache_expires
+                ON response_cache(expires_at);
 
             CREATE TABLE IF NOT EXISTS want_to_download (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2065,10 +2088,77 @@ impl Database {
             })
             .map_err(|e| e.to_string())?;
 
+        let mut files_by_item: std::collections::HashMap<
+            i64,
+            Vec<(i64, String, Option<i32>, Option<i32>, Option<String>, bool, bool)>,
+        > = std::collections::HashMap::new();
+        {
+            let mut fstmt = conn
+                .prepare_cached(
+                    "SELECT media_item_id, id, file_path, season, episode, resolution, has_subtitles, watched
+                     FROM media_files
+                     ORDER BY media_item_id ASC, COALESCE(season, 0) ASC, COALESCE(episode, 0) ASC, file_name ASC",
+                )
+                .map_err(|e| e.to_string())?;
+            let frows = fstmt
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<i32>>(3)?,
+                        row.get::<_, Option<i32>>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, i64>(6)? != 0,
+                        row.get::<_, i64>(7)? != 0,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for r in frows {
+                let (mid, fid, fpath, season, episode, res, subs, watched) =
+                    r.map_err(|e| e.to_string())?;
+                files_by_item.entry(mid).or_default().push((
+                    fid,
+                    fpath,
+                    season,
+                    episode,
+                    res,
+                    subs,
+                    watched,
+                ));
+            }
+        }
+
+        let mut watched_by_item: std::collections::HashMap<i64, std::collections::HashSet<(i32, i32)>> =
+            std::collections::HashMap::new();
+        {
+            let mut wstmt = conn
+                .prepare_cached(
+                    "SELECT media_item_id, season_number, episode_number FROM watched_episodes",
+                )
+                .map_err(|e| e.to_string())?;
+            let wrows = wstmt
+                .query_map([], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i32>(1)?, r.get::<_, i32>(2)?))
+                })
+                .map_err(|e| e.to_string())?;
+            for r in wrows {
+                if let Ok((mid, s, e)) = r {
+                    watched_by_item.entry(mid).or_default().insert((s, e));
+                }
+            }
+        }
+
+        let empty_files: Vec<(i64, String, Option<i32>, Option<i32>, Option<String>, bool, bool)> =
+            Vec::new();
+        let empty_watched: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
+
         let mut items = Vec::new();
         for row in raw_items {
             let mut item = row.map_err(|e| e.to_string())?;
-            self.populate_file_stats(&conn, &mut item)?;
+            let files = files_by_item.get(&item.id).unwrap_or(&empty_files);
+            let watched_eps = watched_by_item.get(&item.id).unwrap_or(&empty_watched);
+            Self::apply_file_stats(&mut item, files, watched_eps);
             items.push(item);
         }
 
@@ -2245,7 +2335,7 @@ impl Database {
 
     fn populate_file_stats(&self, conn: &Connection, item: &mut MediaItem) -> Result<(), String> {
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT id, file_path, season, episode, resolution, has_subtitles, watched
                  FROM media_files
                  WHERE media_item_id = ?1
@@ -2267,9 +2357,16 @@ impl Database {
             })
             .map_err(|e| e.to_string())?;
 
+        let mut files = Vec::new();
+        for r in rows {
+            files.push(r.map_err(|e| e.to_string())?);
+        }
+
         let watched_ep_set: std::collections::HashSet<(i32, i32)> = if item.media_type == "tv" {
             let mut ep_stmt = conn
-                .prepare("SELECT season_number, episode_number FROM watched_episodes WHERE media_item_id = ?1")
+                .prepare_cached(
+                    "SELECT season_number, episode_number FROM watched_episodes WHERE media_item_id = ?1",
+                )
                 .map_err(|e| e.to_string())?;
             let set = ep_stmt
                 .query_map(params![item.id], |r| Ok((r.get::<_, i32>(0)?, r.get::<_, i32>(1)?)))
@@ -2281,6 +2378,15 @@ impl Database {
             std::collections::HashSet::new()
         };
 
+        Self::apply_file_stats(item, &files, &watched_ep_set);
+        Ok(())
+    }
+
+    fn apply_file_stats(
+        item: &mut MediaItem,
+        files: &[(i64, String, Option<i32>, Option<i32>, Option<String>, bool, bool)],
+        watched_ep_set: &std::collections::HashSet<(i32, i32)>,
+    ) {
         let mut file_count = 0i64;
         let mut movie_watched = false;
         let mut any_subs = false;
@@ -2288,23 +2394,21 @@ impl Database {
         let mut first_path: Option<String> = None;
         let mut next_ep: Option<(i64, String, String)> = None;
 
-        for r in rows {
-            let (fid, fpath, season, episode, res, subs, watched) =
-                r.map_err(|e| e.to_string())?;
+        for (fid, fpath, season, episode, res, subs, watched) in files {
             file_count += 1;
             if first_path.is_none() {
                 first_path = Some(fpath.clone());
             }
-            if subs {
+            if *subs {
                 any_subs = true;
             }
             if best_res.is_none() && res.is_some() {
-                best_res = res;
+                best_res = res.clone();
             }
             if item.media_type == "tv" {
                 let is_ep_watched = match (season, episode) {
-                    (Some(s), Some(e)) => watched_ep_set.contains(&(s, e)),
-                    _ => watched,
+                    (Some(s), Some(e)) => watched_ep_set.contains(&(*s, *e)),
+                    _ => *watched,
                 };
                 if !is_ep_watched && next_ep.is_none() {
                     let label = match (season, episode) {
@@ -2312,9 +2416,9 @@ impl Database {
                         (None, Some(e)) => format!("E{:02}", e),
                         _ => "Next Episode".to_string(),
                     };
-                    next_ep = Some((fid, label, fpath));
+                    next_ep = Some((*fid, label, fpath.clone()));
                 }
-            } else if watched {
+            } else if *watched {
                 movie_watched = true;
             }
         }
@@ -2343,7 +2447,6 @@ impl Database {
             item.next_episode_label = Some(label);
             item.next_episode_file_path = Some(path);
         }
-        Ok(())
     }
 
     pub fn get_media_detail(&self, media_id: i64) -> Result<MediaDetail, String> {
@@ -4234,5 +4337,48 @@ impl Database {
         tx.commit().map_err(|e| e.to_string())?;
         self.recompute_media_watch_status(&conn, media_item_id, Some(&now))?;
         Ok(inserted)
+    }
+
+    pub fn get_cached_response(&self, key: &str) -> Option<String> {
+        let now = Utc::now().timestamp();
+        let conn = self.conn.lock().ok()?;
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT payload, expires_at FROM response_cache WHERE cache_key = ?1",
+            )
+            .ok()?;
+        let row: Option<(String, i64)> = stmt
+            .query_row(params![key], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .ok()
+            .flatten();
+        match row {
+            Some((payload, expires_at)) if expires_at > now => Some(payload),
+            Some(_) => {
+                let _ = conn.execute("DELETE FROM response_cache WHERE cache_key = ?1", params![key]);
+                None
+            }
+            None => None,
+        }
+    }
+
+    pub fn set_cached_response(&self, key: &str, payload: &str, ttl_secs: i64) {
+        let now = Utc::now().timestamp();
+        let expires_at = now + ttl_secs;
+        if let Ok(conn) = self.conn.lock() {
+            if let Ok(mut stmt) = conn.prepare_cached(
+                "INSERT INTO response_cache (cache_key, payload, expires_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(cache_key) DO UPDATE SET
+                    payload = excluded.payload,
+                    expires_at = excluded.expires_at",
+            ) {
+                let _ = stmt.execute(params![key, payload, expires_at]);
+            }
+            let _ = conn.execute(
+                "DELETE FROM response_cache WHERE expires_at <= ?1",
+                params![now],
+            );
+        }
     }
 }

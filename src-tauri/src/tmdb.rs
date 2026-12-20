@@ -131,11 +131,8 @@ fn parse_year(date_str: Option<&str>) -> Option<i32> {
         .and_then(|y| y.parse::<i32>().ok())
 }
 
-fn http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())
+fn http_client() -> Result<&'static reqwest::Client, String> {
+    Ok(crate::shared_http_client())
 }
 
 pub async fn search_candidates(

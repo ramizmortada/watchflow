@@ -1,6 +1,5 @@
 use crate::models::UnifiedTorrentOption;
 use serde::Deserialize;
-use std::time::Duration;
 
 const TRACKERS: &[&str] = &[
     "udp://tracker.opentrackr.org:1337/announce",
@@ -124,11 +123,7 @@ pub async fn search(query: &str, media_type: &str) -> Result<Vec<UnifiedTorrentO
     if q.is_empty() {
         return Ok(Vec::new());
     }
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(12))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+    let client = crate::shared_http_client();
 
     // 200 = All Video (covers both HD/4K and standard movies/TV)
     let cat = if media_type == "tv" { "200" } else { "200" };

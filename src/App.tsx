@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
@@ -96,23 +96,48 @@ import {
   type SortDirection,
   type SortField,
 } from "@/components/MediaTable";
-import { MediaDetailView } from "@/components/MediaDetailView";
-import { SettingsView } from "@/components/SettingsView";
-import { CommandSearch } from "@/components/CommandSearch";
+const MediaDetailView = lazy(() =>
+  import("@/components/MediaDetailView").then((m) => ({ default: m.MediaDetailView })),
+);
+const SettingsView = lazy(() =>
+  import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })),
+);
+const CommandSearch = lazy(() =>
+  import("@/components/CommandSearch").then((m) => ({ default: m.CommandSearch })),
+);
 import { MediaContextMenu } from "@/components/MediaContextMenu";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { AddTitleFolderDialog } from "@/components/AddTitleFolderDialog";
 import { AddExternalTorrentDialog } from "@/components/AddExternalTorrentDialog";
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
-import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
-import { AiAdvisorSidebar } from "@/components/AiAdvisorSidebar";
-import { DownloadsView } from "@/components/DownloadsView";
-import { DiscoverView } from "@/components/DiscoverView";
-import { DirectorView } from "@/components/DirectorView";
-import { DirectorsView } from "@/components/DirectorsView";
-import { WantToDownloadView } from "@/components/WantToDownloadView";
-import { DiaryView } from "@/components/DiaryView";
-import { EntriesView } from "@/components/EntriesView";
+const EntryComposerDialog = lazy(() =>
+  import("@/components/EntryComposerDialog").then((m) => ({ default: m.EntryComposerDialog })),
+);
+const AiAdvisorSidebar = lazy(() =>
+  import("@/components/AiAdvisorSidebar").then((m) => ({ default: m.AiAdvisorSidebar })),
+);
+const DownloadsView = lazy(() =>
+  import("@/components/DownloadsView").then((m) => ({ default: m.DownloadsView })),
+);
+const DiscoverView = lazy(() =>
+  import("@/components/DiscoverView").then((m) => ({ default: m.DiscoverView })),
+);
+const DirectorView = lazy(() =>
+  import("@/components/DirectorView").then((m) => ({ default: m.DirectorView })),
+);
+const DirectorsView = lazy(() =>
+  import("@/components/DirectorsView").then((m) => ({ default: m.DirectorsView })),
+);
+const WantToDownloadView = lazy(() =>
+  import("@/components/WantToDownloadView").then((m) => ({ default: m.WantToDownloadView })),
+);
+const DiaryView = lazy(() =>
+  import("@/components/DiaryView").then((m) => ({ default: m.DiaryView })),
+);
+const EntriesView = lazy(() =>
+  import("@/components/EntriesView").then((m) => ({ default: m.EntriesView })),
+);
+import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { cn } from "@/lib/utils";
 
 type NavTab = "home" | "library" | "diary" | "entries" | "directors" | "discover" | "wishlist" | "downloads" | "settings";
@@ -599,7 +624,7 @@ export function App() {
     };
   }, [tab, mediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter]);
 
-  const { data: allItems = [] } = useQuery({
+  const { data: allItems = [], isLoading } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
     queryFn: () => api.listMedia({ sort_by: "added_desc" }),
   });
@@ -740,10 +765,66 @@ export function App() {
     queryFn: api.getSettings,
   });
 
-  const { data: filteredItems = [], isLoading } = useQuery({
-    queryKey: ["media-list", activeQuery],
-    queryFn: () => api.listMedia(activeQuery),
-  });
+  const filteredItems = useMemo(() => {
+    const searchLc = activeQuery.search?.trim().toLowerCase();
+    return allItems.filter((item) => {
+      if (
+        activeQuery.media_type &&
+        activeQuery.media_type !== "all" &&
+        item.media_type !== activeQuery.media_type
+      ) {
+        return false;
+      }
+      if (activeQuery.library_presence) {
+        if (activeQuery.library_presence === "in_library" && item.file_count === 0) return false;
+        if (activeQuery.library_presence === "not_in_library" && item.file_count > 0) return false;
+        if (activeQuery.library_presence === "untracked" && !isItemUntracked(item)) return false;
+      }
+      if (activeQuery.track_status && activeQuery.track_status !== "all") {
+        if (activeQuery.track_status === "planned") {
+          if (item.track_status !== "planned" && !item.want_to_watch) return false;
+        } else if (item.track_status !== activeQuery.track_status) {
+          return false;
+        }
+      }
+      if (activeQuery.planned_priority && activeQuery.planned_priority !== "all") {
+        const effective = item.planned_priority ?? "normal";
+        if (effective !== activeQuery.planned_priority) return false;
+      }
+      if (activeQuery.tier && activeQuery.tier !== "all") {
+        if (activeQuery.tier === "unrated") {
+          if (item.tier != null) return false;
+        } else if (item.tier !== activeQuery.tier) {
+          return false;
+        }
+      }
+      if (activeQuery.mood && activeQuery.mood !== "all" && item.mood !== activeQuery.mood) {
+        return false;
+      }
+      if (activeQuery.year != null && item.year !== activeQuery.year) {
+        return false;
+      }
+      if (activeQuery.decade != null) {
+        if (item.year == null || item.year < activeQuery.decade || item.year > activeQuery.decade + 9) {
+          return false;
+        }
+      }
+      if (activeQuery.genres && activeQuery.genres.length > 0) {
+        const itemGenresLc = item.genres.map((g) => g.toLowerCase());
+        for (const req of activeQuery.genres) {
+          if (!itemGenresLc.includes(req.toLowerCase())) return false;
+        }
+      }
+      if (searchLc) {
+        const inTitle = item.title.toLowerCase().includes(searchLc);
+        const inOrig = item.original_title?.toLowerCase().includes(searchLc) ?? false;
+        const inDir = item.director?.toLowerCase().includes(searchLc) ?? false;
+        const inCast = item.cast_members.some((c) => c.toLowerCase().includes(searchLc));
+        if (!inTitle && !inOrig && !inDir && !inCast) return false;
+      }
+      return true;
+    });
+  }, [allItems, activeQuery]);
 
   const presenceFilteredItems = useMemo(() => {
     if (libraryPresence === "downloads") {
@@ -2273,7 +2354,8 @@ export function App() {
             {selectedId === null &&
               !discoverDetailTarget &&
               tab !== "home" &&
-              (tab !== "directors" || directorTarget === null) &&
+              tab !== "directors" &&
+              directorTarget === null &&
               tab !== "settings" &&
               tab !== "downloads" &&
               tab !== "diary" &&
@@ -2576,6 +2658,13 @@ export function App() {
                   : "overflow-y-auto scroll-gutter-stable p-6",
           )}
         >
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center py-20 text-sm text-[hsl(var(--muted-foreground))]">
+                Loading…
+              </div>
+            }
+          >
           {selectedId !== null || discoverDetailTarget !== null ? (
             <MediaDetailView
               mediaId={selectedId}
@@ -2666,7 +2755,12 @@ export function App() {
               mediaType={mediaTypeFilter}
               onOpenDirector={openDirectorPage}
             />
-          ) : tab === "home" ? (
+          ) : null}
+          </Suspense>
+          {selectedId === null &&
+          discoverDetailTarget === null &&
+          directorTarget === null &&
+          tab === "home" ? (
             <div className="space-y-8 pb-12">
               {allItems.length === 0 ? (
                 <div className="mx-auto mt-12 max-w-xl rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-8 space-y-6">
@@ -3335,37 +3429,41 @@ export function App() {
         </main>
       </div>
 
-      <AiAdvisorSidebar
-        open={aiOpen}
-        onClose={() => setAiOpen(false)}
-        allItems={allItems}
-        hasApiKey={Boolean(settings?.gemini_api_key?.trim())}
-        onSelectMedia={(id) => openDetail(id)}
-        onPlayFile={handleQuickPlay}
-        onOpenSettings={() => switchTab("settings")}
-        selectedIds={Array.from(selectedIds)}
-        aiMoodTrigger={aiMoodTrigger}
-        onMoodsApplied={async (count) => {
-          await refreshAllLists();
-          setScanProgress({
-            stage: "done",
-            message: `Applied ${count} AI mood update${count === 1 ? "" : "s"}`,
-            current: count,
-            total: count,
-          });
-          setTimeout(() => setScanProgress(null), 4000);
-        }}
-      />
+      <Suspense fallback={null}>
+        <AiAdvisorSidebar
+          open={aiOpen}
+          onClose={() => setAiOpen(false)}
+          allItems={allItems}
+          hasApiKey={Boolean(settings?.gemini_api_key?.trim())}
+          onSelectMedia={(id) => openDetail(id)}
+          onPlayFile={handleQuickPlay}
+          onOpenSettings={() => switchTab("settings")}
+          selectedIds={Array.from(selectedIds)}
+          aiMoodTrigger={aiMoodTrigger}
+          onMoodsApplied={async (count) => {
+            await refreshAllLists();
+            setScanProgress({
+              stage: "done",
+              message: `Applied ${count} AI mood update${count === 1 ? "" : "s"}`,
+              current: count,
+              total: count,
+            });
+            setTimeout(() => setScanProgress(null), 4000);
+          }}
+        />
+      </Suspense>
       </div>
 
-      <CommandSearch
-        open={cmdOpen}
-        onOpenChange={setCmdOpen}
-        items={searchableItems}
-        onSelect={(item) => openDetail(item.id)}
-        onOpenDiscoverDetail={openDiscoverDetail}
-        onOpenDirector={openDirectorPage}
-      />
+      <Suspense fallback={null}>
+        <CommandSearch
+          open={cmdOpen}
+          onOpenChange={setCmdOpen}
+          items={searchableItems}
+          onSelect={(item) => openDetail(item.id)}
+          onOpenDiscoverDetail={openDiscoverDetail}
+          onOpenDirector={openDirectorPage}
+        />
+      </Suspense>
 
       {/* Right-click Context Menu */}
       {contextMenu && (
@@ -3609,17 +3707,19 @@ export function App() {
       />
 
       {/* Change Poster Modal (opened from Context Menu) */}
-      <EntryComposerDialog
-        open={logTarget !== null || globalLogOpen}
-        onOpenChange={(o) => {
-          if (!o) {
-            setLogTarget(null);
-            setGlobalLogOpen(false);
-          }
-        }}
-        target={logTarget}
-        onSaved={() => refreshAllLists()}
-      />
+      <Suspense fallback={null}>
+        <EntryComposerDialog
+          open={logTarget !== null || globalLogOpen}
+          onOpenChange={(o) => {
+            if (!o) {
+              setLogTarget(null);
+              setGlobalLogOpen(false);
+            }
+          }}
+          target={logTarget}
+          onSaved={() => refreshAllLists()}
+        />
+      </Suspense>
 
       {changePosterItem && (
         <ChangePosterDialog

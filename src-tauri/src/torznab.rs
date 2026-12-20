@@ -1,12 +1,7 @@
 use crate::models::{AppSettings, UnifiedTorrentOption};
-use std::time::Duration;
 
-fn build_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(6))
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))
+fn build_client() -> Result<&'static reqwest::Client, String> {
+    Ok(crate::shared_http_client())
 }
 
 fn decode_xml_entities(input: &str) -> String {

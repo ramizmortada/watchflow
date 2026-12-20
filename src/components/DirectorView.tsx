@@ -5,12 +5,9 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  Film,
-  Library,
   Loader2,
   MapPin,
   Search,
-  Tv,
   User,
   X,
 } from "lucide-react";
@@ -22,7 +19,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { Input } from "@/components/ui/input";
-import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Select } from "@/components/ui/select";
 import {
   StorageFilterSelect,
@@ -53,7 +49,7 @@ interface DirectorViewProps {
 
 export function DirectorView({
   directorName,
-  mediaType,
+  mediaType: _mediaType,
   onBack,
   onOpenMedia,
   onOpenDiscoverDetail,
@@ -62,7 +58,6 @@ export function DirectorView({
 }: DirectorViewProps) {
   const queryClient = useQueryClient();
   const [storageFilter, setStorageFilter] = useState<StorageFilter>("all");
-  const [typeFilter, setTypeFilter] = useState<"all" | "movie" | "tv">(mediaType);
   const [roleFilter, setRoleFilter] = useState<"directed" | "acted" | "all">("all");
   const [sortBy, setSortBy] = useState<DirectorFilmographySort>("year_desc");
   const [trackStatusFilter, setTrackStatusFilter] = useState<string>("all");
@@ -118,14 +113,13 @@ export function DirectorView({
   );
 
   useEffect(() => {
-    setTypeFilter(mediaType);
     setStorageFilter("all");
     setTrackStatusFilter("all");
     setSelectedGenres([]);
     setSelectedYear("all");
     setSearchQuery("");
     setPage(1);
-  }, [directorName, mediaType]);
+  }, [directorName]);
 
   useEffect(() => {
     if (!profile) return;
@@ -155,7 +149,6 @@ export function DirectorView({
   const genreOptions = useMemo(() => {
     const counts = new Map<string, number>();
     for (const i of items) {
-      if (typeFilter !== "all" && i.media_type !== typeFilter) continue;
       for (const g of i.genres) {
         counts.set(g, (counts.get(g) ?? 0) + 1);
       }
@@ -163,19 +156,18 @@ export function DirectorView({
     return Array.from(counts.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [items, typeFilter]);
+  }, [items]);
 
   const availableYears = useMemo(
     () =>
       Array.from(
         new Set(
           items
-            .filter((i) => typeFilter === "all" || i.media_type === typeFilter)
             .map((i) => i.year)
             .filter((y): y is number => y !== null && y > 0),
         ),
       ).sort((a, b) => b - a),
-    [items, typeFilter],
+    [items],
   );
 
   const filteredItems = useMemo(() => {
@@ -207,7 +199,6 @@ export function DirectorView({
         }
       }
 
-      if (typeFilter !== "all" && i.media_type !== typeFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         if (!i.title.toLowerCase().includes(q)) return false;
@@ -250,7 +241,9 @@ export function DirectorView({
     qbtTorrents,
     storageFilter,
     trackStatusFilter,
-    typeFilter,
+    roleFilter,
+    directedSet,
+    actedSet,
     searchQuery,
     selectedGenres,
     selectedYear,
@@ -259,7 +252,7 @@ export function DirectorView({
 
   useEffect(() => {
     setPage(1);
-  }, [directorName, typeFilter, storageFilter, trackStatusFilter, roleFilter, searchQuery, selectedGenres, selectedYear, sortBy]);
+  }, [directorName, storageFilter, trackStatusFilter, roleFilter, searchQuery, selectedGenres, selectedYear, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -427,18 +420,6 @@ export function DirectorView({
             </Select>
           )}
 
-          <SegmentedTabs
-            ariaLabel="Media type"
-            value={typeFilter}
-            onChange={setTypeFilter}
-            className="h-8 shrink-0"
-            items={[
-              { id: "all", label: "All", Icon: Library },
-              { id: "movie", label: "Movies", Icon: Film },
-              { id: "tv", label: "Shows", Icon: Tv },
-            ]}
-          />
-
           <StorageFilterSelect
             value={storageFilter}
             onChange={setStorageFilter}
@@ -448,7 +429,7 @@ export function DirectorView({
           <StatusFilterSelect
             value={trackStatusFilter}
             onChange={setTrackStatusFilter}
-            mediaType={typeFilter}
+            mediaType="all"
           />
 
           <Select

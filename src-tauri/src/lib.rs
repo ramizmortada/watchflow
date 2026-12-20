@@ -27,8 +27,21 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{Emitter, Manager, State};
+
+static SHARED_HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(8))
+        .timeout(std::time::Duration::from_secs(25))
+        .pool_max_idle_per_host(8)
+        .build()
+        .expect("failed to build shared reqwest client")
+});
+
+pub fn shared_http_client() -> &'static reqwest::Client {
+    &SHARED_HTTP_CLIENT
+}
 
 pub struct AppState {
     pub db: Arc<Database>,
@@ -209,8 +222,11 @@ async fn rematch_items(
 }
 
 #[tauri::command]
-fn list_media(state: State<AppState>, query: MediaQuery) -> Result<Vec<MediaItem>, String> {
-    state.db.list_media(&query)
+async fn list_media(state: State<'_, AppState>, query: MediaQuery) -> Result<Vec<MediaItem>, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.list_media(&query))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -258,11 +274,14 @@ async fn get_media_detail(
 }
 
 #[tauri::command]
-fn get_filter_options(
-    state: State<AppState>,
+async fn get_filter_options(
+    state: State<'_, AppState>,
     media_type: Option<String>,
 ) -> Result<FilterOptions, String> {
-    state.db.get_filter_options(media_type.as_deref())
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.get_filter_options(media_type.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1708,19 +1727,36 @@ async fn check_availability_internal(
     _include_qbt_plugins: bool,
     quality_filter: Option<&str>,
 ) -> Result<std::collections::HashMap<String, bool>, String> {
+    let qf_owned = quality_filter.unwrap_or("any").to_string();
+    let mut out = std::collections::HashMap::new();
+    let mut to_check = Vec::new();
+    for item in items {
+        let key = format!("{}-{}", item.media_type, item.tmdb_id);
+        let cache_key = format!("avail:{}:{}:{}", item.media_type, item.tmdb_id, qf_owned);
+        if let Some(cached) = state.db.get_cached_response(&cache_key) {
+            out.insert(key, cached == "1");
+        } else {
+            to_check.push(item);
+        }
+    }
+
+    if to_check.is_empty() {
+        return Ok(out);
+    }
+
     let settings = state.db.get_settings()?;
     let mut join_set = tokio::task::JoinSet::new();
-    let qf_owned = quality_filter.unwrap_or("any").to_string();
 
     // Use the exact same multi-source search as the detail page's download
     // options (EZTV + Torznab + APIbay for TV, YTS + Torznab + APIbay for
     // movies), so "Available" here always means the title page will have
     // something to download.
-    for item in items {
+    for item in to_check {
         let settings_for_item = settings.clone();
         let qf = qf_owned.clone();
         join_set.spawn(async move {
             let key = format!("{}-{}", item.media_type, item.tmdb_id);
+            let cache_key = format!("avail:{}:{}:{}", item.media_type, item.tmdb_id, qf);
             let available = match search_torrents_for_title_inner(
                 &settings_for_item,
                 item.tmdb_id,
@@ -1739,13 +1775,15 @@ async fn check_availability_internal(
                 }),
                 Err(_) => false,
             };
-            (key, available)
+            (key, cache_key, available)
         });
     }
 
-    let mut out = std::collections::HashMap::new();
     while let Some(res) = join_set.join_next().await {
-        if let Ok((k, v)) = res {
+        if let Ok((k, cache_key, v)) = res {
+            state
+                .db
+                .set_cached_response(&cache_key, if v { "1" } else { "0" }, 6 * 3600);
             out.insert(k, v);
         }
     }
@@ -2114,13 +2152,40 @@ async fn get_tmdb_person_filmography(
     tmdb::fetch_person_filmography(&state.db, settings.effective_tmdb_api_key(), &name).await
 }
 
+async fn cached_tmdb_json<T, F, Fut>(
+    db: &Database,
+    cache_key: &str,
+    ttl_secs: i64,
+    fetch: F,
+) -> Result<T, String>
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    if let Some(raw) = db.get_cached_response(cache_key) {
+        if let Ok(parsed) = serde_json::from_str::<T>(&raw) {
+            return Ok(parsed);
+        }
+    }
+    let val = fetch().await?;
+    if let Ok(raw) = serde_json::to_string(&val) {
+        db.set_cached_response(cache_key, &raw, ttl_secs);
+    }
+    Ok(val)
+}
+
 #[tauri::command]
 async fn get_tmdb_tv_seasons(
     state: State<'_, AppState>,
     tmdb_id: i64,
 ) -> Result<Vec<TmdbTvSeason>, String> {
     let settings = state.db.get_settings()?;
-    tmdb::fetch_tv_seasons(settings.effective_tmdb_api_key(), tmdb_id).await
+    let key = format!("tmdb:tv_seasons:{}", tmdb_id);
+    cached_tmdb_json(&state.db, &key, 86_400, || {
+        tmdb::fetch_tv_seasons(settings.effective_tmdb_api_key(), tmdb_id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2130,7 +2195,11 @@ async fn get_tmdb_tv_season_episodes(
     season_number: i32,
 ) -> Result<Vec<TmdbTvEpisode>, String> {
     let settings = state.db.get_settings()?;
-    tmdb::fetch_tv_season_episodes(settings.effective_tmdb_api_key(), tmdb_id, season_number).await
+    let key = format!("tmdb:tv_ep:{}:{}", tmdb_id, season_number);
+    cached_tmdb_json(&state.db, &key, 86_400, || {
+        tmdb::fetch_tv_season_episodes(settings.effective_tmdb_api_key(), tmdb_id, season_number)
+    })
+    .await
 }
 
 fn subtitle_cache_path(
@@ -2572,7 +2641,11 @@ async fn get_tmdb_title_detail(
     media_type: String,
 ) -> Result<TmdbTitleDetail, String> {
     let settings = state.db.get_settings()?;
-    tmdb::fetch_title_detail(settings.effective_tmdb_api_key(), tmdb_id, &media_type).await
+    let key = format!("tmdb:detail:{}:{}", media_type, tmdb_id);
+    cached_tmdb_json(&state.db, &key, 86_400, || {
+        tmdb::fetch_title_detail(settings.effective_tmdb_api_key(), tmdb_id, &media_type)
+    })
+    .await
 }
 
 #[tauri::command]

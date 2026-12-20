@@ -118,10 +118,7 @@ pub async fn search_subdl(
         return Ok(vec![]);
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::shared_http_client();
 
     let mut params: Vec<(&str, String)> = vec![
         ("api_key", key.to_string()),
@@ -213,10 +210,7 @@ pub async fn download_subdl_subtitle(
     season: Option<i32>,
     episode: Option<i32>,
 ) -> Result<String, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::shared_http_client();
 
     let resp = client
         .get(download_url)

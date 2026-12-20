@@ -159,7 +159,10 @@ export default {
     }
 
     if (cacheTtl > 0) {
-      respHeaders.set("Cache-Control", `public, max-age=${cacheTtl}, s-maxage=${cacheTtl}`);
+      respHeaders.set(
+        "Cache-Control",
+        `public, max-age=${cacheTtl}, s-maxage=${cacheTtl}, stale-while-revalidate=86400`,
+      );
       const [bodyForClient, bodyForCache] = upstreamResp.body
         ? upstreamResp.body.tee()
         : [null, null];

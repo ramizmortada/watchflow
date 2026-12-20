@@ -187,10 +187,7 @@ pub async fn chat_with_library(
         }
     });
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::shared_http_client();
 
     let text = call_gemini_json(None, &client, &api_key, &models_to_try, &body, None).await?;
 
@@ -309,10 +306,7 @@ pub async fn suggest_moods_with_ai(
         3. First rely on your own knowledge of the title's tone and pacing (source=\"knowledge\"). If unfamiliar, use synopsis, genres, keywords, and director (source=\"metadata\").\n\
         4. Keep `reason` to 1 concise sentence explaining why the new mood fits better.";
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(35))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::shared_http_client();
 
     let mut suggestions = Vec::new();
     let total_titles = candidates.len();
