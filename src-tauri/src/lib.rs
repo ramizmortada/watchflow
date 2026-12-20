@@ -1688,58 +1688,32 @@ async fn check_availability_internal(
     let mut join_set = tokio::task::JoinSet::new();
     let qf_owned = quality_filter.unwrap_or("any").to_string();
 
+    // Use the exact same multi-source search as the detail page's download
+    // options (EZTV + Torznab + APIbay for TV, YTS + Torznab + APIbay for
+    // movies), so "Available" here always means the title page will have
+    // something to download.
     for item in items {
-        let yts_base = settings.yts_base_url.clone();
-        let eztv_base = settings.eztv_base_url.clone();
-        let tmdb_key = settings.effective_tmdb_api_key().to_string();
+        let settings_for_item = settings.clone();
         let qf = qf_owned.clone();
         join_set.spawn(async move {
             let key = format!("{}-{}", item.media_type, item.tmdb_id);
-            let target_norm = normalize_match_str(&item.title);
-            let available = if item.media_type == "tv" {
-                if let Some(imdb_id) = tmdb::get_imdb_id(&tmdb_key, item.tmdb_id, "tv").await {
-                    tv_search::search_eztv(&eztv_base, &imdb_id)
-                        .await
-                        .map(|v| !v.is_empty())
-                        .unwrap_or(false)
-                } else {
-                    false
-                }
-            } else {
-                let has_good_torrent = |m: &YtsMovie| {
-                    m.torrents.iter().any(|t| {
-                        !is_cam_or_ts_release(&m.title, &t.torrent_type, &t.quality)
-                            && quality_matches_notification_filter(&qf, &t.quality, &m.title)
-                    })
-                };
-                let imdb_id = tmdb::get_imdb_id(&tmdb_key, item.tmdb_id, "movie").await;
-                let mut found_by_imdb = false;
-                if let Some(ref id) = imdb_id {
-                    found_by_imdb = yts::search_movies(&yts_base, id, None, Some("relevance"), Some(6))
-                        .await
-                        .map(|movies| {
-                            movies
-                                .into_iter()
-                                .any(|m| m.imdb_code.eq_ignore_ascii_case(id) && has_good_torrent(&m))
-                        })
-                        .unwrap_or(false);
-                }
-                if found_by_imdb {
-                    true
-                } else {
-                    yts::search_movies(&yts_base, &item.title, None, Some("relevance"), Some(6))
-                        .await
-                        .map(|movies| {
-                            movies.into_iter().any(|m| {
-                                let m_norm = normalize_match_str(&m.title);
-                                let t_ok = (!target_norm.is_empty() && m_norm.contains(&target_norm))
-                                    || (!m_norm.is_empty() && target_norm.contains(&m_norm));
-                                let y_ok = item.year.map(|y| (m.year - y).abs() <= 1).unwrap_or(true);
-                                t_ok && y_ok && has_good_torrent(&m)
-                            })
-                        })
-                        .unwrap_or(false)
-                }
+            let available = match search_torrents_for_title_inner(
+                &settings_for_item,
+                item.tmdb_id,
+                &item.media_type,
+                &item.title,
+                item.year,
+                None,
+                None,
+                None,
+            )
+            .await
+            {
+                Ok(opts) => opts.iter().any(|opt| {
+                    !is_cam_or_ts_release(&opt.title, &opt.torrent_type, &opt.quality)
+                        && quality_matches_notification_filter(&qf, &opt.quality, &opt.title)
+                }),
+                Err(_) => false,
             };
             (key, available)
         });
@@ -2352,18 +2326,20 @@ async fn download_subtitle(
     Ok(saved_path)
 }
 
-#[tauri::command]
-async fn search_torrents_for_title(
-    state: State<'_, AppState>,
+/// Searches every configured download source (EZTV + Torznab + APIbay for TV;
+/// YTS + Torznab + APIbay for movies). Shared by the detail page's download
+/// options and the card availability check, so a title that has download
+/// options on its page is never reported as "Not available" on its card.
+async fn search_torrents_for_title_inner(
+    settings: &AppSettings,
     tmdb_id: i64,
-    media_type: String,
-    title: String,
+    media_type: &str,
+    title: &str,
     year: Option<i32>,
     season: Option<i32>,
     episode: Option<i32>,
-    custom_query: Option<String>,
+    custom_query: Option<&str>,
 ) -> Result<Vec<UnifiedTorrentOption>, String> {
-    let settings = state.db.get_settings()?;
     let override_q = custom_query
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
@@ -2391,10 +2367,10 @@ async fn search_torrents_for_title(
             match (season, episode) {
                 (Some(s), Some(e)) => format!("{} S{:02}E{:02}", title, s, e),
                 (Some(s), None) => format!("{} S{:02}", title, s),
-                _ => title.clone(),
+                _ => title.to_string(),
             }
         };
-        let target_norm = normalize_match_str(&title);
+        let target_norm = normalize_match_str(title);
         if !settings.torznab_url.trim().is_empty() {
             if let Ok(mut tz_res) = torznab::search(&settings, &qbt_query, "tv").await {
                 if override_q.is_none() {
@@ -2454,7 +2430,7 @@ async fn search_torrents_for_title(
         if matched_movies.is_empty() {
             if let Ok(movies) = yts::search_movies(
                 &settings.yts_base_url,
-                &title,
+                title,
                 None,
                 Some("relevance"),
                 Some(20),
@@ -2499,13 +2475,13 @@ async fn search_torrents_for_title(
         }
     }
 
-    let target_norm = normalize_match_str(&title);
+    let target_norm = normalize_match_str(title);
     let qbt_query = if let Some(ref cq) = override_q {
         cq.clone()
     } else {
         match year {
             Some(y) => format!("{} {}", title, y),
-            None => title.clone(),
+            None => title.to_string(),
         }
     };
     if !settings.torznab_url.trim().is_empty() {
@@ -2530,6 +2506,31 @@ async fn search_torrents_for_title(
     out.retain(|o| !is_cam_or_ts_release(&o.title, &o.torrent_type, &o.quality));
     out.sort_by(|a, b| b.seeds.cmp(&a.seeds));
     Ok(out)
+}
+
+#[tauri::command]
+async fn search_torrents_for_title(
+    state: State<'_, AppState>,
+    tmdb_id: i64,
+    media_type: String,
+    title: String,
+    year: Option<i32>,
+    season: Option<i32>,
+    episode: Option<i32>,
+    custom_query: Option<String>,
+) -> Result<Vec<UnifiedTorrentOption>, String> {
+    let settings = state.db.get_settings()?;
+    search_torrents_for_title_inner(
+        &settings,
+        tmdb_id,
+        &media_type,
+        &title,
+        year,
+        season,
+        episode,
+        custom_query.as_deref(),
+    )
+    .await
 }
 
 fn extract_magnet_btih(magnet: &str) -> Option<String> {
