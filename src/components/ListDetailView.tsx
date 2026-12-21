@@ -67,7 +67,7 @@ import type {
   Tier,
   TorrentItem,
 } from "@/types";
-import { cn } from "@/lib/utils";
+import { cn, formatProfession } from "@/lib/utils";
 
 interface ListDetailViewProps {
   listId: number;
@@ -270,9 +270,9 @@ function ArtistListCard({
         <p className="truncate text-xs font-semibold text-[hsl(var(--foreground))]">
           {person.name}
         </p>
-        {person.department && (
+        {formatProfession(person.department) && (
           <p className="truncate text-[10px] text-[hsl(var(--muted-foreground))]">
-            {person.department}
+            {formatProfession(person.department)}
           </p>
         )}
       </div>
@@ -450,7 +450,8 @@ export function ListDetailView({
   const availableDepartments = useMemo(() => {
     const set = new Set<string>();
     for (const p of people) {
-      if (p.department) set.add(p.department);
+      const prof = formatProfession(p.department);
+      if (prof) set.add(prof);
     }
     return Array.from(set).sort();
   }, [people]);
@@ -512,7 +513,10 @@ export function ListDetailView({
   const filteredPeople = useMemo(() => {
     const q = search.trim().toLowerCase();
     const listCopy = people.filter((p) => {
-      if (departmentFilter !== "all" && p.department !== departmentFilter) {
+      if (
+        departmentFilter !== "all" &&
+        formatProfession(p.department) !== departmentFilter
+      ) {
         return false;
       }
       if (q) {
@@ -527,7 +531,11 @@ export function ListDetailView({
     listCopy.sort((a, b) => {
       switch (sortBy) {
         case "department":
-          return (a.department ?? "").localeCompare(b.department ?? "") * dir;
+          return (
+            (formatProfession(a.department) ?? "").localeCompare(
+              formatProfession(b.department) ?? "",
+            ) * dir
+          );
         case "title":
           return a.name.localeCompare(b.name) * dir;
         case "order":
@@ -939,7 +947,7 @@ export function ListDetailView({
     if (!isPersonList || isTieredView || groupBy !== "department") return null;
     const buckets = new Map<string, CustomListPersonView[]>();
     for (const p of filteredPeople) {
-      const key = p.department || "Other";
+      const key = formatProfession(p.department) || "Other";
       const arr = buckets.get(key) ?? [];
       arr.push(p);
       buckets.set(key, arr);
@@ -947,9 +955,33 @@ export function ListDetailView({
     return Array.from(buckets.entries());
   }, [isPersonList, filteredPeople, groupBy, isTieredView]);
 
+  const firstPersonName = isPersonList && people.length > 0 ? people[0].name : null;
+  const { data: firstPersonFilmography } = useQuery({
+    queryKey: ["person-list-backdrop-filmography", firstPersonName],
+    queryFn: () => api.getTmdbPersonFilmography(firstPersonName!),
+    enabled: Boolean(firstPersonName),
+    staleTime: 1000 * 60 * 30,
+  });
+  const topArtistFilm = firstPersonFilmography?.filmography?.[0] ?? null;
+  const { data: topArtistFilmDetail } = useQuery({
+    queryKey: [
+      "person-list-backdrop-detail",
+      topArtistFilm?.tmdb_id,
+      topArtistFilm?.media_type,
+    ],
+    queryFn: () =>
+      api.getTmdbTitleDetail(topArtistFilm!.tmdb_id, topArtistFilm!.media_type),
+    enabled: Boolean(topArtistFilm),
+    staleTime: 1000 * 60 * 30,
+  });
+
   const backdropSrc = useMemo(() => {
     if (isPersonList) {
-      return people.find((p) => p.profile_url)?.profile_url ?? null;
+      return (
+        topArtistFilmDetail?.backdrop_url ??
+        topArtistFilm?.poster_url ??
+        null
+      );
     }
     const firstWithBackdrop = items.find((i) => i.media.backdrop_local_path);
     if (firstWithBackdrop?.media.backdrop_local_path) {
@@ -960,7 +992,7 @@ export function ListDetailView({
       return localImageUrl(firstWithPoster.media.poster_local_path);
     }
     return null;
-  }, [isPersonList, items, people]);
+  }, [isPersonList, items, topArtistFilmDetail, topArtistFilm]);
 
   if (isLoading || !list) {
     return (
@@ -1061,7 +1093,7 @@ export function ListDetailView({
       ? (entry as CustomListPersonView).name
       : (entry as CustomListItemView).media.title;
     const entrySub = isPersonList
-      ? (entry as CustomListPersonView).department
+      ? formatProfession((entry as CustomListPersonView).department)
       : (entry as CustomListItemView).media.year
         ? `(${(entry as CustomListItemView).media.year})`
         : null;
@@ -1299,7 +1331,7 @@ export function ListDetailView({
                 value={departmentFilter}
                 onChange={(e) => setDepartmentFilter(e.target.value)}
               >
-                <option value="all">All Departments</option>
+                <option value="all">All Professions</option>
                 {availableDepartments.map((d) => (
                   <option key={d} value={d}>
                     {d}
@@ -1344,7 +1376,7 @@ export function ListDetailView({
             {isPersonList ? (
               <>
                 <option value="title">Name (A-Z)</option>
-                <option value="department">Department</option>
+                <option value="department">Profession</option>
               </>
             ) : (
               <>
@@ -1384,7 +1416,7 @@ export function ListDetailView({
             <option value="none">Group: None</option>
             <option value="curator_tier">Group: Tier</option>
             {isPersonList ? (
-              <option value="department">Group: Department</option>
+              <option value="department">Group: Profession</option>
             ) : (
               <>
                 <option value="media_type">Group: Type</option>

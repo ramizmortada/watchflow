@@ -25,3 +25,21 @@ export function isTorrentPaused(state: string): boolean {
   const s = state.toLowerCase();
   return s === "pauseddl" || s === "pausedup" || s === "stoppeddl" || s === "stoppedup";
 }
+
+export function formatProfession(department?: string | null): string | null {
+  if (!department) return null;
+  const d = department.trim().toLowerCase();
+  if (!d) return null;
+  if (d === "directing" || d === "director") return "Director";
+  if (d === "acting" || d === "actor" || d === "actors") return "Actor";
+  if (d === "writing" || d === "writer") return "Writer";
+  if (d === "production" || d === "producer") return "Producer";
+  if (d === "camera" || d === "cinematography") return "Cinematographer";
+  if (d === "editing" || d === "editor") return "Editor";
+  if (d === "sound" || d === "music") return "Composer";
+  if (d === "art") return "Production Designer";
+  if (d === "costume & make-up") return "Costume & Makeup";
+  if (d === "visual effects") return "VFX Artist";
+  if (d === "crew") return "Crew";
+  return department.trim();
+}

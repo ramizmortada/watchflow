@@ -18,7 +18,7 @@ import type {
   MediaItem,
   Tier,
 } from "@/types";
-import { cn } from "@/lib/utils";
+import { cn, formatProfession } from "@/lib/utils";
 
 interface AddTitlesToListDialogProps {
   open: boolean;
@@ -294,7 +294,7 @@ export function AddTitlesToListDialog({
                           {person.name}
                         </p>
                         <p className="truncate text-[11px] text-[hsl(var(--muted-foreground))]">
-                          {person.department || "Artist"}
+                          {formatProfession(person.department) || "Artist"}
                           {knownForStr ? ` · ${knownForStr}` : ""}
                         </p>
                       </div>

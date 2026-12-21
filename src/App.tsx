@@ -3096,7 +3096,7 @@ export function App() {
           ) : tab === "directors" ? (
             <DirectorsView
               items={allItems}
-              mediaType={mediaTypeFilter}
+              mediaType="all"
               onOpenDirector={openDirectorPage}
             />
           ) : null}
