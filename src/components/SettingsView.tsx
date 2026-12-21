@@ -6,6 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
+  Bug,
   Check,
   Copy,
   Download,
@@ -430,6 +431,7 @@ export function SettingsView({
     { id: "settings-torrents", label: "Downloads", icon: Download },
     { id: "settings-yts", label: "Search Providers", icon: Globe },
     { id: "settings-data", label: "Import & Export", icon: Upload },
+    { id: "settings-debugging", label: "Debugging", icon: Bug },
     { id: "settings-updates", label: "Updates & Support", icon: RefreshCw },
   ] as const;
 
@@ -643,26 +645,6 @@ export function SettingsView({
             >
               <RefreshCw className="h-4 w-4" />
               Re-match Unmatched Only
-            </Button>
-          </Tooltip>
-          <Tooltip content="Clear indexed items without scanning" side="top">
-            <Button
-              variant="outline"
-              onClick={handleResetOnly}
-              disabled={scanning}
-            >
-              <Trash2 className="h-4 w-4 text-red-400" />
-              Reset Library
-            </Button>
-          </Tooltip>
-          <Tooltip content="Clear indexed items and re-scan from scratch" side="top">
-            <Button
-              variant="outline"
-              onClick={handleResetAndRescan}
-              disabled={scanning || folders.length === 0}
-            >
-              <RotateCcw className="h-4 w-4" />
-              Reset & Re-scan All
             </Button>
           </Tooltip>
         </div>
@@ -1396,6 +1378,46 @@ export function SettingsView({
           </div>
         </div>
 
+      {/* Import & Export */}
+      <div id="settings-data" className="scroll-mt-6 space-y-6">
+        <SettingsDataTab onNotify={(msg) => setMessage(msg)} />
+      </div>
+
+      {/* Debugging */}
+      <div id="settings-debugging" className="scroll-mt-6 space-y-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+            <Bug className="h-3.5 w-3.5" />
+            Debugging
+          </h2>
+          <p className="mt-0.5 text-xs text-[hsl(var(--muted-foreground))]">
+            Destructive library reset and diagnostic tools for troubleshooting or testing.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <Tooltip content="Clear indexed items without scanning" side="top">
+            <Button
+              variant="outline"
+              onClick={handleResetOnly}
+              disabled={scanning}
+            >
+              <Trash2 className="h-4 w-4 text-red-400" />
+              Reset Library
+            </Button>
+          </Tooltip>
+          <Tooltip content="Clear indexed items and re-scan from scratch" side="top">
+            <Button
+              variant="outline"
+              onClick={handleResetAndRescan}
+              disabled={scanning || folders.length === 0}
+            >
+              <RotateCcw className="h-4 w-4" />
+              Reset &amp; Re-scan All
+            </Button>
+          </Tooltip>
+        </div>
+      </div>
+
       {/* App Updates & Support */}
       <div id="settings-updates" className="scroll-mt-6 space-y-10">
       <div className="space-y-3">
@@ -1549,10 +1571,6 @@ export function SettingsView({
             <ExternalLink className="h-3 w-3 opacity-70" />
           </Button>
         </div>
-      </div>
-
-      <div id="settings-data" className="scroll-mt-10 space-y-6">
-        <SettingsDataTab onNotify={(msg) => setMessage(msg)} />
       </div>
 
       {/* Footer Credit */}

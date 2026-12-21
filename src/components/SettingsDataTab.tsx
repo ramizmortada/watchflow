@@ -568,12 +568,21 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+          Import &amp; Export
+        </h2>
+        <p className="mt-0.5 text-xs text-[hsl(var(--muted-foreground))]">
+          Export your tracked library or import watch history from Musubi, Letterboxd, or Trakt.tv.
+        </p>
+      </div>
+
       {/* Export Library */}
-      <div className="rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 space-y-4">
+      <div className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">
+            <h3 className="text-sm font-medium text-[hsl(var(--foreground))]">
               Export Library
             </h3>
             <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">
@@ -627,10 +636,9 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
         </div>
       </div>
 
-      {/* Import Library */}
-      <div className="rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 space-y-4">
+      <div className="border-t border-[hsl(var(--border))]/60 pt-5 space-y-4">
         <div>
-          <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">
+          <h3 className="text-sm font-medium text-[hsl(var(--foreground))]">
             Import Library
           </h3>
           <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">

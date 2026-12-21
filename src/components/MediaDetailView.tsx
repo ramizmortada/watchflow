@@ -185,6 +185,7 @@ function FileThumbnail({
 interface MediaDetailViewProps {
   mediaId?: number | null;
   discoverTarget?: DiscoverDetailTarget | null;
+  targetLogId?: number | null;
   onBack: () => void;
   onFilterByDirector: (director: string) => void;
   onFilterByGenre: (genre: string) => void;
@@ -231,6 +232,7 @@ const DETAIL_MOOD_TABS = [
 export function MediaDetailView({
   mediaId,
   discoverTarget,
+  targetLogId = null,
   onBack,
   onFilterByDirector,
   onFilterByGenre,
@@ -434,14 +436,18 @@ export function MediaDetailView({
     setShowSubtitlesPicker(false);
     setSubtitleTarget(null);
     setSubActiveLangTab("all");
-    userPickedTabRef.current = false;
+    userPickedTabRef.current = Boolean(targetLogId);
     setActiveStatusFilter("all");
     setActiveSeasonFilter("all");
     setActiveSearchQuery("");
     setActiveSectionTab(
-      effectiveMediaId !== null || discoverTarget?.mediaType === "tv" ? "episodes" : "downloads",
+      targetLogId
+        ? "logs"
+        : effectiveMediaId !== null || discoverTarget?.mediaType === "tv"
+          ? "episodes"
+          : "downloads",
     );
-  }, [effectiveMediaId, discoverTarget?.tmdbId, discoverTarget?.mediaType]);
+  }, [effectiveMediaId, discoverTarget?.tmdbId, discoverTarget?.mediaType, targetLogId]);
 
   const { data, isLoading } = useQuery({
     queryKey: ["media-detail", effectiveMediaId],
@@ -1697,7 +1703,7 @@ export function MediaDetailView({
                         onClick={() => setLogComposerOpen(true)}
                       >
                         <PenSquare className="h-3.5 w-3.5" />
-                        Log / Review
+                        Add Entry
                       </Button>
 
                       {item.file_count === 0 && (
@@ -3387,6 +3393,7 @@ export function MediaDetailView({
             posterLocalPath={item.poster_local_path}
             currentStatus={item.track_status}
             currentTier={item.tier}
+            targetLogId={targetLogId}
             onChanged={() => refresh()}
           />
         ) : (
@@ -3400,7 +3407,7 @@ export function MediaDetailView({
               onClick={() => setLogComposerOpen(true)}
             >
               <PenSquare className="h-3.5 w-3.5" />
-              Log or Review
+              Add Entry
             </Button>
           </div>
         )

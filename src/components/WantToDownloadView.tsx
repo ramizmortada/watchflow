@@ -60,6 +60,7 @@ export function WantToDownloadView({
 }: WantToDownloadViewProps) {
   const queryClient = useQueryClient();
   const [checking, setChecking] = useState(false);
+  const [availableOnly, setAvailableOnly] = useState(false);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -112,10 +113,11 @@ export function WantToDownloadView({
     const q = searchText.trim().toLowerCase();
     return items.filter((item) => {
       if (mediaType !== "all" && item.media_type !== mediaType) return false;
+      if (availableOnly && !item.is_available) return false;
       if (q && !item.title.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [items, mediaType, searchText]);
+  }, [items, mediaType, availableOnly, searchText]);
 
   const availableCount = useMemo(
     () => items.filter((i) => i.is_available).length,
@@ -187,12 +189,19 @@ export function WantToDownloadView({
         </div>
 
         <div className="flex items-center gap-3">
-          {availableCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {availableCount} available now
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={() => setAvailableOnly((v) => !v)}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
+              availableOnly
+                ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-200"
+                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15",
+            )}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {availableCount > 0 ? `${availableCount} available now` : "Available only"}
+          </button>
           <Tooltip
             content="Sets which release quality triggers notifications. Titles already available for this quality won't re-notify."
             side="bottom"

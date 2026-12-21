@@ -21,7 +21,14 @@ Watchflow is a local-first Windows desktop media library explorer, watch tracker
 
 ## What's Next
 
+- **Multi-User Profiles (Next Priority)**: Local multi-user profile support so testing can happen in an isolated profile without affecting existing data, including the ability to convert/migrate current data into a new profile.
+- **Diary & Entries Polish**: Clicking an entry in **Diary** or **Entries** navigates directly to that specific log or review on the title page; remove the redundant "My Logs & Reviews" header since the tab component already labels it.
+- **Settings Reorganization & Debugging Section**: Separate debugging tools from user actions into a dedicated **Debugging** section; unify **Import & Export** into a single borderless section matching other Settings sections; reorder Settings sections to match the sidebar tabs (with **Update & Support** last).
+- **Navigation, Notifications & Sidebar Polish**:
+  - Remove the redundant folder-import button (choose between the main header's **Import Title Folder** and the **Movies** / **TV Shows** pages' **Add Title Folder**).
+  - Add a **See All** button at the bottom of the header notifications popover to open the **Notifying** page, along with an **Available** filter for titles with release/torrent availability.
+  - Clean up the sidebar **Downloads** icon badge (consider removing the count above the icon), standardize sidebar button sizing and borders to match the `+` button, and consider adding a **Discover** button (compass icon) while moving **Directors** into the **Library** section.
 - **Custom Lists**: Create and manage *Standard*, *Ranked*, and *Tiered* lists with notes, ordering, *Add to List* actions, and list import/export.
 - **Stats**: Library statistics view (title counts, total watch time, tier distribution, and completion breakdown).
-- **Musubi Sync & Multi-User Profiles**: Optional API sync bridge with Musubi and local multi-user profile support.
+- **Musubi Sync**: Optional API sync bridge with Musubi.
 - **Expanded Media Types**: Support for **Games**, **Books**, and **Anime** (plus Goodreads, Backloggd, and RAWG importers, and cover art/metadata for downloaded software).

@@ -289,6 +289,7 @@ export function App() {
     initialFilters.mediaTypeFilter,
   );
   const [selectedId, setSelectedId] = useState<number | null>(initialPage.selectedId);
+  const [targetLogId, setTargetLogId] = useState<number | null>(null);
   const [discoverDetailTarget, setDiscoverDetailTarget] =
     useState<DiscoverDetailTarget | null>(initialPage.discoverDetailTarget);
   const [directorTarget, setDirectorTarget] = useState<string | null>(initialPage.directorTarget);
@@ -1577,6 +1578,7 @@ export function App() {
   }
 
   function applyNavEntry(entry: NavEntry) {
+    setTargetLogId(null);
     setSelectedId(entry.selectedId);
     setDiscoverDetailTarget(entry.discoverDetailTarget);
     setDirectorTarget(entry.directorTarget);
@@ -1628,7 +1630,8 @@ export function App() {
     }
   }
 
-  function openDetail(id: number) {
+  function openDetail(id: number, logId?: number) {
+    setTargetLogId(logId ?? null);
     if (mainRef.current) {
       const key = `${tab}:${mediaTypeFilter}:${watchStatus}`;
       scrollPositionsRef.current[key] = mainRef.current.scrollTop;
@@ -1645,6 +1648,7 @@ export function App() {
   }
 
   function openDiscoverDetail(target: DiscoverDetailTarget) {
+    setTargetLogId(null);
     pushNav({
       tab,
       selectedId: null,
@@ -2028,7 +2032,7 @@ export function App() {
                 type="button"
                 size="icon"
                 aria-label="Add Entry"
-                className="h-9 w-9 shrink-0"
+                className="h-9 w-[45px] shrink-0"
                 onClick={() => {
                   setLogTarget(null);
                   setGlobalLogOpen(true);
@@ -2039,14 +2043,21 @@ export function App() {
             </Tooltip>
           </div>
 
-          {/* Utility Icon Row: Home, Notifying, Downloads, Settings */}
-          <div className="grid shrink-0 grid-cols-4 gap-1 border-b border-[hsl(var(--border))] px-3 py-2">
+          {/* Utility Icon Row: Home, Discover, Notifying, Downloads, Settings */}
+          <div className="grid shrink-0 grid-cols-5 gap-1.5 border-b border-[hsl(var(--border))] px-3 py-2">
             {(
               [
                 {
                   id: "home" as const,
                   label: "Home",
                   Icon: HomeIcon,
+                  badge: 0,
+                  highlight: false,
+                },
+                {
+                  id: "discover" as const,
+                  label: "Discover",
+                  Icon: Compass,
                   badge: 0,
                   highlight: false,
                 },
@@ -2061,7 +2072,7 @@ export function App() {
                   id: "downloads" as const,
                   label: "Downloads",
                   Icon: Download,
-                  badge: qbtTorrents.length,
+                  badge: 0,
                   highlight: false,
                 },
                 {
@@ -2081,10 +2092,10 @@ export function App() {
                     aria-label={label}
                     onClick={() => switchTab(id)}
                     className={cn(
-                      "relative flex h-8 w-full items-center justify-center rounded-lg border transition-colors duration-150 cursor-pointer",
+                      "relative flex h-9 w-full items-center justify-center rounded-lg border transition-colors duration-150 cursor-pointer",
                       active
-                        ? "border-white/[0.06] bg-gradient-to-b from-white/[0.08] to-white/[0.03] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                        ? "border-white/15 bg-gradient-to-b from-white/[0.08] to-white/[0.03] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                        : "border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 text-[hsl(var(--muted-foreground))] hover:border-white/15 hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                     )}
                   >
                     <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
@@ -2107,52 +2118,8 @@ export function App() {
           </div>
 
           <nav className="flex-1 overflow-y-auto px-3 py-4 [scrollbar-gutter:stable]">
+            {/* Library (Movies, Shows, Directors, Diary, Entries) */}
             <div className="space-y-0.5">
-              <button
-                onClick={() => switchTab("discover")}
-                className={cn(
-                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "discover" && selectedId === null
-                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                )}
-              >
-                <Search className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                <span>Discover</span>
-              </button>
-
-              <button
-                onClick={() => switchTab("directors")}
-                className={cn(
-                  "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "directors" && selectedId === null && directorTarget === null
-                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                )}
-              >
-                <span className="flex items-center gap-2.5">
-                  <User className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  <span>Directors</span>
-                </span>
-                <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                  {(() => {
-                    const s = new Set<string>();
-                    for (const i of allItems) {
-                      if (mediaTypeFilter !== "all" && i.media_type !== mediaTypeFilter) continue;
-                      if (!i.director) continue;
-                      for (const d of i.director.split(",")) {
-                        const t = d.trim();
-                        if (t) s.add(t);
-                      }
-                    }
-                    return s.size;
-                  })()}
-                </span>
-              </button>
-            </div>
-
-            {/* Library (Movies & Shows) */}
-            <div className="space-y-0.5 pt-3">
               <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
                 Library
               </div>
@@ -2195,6 +2162,35 @@ export function App() {
                 </span>
                 <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
                   {allItems.filter((i) => i.media_type === "tv").length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => switchTab("directors")}
+                className={cn(
+                  "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "directors" && selectedId === null && directorTarget === null
+                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <span className="flex items-center gap-2.5">
+                  <User className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                  <span>Directors</span>
+                </span>
+                <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                  {(() => {
+                    const s = new Set<string>();
+                    for (const i of allItems) {
+                      if (mediaTypeFilter !== "all" && i.media_type !== mediaTypeFilter) continue;
+                      if (!i.director) continue;
+                      for (const d of i.director.split(",")) {
+                        const t = d.trim();
+                        if (t) s.add(t);
+                      }
+                    }
+                    return s.size;
+                  })()}
                 </span>
               </button>
 
@@ -2751,6 +2747,18 @@ export function App() {
                       })
                     )}
                   </div>
+                  <div className="border-t border-[hsl(var(--border))] px-3.5 py-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifOpen(false);
+                        switchTab("wishlist");
+                      }}
+                      className="flex w-full items-center justify-center rounded-md py-1 text-xs font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:bg-white/[0.05] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                    >
+                      See All
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -2790,6 +2798,7 @@ export function App() {
             <MediaDetailView
               mediaId={selectedId}
               discoverTarget={discoverDetailTarget}
+              targetLogId={targetLogId}
               onBack={goBack}
               onFilterByDirector={openDirectorPage}
               onFilterByGenre={openGenreFilter}
@@ -2830,12 +2839,12 @@ export function App() {
           ) : tab === "diary" ? (
             <DiaryView
               mediaType={mediaTypeFilter}
-              onOpenDetail={(id) => openDetail(id)}
+              onOpenDetail={(id, entryId) => openDetail(id, entryId)}
             />
           ) : tab === "entries" ? (
             <EntriesView
               mediaType={mediaTypeFilter}
-              onOpenDetail={(id) => openDetail(id)}
+              onOpenDetail={(id, entryId) => openDetail(id, entryId)}
             />
           ) : tab === "wishlist" ? (
             <WantToDownloadView
@@ -3244,14 +3253,6 @@ export function App() {
                       )}
                     </Button>
                   </Tooltip>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setAddFolderOpen(true)}
-                  >
-                    <FolderPlus className="h-3.5 w-3.5" />
-                    Add Title Folder
-                  </Button>
                   <Button
                     variant={selectionMode ? "secondary" : "outline"}
                     size="sm"

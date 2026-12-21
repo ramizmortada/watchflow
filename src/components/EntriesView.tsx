@@ -32,7 +32,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 
 interface EntriesViewProps {
   mediaType: "all" | "movie" | "tv";
-  onOpenDetail: (mediaItemId: number) => void;
+  onOpenDetail: (mediaItemId: number, entryId?: number) => void;
 }
 
 function StatusChip({ status, mediaType }: { status: TrackStatus; mediaType: "movie" | "tv" }) {
@@ -209,11 +209,15 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
               return (
                 <article
                   key={item.id}
-                  className="group flex gap-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3.5 transition-colors hover:border-white/20"
+                  onClick={() => onOpenDetail(item.media_item_id, item.id)}
+                  className="group flex cursor-pointer gap-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3.5 transition-colors hover:border-white/20"
                 >
                   <button
                     type="button"
-                    onClick={() => onOpenDetail(item.media_item_id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenDetail(item.media_item_id, item.id);
+                    }}
                     className="h-20 w-14 shrink-0 overflow-hidden rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] cursor-pointer"
                   >
                     {posterUrl ? (
@@ -239,7 +243,10 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => onOpenDetail(item.media_item_id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenDetail(item.media_item_id, item.id);
+                            }}
                             className="truncate text-sm font-medium text-[hsl(var(--foreground))] hover:underline cursor-pointer"
                           >
                             {item.title}
@@ -262,7 +269,8 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
                             variant="ghost"
                             size="icon"
                             className="h-7 w-7"
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setEditingItem(item);
                               setComposerOpen(true);
                             }}
@@ -276,7 +284,10 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
                             variant="ghost"
                             size="icon"
                             className="h-7 w-7 text-rose-400 hover:bg-rose-500/15 hover:text-rose-300"
-                            onClick={() => handleDelete(item.id, item.media_item_id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDelete(item.id, item.media_item_id);
+                            }}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>

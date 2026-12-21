@@ -25,7 +25,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 
 interface DiaryViewProps {
   mediaType: "all" | "movie" | "tv";
-  onOpenDetail: (mediaItemId: number) => void;
+  onOpenDetail: (mediaItemId: number, entryId?: number) => void;
 }
 
 function formatMonthHeading(ym: string): string {
@@ -269,7 +269,8 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                         return (
                           <tr
                             key={item.id}
-                            className="group transition-colors hover:bg-[hsl(var(--accent))]/30"
+                            onClick={() => onOpenDetail(item.media_item_id, item.id)}
+                            className="group cursor-pointer transition-colors hover:bg-[hsl(var(--accent))]/30"
                           >
                             {/* DAY */}
                             <td className="px-4 py-2.5">
@@ -288,7 +289,10 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                               <div className="flex items-center gap-3 min-w-0">
                                 <button
                                   type="button"
-                                  onClick={() => onOpenDetail(item.media_item_id)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenDetail(item.media_item_id, item.id);
+                                  }}
                                   className="h-12 w-8 shrink-0 overflow-hidden rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] cursor-pointer"
                                 >
                                   {posterUrl ? (
@@ -310,7 +314,10 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                                 <div className="flex min-w-0 items-center gap-2">
                                   <button
                                     type="button"
-                                    onClick={() => onOpenDetail(item.media_item_id)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenDetail(item.media_item_id, item.id);
+                                    }}
                                     className="truncate text-sm font-semibold text-[hsl(var(--foreground))] hover:text-[hsl(var(--primary))] cursor-pointer"
                                   >
                                     {item.title}
@@ -371,7 +378,8 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                                 <Tooltip content="Edit Entry" side="top">
                                   <button
                                     type="button"
-                                    onClick={() => {
+                                    onClick={(e) => {
+                                      e.stopPropagation();
                                       setEditingItem(item);
                                       setComposerOpen(true);
                                     }}
@@ -383,7 +391,10 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                                 <Tooltip content="Delete Entry" side="top">
                                   <button
                                     type="button"
-                                    onClick={() => handleDelete(item.id, item.media_item_id)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDelete(item.id, item.media_item_id);
+                                    }}
                                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-400 cursor-pointer"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
