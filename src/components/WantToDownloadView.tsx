@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BellOff,
-  CheckCircle2,
   Clock,
   Download,
   Loader2,
@@ -11,7 +10,12 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "../lib/api";
-import type { AppSettings, DiscoverDetailTarget, WantToDownloadItem } from "../types";
+import type {
+  AppSettings,
+  DiscoverDetailTarget,
+  UnifiedTorrentOption,
+  WantToDownloadItem,
+} from "../types";
 import { MediaCard, mediaFromWishlistItem } from "./MediaCard";
 import { MediaGridSkeleton } from "./ui/skeleton";
 import { Button } from "./ui/button";
@@ -60,7 +64,9 @@ export function WantToDownloadView({
 }: WantToDownloadViewProps) {
   const queryClient = useQueryClient();
   const [checking, setChecking] = useState(false);
-  const [availableOnly, setAvailableOnly] = useState(false);
+  const [availabilityFilter, setAvailabilityFilter] = useState<"all" | "available" | "waiting">("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | "movie" | "tv">("all");
+  const [qualityFilter, setQualityFilter] = useState<"all" | "2160p" | "1080p" | "720p">("all");
   const [removingKey, setRemovingKey] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -111,13 +117,28 @@ export function WantToDownloadView({
 
   const filteredItems = useMemo(() => {
     const q = searchText.trim().toLowerCase();
+    const effectiveType = mediaType !== "all" ? mediaType : typeFilter;
     return items.filter((item) => {
-      if (mediaType !== "all" && item.media_type !== mediaType) return false;
-      if (availableOnly && !item.is_available) return false;
+      if (effectiveType !== "all" && item.media_type !== effectiveType) return false;
+      if (availabilityFilter === "available" && !item.is_available) return false;
+      if (availabilityFilter === "waiting" && item.is_available) return false;
+      if (qualityFilter !== "all") {
+        const cachedQueries = queryClient.getQueriesData<UnifiedTorrentOption[]>({
+          queryKey: ["torrent-search-detail", item.tmdb_id, item.media_type],
+        });
+        const cachedQualities = cachedQueries
+          .flatMap(([, opts]) => opts ?? [])
+          .map((o) => `${o.quality} ${o.title}`)
+          .join(" ");
+        const label = `${item.latest_release_label ?? ""} ${item.preferred_quality ?? ""} ${cachedQualities}`.toLowerCase();
+        if (qualityFilter === "2160p" && !label.includes("2160") && !label.includes("4k")) return false;
+        if (qualityFilter === "1080p" && !label.includes("1080")) return false;
+        if (qualityFilter === "720p" && !label.includes("720")) return false;
+      }
       if (q && !item.title.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [items, mediaType, availableOnly, searchText]);
+  }, [items, mediaType, typeFilter, availabilityFilter, qualityFilter, searchText]);
 
   const availableCount = useMemo(
     () => items.filter((i) => i.is_available).length,
@@ -188,20 +209,52 @@ export function WantToDownloadView({
           )}
         </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setAvailableOnly((v) => !v)}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-              availableOnly
-                ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-200"
-                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15",
-            )}
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            {availableCount > 0 ? `${availableCount} available now` : "Available only"}
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div>
+            <Select
+              size="sm"
+              className="w-auto"
+              value={availabilityFilter}
+              onChange={(e) =>
+                setAvailabilityFilter(e.target.value as "all" | "available" | "waiting")
+              }
+            >
+              <option value="all">All ({items.length})</option>
+              <option value="available">Available ({availableCount})</option>
+              <option value="waiting">Waiting ({items.length - availableCount})</option>
+            </Select>
+          </div>
+          {mediaType === "all" && (
+            <div>
+              <Select
+                size="sm"
+                className="w-auto"
+                value={typeFilter}
+                onChange={(e) =>
+                  setTypeFilter(e.target.value as "all" | "movie" | "tv")
+                }
+              >
+                <option value="all">All Types</option>
+                <option value="movie">Movies</option>
+                <option value="tv">TV Shows</option>
+              </Select>
+            </div>
+          )}
+          <div>
+            <Select
+              size="sm"
+              className="w-auto"
+              value={qualityFilter}
+              onChange={(e) =>
+                setQualityFilter(e.target.value as "all" | "2160p" | "1080p" | "720p")
+              }
+            >
+              <option value="all">All Qualities</option>
+              <option value="2160p">4K (2160p)</option>
+              <option value="1080p">1080p</option>
+              <option value="720p">720p</option>
+            </Select>
+          </div>
           <Tooltip
             content="Sets which release quality triggers notifications. Titles already available for this quality won't re-notify."
             side="bottom"

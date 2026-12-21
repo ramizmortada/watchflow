@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+﻿import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
@@ -2265,8 +2265,103 @@ export function App() {
           </div>
 
           <nav className="flex-1 overflow-y-auto px-3 py-4 [scrollbar-gutter:stable]">
-            {/* Library (Movies, Shows, Directors, Diary, Entries) */}
+              {/* Priority */}
             <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPriorityOpen((o) => !o)}
+                  className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                >
+                  <span>Priority</span>
+                  {priorityOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {priorityOpen && (
+                  <div className="space-y-0.5">
+                    {(
+                      [
+                        { id: "prio_up_next", prio: "up_next", label: "Up Next", count: priorityCounts.up_next, color: "text-amber-400" },
+                        { id: "prio_high", prio: "high", label: "High Priority", count: priorityCounts.high, color: "text-amber-400" },
+                        { id: "prio_normal", prio: "normal", label: "Someday", count: priorityCounts.normal, color: "text-amber-400" },
+                      ] as const
+                    ).map(({ id, prio, label, count, color }) => (
+                      <button
+                        key={id}
+                        onClick={() => switchTab("library", id, "all")}
+                        className={cn(
+                          "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                          tab === "library" && watchStatus === id && mood === "all" && selectedId === null
+                            ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                            : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                        )}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <PlannedPriorityIcon priority={prio} className={cn("h-4 w-4 shrink-0", color)} />
+                          <span>{label}</span>
+                        </span>
+                        <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                          {count}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+            {/* Status */}
+            <div className="space-y-0.5 pt-3">
+              <button
+                type="button"
+                onClick={() => setLibraryOpen((o) => !o)}
+                className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+              >
+                <span>Status</span>
+                {libraryOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+              </button>
+              {libraryOpen && (
+                <div className="space-y-0.5">
+                {(
+                  [
+                    { id: "planned", label: "Planned", Icon: Bookmark, color: "text-amber-400" },
+                    { id: "in_progress", label: "Watching", Icon: Play, color: "text-sky-400" },
+                    { id: "completed", label: "Completed", Icon: CheckCheck, color: "text-[#4cc38a]" },
+                    { id: "on_hold", label: "On Hold", Icon: PauseCircle, color: "text-violet-400" },
+                    { id: "dropped", label: "Dropped", Icon: XCircle, color: "text-rose-400/80" },
+                    { id: "untracked", label: "Untracked", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
+                  ] as const
+                ).map(({ id, label, Icon, color }) => (
+                  <button
+                    key={id}
+                    onClick={() => switchTab("library", id, "all")}
+                    className={cn(
+                      "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                      tab === "library" && watchStatus === id && mood === "all" && selectedId === null
+                        ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                    )}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon className={cn("h-4 w-4 shrink-0", color)} strokeWidth={1.5} />
+                      <span>{label}</span>
+                    </span>
+                    <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                      {sidebarCounts[id]}
+                    </span>
+                  </button>
+                ))}
+                </div>
+              )}
+            </div>
+
+            {/* Library (Movies, Shows, Directors, Diary, Entries) */}
+            <div className="space-y-0.5 pt-3">
               <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
                 Library
               </div>
@@ -2397,100 +2492,7 @@ export function App() {
               </button>
             </div>
 
-            {/* Status */}
-            <div className="space-y-0.5 pt-3">
-              <button
-                type="button"
-                onClick={() => setLibraryOpen((o) => !o)}
-                className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-              >
-                <span>Status</span>
-                {libraryOpen ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                )}
-              </button>
-              {libraryOpen && (
-                <div className="space-y-0.5">
-                {(
-                  [
-                    { id: "planned", label: "Planned", Icon: Bookmark, color: "text-amber-400" },
-                    { id: "in_progress", label: "Watching", Icon: Play, color: "text-sky-400" },
-                    { id: "completed", label: "Completed", Icon: CheckCheck, color: "text-[#4cc38a]" },
-                    { id: "on_hold", label: "On Hold", Icon: PauseCircle, color: "text-violet-400" },
-                    { id: "dropped", label: "Dropped", Icon: XCircle, color: "text-rose-400/80" },
-                    { id: "untracked", label: "Untracked", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
-                  ] as const
-                ).map(({ id, label, Icon, color }) => (
-                  <button
-                    key={id}
-                    onClick={() => switchTab("library", id, "all")}
-                    className={cn(
-                      "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                      tab === "library" && watchStatus === id && mood === "all" && selectedId === null
-                        ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                    )}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Icon className={cn("h-4 w-4 shrink-0", color)} strokeWidth={1.5} />
-                      <span>{label}</span>
-                    </span>
-                    <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                      {sidebarCounts[id]}
-                    </span>
-                  </button>
-                ))}
-                </div>
-              )}
-
-              {/* Priority */}
-              <div className="space-y-0.5 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setPriorityOpen((o) => !o)}
-                  className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                >
-                  <span>Priority</span>
-                  {priorityOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  )}
-                </button>
-                {priorityOpen && (
-                  <div className="space-y-0.5">
-                    {(
-                      [
-                        { id: "prio_up_next", prio: "up_next", label: "Up Next", count: priorityCounts.up_next, color: "text-amber-400" },
-                        { id: "prio_high", prio: "high", label: "High Priority", count: priorityCounts.high, color: "text-amber-400" },
-                        { id: "prio_normal", prio: "normal", label: "Someday", count: priorityCounts.normal, color: "text-amber-400" },
-                      ] as const
-                    ).map(({ id, prio, label, count, color }) => (
-                      <button
-                        key={id}
-                        onClick={() => switchTab("library", id, "all")}
-                        className={cn(
-                          "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                          tab === "library" && watchStatus === id && mood === "all" && selectedId === null
-                            ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                            : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                        )}
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <PlannedPriorityIcon priority={prio} className={cn("h-4 w-4 shrink-0", color)} />
-                          <span>{label}</span>
-                        </span>
-                        <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                          {count}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
+            <div className="space-y-0.5">
               {/* Tiers */}
               <div className="space-y-0.5 pt-3">
                 <button
@@ -2908,7 +2910,7 @@ export function App() {
                                   {item.media_type === "tv" && item.latest_release_label
                                     ? `New release: ${item.latest_release_label}`
                                     : "Available to download"}
-                                  {item.year ? ` · ${item.year}` : ""}
+                                  {item.year ? ` Â· ${item.year}` : ""}
                                 </div>
                               </div>
                             </button>
@@ -3212,7 +3214,7 @@ export function App() {
                             >
                               Get a free key at TMDB
                             </button>
-                            {" "}(Settings → API → v3 auth).
+                            {" "}(Settings â†’ API â†’ v3 auth).
                           </p>
                         </div>
                       </div>
@@ -3551,10 +3553,10 @@ export function App() {
                     <option value="added_at:asc">Oldest Added</option>
                     <option value="year:desc">Release Year (Newest)</option>
                     <option value="year:asc">Release Year (Oldest)</option>
-                    <option value="title:asc">Title (A–Z)</option>
-                    <option value="title:desc">Title (Z–A)</option>
-                    <option value="director:asc">Director (A–Z)</option>
-                    <option value="director:desc">Director (Z–A)</option>
+                    <option value="title:asc">Title (Aâ€“Z)</option>
+                    <option value="title:desc">Title (Zâ€“A)</option>
+                    <option value="director:asc">Director (Aâ€“Z)</option>
+                    <option value="director:desc">Director (Zâ€“A)</option>
                     {(effectiveWatchStatus === "to_watch" ||
                       effectiveWatchStatus === "planned" ||
                       effectiveWatchStatus.startsWith("prio_")) && (
@@ -3572,8 +3574,8 @@ export function App() {
                     )}
                     {mediaTypeFilter === "all" && (
                       <>
-                        <option value="media_type:asc">Type (Movies → TV)</option>
-                        <option value="media_type:desc">Type (TV → Movies)</option>
+                        <option value="media_type:asc">Type (Movies â†’ TV)</option>
+                        <option value="media_type:desc">Type (TV â†’ Movies)</option>
                       </>
                     )}
                   </Select>

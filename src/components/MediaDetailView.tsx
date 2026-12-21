@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
 import { useTitleAvailability } from "@/lib/useTitleAvailability";
+import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { StorageStateBadge } from "@/components/ui/storage-state-badge";
 import type {
   DiscoverDetailTarget,
@@ -268,7 +269,7 @@ export function MediaDetailView({
     mediaId ?? discoverTarget?.inLibraryId ?? trackedLibraryId ?? torrentLibraryId ?? null;
   const downloadSectionRef = useRef<HTMLDivElement>(null);
   const [activeSectionTab, setActiveSectionTab] = useState<
-    "episodes" | "active" | "downloads" | "subtitles" | "logs"
+    "episodes" | "active" | "downloads" | "subtitles" | "logs" | "lists"
   >(
     mediaId !== null || discoverTarget?.inLibraryId != null || discoverTarget?.mediaType === "tv"
       ? "episodes"
@@ -899,9 +900,24 @@ export function MediaDetailView({
       });
   }, [item, playTarget, mediaType, appSettings?.auto_download_subtitles, subtitleOptions]);
 
-  // Torrent search options (auto-open for non-library items; triggered on demand for library items)
+  const { data: titleLists = [] } = useQuery({
+    queryKey: ["lists-for-media", item?.id ?? 0],
+    queryFn: () => api.getListsForMedia([item!.id]),
+    enabled: Boolean(item?.id),
+  });
+  const includedLists = useMemo(
+    () => titleLists.filter((l) => l.included_count > 0),
+    [titleLists],
+  );
+
+  // Torrent search options (auto-open for non-library, off-disk, or default downloads tab)
   const shouldFetchTorrents =
-    !isInLibrary || showDownloadOptions || activeSectionTab === "downloads";
+    !isInLibrary ||
+    showDownloadOptions ||
+    activeSectionTab === "downloads" ||
+    (activeSectionTab === "episodes" &&
+      mediaType !== "tv" &&
+      files.length === 0);
 
   const {
     data: baseOptions = [],
@@ -1399,7 +1415,7 @@ export function MediaDetailView({
   const hasEpisodesTab = mediaType === "tv" || (isInLibrary && files.length > 0);
   const hasSubtitlesTab = Boolean(activeSubFilePath);
   const hasLogsTab = Boolean(item);
-  const resolvedSectionTab: "episodes" | "active" | "downloads" | "subtitles" | "logs" =
+  const resolvedSectionTab: "episodes" | "active" | "downloads" | "subtitles" | "logs" | "lists" =
     activeSectionTab === "episodes" && !hasEpisodesTab
       ? inProgressTorrents.length > 0
         ? "active"
@@ -1467,9 +1483,15 @@ export function MediaDetailView({
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="secondary">
-                      {mediaType === "tv" ? "TV Series" : "Movie"}
-                    </Badge>
+                    <MediaTypeBadge mediaType={mediaType} className="h-6 w-6" />
+                    {item && item.file_count === 0 && (
+                      <StorageStateBadge
+                        onDisk={false}
+                        notifying={isInWishlist}
+                        availability={offDiskAvailability}
+                        className="h-6 gap-1.5 px-2.5 text-[11px]"
+                      />
+                    )}
                     {item?.resolution && (
                       <Badge variant="secondary">{item.resolution}</Badge>
                     )}
@@ -1719,15 +1741,6 @@ export function MediaDetailView({
                         Add to List
                       </Button>
 
-                      {item.file_count === 0 && (
-                        <StorageStateBadge
-                          onDisk={false}
-                          notifying={isInWishlist}
-                          availability={offDiskAvailability}
-                          className="h-9 gap-1.5 px-3 text-xs"
-                        />
-                      )}
-
                       {appSettings?.show_mood_filter && (
                         <Select
                           value={item.mood}
@@ -1925,6 +1938,16 @@ export function MediaDetailView({
                     label: "Logs & Reviews",
                     Icon: BookOpen,
                     count: mediaEntries.length > 0 ? mediaEntries.length : undefined,
+                  },
+                ]
+              : []),
+            ...(hasLogsTab
+              ? [
+                  {
+                    id: "lists" as const,
+                    label: "Lists",
+                    Icon: ListPlus,
+                    count: includedLists.length > 0 ? includedLists.length : undefined,
                   },
                 ]
               : []),
@@ -2633,6 +2656,23 @@ export function MediaDetailView({
       )}
 
       {/* Unified Download Options Section */}
+      {resolvedSectionTab === "downloads" && !shouldFetchTorrents && (
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))]/30 py-12 text-center">
+          <p className="text-xs text-[hsl(var(--muted-foreground))]">
+            This title is already in your library. Search indexers for additional download options?
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="mt-3 gap-2"
+            onClick={() => setShowDownloadOptions(true)}
+          >
+            <Search className="h-3.5 w-3.5" />
+            Search for Download Options
+          </Button>
+        </div>
+      )}
       {resolvedSectionTab === "downloads" && shouldFetchTorrents && (
         <div
           ref={downloadSectionRef}
@@ -3434,6 +3474,64 @@ export function MediaDetailView({
             </Button>
           </div>
         )
+      )}
+
+      {resolvedSectionTab === "lists" && item && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-medium text-[hsl(var(--foreground))]">
+              Lists ({includedLists.length})
+            </h2>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setAddToListOpen(true)}
+            >
+              <ListPlus className="h-3.5 w-3.5 text-sky-400" />
+              Manage Lists
+            </Button>
+          </div>
+          {includedLists.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))]/30 py-12 text-center">
+              <p className="text-sm font-medium text-[hsl(var(--foreground))]">
+                Not in any lists yet
+              </p>
+              <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
+                Add this title to a custom list to organize it.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="mt-3"
+                onClick={() => setAddToListOpen(true)}
+              >
+                <ListPlus className="h-3.5 w-3.5 text-sky-400" />
+                Add to List
+              </Button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {includedLists.map((l) => (
+                <div
+                  key={l.list_id}
+                  className="flex items-center justify-between rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/60 px-4 py-3"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                      {l.name}
+                    </p>
+                    <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                      {l.list_mode === "ranked" ? "Ranked · " : ""}
+                      {l.item_count} {l.item_count === 1 ? "title" : "titles"}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       </div>
