@@ -15,6 +15,7 @@ import type {
   EntriesQuery,
   Entry,
   FilterOptions,
+  LibraryStats,
   ListMediaInput,
   ListMembershipInfo,
   ListPersonInput,
@@ -711,6 +712,14 @@ export const api = {
       listId,
       personRowIds,
       tier: tier ?? null,
+    }),
+  getLibraryStats: (params?: {
+    mediaType?: "all" | "movie" | "tv";
+    timeframe?: string;
+  }) =>
+    invoke<LibraryStats>("get_library_stats", {
+      mediaType: params?.mediaType ?? "all",
+      timeframe: params?.timeframe ?? "all",
     }),
 };
 

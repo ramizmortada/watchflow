@@ -164,6 +164,48 @@ export interface ListPersonInput {
   sort_order?: number | null;
 }
 
+export interface StatCountItem {
+  label: string;
+  count: number;
+}
+
+export interface StatsActivityBucket {
+  period: string;
+  count: number;
+}
+
+export interface LibraryStats {
+  total_tracked: number;
+  movies_count: number;
+  tv_count: number;
+  on_disk_count: number;
+  off_disk_count: number;
+  completed_count: number;
+  in_progress_count: number;
+  planned_count: number;
+  planned_up_next: number;
+  planned_high: number;
+  planned_normal: number;
+  on_hold_count: number;
+  dropped_count: number;
+  total_watch_minutes: number;
+  episodes_watched: number;
+  entries_count: number;
+  reviews_count: number;
+  rewatches_count: number;
+  tier_favorite: number;
+  tier_loved: number;
+  tier_liked: number;
+  tier_mixed: number;
+  tier_disliked: number;
+  tier_unrated: number;
+  top_genres: StatCountItem[];
+  top_directors: StatCountItem[];
+  decades: StatCountItem[];
+  activity: StatsActivityBucket[];
+  available_years: number[];
+}
+
 export type EntryKind = "log" | "note" | "review";
 export type DatePrecision = "day" | "month" | "year";
 

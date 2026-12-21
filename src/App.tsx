@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
+  BarChart3,
   Bell,
   Bookmark,
   BookOpen,
@@ -123,6 +124,7 @@ import { AddExternalTorrentDialog } from "@/components/AddExternalTorrentDialog"
 import { ListsView } from "@/components/ListsView";
 import { ListDetailView } from "@/components/ListDetailView";
 import { AddToListDialog } from "@/components/AddToListDialog";
+import { StatsView } from "@/components/StatsView";
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 const EntryComposerDialog = lazy(() =>
   import("@/components/EntryComposerDialog").then((m) => ({ default: m.EntryComposerDialog })),
@@ -154,7 +156,7 @@ const EntriesView = lazy(() =>
 import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { cn } from "@/lib/utils";
 
-type NavTab = "home" | "library" | "diary" | "entries" | "lists" | "directors" | "discover" | "wishlist" | "downloads" | "settings";
+type NavTab = "home" | "library" | "diary" | "entries" | "lists" | "stats" | "directors" | "discover" | "wishlist" | "downloads" | "settings";
 type MediaTypeFilter = "all" | "movie" | "tv";
 type ViewMode = "table" | "medium";
 
@@ -265,7 +267,7 @@ function loadLastPage(fallbackTab: NavTab): NavEntry {
       return { tab: fallbackTab, selectedId: null, discoverDetailTarget: null, directorTarget: null };
     }
     const parsed = JSON.parse(raw) as Partial<NavEntry>;
-    const validTabs: NavTab[] = ["home", "library", "lists", "directors", "discover", "wishlist", "downloads", "settings"];
+    const validTabs: NavTab[] = ["home", "library", "lists", "stats", "directors", "discover", "wishlist", "downloads", "settings"];
     const tab = parsed.tab && validTabs.includes(parsed.tab) ? parsed.tab : fallbackTab;
     const selectedId = typeof parsed.selectedId === "number" ? parsed.selectedId : null;
     const directorTarget = typeof parsed.directorTarget === "string" && parsed.directorTarget.trim() ? parsed.directorTarget : null;
@@ -2380,6 +2382,19 @@ export function App() {
                 <ListPlus className="h-4 w-4 shrink-0 text-amber-400" strokeWidth={1.5} />
                 <span>Lists</span>
               </button>
+
+              <button
+                onClick={() => switchTab("stats")}
+                className={cn(
+                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "stats" && selectedId === null
+                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <BarChart3 className="h-4 w-4 shrink-0 text-violet-400" strokeWidth={1.5} />
+                <span>Stats</span>
+              </button>
             </div>
 
             {/* Status */}
@@ -3052,6 +3067,23 @@ export function App() {
                 }}
               />
             )
+          ) : tab === "stats" ? (
+            <StatsView
+              mediaType={mediaTypeFilter}
+              onOpenStatus={(status) => {
+                setSelectedId(null);
+                setWatchStatus(status);
+                setTab("library");
+              }}
+              onOpenTier={(t) => {
+                setSelectedId(null);
+                setTierFilter(t);
+                setWatchStatus("all");
+                setTab("library");
+              }}
+              onOpenGenre={(g) => openGenreFilter(g)}
+              onOpenDirector={(d) => openDirectorPage(d)}
+            />
           ) : tab === "wishlist" ? (
             <WantToDownloadView
               mediaType={mediaTypeFilter}

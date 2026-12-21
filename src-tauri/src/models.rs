@@ -822,6 +822,51 @@ pub struct ListPersonInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatCountItem {
+    pub label: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatsActivityBucket {
+    pub period: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibraryStats {
+    pub total_tracked: i64,
+    pub movies_count: i64,
+    pub tv_count: i64,
+    pub on_disk_count: i64,
+    pub off_disk_count: i64,
+    pub completed_count: i64,
+    pub in_progress_count: i64,
+    pub planned_count: i64,
+    pub planned_up_next: i64,
+    pub planned_high: i64,
+    pub planned_normal: i64,
+    pub on_hold_count: i64,
+    pub dropped_count: i64,
+    pub total_watch_minutes: i64,
+    pub episodes_watched: i64,
+    pub entries_count: i64,
+    pub reviews_count: i64,
+    pub rewatches_count: i64,
+    pub tier_favorite: i64,
+    pub tier_loved: i64,
+    pub tier_liked: i64,
+    pub tier_mixed: i64,
+    pub tier_disliked: i64,
+    pub tier_unrated: i64,
+    pub top_genres: Vec<StatCountItem>,
+    pub top_directors: Vec<StatCountItem>,
+    pub decades: Vec<StatCountItem>,
+    pub activity: Vec<StatsActivityBucket>,
+    pub available_years: Vec<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListMediaInput {
     pub media_item_id: Option<i64>,
     pub tmdb_id: Option<i64>,

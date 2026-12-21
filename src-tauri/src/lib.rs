@@ -3599,6 +3599,17 @@ fn bulk_set_list_person_tier(
         .bulk_set_list_person_tier(list_id, &person_row_ids, tier.as_deref())
 }
 
+#[tauri::command]
+fn get_library_stats(
+    state: State<AppState>,
+    media_type: Option<String>,
+    timeframe: Option<String>,
+) -> Result<models::LibraryStats, String> {
+    state
+        .db
+        .get_library_stats(media_type.as_deref(), timeframe.as_deref())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -3957,6 +3968,7 @@ pub fn run() {
             update_list_person,
             reorder_list_people,
             bulk_set_list_person_tier,
+            get_library_stats,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
