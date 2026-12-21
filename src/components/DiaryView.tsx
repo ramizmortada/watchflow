@@ -4,7 +4,6 @@ import {
   Calendar,
   Edit3,
   Film,
-  Layers,
   Loader2,
   Plus,
   RotateCcw,
@@ -20,12 +19,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { Select } from "@/components/ui/select";
-import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { EntryTypeFilterSelect } from "@/components/ui/entry-filter-selects";
 import { TierBadge, TierFilterSelect } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 
 interface DiaryViewProps {
+  mediaType: "all" | "movie" | "tv";
   onOpenDetail: (mediaItemId: number) => void;
 }
 
@@ -80,9 +79,8 @@ function toEditableEntry(item: DiaryEntryItem): Entry {
   };
 }
 
-export function DiaryView({ onOpenDetail }: DiaryViewProps) {
+export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
   const queryClient = useQueryClient();
-  const [mediaType, setMediaType] = useState<"all" | "movie" | "tv">("all");
   const [entryType, setEntryType] = useState<"all" | "logs_only" | "reviews_only">("all");
   const [tierFilter, setTierFilter] = useState<"all" | Tier | "unrated">("all");
   const [selectedMonth, setSelectedMonth] = useState<string>("all");
@@ -164,17 +162,6 @@ export function DiaryView({ onOpenDetail }: DiaryViewProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <SegmentedTabs
-            ariaLabel="Diary media type"
-            value={mediaType}
-            onChange={setMediaType}
-            items={[
-              { id: "all", label: "All", Icon: Layers },
-              { id: "movie", label: "Movies", Icon: Film },
-              { id: "tv", label: "Shows", Icon: Tv },
-            ]}
-          />
-
           <EntryTypeFilterSelect
             value={entryType}
             onChange={setEntryType}

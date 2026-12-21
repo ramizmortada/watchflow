@@ -861,8 +861,6 @@ pub async fn fetch_torrent_tmdb_match(
 #[derive(Deserialize)]
 struct MultiSearchResponse {
     #[serde(default)]
-    page: Option<u32>,
-    #[serde(default)]
     total_pages: Option<u32>,
     #[serde(default)]
     total_results: Option<u32>,

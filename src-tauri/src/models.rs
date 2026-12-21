@@ -371,6 +371,7 @@ pub struct WatchedEpisode {
     pub watched_at: String,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomList {
     pub id: i64,
@@ -384,6 +385,7 @@ pub struct CustomList {
     pub updated_at: String,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomListItem {
     pub id: i64,

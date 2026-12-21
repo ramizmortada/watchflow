@@ -5,7 +5,6 @@ import {
   Edit3,
   FileText,
   Film,
-  Layers,
   Loader2,
   Pause,
   Play,
@@ -23,7 +22,6 @@ import type { DiaryEntryItem, Entry, Tier, TrackStatus } from "@/types";
 import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import {
   EntrySortSelect,
   EntryTypeFilterSelect,
@@ -33,6 +31,7 @@ import { TierBadge, TierFilterSelect } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 
 interface EntriesViewProps {
+  mediaType: "all" | "movie" | "tv";
   onOpenDetail: (mediaItemId: number) => void;
 }
 
@@ -84,9 +83,8 @@ function toEditableEntry(item: DiaryEntryItem): Entry {
   };
 }
 
-export function EntriesView({ onOpenDetail }: EntriesViewProps) {
+export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
   const queryClient = useQueryClient();
-  const [mediaType, setMediaType] = useState<"all" | "movie" | "tv">("all");
   const [entryType, setEntryType] = useState<"all" | "reviews_only" | "logs_only">("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [tierFilter, setTierFilter] = useState<"all" | Tier | "unrated">("all");
@@ -153,17 +151,6 @@ export function EntriesView({ onOpenDetail }: EntriesViewProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <SegmentedTabs
-            ariaLabel="Entries media type"
-            value={mediaType}
-            onChange={setMediaType}
-            items={[
-              { id: "all", label: "All", Icon: Layers },
-              { id: "movie", label: "Movies", Icon: Film },
-              { id: "tv", label: "Shows", Icon: Tv },
-            ]}
-          />
-
           <EntryTypeFilterSelect
             value={entryType}
             onChange={setEntryType}

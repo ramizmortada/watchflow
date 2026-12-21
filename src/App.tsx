@@ -2487,8 +2487,6 @@ export function App() {
               directorTarget === null &&
               tab !== "settings" &&
               tab !== "downloads" &&
-              tab !== "diary" &&
-              tab !== "entries" &&
               !(tab === "library" && watchStatus === "all" && mood === "all") && (
                 <SegmentedTabs
                   ariaLabel="Media type"
@@ -2830,9 +2828,15 @@ export function App() {
               onDiscoverContextMenu={openDiscoverContextMenu}
             />
           ) : tab === "diary" ? (
-            <DiaryView onOpenDetail={(id) => openDetail(id)} />
+            <DiaryView
+              mediaType={mediaTypeFilter}
+              onOpenDetail={(id) => openDetail(id)}
+            />
           ) : tab === "entries" ? (
-            <EntriesView onOpenDetail={(id) => openDetail(id)} />
+            <EntriesView
+              mediaType={mediaTypeFilter}
+              onOpenDetail={(id) => openDetail(id)}
+            />
           ) : tab === "wishlist" ? (
             <WantToDownloadView
               mediaType={mediaTypeFilter}

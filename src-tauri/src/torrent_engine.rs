@@ -139,22 +139,6 @@ pub async fn add_magnet(
         .await
 }
 
-pub async fn add_torrent_bytes(
-    qbt_client: &reqwest::Client,
-    builtin: Option<&BuiltinTorrentEngine>,
-    settings: &AppSettings,
-    bytes: Vec<u8>,
-    filename: &str,
-    save_path: Option<&str>,
-    paused: bool,
-    sequential: bool,
-) -> Result<(), String> {
-    add_torrent_bytes_with_files(
-        qbt_client, builtin, settings, bytes, filename, save_path, paused, sequential, None,
-    )
-    .await
-}
-
 pub async fn add_torrent_bytes_with_files(
     _qbt_client: &reqwest::Client,
     builtin: Option<&BuiltinTorrentEngine>,
