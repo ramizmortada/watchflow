@@ -19,6 +19,7 @@ import {
   Loader2,
   Mail,
   MessageSquare,
+  Pencil,
   PlaySquare,
   RefreshCw,
   RotateCcw,
@@ -28,6 +29,7 @@ import {
   Upload,
   UserPlus,
   Users,
+  X,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -394,6 +396,25 @@ export function SettingsView({
 
   const [deleteProfileTarget, setDeleteProfileTarget] = useState<ProfileInfo | null>(null);
   const [deletingProfile, setDeletingProfile] = useState(false);
+  const [renamingProfileId, setRenamingProfileId] = useState<string | null>(null);
+  const [renameProfileValue, setRenameProfileValue] = useState("");
+  const [renamingProfileBusy, setRenamingProfileBusy] = useState(false);
+
+  async function handleRenameProfile(id: string) {
+    const trimmed = renameProfileValue.trim();
+    if (!trimmed || renamingProfileBusy) return;
+    setRenamingProfileBusy(true);
+    try {
+      await api.renameProfile(id, trimmed);
+      await queryClient.invalidateQueries({ queryKey: ["profiles"] });
+      setRenamingProfileId(null);
+      setRenameProfileValue("");
+    } catch (err) {
+      setMessage(String(err));
+    } finally {
+      setRenamingProfileBusy(false);
+    }
+  }
   const [deleteFolderTarget, setDeleteFolderTarget] = useState<{ id: number; path: string } | null>(null);
   const [deletingFolder, setDeletingFolder] = useState(false);
 
@@ -511,22 +532,74 @@ export function SettingsView({
           {(profilesManifest?.profiles ?? []).map((prof) => {
             const isActive = prof.id === profilesManifest?.active_profile_id;
             const canDelete = (profilesManifest?.profiles.length ?? 0) > 1;
+            const isRenaming = renamingProfileId === prof.id;
             return (
               <div key={prof.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
-                      {prof.name}
-                    </span>
-                    {isActive && (
-                      <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                        Active
+                <div className="min-w-0 flex-1">
+                  {isRenaming ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleRenameProfile(prof.id);
+                      }}
+                      className="flex items-center gap-1.5"
+                    >
+                      <Input
+                        autoFocus
+                        value={renameProfileValue}
+                        onChange={(e) => setRenameProfileValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            setRenamingProfileId(null);
+                            setRenameProfileValue("");
+                          }
+                        }}
+                        disabled={renamingProfileBusy}
+                        className="h-8 max-w-xs text-sm"
+                        placeholder="Profile name"
+                      />
+                      <Button
+                        type="submit"
+                        size="icon"
+                        variant="outline"
+                        className="h-8 w-8 text-emerald-400"
+                        disabled={renamingProfileBusy || !renameProfileValue.trim()}
+                      >
+                        {renamingProfileBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Check className="h-3.5 w-3.5" />
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8"
+                        disabled={renamingProfileBusy}
+                        onClick={() => {
+                          setRenamingProfileId(null);
+                          setRenameProfileValue("");
+                        }}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </Button>
+                    </form>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                        {prof.name}
                       </span>
-                    )}
-                  </div>
+                      {isActive && (
+                        <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {!isActive && (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {!isActive && !isRenaming && (
                     <Button
                       type="button"
                       variant="outline"
@@ -539,6 +612,22 @@ export function SettingsView({
                     >
                       Switch
                     </Button>
+                  )}
+                  {!isRenaming && (
+                    <Tooltip content="Rename profile" side="top">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
+                        onClick={() => {
+                          setRenamingProfileId(prof.id);
+                          setRenameProfileValue(prof.name);
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                    </Tooltip>
                   )}
                   <Tooltip
                     content={canDelete ? "Delete profile" : "Cannot delete the last profile"}
