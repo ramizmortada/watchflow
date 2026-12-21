@@ -1403,8 +1403,8 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
 
       <div className="space-y-4">
           {/* Toolbar */}
-          <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-nowrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
+            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 [&>*]:shrink-0">
               {onSearchChange && (
                 <div className="relative w-44">
                   <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
@@ -1488,7 +1488,7 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
                 <option value="title_asc">Sort: Title (A–Z)</option>
               </Select>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
               {!isQbt && appSettings && (
                 <SegmentedTabs
                   iconOnly
@@ -1590,19 +1590,25 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
                   <Sparkles className={cn("h-3.5 w-3.5", rematching && "animate-pulse")} />
                 </Button>
               </Tooltip>
-              <Button
-                type="button"
-                variant={selectionMode ? "secondary" : "outline"}
-                size="sm"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (selectionMode) clearSelection();
-                  else setSelectionMode(true);
-                }}
+              <Tooltip
+                content={selectionMode ? "Done selecting" : "Select downloads"}
+                side="bottom"
               >
-                <CheckSquare className="h-3.5 w-3.5" />
-                {selectionMode ? "Done Selecting" : "Select"}
-              </Button>
+                <Button
+                  type="button"
+                  variant={selectionMode ? "secondary" : "outline"}
+                  size="sm"
+                  aria-label={selectionMode ? "Done selecting" : "Select downloads"}
+                  className="h-8 w-8 p-0"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (selectionMode) clearSelection();
+                    else setSelectionMode(true);
+                  }}
+                >
+                  <CheckSquare className="h-3.5 w-3.5" />
+                </Button>
+              </Tooltip>
               <Button
                 type="button"
                 variant="outline"

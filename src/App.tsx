@@ -3551,7 +3551,7 @@ export function App() {
             >
               <div
                 className={cn(
-                  "flex flex-wrap items-center justify-between gap-2 -mx-6 -mt-6 border-b border-[hsl(var(--border))] px-6 py-3",
+                  "flex flex-nowrap items-center justify-between gap-2 -mx-6 -mt-6 border-b border-[hsl(var(--border))] px-6 py-3",
                   viewMode === "table"
                     ? "shrink-0 bg-[hsl(var(--background))]"
                     : "sticky -top-6 z-30 bg-[hsl(var(--background))]/95 backdrop-blur-md",
@@ -3584,12 +3584,19 @@ export function App() {
                 </div>
 
                 {/* Filter Bar */}
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1.5 [&>*]:shrink-0">
                   {hasActiveFilters && (
-                    <Button variant="ghost" size="sm" onClick={clearFilters}>
-                      <X className="h-3.5 w-3.5" />
-                      Clear
-                    </Button>
+                    <Tooltip content="Clear filters" side="bottom">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label="Clear filters"
+                        className="h-8 w-8 p-0"
+                        onClick={clearFilters}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </Button>
+                    </Tooltip>
                   )}
 
                   {/* View Mode Toggle */}
@@ -3637,18 +3644,24 @@ export function App() {
                       )}
                     </Button>
                   </Tooltip>
-                  <Button
-                    variant={selectionMode ? "secondary" : "outline"}
-                    size="sm"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (selectionMode) clearSelection();
-                      else setSelectionMode(true);
-                    }}
+                  <Tooltip
+                    content={selectionMode ? "Done selecting" : "Select titles"}
+                    side="bottom"
                   >
-                    <CheckSquare className="h-3.5 w-3.5" />
-                    {selectionMode ? "Done Selecting" : "Select"}
-                  </Button>
+                    <Button
+                      variant={selectionMode ? "secondary" : "outline"}
+                      size="sm"
+                      aria-label={selectionMode ? "Done selecting" : "Select titles"}
+                      className="h-8 w-8 p-0"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (selectionMode) clearSelection();
+                        else setSelectionMode(true);
+                      }}
+                    >
+                      <CheckSquare className="h-3.5 w-3.5" />
+                    </Button>
+                  </Tooltip>
                   {/* Inline Filters on wide screens when AI sidebar is closed */}
                   <div
                     className={cn(
