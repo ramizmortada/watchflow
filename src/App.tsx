@@ -85,6 +85,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Tooltip } from "@/components/ui/tooltip";
+import { PaginationBar } from "@/components/ui/pagination-bar";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
@@ -852,7 +853,7 @@ export function App() {
   );
 
   const [page, setPage] = useState(1);
-  const pageSize = 48;
+  const pageSize = 36;
 
   useEffect(() => {
     setPage(1);
@@ -3507,47 +3508,15 @@ export function App() {
                 </div>
               )}
 
-              {!isLoading && sortedItems.length > 0 && totalPages > 1 && (
-                <div
-                  className={cn(
-                    "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 text-xs text-[hsl(var(--muted-foreground))]",
-                    viewMode === "table" ? "mt-0 shrink-0" : "mt-4",
-                  )}
-                >
-                  <span>
-                    Showing {(safePage - 1) * pageSize + 1}–
-                    {Math.min(safePage * pageSize, sortedItems.length)} of{" "}
-                    {sortedItems.length}
-                  </span>
-
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={safePage <= 1}
-                      onClick={() => setPage((p) => Math.max(1, p - 1))}
-                      className="gap-1 px-2.5"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                      Prev
-                    </Button>
-
-                    <span className="px-1.5 font-medium text-[hsl(var(--foreground))]">
-                      Page {safePage} of {totalPages}
-                    </span>
-
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={safePage >= totalPages}
-                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                      className="gap-1 px-2.5"
-                    >
-                      Next
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                </div>
+              {!isLoading && sortedItems.length > 0 && (
+                <PaginationBar
+                  page={safePage}
+                  totalPages={totalPages}
+                  totalItems={sortedItems.length}
+                  pageSize={pageSize}
+                  onPageChange={setPage}
+                  className={viewMode === "table" ? "mt-0 shrink-0" : "mt-4"}
+                />
               )}
             </div>
           ) : null}

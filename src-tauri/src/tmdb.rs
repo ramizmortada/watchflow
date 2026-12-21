@@ -950,7 +950,12 @@ fn apply_discover_filters(
     genres: Option<&[String]>,
     sort_by: Option<&str>,
 ) -> reqwest::RequestBuilder {
-    let sort = sort_by.filter(|s| !s.trim().is_empty()).unwrap_or("popularity.desc");
+    let raw_sort = sort_by.filter(|s| !s.trim().is_empty()).unwrap_or("popularity.desc");
+    let sort = if mt == "tv" && raw_sort == "primary_release_date.desc" {
+        "first_air_date.desc"
+    } else {
+        raw_sort
+    };
     req = req.query(&[("sort_by", sort)]);
     if sort == "vote_average.desc" {
         req = req.query(&[("vote_count.gte", "150")]);
@@ -1004,7 +1009,7 @@ pub async fn discover_search(
     let client = http_client()?;
     let trimmed = query.trim();
     let page_num = page.unwrap_or(1).max(1);
-    const TARGET_PAGE_SIZE: u32 = 48;
+    const TARGET_PAGE_SIZE: u32 = 36;
     let has_filters = year
         .map(|y| !y.trim().is_empty() && y != "all")
         .unwrap_or(false)
@@ -2028,7 +2033,7 @@ pub async fn fetch_person_filmography(
         let in_wishlist = db.is_in_want_to_download(c.id, mt);
 
         let idx = filmography.len();
-        if mt == "movie" && movie_meta.len() < 48 {
+        if mt == "movie" && movie_meta.len() < 24 {
             movie_meta.push((idx, c.id, is_music_genre, is_upcoming));
         }
 

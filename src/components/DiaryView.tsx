@@ -4,6 +4,7 @@ import {
   Calendar,
   Edit3,
   Film,
+  Layers,
   Loader2,
   Plus,
   RotateCcw,
@@ -19,6 +20,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { Select } from "@/components/ui/select";
+import { SegmentedTabs } from "@/components/ui/segmented-tabs";
+import { EntryTypeFilterSelect } from "@/components/ui/entry-filter-selects";
 import { TierBadge, TierFilterSelect } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 
@@ -161,25 +164,21 @@ export function DiaryView({ onOpenDetail }: DiaryViewProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <Select
-            size="sm"
-            value={entryType}
-            onChange={(e) => setEntryType(e.target.value as "all" | "logs_only" | "reviews_only")}
-          >
-            <option value="all">All Entries</option>
-            <option value="logs_only">Logs Only</option>
-            <option value="reviews_only">Reviews & Notes</option>
-          </Select>
-
-          <Select
-            size="sm"
+          <SegmentedTabs
+            ariaLabel="Diary media type"
             value={mediaType}
-            onChange={(e) => setMediaType(e.target.value as "all" | "movie" | "tv")}
-          >
-            <option value="all">All Types</option>
-            <option value="movie">Movies</option>
-            <option value="tv">Shows</option>
-          </Select>
+            onChange={setMediaType}
+            items={[
+              { id: "all", label: "All", Icon: Layers },
+              { id: "movie", label: "Movies", Icon: Film },
+              { id: "tv", label: "Shows", Icon: Tv },
+            ]}
+          />
+
+          <EntryTypeFilterSelect
+            value={entryType}
+            onChange={setEntryType}
+          />
 
           <TierFilterSelect value={tierFilter} onChange={setTierFilter} />
 
@@ -187,6 +186,9 @@ export function DiaryView({ onOpenDetail }: DiaryViewProps) {
             size="sm"
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
+            icons={{
+              all: <Calendar className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+            }}
           >
             <option value="all">All Dates</option>
             {(diary?.available_months ?? []).map((m) => (

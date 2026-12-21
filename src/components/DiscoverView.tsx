@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Search, Settings, X } from "lucide-react";
+import { ArrowUpDown, Search, Settings, X } from "lucide-react";
 import { api } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
@@ -8,6 +8,7 @@ import { MediaGridSkeleton } from "@/components/ui/skeleton";
 import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import {
   StorageFilterSelect,
   type StorageFilter,
@@ -17,6 +18,7 @@ import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { Toast, useToast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
+import { PaginationBar } from "@/components/ui/pagination-bar";
 import { cn } from "@/lib/utils";
 
 interface DiscoverViewProps {
@@ -56,12 +58,19 @@ const DISCOVER_GENRES = [
 
 const DISCOVER_FILTERS_KEY = "watchflow_discover_filters";
 
+type DiscoverSort =
+  | "popularity.desc"
+  | "vote_average.desc"
+  | "primary_release_date.desc"
+  | "vote_count.desc";
+
 interface SavedDiscoverFilters {
   mediaType: "all" | "movie" | "tv";
   storageFilter: StorageFilter;
   trackStatusFilter: string;
   genres: string[];
   year: string;
+  sortBy: DiscoverSort;
 }
 
 function loadSavedDiscoverFilters(): SavedDiscoverFilters {
@@ -71,17 +80,25 @@ function loadSavedDiscoverFilters(): SavedDiscoverFilters {
     trackStatusFilter: "all",
     genres: [],
     year: "all",
+    sortBy: "popularity.desc",
   };
   try {
     const raw = localStorage.getItem(DISCOVER_FILTERS_KEY);
     if (!raw) return defaults;
     const p = JSON.parse(raw) as Partial<SavedDiscoverFilters>;
+    const validSorts: DiscoverSort[] = [
+      "popularity.desc",
+      "vote_average.desc",
+      "primary_release_date.desc",
+      "vote_count.desc",
+    ];
     return {
       mediaType: p.mediaType ?? "all",
       storageFilter: p.storageFilter ?? "all",
       trackStatusFilter: typeof p.trackStatusFilter === "string" ? p.trackStatusFilter : "all",
       genres: Array.isArray(p.genres) ? p.genres.filter((g) => typeof g === "string") : [],
       year: typeof p.year === "string" ? p.year : "all",
+      sortBy: p.sortBy && validSorts.includes(p.sortBy) ? p.sortBy : "popularity.desc",
     };
   } catch {
     return defaults;
@@ -111,11 +128,12 @@ export function DiscoverView({
   );
   const [selectedGenres, setSelectedGenres] = useState<string[]>(initialFilters.genres);
   const [selectedYear, setSelectedYear] = useState<string>(initialFilters.year);
+  const [sortBy, setSortBy] = useState<DiscoverSort>(initialFilters.sortBy);
   const [page, setPage] = useState(1);
 
   useEffect(() => {
     setPage(1);
-  }, [submittedQuery, mediaType, selectedYear, selectedGenres]);
+  }, [submittedQuery, mediaType, selectedYear, selectedGenres, sortBy]);
 
   useEffect(() => {
     try {
@@ -125,12 +143,13 @@ export function DiscoverView({
         trackStatusFilter,
         genres: selectedGenres,
         year: selectedYear,
+        sortBy,
       };
       localStorage.setItem(DISCOVER_FILTERS_KEY, JSON.stringify(payload));
     } catch {
       // ignore storage errors
     }
-  }, [mediaType, storageFilter, trackStatusFilter, selectedGenres, selectedYear]);
+  }, [mediaType, storageFilter, trackStatusFilter, selectedGenres, selectedYear, sortBy]);
   const { toast, showToast } = useToast(3500);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -157,13 +176,15 @@ export function DiscoverView({
     isLoading,
     error,
   } = useQuery({
-    queryKey: ["discover-media", submittedQuery, mediaType, page, selectedYear, selectedGenres],
+    queryKey: ["discover-media", submittedQuery, mediaType, page, selectedYear, selectedGenres, sortBy],
     queryFn: () =>
       api.discoverMedia(submittedQuery, mediaType, {
         page,
         year: selectedYear !== "all" ? selectedYear : undefined,
         genres: selectedGenres.length > 0 ? selectedGenres : undefined,
+        sortBy: !submittedQuery.trim() ? sortBy : undefined,
       }),
+    staleTime: 15 * 60 * 1000,
     retry: false,
   });
 
@@ -270,46 +291,46 @@ export function DiscoverView({
 
       {/* Filter Toolbar */}
       <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
-        <div className="flex flex-wrap items-center gap-2">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              onSubmitQuery(query.trim());
-            }}
-            className="flex items-center gap-1.5"
-          >
-            <div className="relative w-60">
-              <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
-              <Input
-                value={query}
-                onChange={(e) => onQueryChange(e.target.value)}
-                placeholder="Search movies & TV shows"
-                className={cn("h-8 text-xs", query ? "pl-8 pr-7" : "pl-8")}
-              />
-              {query && (
-                <Tooltip
-                  content="Clear search"
-                  side="bottom"
-                  className="absolute right-1.5 top-1.5"
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSubmitQuery(query.trim());
+          }}
+          className="flex items-center gap-1.5"
+        >
+          <div className="relative w-60">
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+            <Input
+              value={query}
+              onChange={(e) => onQueryChange(e.target.value)}
+              placeholder="Search movies & TV shows"
+              className={cn("h-8 text-xs", query ? "pl-8 pr-7" : "pl-8")}
+            />
+            {query && (
+              <Tooltip
+                content="Clear search"
+                side="bottom"
+                className="absolute right-1.5 top-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onQueryChange("");
+                    onSubmitQuery("");
+                  }}
+                  className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onQueryChange("");
-                      onSubmitQuery("");
-                    }}
-                    className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </Tooltip>
-              )}
-            </div>
-            <Button type="submit" size="sm" variant="secondary" className="h-8">
-              Search
-            </Button>
-          </form>
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+            )}
+          </div>
+          <Button type="submit" size="sm" variant="secondary" className="h-8">
+            Search
+          </Button>
+        </form>
 
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <StorageFilterSelect
             value={storageFilter}
             onChange={setStorageFilter}
@@ -325,25 +346,46 @@ export function DiscoverView({
             selected={selectedGenres}
             onChange={setSelectedGenres}
             options={genreOptions}
-            align="left"
+            align="right"
           />
 
           <YearDecadePicker
             value={selectedYear}
             onChange={setSelectedYear}
-            align="left"
+            align="right"
           />
-        </div>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={onOpenSettings}
-          title="TMDB & Torrent Search Settings"
-        >
-          <Settings className="h-4 w-4" />
-        </Button>
+          {!submittedQuery.trim() && (
+            <Select
+              size="sm"
+              align="right"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as DiscoverSort)}
+              icons={{
+                "popularity.desc": <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+                "vote_average.desc": <ArrowUpDown className="h-3.5 w-3.5 text-amber-400" />,
+                "primary_release_date.desc": <ArrowUpDown className="h-3.5 w-3.5 text-sky-400" />,
+                "vote_count.desc": <ArrowUpDown className="h-3.5 w-3.5 text-emerald-400" />,
+              }}
+            >
+              <option value="popularity.desc">Most Popular</option>
+              <option value="vote_average.desc">Highest Rated</option>
+              <option value="primary_release_date.desc">Newest Release</option>
+              <option value="vote_count.desc">Most Voted</option>
+            </Select>
+          )}
+
+          <Tooltip content="TMDB & Torrent Search Settings" side="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onOpenSettings}
+            >
+              <Settings className="h-4 w-4" />
+            </Button>
+          </Tooltip>
+        </div>
       </div>
 
       {error ? (
@@ -399,43 +441,15 @@ export function DiscoverView({
         </div>
       )}
 
-      {!isLoading && !error && totalPages > 1 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5 text-xs text-[hsl(var(--muted-foreground))]">
-          <span>
-            Page {safePage} of {totalPages}
-            {totalResults
-              ? ` (${totalResults.toLocaleString()} results)`
-              : ""}
-          </span>
-
-          <div className="flex items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={safePage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="gap-1 px-2.5"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-              Prev
-            </Button>
-
-            <span className="px-1.5 font-medium text-[hsl(var(--foreground))]">
-              Page {safePage} of {totalPages}
-            </span>
-
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={safePage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="gap-1 px-2.5"
-            >
-              Next
-              <ChevronRight className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        </div>
+      {!isLoading && !error && (
+        <PaginationBar
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={totalResults}
+          pageSize={36}
+          itemCountOnPage={items.length}
+          onPageChange={setPage}
+        />
       )}
 
       {contextMenu && (

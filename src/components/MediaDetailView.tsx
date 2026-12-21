@@ -4,6 +4,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   Bell,
   BellRing,
+  BookOpen,
   Check,
   CheckCircle2,
   CircleDashed,
@@ -262,11 +263,18 @@ export function MediaDetailView({
   const effectiveMediaId =
     mediaId ?? discoverTarget?.inLibraryId ?? trackedLibraryId ?? torrentLibraryId ?? null;
   const downloadSectionRef = useRef<HTMLDivElement>(null);
-  const [activeSectionTab, setActiveSectionTab] = useState<"episodes" | "active" | "downloads" | "subtitles">(
+  const [activeSectionTab, setActiveSectionTab] = useState<
+    "episodes" | "active" | "downloads" | "subtitles" | "logs"
+  >(
     mediaId !== null || discoverTarget?.inLibraryId != null || discoverTarget?.mediaType === "tv"
       ? "episodes"
       : "downloads",
   );
+  const { data: mediaEntries = [] } = useQuery({
+    queryKey: ["media-entries", effectiveMediaId],
+    queryFn: () => api.listEntriesForMedia(effectiveMediaId as number),
+    enabled: effectiveMediaId !== null,
+  });
   const userPickedTabRef = useRef(false);
   const [activeStatusFilter, setActiveStatusFilter] = useState<"all" | "downloading" | "paused">(
     "all",
@@ -1381,7 +1389,8 @@ export function MediaDetailView({
 
   const hasEpisodesTab = mediaType === "tv" || (isInLibrary && files.length > 0);
   const hasSubtitlesTab = Boolean(activeSubFilePath);
-  const resolvedSectionTab: "episodes" | "active" | "downloads" | "subtitles" =
+  const hasLogsTab = Boolean(item);
+  const resolvedSectionTab: "episodes" | "active" | "downloads" | "subtitles" | "logs" =
     activeSectionTab === "episodes" && !hasEpisodesTab
       ? inProgressTorrents.length > 0
         ? "active"
@@ -1396,7 +1405,11 @@ export function MediaDetailView({
             : inProgressTorrents.length > 0
               ? "active"
               : "downloads"
-          : activeSectionTab;
+          : activeSectionTab === "logs" && !hasLogsTab
+            ? hasEpisodesTab
+              ? "episodes"
+              : "downloads"
+            : activeSectionTab;
 
   return (
     <div className="pb-12">
@@ -1873,6 +1886,16 @@ export function MediaDetailView({
                     label: "Subtitles",
                     Icon: Subtitles,
                     count: subtitleOptions.length > 0 ? subtitleOptions.length : undefined,
+                  },
+                ]
+              : []),
+            ...(hasLogsTab
+              ? [
+                  {
+                    id: "logs" as const,
+                    label: "Logs & Reviews",
+                    Icon: BookOpen,
+                    count: mediaEntries.length > 0 ? mediaEntries.length : undefined,
                   },
                 ]
               : []),
@@ -3354,17 +3377,33 @@ export function MediaDetailView({
         onAddPaused={() => handleAddTorrent(true)}
       />
 
-      {item && (
-        <MediaLogsSection
-          mediaItemId={item.id}
-          mediaType={item.media_type === "tv" ? "tv" : "movie"}
-          title={item.title}
-          year={item.year}
-          posterLocalPath={item.poster_local_path}
-          currentStatus={item.track_status}
-          currentTier={item.tier}
-          onChanged={() => refresh()}
-        />
+      {resolvedSectionTab === "logs" && item && (
+        mediaEntries.length > 0 ? (
+          <MediaLogsSection
+            mediaItemId={item.id}
+            mediaType={item.media_type === "tv" ? "tv" : "movie"}
+            title={item.title}
+            year={item.year}
+            posterLocalPath={item.poster_local_path}
+            currentStatus={item.track_status}
+            currentTier={item.tier}
+            onChanged={() => refresh()}
+          />
+        ) : (
+          <div className="rounded-xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 p-8 text-center space-y-3">
+            <p className="text-sm text-[hsl(var(--muted-foreground))]">
+              No logs or reviews yet for this title.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setLogComposerOpen(true)}
+            >
+              <PenSquare className="h-3.5 w-3.5" />
+              Log or Review
+            </Button>
+          </div>
+        )
       )}
 
       </div>

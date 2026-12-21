@@ -227,6 +227,9 @@ export function TierFilterSelect({
           value !== "all" && "border-[hsl(var(--primary))]/50",
         )}
       >
+        {value === "all" && (
+          <Star className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
+        )}
         {value !== "all" && value !== "unrated" && (
           <TierIcon tier={value} className="h-3 w-3" />
         )}
@@ -253,7 +256,10 @@ export function TierFilterSelect({
                   : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
               )}
             >
-              <span>All Tiers</span>
+              <span className="flex items-center gap-2">
+                <Star className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
+                <span>All Tiers</span>
+              </span>
               {value === "all" && <Check className="h-3.5 w-3.5" />}
             </button>
             {TIERS.map((tierKey) => {

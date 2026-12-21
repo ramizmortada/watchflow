@@ -5,6 +5,7 @@ import {
   Edit3,
   FileText,
   Film,
+  Layers,
   Loader2,
   Pause,
   Play,
@@ -22,7 +23,11 @@ import type { DiaryEntryItem, Entry, Tier, TrackStatus } from "@/types";
 import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { SegmentedTabs } from "@/components/ui/segmented-tabs";
+import {
+  EntrySortSelect,
+  EntryTypeFilterSelect,
+} from "@/components/ui/entry-filter-selects";
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
 import { TierBadge, TierFilterSelect } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -148,25 +153,21 @@ export function EntriesView({ onOpenDetail }: EntriesViewProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <Select
-            size="sm"
-            value={entryType}
-            onChange={(e) => setEntryType(e.target.value as "all" | "reviews_only" | "logs_only")}
-          >
-            <option value="all">All Entries</option>
-            <option value="reviews_only">Reviews & Notes</option>
-            <option value="logs_only">Logs Only</option>
-          </Select>
-
-          <Select
-            size="sm"
+          <SegmentedTabs
+            ariaLabel="Entries media type"
             value={mediaType}
-            onChange={(e) => setMediaType(e.target.value as "all" | "movie" | "tv")}
-          >
-            <option value="all">All Types</option>
-            <option value="movie">Movies</option>
-            <option value="tv">Shows</option>
-          </Select>
+            onChange={setMediaType}
+            items={[
+              { id: "all", label: "All", Icon: Layers },
+              { id: "movie", label: "Movies", Icon: Film },
+              { id: "tv", label: "Shows", Icon: Tv },
+            ]}
+          />
+
+          <EntryTypeFilterSelect
+            value={entryType}
+            onChange={setEntryType}
+          />
 
           <StatusFilterSelect
             value={statusFilter}
@@ -176,14 +177,10 @@ export function EntriesView({ onOpenDetail }: EntriesViewProps) {
 
           <TierFilterSelect value={tierFilter} onChange={setTierFilter} />
 
-          <Select
-            size="sm"
+          <EntrySortSelect
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as "newest" | "oldest")}
-          >
-            <option value="newest">Newest First</option>
-            <option value="oldest">Oldest First</option>
-          </Select>
+            onChange={setSortBy}
+          />
 
           <Button
             type="button"
