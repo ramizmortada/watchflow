@@ -94,16 +94,15 @@ pub fn ensure_profiles_initialized(data_dir: &Path) -> Result<(ProfilesManifest,
     let legacy_db = data_dir.join("watchflow.db");
     let target_db = profile_db_path(data_dir, &default_id);
     if legacy_db.exists() && !target_db.exists() {
-        if std::fs::rename(&legacy_db, &target_db).is_err() {
-            std::fs::copy(&legacy_db, &target_db).map_err(|e| e.to_string())?;
-            let _ = std::fs::remove_file(&legacy_db);
-        }
-        let legacy_bak = data_dir.join("watchflow.db.bak");
-        let target_bak = default_dir.join("watchflow.db.bak");
-        if legacy_bak.exists() && !target_bak.exists() {
-            if std::fs::rename(&legacy_bak, &target_bak).is_err() {
-                let _ = std::fs::copy(&legacy_bak, &target_bak);
-                let _ = std::fs::remove_file(&legacy_bak);
+        for suffix in ["", "-wal", "-shm", ".bak"] {
+            let src = data_dir.join(format!("watchflow.db{suffix}"));
+            let dst = default_dir.join(format!("watchflow.db{suffix}"));
+            if src.exists() && !dst.exists() {
+                if std::fs::rename(&src, &dst).is_err() {
+                    if std::fs::copy(&src, &dst).is_ok() {
+                        let _ = std::fs::remove_file(&src);
+                    }
+                }
             }
         }
     }
