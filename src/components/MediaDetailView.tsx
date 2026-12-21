@@ -40,7 +40,10 @@ import {
 import { api, localImageUrl } from "@/lib/api";
 import { useTitleAvailability } from "@/lib/useTitleAvailability";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
-import { StorageStateBadge } from "@/components/ui/storage-state-badge";
+import {
+  StorageStateBadge,
+  type StorageAvailability,
+} from "@/components/ui/storage-state-badge";
 import type {
   DiscoverDetailTarget,
   MediaFile,
@@ -72,6 +75,93 @@ import { Select } from "@/components/ui/select";
 import { Toast, useToast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatBytes, formatDuration, isTorrentPaused } from "@/lib/utils";
+
+type DownloadSortOption =
+  | "seeds_desc"
+  | "seeds_asc"
+  | "size_desc"
+  | "size_asc"
+  | "quality_desc"
+  | "quality_asc";
+
+const DOWNLOAD_OPTIONS_PREFS_KEY = "watchflow_download_options_prefs";
+
+const DOWNLOAD_SORT_OPTIONS: { value: DownloadSortOption; label: string }[] = [
+  { value: "seeds_desc", label: "Most Seeds" },
+  { value: "seeds_asc", label: "Fewest Seeds" },
+  { value: "size_desc", label: "Largest Size" },
+  { value: "size_asc", label: "Smallest Size" },
+  { value: "quality_desc", label: "Highest Quality" },
+  { value: "quality_asc", label: "Lowest Quality" },
+];
+
+interface SavedDownloadOptionPrefs {
+  provider: string;
+  quality: string;
+  sortBy: DownloadSortOption;
+}
+
+const DEFAULT_DOWNLOAD_OPTION_PREFS: SavedDownloadOptionPrefs = {
+  provider: "all",
+  quality: "all",
+  sortBy: "seeds_desc",
+};
+
+function loadDownloadOptionPrefs(): SavedDownloadOptionPrefs {
+  try {
+    const raw = localStorage.getItem(DOWNLOAD_OPTIONS_PREFS_KEY);
+    if (!raw) return DEFAULT_DOWNLOAD_OPTION_PREFS;
+    const parsed = JSON.parse(raw) as Partial<SavedDownloadOptionPrefs>;
+    const validSort = DOWNLOAD_SORT_OPTIONS.some((o) => o.value === parsed.sortBy);
+    return {
+      provider:
+        typeof parsed.provider === "string" && parsed.provider
+          ? parsed.provider
+          : "all",
+      quality:
+        typeof parsed.quality === "string" && parsed.quality
+          ? parsed.quality
+          : "all",
+      sortBy: validSort
+        ? (parsed.sortBy as DownloadSortOption)
+        : "seeds_desc",
+    };
+  } catch {
+    return DEFAULT_DOWNLOAD_OPTION_PREFS;
+  }
+}
+
+/** Parses formatter output like "345.2 MB" / "2.00 GB" / "512 KB" into bytes. */
+function parseSizeToBytes(size: string | null | undefined): number {
+  if (!size) return 0;
+  const match = size
+    .trim()
+    .match(/^([\d.,]+)\s*(B|KB|MB|GB|TB|PB)?$/i);
+  if (!match) return 0;
+  const value = Number(match[1].replace(",", "."));
+  if (!Number.isFinite(value)) return 0;
+  const unit = (match[2] ?? "B").toUpperCase();
+  const factors: Record<string, number> = {
+    B: 1,
+    KB: 1024,
+    MB: 1024 ** 2,
+    GB: 1024 ** 3,
+    TB: 1024 ** 4,
+    PB: 1024 ** 5,
+  };
+  return value * (factors[unit] ?? 1);
+}
+
+/** Higher is better; unknown qualities rank lowest. */
+function qualityRank(quality: string | null | undefined): number {
+  const normalized = (quality ?? "").trim().toLowerCase();
+  if (!normalized) return 0;
+  if (normalized.includes("2160") || normalized.includes("4k")) return 2160;
+  const match = normalized.match(/(\d{3,4})p/);
+  if (match) return Number(match[1]);
+  if (normalized.includes("cam") || normalized.includes("ts")) return 1;
+  return 0;
+}
 
 function extractMagnetName(magnet: string): string | null {
   if (!magnet || !magnet.toLowerCase().startsWith("magnet:?")) return null;
@@ -315,9 +405,33 @@ export function MediaDetailView({
   const subtitleSectionRef = useRef<HTMLDivElement>(null);
   const autoSubAttemptedRef = useRef<number | null>(null);
 
-  // Download options state
-  const [selectedProvider, setSelectedProvider] = useState<string>("all");
-  const [selectedQuality, setSelectedQuality] = useState<string>("all");
+  // Download options state (provider/quality/sort persist across titles)
+  const [initialDownloadPrefs] = useState<SavedDownloadOptionPrefs>(() =>
+    loadDownloadOptionPrefs(),
+  );
+  const [selectedProvider, setSelectedProvider] = useState<string>(
+    initialDownloadPrefs.provider,
+  );
+  const [selectedQuality, setSelectedQuality] = useState<string>(
+    initialDownloadPrefs.quality,
+  );
+  const [downloadSortBy, setDownloadSortBy] = useState<DownloadSortOption>(
+    initialDownloadPrefs.sortBy,
+  );
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        DOWNLOAD_OPTIONS_PREFS_KEY,
+        JSON.stringify({
+          provider: selectedProvider,
+          quality: selectedQuality,
+          sortBy: downloadSortBy,
+        }),
+      );
+    } catch {
+      // ignore storage failures (private mode, quota)
+    }
+  }, [selectedProvider, selectedQuality, downloadSortBy]);
   const [customTorrentQuery, setCustomTorrentQuery] = useState("");
   const [submittedTorrentQuery, setSubmittedTorrentQuery] = useState("");
   const [torrentSeasonFilter, setTorrentSeasonFilter] = useState<string>("all");
@@ -461,8 +575,6 @@ export function MediaDetailView({
 
   useEffect(() => {
     setActiveSeason(null);
-    setSelectedProvider("all");
-    setSelectedQuality("all");
     setCustomTorrentQuery("");
     setSubmittedTorrentQuery("");
     setTorrentSeasonFilter("all");
@@ -595,7 +707,7 @@ export function MediaDetailView({
     mediaType,
     title,
     year,
-    enabled: item !== null && item.file_count === 0 && !isInWishlist,
+    enabled: !isInWishlist && (item === null || item.file_count === 0),
   });
 
   // Watched folders for Download save path
@@ -1164,6 +1276,9 @@ export function MediaDetailView({
     const keys = Object.keys(providerCounts).filter(
       (k) => k !== "all" && ((providerCounts[k] ?? 0) > 0 || selectedProvider === k),
     );
+    if (selectedProvider !== "all" && !keys.includes(selectedProvider)) {
+      keys.push(selectedProvider);
+    }
     return keys.sort((a, b) => (providerCounts[b] ?? 0) - (providerCounts[a] ?? 0) || a.localeCompare(b));
   }, [providerCounts, selectedProvider]);
 
@@ -1185,6 +1300,17 @@ export function MediaDetailView({
     });
   }, [seasonEpisodeFiltered]);
 
+  const qualitySelectOptions = useMemo(() => {
+    const entries = qualityCounts.map(([q, count]) => ({ value: q, count }));
+    if (
+      selectedQuality !== "all" &&
+      !entries.some((e) => e.value.toLowerCase() === selectedQuality.toLowerCase())
+    ) {
+      entries.push({ value: selectedQuality, count: 0 });
+    }
+    return entries;
+  }, [qualityCounts, selectedQuality]);
+
   const filteredOptions = useMemo(() => {
     let base = seasonEpisodeFiltered;
     if (selectedProvider !== "all") {
@@ -1192,17 +1318,96 @@ export function MediaDetailView({
     }
     if (selectedQuality !== "all") {
       base = base.filter(
-        (o) => o.quality.trim().toLowerCase() === selectedQuality.toLowerCase(),
+        (o) =>
+          o.quality.trim().toLowerCase() === selectedQuality.toLowerCase(),
       );
     }
-    return base;
-  }, [seasonEpisodeFiltered, selectedProvider, selectedQuality]);
+    const list = [...base];
+    const bySeedsDesc = (a: UnifiedTorrentOption, b: UnifiedTorrentOption) =>
+      b.seeds - a.seeds;
+    switch (downloadSortBy) {
+      case "seeds_asc":
+        list.sort((a, b) => a.seeds - b.seeds || bySeedsDesc(a, b));
+        break;
+      case "size_desc":
+        list.sort(
+          (a, b) =>
+            parseSizeToBytes(b.size) - parseSizeToBytes(a.size) ||
+            bySeedsDesc(a, b),
+        );
+        break;
+      case "size_asc":
+        list.sort(
+          (a, b) =>
+            parseSizeToBytes(a.size) - parseSizeToBytes(b.size) ||
+            bySeedsDesc(a, b),
+        );
+        break;
+      case "quality_desc":
+        list.sort(
+          (a, b) =>
+            qualityRank(b.quality) - qualityRank(a.quality) ||
+            parseSizeToBytes(b.size) - parseSizeToBytes(a.size) ||
+            bySeedsDesc(a, b),
+        );
+        break;
+      case "quality_asc":
+        list.sort(
+          (a, b) =>
+            qualityRank(a.quality) - qualityRank(b.quality) ||
+            parseSizeToBytes(a.size) - parseSizeToBytes(b.size) ||
+            bySeedsDesc(a, b),
+        );
+        break;
+      default:
+        list.sort(bySeedsDesc);
+    }
+    return list;
+  }, [seasonEpisodeFiltered, selectedProvider, selectedQuality, downloadSortBy]);
 
   const hasActiveTorrentFilters =
     selectedProvider !== "all" ||
     selectedQuality !== "all" ||
     torrentSeasonFilter !== "all" ||
     torrentEpisodeFilter !== "all";
+
+  // Title header badge: active download > on disk > Notifying >
+  // Available (download options found) > Checking... > Not Available.
+  // Cards intentionally keep showing "Check availability" for a cached miss.
+  const detailDownloadMatch = useMemo(
+    () => inProgressTorrents[0] ?? matchingTorrents[0] ?? null,
+    [inProgressTorrents, matchingTorrents],
+  );
+
+  const detailAvailability = useMemo<StorageAvailability | undefined>(() => {
+    if (isInWishlist) return undefined; // let the Notifying badge show
+    const baseSearchActive = submittedTorrentQuery.trim() === "";
+    if (shouldFetchTorrents && title.trim().length > 0 && baseSearchActive) {
+      if (loadingTorrents) return "checking";
+      if (options.length > 0) return "available";
+      if (
+        torrentError &&
+        (offDiskAvailability === "available" ||
+          offDiskAvailability === "upcoming" ||
+          offDiskAvailability === "checking")
+      ) {
+        return offDiskAvailability;
+      }
+      return "unavailable";
+    }
+    if (offDiskAvailability === "not_available") return "unavailable";
+    if (offDiskAvailability === "available") return "available";
+    return offDiskAvailability;
+  }, [
+    isInWishlist,
+    shouldFetchTorrents,
+    title,
+    submittedTorrentQuery,
+    loadingTorrents,
+    options.length,
+    torrentError,
+    offDiskAvailability,
+  ]);
 
   const seasonProgressMap = useMemo(() => {
     const map = new Map<number, { downloaded: number; total: number }>();
@@ -1577,14 +1782,13 @@ export function MediaDetailView({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <MediaTypeBadge mediaType={mediaType} className="h-6 w-6" />
-                    {item && item.file_count === 0 && (
-                      <StorageStateBadge
-                        onDisk={false}
-                        notifying={isInWishlist}
-                        availability={offDiskAvailability}
-                        className="h-6 gap-1.5 px-2.5 text-[11px]"
-                      />
-                    )}
+                    <StorageStateBadge
+                      onDisk={Boolean(item && item.file_count > 0)}
+                      notifying={isInWishlist}
+                      downloadMatch={detailDownloadMatch ?? undefined}
+                      availability={detailAvailability}
+                      className="h-6 gap-1.5 px-2.5 text-[11px]"
+                    />
                     {item?.resolution && (
                       <Badge variant="secondary">{item.resolution}</Badge>
                     )}
@@ -2853,6 +3057,21 @@ export function MediaDetailView({
                 <>
                   <Select
                     size="sm"
+                    value={downloadSortBy}
+                    onChange={(e) =>
+                      setDownloadSortBy(e.target.value as DownloadSortOption)
+                    }
+                    className="w-48"
+                  >
+                    {DOWNLOAD_SORT_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        Sort: {o.label}
+                      </option>
+                    ))}
+                  </Select>
+
+                  <Select
+                    size="sm"
                     value={selectedProvider}
                     onChange={(e) => setSelectedProvider(e.target.value)}
                     className="w-44"
@@ -2870,7 +3089,7 @@ export function MediaDetailView({
                     ))}
                   </Select>
 
-                  {qualityCounts.length > 0 && (
+                  {(qualityCounts.length > 0 || selectedQuality !== "all") && (
                     <Select
                       size="sm"
                       value={selectedQuality}
@@ -2878,9 +3097,9 @@ export function MediaDetailView({
                       className="w-36"
                     >
                       <option value="all">All Qualities</option>
-                      {qualityCounts.map(([q, count]) => (
-                        <option key={q} value={q}>
-                          {q} ({count})
+                      {qualitySelectOptions.map(({ value, count }) => (
+                        <option key={value} value={value}>
+                          {value} ({count})
                         </option>
                       ))}
                     </Select>
@@ -2893,7 +3112,6 @@ export function MediaDetailView({
                       onChange={(e) => {
                         setTorrentSeasonFilter(e.target.value);
                         setTorrentEpisodeFilter("all");
-                        setSelectedProvider("all");
                       }}
                       className="w-36"
                     >
@@ -2912,7 +3130,6 @@ export function MediaDetailView({
                       value={torrentEpisodeFilter}
                       onChange={(e) => {
                         setTorrentEpisodeFilter(e.target.value);
-                        setSelectedProvider("all");
                       }}
                       className="w-40"
                     >
@@ -3014,6 +3231,7 @@ export function MediaDetailView({
                     variant="outline"
                     onClick={() => {
                       setSelectedProvider("all");
+                      setSelectedQuality("all");
                       setTorrentSeasonFilter("all");
                       setTorrentEpisodeFilter("all");
                     }}

@@ -1,4 +1,5 @@
 import {
+  Ban,
   BellRing,
   Clock,
   Download,
@@ -16,7 +17,9 @@ export type StorageAvailability =
   | "checking"
   | "upcoming"
   /** No cached match yet; shown as "Check availability" since sources may have more. */
-  | "not_available";
+  | "not_available"
+  /** Detail page searched sources and found no download options. */
+  | "unavailable";
 
 export interface StorageStateBadgeProps {
   onDisk: boolean;
@@ -166,7 +169,7 @@ export function StorageStateBadge({
   if (availability === "not_available") {
     return (
       <Tooltip
-        content="Not confirmed yet — open the title to check all sources, or use Notify Me to be alerted when a release appears"
+        content="Not confirmed yet - open the title to check all sources, or use Notify Me to be alerted when a release appears"
         side="top"
       >
         <span
@@ -178,6 +181,26 @@ export function StorageStateBadge({
         >
           <Search className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
           Check availability
+        </span>
+      </Tooltip>
+    );
+  }
+
+  if (availability === "unavailable") {
+    return (
+      <Tooltip
+        content="No downloadable releases found across sources"
+        side="top"
+      >
+        <span
+          className={cn(
+            base,
+            "border-rose-500/35 bg-zinc-900/90 text-rose-300",
+            className,
+          )}
+        >
+          <Ban className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+          Not Available
         </span>
       </Tooltip>
     );
