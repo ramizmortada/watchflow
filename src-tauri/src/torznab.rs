@@ -268,6 +268,8 @@ pub async fn search(
             season: None,
             episode: None,
             source: "torznab".to_string(),
+            direct_url: None,
+            headers: None,
         });
     }
 

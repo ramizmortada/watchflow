@@ -1,3 +1,4 @@
+mod akwam;
 mod apibay;
 mod builtin_torrent;
 mod db;
@@ -8,6 +9,7 @@ mod parser;
 mod profiles;
 mod scanner;
 mod stream;
+mod stremio;
 mod subtitles;
 mod tmdb;
 mod torrent_engine;
@@ -89,6 +91,7 @@ pub struct AppState {
     pub stream_port: u16,
     pub pending_external: Mutex<Vec<String>>,
     pub is_quitting: AtomicBool,
+    pub direct_downloads: Arc<Mutex<std::collections::HashMap<String, TorrentItem>>>,
 }
 
 struct ScanGuard<'a>(&'a AtomicBool);
@@ -289,6 +292,26 @@ fn set_speed_profile(state: State<AppState>, profile: String) -> Result<AppSetti
 async fn test_torznab_connection(state: State<'_, AppState>) -> Result<String, String> {
     let settings = state.db.get_settings()?;
     torznab::test_connection(&settings).await
+}
+
+#[tauri::command]
+async fn test_stremio_addon(manifest_url: String) -> Result<models::StremioAddonConfig, String> {
+    let norm = stremio::normalize_manifest_url(&manifest_url);
+    let manifest = stremio::fetch_manifest(&norm).await?;
+    Ok(models::StremioAddonConfig {
+        id: if manifest.id.trim().is_empty() {
+            norm.clone()
+        } else {
+            manifest.id
+        },
+        name: if manifest.name.trim().is_empty() {
+            "Stremio Addon".to_string()
+        } else {
+            manifest.name
+        },
+        manifest_url: norm,
+        enabled: true,
+    })
 }
 
 #[tauri::command]
@@ -1307,7 +1330,7 @@ async fn qbt_list_torrents(
     state: State<'_, AppState>,
 ) -> Result<Vec<TorrentItem>, String> {
     let settings = state.db.get_settings()?;
-    torrent_engine::list_torrents_enriched(
+    let mut items = torrent_engine::list_torrents_enriched(
         &app,
         &state.qbt_client,
         Some(state.builtin_torrent.clone()),
@@ -1316,7 +1339,14 @@ async fn qbt_list_torrents(
         &settings,
         &state.qbt_matching,
     )
-    .await
+    .await?;
+    if let Ok(guard) = state.direct_downloads.lock() {
+        for item in guard.values() {
+            items.push(item.clone());
+        }
+        items.sort_by(|a, b| b.added_on.cmp(&a.added_on));
+    }
+    Ok(items)
 }
 
 #[tauri::command]
@@ -1361,12 +1391,29 @@ async fn qbt_delete_torrents(
     hashes: Vec<String>,
     delete_files: bool,
 ) -> Result<(), String> {
+    let mut remaining = Vec::new();
+    for h in hashes {
+        if h.starts_with("direct-") {
+            if let Ok(mut guard) = state.direct_downloads.lock() {
+                if let Some(removed) = guard.remove(&h) {
+                    if delete_files && !removed.content_path.is_empty() {
+                        let _ = std::fs::remove_file(&removed.content_path);
+                    }
+                }
+            }
+        } else {
+            remaining.push(h);
+        }
+    }
+    if remaining.is_empty() {
+        return Ok(());
+    }
     let settings = state.db.get_settings()?;
     torrent_engine::delete_torrents(
         &state.qbt_client,
         Some(&state.builtin_torrent),
         &settings,
-        &hashes,
+        &remaining,
         delete_files,
     )
     .await
@@ -1629,6 +1676,8 @@ async fn discover_media(
     year: Option<String>,
     genres: Option<Vec<String>>,
     sort_by: Option<String>,
+    language: Option<String>,
+    country: Option<String>,
 ) -> Result<DiscoverResponse, String> {
     let settings = state.db.get_settings()?;
     tmdb::discover_search(
@@ -1640,6 +1689,8 @@ async fn discover_media(
         year.as_deref(),
         genres.as_deref(),
         sort_by.as_deref(),
+        language.as_deref(),
+        country.as_deref(),
     )
     .await
 }
@@ -1798,17 +1849,36 @@ fn is_cam_or_ts_release(title: &str, torrent_type: &str, quality: &str) -> bool 
         })
 }
 
+fn normalize_arabic_char(c: char) -> Option<char> {
+    match c {
+        // Arabic diacritics / tashkeel & tatweel
+        '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{0640}' => None,
+        // Alef variants -> bare Alef
+        'أ' | 'إ' | 'آ' | 'ٱ' => Some('ا'),
+        // Taa Marbuta -> Haa
+        'ة' => Some('ه'),
+        // Alef Maksura -> Yaa
+        'ى' => Some('ي'),
+        _ => Some(c),
+    }
+}
+
 fn normalize_match_str(s: &str) -> String {
-    s.to_lowercase()
+    let normalized: String = s
+        .to_lowercase()
         .replace(['\'', '’'], "")
-        .split(|c: char| !c.is_ascii_alphanumeric())
+        .chars()
+        .filter_map(normalize_arabic_char)
+        .collect();
+    normalized
+        .split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
 }
 
 fn extract_release_years(s: &str) -> Vec<i32> {
-    s.split(|c: char| !c.is_ascii_alphanumeric())
+    s.split(|c: char| !c.is_alphanumeric())
         .filter_map(|tok| {
             if tok.len() == 4 {
                 tok.parse::<i32>().ok().filter(|y| (1900..=2099).contains(y))
@@ -1819,21 +1889,24 @@ fn extract_release_years(s: &str) -> Vec<i32> {
         .collect()
 }
 
-fn qbt_release_matches(
+fn qbt_release_matches_any(
     file_name: &str,
-    target_norm: &str,
+    target_norms: &[String],
     media_type: &str,
     year: Option<i32>,
     season: Option<i32>,
     episode: Option<i32>,
 ) -> bool {
-    if target_norm.is_empty() || is_cam_or_ts_release(file_name, "", "") {
+    if target_norms.iter().all(|t| t.is_empty()) || is_cam_or_ts_release(file_name, "", "") {
         return false;
     }
     let o_norm = normalize_match_str(file_name);
     let padded_o = format!(" {} ", o_norm);
-    let padded_target = format!(" {} ", target_norm);
-    if !padded_o.contains(&padded_target) {
+    if !target_norms
+        .iter()
+        .filter(|t| !t.is_empty())
+        .any(|t| padded_o.contains(&format!(" {} ", t)))
+    {
         return false;
     }
 
@@ -1844,7 +1917,12 @@ fn qbt_release_matches(
     );
 
     let parsed_title_norm = normalize_match_str(&parsed.title);
-    if !parsed_title_norm.is_empty() && parsed_title_norm != target_norm {
+    if !parsed_title_norm.is_empty()
+        && !target_norms
+            .iter()
+            .filter(|t| !t.is_empty())
+            .any(|t| parsed_title_norm == *t)
+    {
         return false;
     }
 
@@ -1954,28 +2032,52 @@ async fn check_availability_internal(
                 None,
                 None,
                 None,
+                false,
             )
             .await
             {
-                Ok(opts) => opts.iter().any(|opt| {
+                Ok(opts) => Some(opts.iter().any(|opt| {
                     !is_cam_or_ts_release(&opt.title, &opt.torrent_type, &opt.quality)
                         && quality_matches_notification_filter(&qf, &opt.quality, &opt.title)
-                }),
-                Err(_) => false,
+                })),
+                // A failed search says nothing about availability, so don't
+                // persist it as a negative result.
+                Err(_) => None,
             };
             (key, cache_key, available)
         });
     }
 
     while let Some(res) = join_set.join_next().await {
-        if let Ok((k, cache_key, v)) = res {
-            state
-                .db
-                .set_cached_response(&cache_key, if v { "1" } else { "0" }, 6 * 3600);
-            out.insert(k, v);
+        if let Ok((k, cache_key, maybe_available)) = res {
+            if let Some(v) = maybe_available {
+                // Negatives expire much sooner than positives so a title whose
+                // sources gained a release isn't stuck as unavailable for hours.
+                let ttl = if v { 6 * 3600 } else { 30 * 60 };
+                state
+                    .db
+                    .set_cached_response(&cache_key, if v { "1" } else { "0" }, ttl);
+                out.insert(k, v);
+            } else {
+                out.insert(k, false);
+            }
         }
     }
     Ok(out)
+}
+
+/// Records that a title was observed to have download options on its detail
+/// page, so the availability badge and Notifying checks agree with what the
+/// user just saw.
+#[tauri::command]
+fn mark_title_available(
+    state: State<'_, AppState>,
+    media_type: String,
+    tmdb_id: i64,
+) -> Result<(), String> {
+    let cache_key = format!("avail:{}:{}:any", media_type, tmdb_id);
+    state.db.set_cached_response(&cache_key, "1", 6 * 3600);
+    Ok(())
 }
 
 #[tauri::command]
@@ -2620,17 +2722,69 @@ async fn search_torrents_for_title_inner(
     season: Option<i32>,
     episode: Option<i32>,
     custom_query: Option<&str>,
+    include_stremio: bool,
 ) -> Result<Vec<UnifiedTorrentOption>, String> {
     let override_q = custom_query
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let (imdb_id, original_title) = if override_q.is_none() && tmdb_id > 0 {
+        tmdb::get_title_metadata(settings.effective_tmdb_api_key(), tmdb_id, media_type).await
+    } else {
+        (None, None)
+    };
+
+    let mut search_titles: Vec<String> = Vec::new();
+    let trimmed_title = title.trim().to_string();
+    if !trimmed_title.is_empty() {
+        search_titles.push(trimmed_title.clone());
+    }
+    if let Some(ref orig) = original_title {
+        let orig_norm = normalize_match_str(orig);
+        if !orig_norm.is_empty()
+            && !search_titles
+                .iter()
+                .any(|t| normalize_match_str(t) == orig_norm)
+        {
+            search_titles.push(orig.clone());
+        }
+    }
+    let target_norms: Vec<String> = search_titles
+        .iter()
+        .map(|t| normalize_match_str(t))
+        .filter(|n| !n.is_empty())
+        .collect();
+
+    // Akwam (Arabic direct HTTP/HLS source) runs alongside the torrent providers
+    // so its page fetches overlap with YTS / EZTV / APIBay / Torznab / Stremio.
+    let akwam_handle = {
+        let api_key = settings.effective_tmdb_api_key().to_string();
+        let base_url = settings.akwam_base_url.clone();
+        let media_type_owned = media_type.to_string();
+        let title_owned = trimmed_title.clone();
+        let original_owned = original_title.clone();
+        tokio::spawn(async move {
+            akwam::search(
+                &api_key,
+                &base_url,
+                &media_type_owned,
+                tmdb_id,
+                &title_owned,
+                original_owned.as_deref(),
+                year,
+                season,
+                episode,
+            )
+            .await
+        })
+    };
+
     if media_type == "tv" {
         let mut results = Vec::new();
         if override_q.is_none() {
-            if let Some(imdb_id) = tmdb::get_imdb_id(settings.effective_tmdb_api_key(), tmdb_id, "tv").await {
+            if let Some(ref imdb_id) = imdb_id {
                 if let Ok(mut eztv_res) =
-                    tv_search::search_eztv(&settings.eztv_base_url, &imdb_id).await
+                    tv_search::search_eztv(&settings.eztv_base_url, imdb_id).await
                 {
                     if let Some(s) = season {
                         eztv_res.retain(|o| o.season == Some(s));
@@ -2642,40 +2796,63 @@ async fn search_torrents_for_title_inner(
                 }
             }
         }
-        let qbt_query = if let Some(ref cq) = override_q {
-            cq.clone()
+        let queries: Vec<String> = if let Some(ref cq) = override_q {
+            vec![cq.clone()]
         } else {
-            match (season, episode) {
-                (Some(s), Some(e)) => format!("{} S{:02}E{:02}", title, s, e),
-                (Some(s), None) => format!("{} S{:02}", title, s),
-                _ => title.to_string(),
-            }
+            search_titles
+                .iter()
+                .map(|t| match (season, episode) {
+                    (Some(s), Some(e)) => format!("{} S{:02}E{:02}", t, s, e),
+                    (Some(s), None) => format!("{} S{:02}", t, s),
+                    _ => t.clone(),
+                })
+                .collect()
         };
-        let target_norm = normalize_match_str(title);
         if !settings.torznab_url.trim().is_empty() {
-            if let Ok(mut tz_res) = torznab::search(&settings, &qbt_query, "tv").await {
-                if override_q.is_none() {
-                    tz_res.retain(|o| {
-                        qbt_release_matches(&o.title, &target_norm, "tv", year, season, episode)
-                    });
+            for q in &queries {
+                if let Ok(mut tz_res) = torznab::search(&settings, q, "tv").await {
+                    if override_q.is_none() {
+                        tz_res.retain(|o| {
+                            qbt_release_matches_any(&o.title, &target_norms, "tv", year, season, episode)
+                        });
+                    }
+                    results.append(&mut tz_res);
                 }
-                results.append(&mut tz_res);
             }
         }
-        if let Ok(mut ab_res) = apibay::search(&qbt_query, "tv").await {
-            if override_q.is_none() {
-                ab_res.retain(|o| {
-                    qbt_release_matches(&o.title, &target_norm, "tv", year, season, episode)
-                });
+        if let Some(primary_q) = queries.first() {
+            if let Ok(mut ab_res) = apibay::search(primary_q, "tv").await {
+                if override_q.is_none() {
+                    ab_res.retain(|o| {
+                        qbt_release_matches_any(&o.title, &target_norms, "tv", year, season, episode)
+                    });
+                }
+                results.append(&mut ab_res);
             }
-            results.append(&mut ab_res);
+        }
+        if include_stremio && override_q.is_none() && !settings.stremio_addons.is_empty() {
+            let mut st_res = stremio::search_streams(
+                &settings.stremio_addons,
+                "tv",
+                imdb_id.as_deref(),
+                tmdb_id,
+                season,
+                episode,
+            )
+            .await;
+            results.append(&mut st_res);
+        }
+        match akwam_handle.await {
+            Ok(Ok(mut akwam_res)) => results.append(&mut akwam_res),
+            Ok(Err(err)) => eprintln!("[akwam] TV search failed: {}", err),
+            Err(err) => eprintln!("[akwam] TV search task failed: {}", err),
         }
         results.retain(|o| !is_cam_or_ts_release(&o.title, &o.torrent_type, &o.quality));
         results.sort_by(|a, b| b.seeds.cmp(&a.seeds));
         return Ok(results);
     }
 
-    // Movie -> YTS + enabled qBittorrent search plugins
+    // Movie -> YTS + Torznab + APIbay
     let mut out = Vec::new();
     let mut matched_movies: Vec<YtsMovie> = Vec::new();
     if let Some(ref cq) = override_q {
@@ -2691,10 +2868,10 @@ async fn search_torrents_for_title_inner(
             matched_movies = movies.into_iter().take(5).collect();
         }
     } else {
-        if let Some(imdb_id) = tmdb::get_imdb_id(settings.effective_tmdb_api_key(), tmdb_id, "movie").await {
+        if let Some(ref imdb_id) = imdb_id {
             if let Ok(movies) = yts::search_movies(
                 &settings.yts_base_url,
-                &imdb_id,
+                imdb_id,
                 None,
                 Some("relevance"),
                 Some(20),
@@ -2703,7 +2880,7 @@ async fn search_torrents_for_title_inner(
             {
                 matched_movies = movies
                     .into_iter()
-                    .filter(|m| m.imdb_code.eq_ignore_ascii_case(&imdb_id))
+                    .filter(|m| m.imdb_code.eq_ignore_ascii_case(imdb_id))
                     .take(3)
                     .collect();
             }
@@ -2752,36 +2929,62 @@ async fn search_torrents_for_title_inner(
                 season: None,
                 episode: None,
                 source: "yts".to_string(),
+                direct_url: None,
+                headers: None,
             });
         }
     }
 
-    let target_norm = normalize_match_str(title);
-    let qbt_query = if let Some(ref cq) = override_q {
-        cq.clone()
+    let queries: Vec<String> = if let Some(ref cq) = override_q {
+        vec![cq.clone()]
     } else {
-        match year {
-            Some(y) => format!("{} {}", title, y),
-            None => title.to_string(),
-        }
+        search_titles
+            .iter()
+            .map(|t| match year {
+                Some(y) => format!("{} {}", t, y),
+                None => t.clone(),
+            })
+            .collect()
     };
     if !settings.torznab_url.trim().is_empty() {
-        if let Ok(mut tz_res) = torznab::search(&settings, &qbt_query, "movie").await {
-            if override_q.is_none() {
-                tz_res.retain(|o| {
-                    qbt_release_matches(&o.title, &target_norm, "movie", year, None, None)
-                });
+        for q in &queries {
+            if let Ok(mut tz_res) = torznab::search(&settings, q, "movie").await {
+                if override_q.is_none() {
+                    tz_res.retain(|o| {
+                        qbt_release_matches_any(&o.title, &target_norms, "movie", year, None, None)
+                    });
+                }
+                out.append(&mut tz_res);
             }
-            out.append(&mut tz_res);
         }
     }
-    if let Ok(mut ab_res) = apibay::search(&qbt_query, "movie").await {
-        if override_q.is_none() {
-            ab_res.retain(|o| {
-                qbt_release_matches(&o.title, &target_norm, "movie", year, None, None)
-            });
+    if let Some(primary_q) = queries.first() {
+        if let Ok(mut ab_res) = apibay::search(primary_q, "movie").await {
+            if override_q.is_none() {
+                ab_res.retain(|o| {
+                    qbt_release_matches_any(&o.title, &target_norms, "movie", year, None, None)
+                });
+            }
+            out.append(&mut ab_res);
         }
-        out.append(&mut ab_res);
+    }
+    if include_stremio && override_q.is_none() && !settings.stremio_addons.is_empty() {
+        let mut st_res = stremio::search_streams(
+            &settings.stremio_addons,
+            "movie",
+            imdb_id.as_deref(),
+            tmdb_id,
+            None,
+            None,
+        )
+        .await;
+        out.append(&mut st_res);
+    }
+
+    match akwam_handle.await {
+        Ok(Ok(mut akwam_res)) => out.append(&mut akwam_res),
+        Ok(Err(err)) => eprintln!("[akwam] movie search failed: {}", err),
+        Err(err) => eprintln!("[akwam] movie search task failed: {}", err),
     }
 
     out.retain(|o| !is_cam_or_ts_release(&o.title, &o.torrent_type, &o.quality));
@@ -2801,7 +3004,11 @@ async fn search_torrents_for_title(
     custom_query: Option<String>,
 ) -> Result<Vec<UnifiedTorrentOption>, String> {
     let settings = state.db.get_settings()?;
-    search_torrents_for_title_inner(
+    let has_custom_query = custom_query
+        .as_deref()
+        .map(|q| !q.trim().is_empty())
+        .unwrap_or(false);
+    let results = search_torrents_for_title_inner(
         &settings,
         tmdb_id,
         &media_type,
@@ -2810,8 +3017,16 @@ async fn search_torrents_for_title(
         season,
         episode,
         custom_query.as_deref(),
+        true,
     )
-    .await
+    .await?;
+    // A normal title search that returns options is direct evidence the title
+    // is downloadable; keep the availability cache in sync with the page.
+    if !has_custom_query && !results.is_empty() {
+        let cache_key = format!("avail:{}:{}:any", media_type, tmdb_id);
+        let _ = state.db.set_cached_response(&cache_key, "1", 6 * 3600);
+    }
+    Ok(results)
 }
 
 fn extract_magnet_btih(magnet: &str) -> Option<String> {
@@ -2929,6 +3144,345 @@ fn spawn_auto_subtitles_for_torrent(
 }
 
 #[tauri::command]
+async fn start_direct_stream(
+    state: State<'_, AppState>,
+    direct_url: String,
+    headers: Option<std::collections::HashMap<String, String>>,
+    save_path: Option<String>,
+    title: Option<String>,
+    year: Option<i32>,
+    media_type: Option<String>,
+) -> Result<StreamSession, String> {
+    let trimmed = direct_url.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Direct stream URL is empty".to_string());
+    }
+    let is_hls = trimmed.to_lowercase().contains(".m3u8");
+    if is_hls {
+        let needs_proxy = headers.as_ref().map(|h| !h.is_empty()).unwrap_or(false);
+        let stream_url = if needs_proxy {
+            let token = stream::register_direct_proxy(trimmed, headers);
+            format!("http://127.0.0.1:{}/proxy/{}.m3u8", state.stream_port, token)
+        } else {
+            trimmed
+        };
+        return Ok(StreamSession {
+            hash: String::new(),
+            stream_url,
+        });
+    }
+
+    let (dl_hash, _out_path) = start_direct_download_inner(
+        &state,
+        trimmed,
+        headers,
+        save_path,
+        title.unwrap_or_else(|| "Direct Stream".to_string()),
+        year,
+        media_type,
+    )
+    .await?;
+
+    Ok(StreamSession {
+        stream_url: format!("http://127.0.0.1:{}/stream/{}", state.stream_port, dl_hash),
+        hash: dl_hash,
+    })
+}
+
+fn sanitize_media_filename(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            _ => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "video".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[tauri::command]
+async fn download_direct_media(
+    state: State<'_, AppState>,
+    direct_url: String,
+    headers: Option<std::collections::HashMap<String, String>>,
+    save_path: Option<String>,
+    title: String,
+    year: Option<i32>,
+    media_type: Option<String>,
+) -> Result<String, String> {
+    let (_hash, out_path) = start_direct_download_inner(
+        &state,
+        direct_url,
+        headers,
+        save_path,
+        title,
+        year,
+        media_type,
+    )
+    .await?;
+    Ok(out_path)
+}
+
+async fn start_direct_download_inner(
+    state: &AppState,
+    direct_url: String,
+    headers: Option<std::collections::HashMap<String, String>>,
+    save_path: Option<String>,
+    title: String,
+    year: Option<i32>,
+    media_type: Option<String>,
+) -> Result<(String, String), String> {
+    let url = direct_url.trim().to_string();
+    if url.is_empty() {
+        return Err("Direct download URL is empty".to_string());
+    }
+    let settings = state.db.get_settings()?;
+    let mt = media_type.as_deref().unwrap_or("movie");
+
+    let base_dir = save_path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let d = settings.default_download_dir.trim();
+            if d.is_empty() { None } else { Some(d.to_string()) }
+        })
+        .or_else(|| {
+            state
+                .db
+                .list_folders()
+                .ok()?
+                .into_iter()
+                .find(|f| f.media_hint == mt)
+                .map(|f| f.path)
+        })
+        .ok_or_else(|| "No download folder configured. Set a default download folder or add a watched folder.".to_string())?;
+
+    std::fs::create_dir_all(&base_dir).map_err(|e| e.to_string())?;
+
+    let base_name = if let Some(y) = year {
+        format!("{} ({})", sanitize_media_filename(&title), y)
+    } else {
+        sanitize_media_filename(&title)
+    };
+    let out_path = std::path::PathBuf::from(&base_dir).join(format!("{}.mp4", base_name));
+    let out_str = out_path.to_string_lossy().to_string();
+    let is_hls = url.to_lowercase().contains(".m3u8");
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let dl_hash = format!(
+        "direct-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    );
+
+    if let Ok(mut guard) = state.direct_downloads.lock() {
+        guard.insert(
+            dl_hash.clone(),
+            TorrentItem {
+                hash: dl_hash.clone(),
+                name: base_name.clone(),
+                size: 0,
+                progress: 0.0,
+                dlspeed: 0,
+                upspeed: 0,
+                eta: 0,
+                state: "downloading".to_string(),
+                num_seeds: 0,
+                num_leechs: 0,
+                save_path: base_dir.clone(),
+                content_path: out_str.clone(),
+                added_on: now_unix,
+                category: if mt == "tv" { "tv" } else { "movies" }.to_string(),
+                title: title.clone(),
+                year,
+                director: None,
+                genres: vec![],
+                media_type: mt.to_string(),
+                tmdb_id: None,
+                poster_local_path: None,
+                rating: None,
+                runtime: None,
+                resolution: None,
+                is_media: true,
+                media_item_id: None,
+            },
+        );
+    }
+
+    let direct_map = state.direct_downloads.clone();
+    let dl_hash_task = dl_hash.clone();
+    let out_str_task = out_str.clone();
+    stream::update_direct_file_stream(
+        &dl_hash,
+        stream::DirectFileStreamInfo {
+            file_path: std::path::PathBuf::from(&out_str),
+            total_size: 0,
+            done: false,
+        },
+    );
+    tauri::async_runtime::spawn(async move {
+        if is_hls {
+            let mut cmd = std::process::Command::new("ffmpeg");
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            if let Some(ref hdrs) = headers {
+                let mut hdr_str = String::new();
+                for (k, v) in hdrs {
+                    hdr_str.push_str(&format!("{}: {}\r\n", k, v));
+                }
+                if !hdr_str.is_empty() {
+                    cmd.args(["-headers", &hdr_str]);
+                }
+            }
+            let ok = cmd
+                .args(["-y", "-i", &url, "-c", "copy", &out_str_task])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if let Ok(mut guard) = direct_map.lock() {
+                if let Some(entry) = guard.get_mut(&dl_hash_task) {
+                    if ok {
+                        entry.progress = 1.0;
+                        entry.state = "pausedUP".to_string();
+                        if let Ok(meta) = std::fs::metadata(&out_str_task) {
+                            entry.size = meta.len() as i64;
+                        }
+                    } else {
+                        entry.state = "error".to_string();
+                    }
+                    entry.dlspeed = 0;
+                }
+            }
+        } else {
+            let client = reqwest::Client::builder()
+                .danger_accept_invalid_certs(true)
+                .connect_timeout(std::time::Duration::from_secs(20))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new());
+            let build_req = |u: &str| {
+                let mut r = client.get(u);
+                if let Some(ref hdrs) = headers {
+                    for (k, v) in hdrs {
+                        r = r.header(k.as_str(), v.as_str());
+                    }
+                }
+                r
+            };
+            let mut succeeded = false;
+            let resp_res = match build_req(&url).send().await {
+                Ok(r) => Ok(r),
+                Err(e) => {
+                    if let Some(http_url) = url.strip_prefix("https://").map(|rest| format!("http://{}", rest)) {
+                        eprintln!("[direct-dl] HTTPS failed ({}), retrying HTTP: {}", e, http_url);
+                        build_req(&http_url).send().await
+                    } else {
+                        Err(e)
+                    }
+                }
+            };
+            match resp_res {
+                Ok(mut resp) => {
+                if resp.status().is_success() {
+                    let total = resp.content_length().unwrap_or(0) as i64;
+                    stream::update_direct_file_stream(
+                        &dl_hash_task,
+                        stream::DirectFileStreamInfo {
+                            file_path: std::path::PathBuf::from(&out_str_task),
+                            total_size: total.max(0) as u64,
+                            done: false,
+                        },
+                    );
+                    if let Ok(mut guard) = direct_map.lock() {
+                        if let Some(entry) = guard.get_mut(&dl_hash_task) {
+                            entry.size = total;
+                        }
+                    }
+                    if let Ok(mut file) = tokio::fs::File::create(&out_str_task).await {
+                        use tokio::io::AsyncWriteExt;
+                        let mut downloaded: u64 = 0;
+                        let mut last_tick = std::time::Instant::now();
+                        let mut last_bytes: u64 = 0;
+                        let mut write_ok = true;
+                        while let Ok(Some(chunk)) = resp.chunk().await {
+                            if file.write_all(&chunk).await.is_err() {
+                                write_ok = false;
+                                break;
+                            }
+                            downloaded += chunk.len() as u64;
+                            let elapsed = last_tick.elapsed().as_secs_f64();
+                            if elapsed >= 0.5 {
+                                let speed = ((downloaded - last_bytes) as f64 / elapsed) as i64;
+                                last_tick = std::time::Instant::now();
+                                last_bytes = downloaded;
+                                if let Ok(mut guard) = direct_map.lock() {
+                                    if let Some(entry) = guard.get_mut(&dl_hash_task) {
+                                        entry.dlspeed = speed;
+                                        if total > 0 {
+                                            entry.progress = (downloaded as f64 / total as f64).min(0.99);
+                                            if speed > 0 {
+                                                entry.eta = (total - downloaded as i64).max(0) / speed;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if write_ok && file.flush().await.is_ok() {
+                            succeeded = true;
+                        }
+                    }
+                } else {
+                    eprintln!("[direct-dl] HTTP {} for {}", resp.status(), url);
+                }
+                }
+                Err(e) => {
+                    eprintln!("[direct-dl] request error for {}: {}", url, e);
+                }
+            }
+            if let Ok(mut guard) = direct_map.lock() {
+                if let Some(entry) = guard.get_mut(&dl_hash_task) {
+                    entry.dlspeed = 0;
+                    entry.eta = 0;
+                    if succeeded {
+                        entry.progress = 1.0;
+                        entry.state = "pausedUP".to_string();
+                        if entry.size == 0 {
+                            if let Ok(meta) = std::fs::metadata(&out_str_task) {
+                                entry.size = meta.len() as i64;
+                            }
+                        }
+                    } else {
+                        entry.state = "error".to_string();
+                    }
+                    stream::update_direct_file_stream(
+                        &dl_hash_task,
+                        stream::DirectFileStreamInfo {
+                            file_path: std::path::PathBuf::from(&out_str_task),
+                            total_size: entry.size.max(0) as u64,
+                            done: true,
+                        },
+                    );
+                }
+            }
+        }
+    });
+
+    Ok((dl_hash, out_path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
 async fn start_torrent_stream(
     state: State<'_, AppState>,
     magnet: String,
@@ -3011,6 +3565,12 @@ async fn stream_existing_torrent(
 ) -> Result<StreamSession, String> {
     let settings = state.db.get_settings()?;
     let hash_lc = hash.trim().to_lowercase();
+    if hash_lc.starts_with("direct-") {
+        return Ok(StreamSession {
+            stream_url: format!("http://127.0.0.1:{}/stream/{}", state.stream_port, hash_lc),
+            hash: hash_lc,
+        });
+    }
     if hash_lc.is_empty() {
         return Err("Missing torrent hash.".to_string());
     }
@@ -3049,6 +3609,44 @@ async fn get_stream_buffer_status(
 ) -> Result<StreamBufferStatus, String> {
     let settings = state.db.get_settings()?;
     let hash_lc = hash.trim().to_lowercase();
+    if hash_lc.starts_with("direct-") {
+        let item = state
+            .direct_downloads
+            .lock()
+            .ok()
+            .and_then(|g| g.get(&hash_lc).cloned());
+        let Some(item) = item else {
+            return Ok(StreamBufferStatus {
+                ready: false,
+                state: "connecting".to_string(),
+                progress_pct: 0.0,
+                downloaded_bytes: 0,
+                target_buffer_bytes: 2 * 1024 * 1024,
+                download_speed: 0,
+                file_path: None,
+            });
+        };
+        let disk_bytes = std::fs::metadata(&item.content_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let total = item.size.max(0) as u64;
+        let target_buffer_bytes = if total > 0 {
+            (2 * 1024 * 1024).min(total)
+        } else {
+            2 * 1024 * 1024
+        };
+        let ready = item.state == "pausedUP"
+            || (disk_bytes >= target_buffer_bytes && disk_bytes > 0);
+        return Ok(StreamBufferStatus {
+            ready,
+            state: item.state.clone(),
+            progress_pct: (item.progress * 100.0).clamp(0.0, 100.0),
+            downloaded_bytes: disk_bytes,
+            target_buffer_bytes,
+            download_speed: item.dlspeed.max(0) as u64,
+            file_path: Some(item.content_path),
+        });
+    }
     let (qbt_state, dl_speed) = torrent_engine::get_torrent_basic_state(
         &state.qbt_client,
         Some(&state.builtin_torrent),
@@ -3747,6 +4345,7 @@ pub fn run() {
                 stream_port: stream_server.port,
                 pending_external: Mutex::new(initial_external),
                 is_quitting: AtomicBool::new(false),
+                direct_downloads: Arc::new(Mutex::new(std::collections::HashMap::new())),
             };
             let _ = refresh_watchers(app.handle(), &state);
             let _ = folder_icon::ensure_thumb_provider_registered();
@@ -3851,6 +4450,9 @@ pub fn run() {
             save_settings,
             set_speed_profile,
             test_torznab_connection,
+            test_stremio_addon,
+            start_direct_stream,
+            download_direct_media,
             list_folders,
             add_folder,
             remove_folder,
@@ -3921,6 +4523,7 @@ pub fn run() {
             add_want_to_download,
             remove_want_to_download,
             check_discover_availability,
+            mark_title_available,
             refresh_wishlist_availability,
             mark_wishlist_notification_read,
             clear_wishlist_notification,

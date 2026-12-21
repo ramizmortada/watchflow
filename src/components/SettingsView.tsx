@@ -141,8 +141,13 @@ export function SettingsView({
   const [torznabApiKey, setTorznabApiKey] = useState("");
   const [torznabTesting, setTorznabTesting] = useState(false);
   const [torznabTestStatus, setTorznabTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [stremioAddons, setStremioAddons] = useState<import("../types").StremioAddonConfig[]>([]);
+  const [newStremioUrl, setNewStremioUrl] = useState("");
+  const [stremioAdding, setStremioAdding] = useState(false);
+  const [stremioStatus, setStremioStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [ytsBaseUrl, setYtsBaseUrl] = useState("https://yts.pw");
   const [eztvBaseUrl, setEztvBaseUrl] = useState("https://eztvx.to");
+  const [akwamBaseUrl, setAkwamBaseUrl] = useState("https://akwam.ss");
   const [subtitleLanguage, setSubtitleLanguage] = useState("Arabic,English");
   const [autoDownloadSubtitles, setAutoDownloadSubtitles] = useState(false);
   const [subtitleDownloadMode, setSubtitleDownloadMode] = useState<"both" | "fallback">("both");
@@ -204,8 +209,10 @@ export function SettingsView({
       setCloseToTray(settings.close_to_tray ?? true);
       setTorznabUrl(settings.torznab_url || "");
       setTorznabApiKey(settings.torznab_api_key || "");
+      setStremioAddons(settings.stremio_addons || []);
       setYtsBaseUrl(settings.yts_base_url || "https://yts.pw");
       setEztvBaseUrl(settings.eztv_base_url || "https://eztvx.to");
+      setAkwamBaseUrl(settings.akwam_base_url || "https://akwam.ss");
       setSubtitleLanguage(settings.subtitle_language || "Arabic,English");
       setAutoDownloadSubtitles(Boolean(settings.auto_download_subtitles));
       setSubtitleDownloadMode(settings.subtitle_download_mode === "fallback" ? "fallback" : "both");
@@ -252,6 +259,7 @@ export function SettingsView({
         yts_base_url: settings.yts_base_url || "https://yts.pw",
         tv_search_source: "both",
         eztv_base_url: settings.eztv_base_url || "https://eztvx.to",
+        akwam_base_url: settings.akwam_base_url || "https://akwam.ss",
         subtitle_language: settings.subtitle_language || "Arabic,English",
         auto_download_subtitles: Boolean(settings.auto_download_subtitles),
         subtitle_download_mode:
@@ -260,6 +268,7 @@ export function SettingsView({
         notification_quality: nq,
         show_mood_filter: Boolean(settings.show_mood_filter),
         auto_notify_up_next: Boolean(settings.auto_notify_up_next),
+        stremio_addons: settings.stremio_addons || [],
       });
     }
   }, [settings]);
@@ -292,6 +301,7 @@ export function SettingsView({
       yts_base_url: ytsBaseUrl,
       tv_search_source: "both" as const,
       eztv_base_url: eztvBaseUrl,
+      akwam_base_url: akwamBaseUrl,
       subtitle_language: subtitleLanguage,
       auto_download_subtitles: autoDownloadSubtitles,
       subtitle_download_mode: subtitleDownloadMode,
@@ -299,6 +309,7 @@ export function SettingsView({
       notification_quality: notificationQuality,
       show_mood_filter: showMoodFilter,
       auto_notify_up_next: autoNotifyUpNext,
+      stremio_addons: stremioAddons,
     }),
     [
       tmdbKey,
@@ -321,6 +332,7 @@ export function SettingsView({
       torznabApiKey,
       ytsBaseUrl,
       eztvBaseUrl,
+      akwamBaseUrl,
       subtitleLanguage,
       autoDownloadSubtitles,
       subtitleDownloadMode,
@@ -328,6 +340,7 @@ export function SettingsView({
       notificationQuality,
       showMoodFilter,
       autoNotifyUpNext,
+      stremioAddons,
     ],
   );
 
@@ -341,6 +354,8 @@ export function SettingsView({
         await api.saveSettings(currentSettingsPayload);
         lastSavedJsonRef.current = serialized;
         await queryClient.invalidateQueries({ queryKey: ["settings"] });
+        await queryClient.invalidateQueries({ queryKey: ["torrent-search-detail"] });
+        await queryClient.invalidateQueries({ queryKey: ["torrent-search-episode"] });
         if (
           lastNotificationQualityRef.current !== null &&
           lastNotificationQualityRef.current !== currentSettingsPayload.notification_quality
@@ -1498,7 +1513,7 @@ export function SettingsView({
               Search Providers
             </h2>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Configure YTS, EZTV, and optional Torznab indexers (APIBay is enabled automatically).
+              Configure YTS, EZTV, Akwam (Arabic movies &amp; series), and optional Torznab indexers (APIBay is enabled automatically).
             </p>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1528,6 +1543,20 @@ export function SettingsView({
               />
               <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
                 Comma-separated custom mirrors optional; built-in fallbacks are tried automatically.
+              </p>
+            </div>
+            <div className="space-y-2 sm:col-span-2">
+              <label className="flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                Akwam Mirror URL(s) (Arabic Movies &amp; Series)
+              </label>
+              <Input
+                value={akwamBaseUrl}
+                onChange={(e) => setAkwamBaseUrl(e.target.value)}
+                placeholder="https://akwam.ss"
+              />
+              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                Direct HTTP/HLS source with Arabic titles. Comma-separated mirrors optional; built-in fallbacks are tried automatically.
               </p>
             </div>
           </div>
@@ -1592,6 +1621,107 @@ export function SettingsView({
               <p className={`text-xs ${torznabTestStatus.ok ? "text-emerald-400" : "text-red-400"}`}>
                 {torznabTestStatus.text}
               </p>
+            )}
+          </div>
+
+          <div className="mt-5 space-y-3 border-t border-[hsl(var(--border)/0.5)] pt-4">
+            <div>
+              <h3 className="text-sm font-medium text-[hsl(var(--foreground))]">
+                Stremio Addons (Optional)
+              </h3>
+              <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                Paste any Stremio addon manifest URL (e.g. StreamYou or Torrentio) to include its torrent and direct HTTP/HLS streams in search results. Akwam is built in, so no add-on is required for Arabic titles.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                value={newStremioUrl}
+                onChange={(e) => setNewStremioUrl(e.target.value)}
+                placeholder="https://example-addon.com/manifest.json"
+                className="flex-1"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={stremioAdding || !newStremioUrl.trim()}
+                onClick={async () => {
+                  setStremioAdding(true);
+                  setStremioStatus(null);
+                  try {
+                    const addon = await api.testStremioAddon(newStremioUrl.trim());
+                    setStremioAddons((prev) => {
+                      const filtered = prev.filter((a) => a.manifest_url !== addon.manifest_url);
+                      return [...filtered, addon];
+                    });
+                    setNewStremioUrl("");
+                    setStremioStatus({ ok: true, text: `Added "${addon.name}"` });
+                  } catch (err) {
+                    setStremioStatus({ ok: false, text: String(err) });
+                  } finally {
+                    setStremioAdding(false);
+                  }
+                }}
+              >
+                {stremioAdding ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Add Addon
+              </Button>
+            </div>
+            {stremioStatus && (
+              <p className={`text-xs ${stremioStatus.ok ? "text-emerald-400" : "text-red-400"}`}>
+                {stremioStatus.text}
+              </p>
+            )}
+            {stremioAddons.length > 0 && (
+              <div className="space-y-2">
+                {stremioAddons.map((addon) => (
+                  <div
+                    key={addon.manifest_url}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-[hsl(var(--border)/0.6)] bg-[hsl(var(--card)/0.5)] px-3 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-[hsl(var(--foreground))]">
+                        {addon.name}
+                      </p>
+                      <p className="truncate text-[11px] text-[hsl(var(--muted-foreground))]">
+                        {addon.manifest_url}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setStremioAddons((prev) =>
+                            prev.map((a) =>
+                              a.manifest_url === addon.manifest_url
+                                ? { ...a, enabled: !a.enabled }
+                                : a,
+                            ),
+                          )
+                        }
+                        className={`rounded px-2 py-1 text-[11px] font-medium transition ${
+                          addon.enabled
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))]"
+                        }`}
+                      >
+                        {addon.enabled ? "Enabled" : "Disabled"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setStremioAddons((prev) =>
+                            prev.filter((a) => a.manifest_url !== addon.manifest_url),
+                          )
+                        }
+                        className="rounded px-2 py-1 text-[11px] text-red-400 hover:bg-red-500/10"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </div>

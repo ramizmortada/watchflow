@@ -1,3 +1,10 @@
+export interface StremioAddonConfig {
+  id: string;
+  name: string;
+  manifest_url: string;
+  enabled: boolean;
+}
+
 export interface AppSettings {
   tmdb_api_key: string;
   use_custom_tmdb_key: boolean;
@@ -25,6 +32,7 @@ export interface AppSettings {
   yts_base_url: string;
   tv_search_source: "both" | "eztv" | "qbt_plugins";
   eztv_base_url: string;
+  akwam_base_url: string;
   subtitle_language: string;
   auto_download_subtitles: boolean;
   subtitle_download_mode: "both" | "fallback";
@@ -32,6 +40,7 @@ export interface AppSettings {
   notification_quality: "any" | "720p+" | "1080p+" | "1080p" | "2160p" | "720p";
   show_mood_filter?: boolean;
   auto_notify_up_next?: boolean;
+  stremio_addons?: StremioAddonConfig[];
 }
 
 export interface AiChatMessage {
@@ -578,7 +587,9 @@ export interface UnifiedTorrentOption {
   hash: string;
   season: number | null;
   episode: number | null;
-  source: "yts" | "eztv" | "qbt" | "torznab" | "apibay";
+  source: string;
+  direct_url?: string | null;
+  headers?: Record<string, string> | null;
 }
 
 export interface YtsMovie {

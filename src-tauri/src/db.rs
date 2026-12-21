@@ -1072,6 +1072,17 @@ impl Database {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "https://eztvx.to".to_string());
 
+        let akwam_base_url = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'akwam_base_url'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "https://akwam.ss".to_string());
+
         let subtitle_language = conn
             .query_row(
                 "SELECT value FROM settings WHERE key = 'subtitle_language'",
@@ -1231,6 +1242,17 @@ impl Database {
             .map(|v| v == "true")
             .unwrap_or(false);
 
+        let stremio_addons: Vec<crate::models::StremioAddonConfig> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'stremio_addons'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+
         if let Some(ref shared) = shared_keys {
             if !shared.gemini_api_key.trim().is_empty() {
                 gemini_api_key = shared.gemini_api_key.clone();
@@ -1267,6 +1289,7 @@ impl Database {
             yts_base_url,
             tv_search_source,
             eztv_base_url,
+            akwam_base_url,
             subtitle_language,
             auto_download_subtitles,
             subtitle_download_mode,
@@ -1274,6 +1297,7 @@ impl Database {
             notification_quality,
             show_mood_filter,
             auto_notify_up_next,
+            stremio_addons,
         })
     }
 
@@ -1364,6 +1388,12 @@ impl Database {
         )
         .map_err(|e| e.to_string())?;
         conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('akwam_base_url', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![settings.akwam_base_url.trim().trim_end_matches('/')],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
             "INSERT INTO settings (key, value) VALUES ('subtitle_language', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![settings.subtitle_language.trim()],
@@ -1430,6 +1460,13 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('torznab_url', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![settings.torznab_url.trim().trim_end_matches('/')],
+        )
+        .map_err(|e| e.to_string())?;
+        let stremio_json = serde_json::to_string(&settings.stremio_addons).unwrap_or_else(|_| "[]".to_string());
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('stremio_addons', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![stremio_json],
         )
         .map_err(|e| e.to_string())?;
         conn.execute(

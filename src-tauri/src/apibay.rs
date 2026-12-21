@@ -172,6 +172,8 @@ pub async fn search(query: &str, media_type: &str) -> Result<Vec<UnifiedTorrentO
             season,
             episode,
             source: "apibay".to_string(),
+            direct_url: None,
+            headers: None,
         });
     }
 

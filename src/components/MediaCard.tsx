@@ -137,7 +137,7 @@ export function mediaFromWishlistItem(item: WantToDownloadItem): CardMedia {
     posterUrl: localImageUrl(item.poster_local_path),
     onDisk: false,
     // The Notifying list is already "notifying" as a whole; showing the
-    // actionable state (Available / Upcoming / Not available) is more useful.
+    // actionable state (Available / Upcoming / Check availability) is more useful.
     inWishlist: false,
     trackStatus: "none",
     wantToWatch: false,

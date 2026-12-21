@@ -947,6 +947,8 @@ fn apply_discover_filters(
     year: Option<&str>,
     genres: Option<&[String]>,
     sort_by: Option<&str>,
+    language: Option<&str>,
+    country: Option<&str>,
 ) -> reqwest::RequestBuilder {
     let raw_sort = sort_by.filter(|s| !s.trim().is_empty()).unwrap_or("popularity.desc");
     let sort = if mt == "tv" && raw_sort == "primary_release_date.desc" {
@@ -991,6 +993,12 @@ fn apply_discover_filters(
             req = req.query(&[(year_field, y)]);
         }
     }
+    if let Some(lang) = language.map(str::trim).filter(|s| !s.is_empty() && *s != "all") {
+        req = req.query(&[("with_original_language", lang)]);
+    }
+    if let Some(ctry) = country.map(str::trim).filter(|s| !s.is_empty() && *s != "all") {
+        req = req.query(&[("with_origin_country", ctry)]);
+    }
     req
 }
 
@@ -1003,6 +1011,8 @@ pub async fn discover_search(
     year: Option<&str>,
     genres: Option<&[String]>,
     sort_by: Option<&str>,
+    language: Option<&str>,
+    country: Option<&str>,
 ) -> Result<crate::models::DiscoverResponse, String> {
     let client = http_client()?;
     let trimmed = query.trim();
@@ -1014,6 +1024,12 @@ pub async fn discover_search(
         || genres.map(|g| !g.is_empty()).unwrap_or(false)
         || sort_by
             .map(|s| !s.trim().is_empty() && s != "popularity.desc")
+            .unwrap_or(false)
+        || language
+            .map(|l| !l.trim().is_empty() && l != "all")
+            .unwrap_or(false)
+        || country
+            .map(|c| !c.trim().is_empty() && c != "all")
             .unwrap_or(false);
 
     let mut raw_results: Vec<(MultiSearchItem, Option<&'static str>)> = Vec::new();
@@ -1103,6 +1119,8 @@ pub async fn discover_search(
                 let yr = year.map(|s| s.to_string());
                 let gn = genres.map(|g| g.to_vec());
                 let sb = sort_by.map(|s| s.to_string());
+                let lg = language.map(|s| s.to_string());
+                let ct = country.map(|s| s.to_string());
                 join_set.spawn(async move {
                     let mut req = tmdb_get(&c, &k, &p)
                         .query(&[("page", &tp.to_string())]);
@@ -1112,6 +1130,8 @@ pub async fn discover_search(
                         yr.as_deref(),
                         gn.as_deref(),
                         sb.as_deref(),
+                        lg.as_deref(),
+                        ct.as_deref(),
                     );
                     let resp = req.send().await.ok()?;
                     if !resp.status().is_success() {
@@ -1161,6 +1181,8 @@ pub async fn discover_search(
                     let yr = year.map(|s| s.to_string());
                     let gn = genres.map(|g| g.to_vec());
                     let sb = sort_by.map(|s| s.to_string());
+                    let lg = language.map(|s| s.to_string());
+                    let ct = country.map(|s| s.to_string());
                     join_set.spawn(async move {
                         let mut req = tmdb_get(&c, &k, &p).query(&[("page", &tp.to_string())]);
                         req = apply_discover_filters(
@@ -1169,6 +1191,8 @@ pub async fn discover_search(
                             yr.as_deref(),
                             gn.as_deref(),
                             sb.as_deref(),
+                            lg.as_deref(),
+                            ct.as_deref(),
                         );
                         let resp = req.send().await.ok()?;
                         if !resp.status().is_success() {
@@ -1400,6 +1424,87 @@ pub async fn discover_search(
         total_pages,
         total_results,
     })
+}
+
+#[derive(Deserialize)]
+struct TitleMetadataResponse {
+    original_title: Option<String>,
+    original_name: Option<String>,
+    external_ids: Option<ExternalIdsResponse>,
+}
+
+/// Fetches `(imdb_id, original_title)` for a TMDB movie or TV show in a single request.
+pub async fn get_title_metadata(
+    api_key: &str,
+    tmdb_id: i64,
+    media_type: &str,
+) -> (Option<String>, Option<String>) {
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" };
+    let Ok(client) = http_client() else {
+        return (None, None);
+    };
+    let Ok(resp) = tmdb_get(
+        &client,
+        api_key,
+        &format!("{}/{}", endpoint, tmdb_id),
+    )
+    .query(&[("append_to_response", "external_ids")])
+    .send()
+    .await
+    else {
+        return (None, None);
+    };
+    if !resp.status().is_success() {
+        return (None, None);
+    }
+    let Ok(parsed) = resp.json::<TitleMetadataResponse>().await else {
+        return (None, None);
+    };
+    let imdb_id = parsed
+        .external_ids
+        .and_then(|e| e.imdb_id)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let original_title = parsed
+        .original_title
+        .or(parsed.original_name)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    (imdb_id, original_title)
+}
+
+#[derive(Deserialize)]
+struct LocalizedTitleResponse {
+    title: Option<String>,
+    name: Option<String>,
+    original_title: Option<String>,
+    original_name: Option<String>,
+}
+
+/// Fetches the Arabic localized title for a TMDB movie or TV show, falling back
+/// to its original title when TMDB has no Arabic translation.
+pub async fn get_arabic_title(api_key: &str, tmdb_id: i64, media_type: &str) -> Option<String> {
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" };
+    let client = http_client().ok()?;
+    let resp = tmdb_get(&client, api_key, &format!("{}/{}", endpoint, tmdb_id))
+        .query(&[("language", "ar")])
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let parsed: LocalizedTitleResponse = resp.json().await.ok()?;
+    [
+        parsed.title,
+        parsed.name,
+        parsed.original_title,
+        parsed.original_name,
+    ]
+    .into_iter()
+    .flatten()
+    .map(|s| s.trim().to_string())
+    .find(|s| !s.is_empty())
 }
 
 pub async fn get_imdb_id(api_key: &str, tmdb_id: i64, media_type: &str) -> Option<String> {
@@ -1857,10 +1962,21 @@ pub async fn fetch_person_filmography(
         return Err(format!("TMDB returned status {}", search_resp.status()));
     }
     let search_parsed: PersonSearchResp = search_resp.json().await.map_err(|e| e.to_string())?;
+    let trimmed_name = person_name.trim();
     let person_id = search_parsed
         .results
         .iter()
-        .find(|p| p.name.eq_ignore_ascii_case(person_name.trim()))
+        .filter(|p| p.name.eq_ignore_ascii_case(trimmed_name))
+        .max_by_key(|p| {
+            let is_directing = p
+                .known_for_department
+                .as_deref()
+                .map(|d| d.eq_ignore_ascii_case("Directing"))
+                .unwrap_or(false);
+            let has_known_for = !p.known_for.is_empty();
+            let has_avatar = p.profile_path.is_some();
+            (is_directing, has_known_for, has_avatar)
+        })
         .or_else(|| search_parsed.results.first())
         .map(|p| p.id)
         .ok_or_else(|| format!("Director \"{}\" not found on TMDB", person_name))?;

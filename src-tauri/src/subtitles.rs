@@ -69,7 +69,7 @@ pub fn compute_match_score(release_name: &str, video_filename: &str, popularity:
     let mut score = popularity.clamp(0, 40);
 
     let tokens: Vec<&str> = vid_lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
+        .split(|c: char| !c.is_alphanumeric())
         .filter(|t| t.len() >= 3)
         .collect();
 

@@ -1,6 +1,15 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StremioAddonConfig {
+    pub id: String,
+    pub name: String,
+    pub manifest_url: String,
+    #[serde(default = "default_close_to_tray")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub tmdb_api_key: String,
     #[serde(default)]
@@ -52,6 +61,8 @@ pub struct AppSettings {
     pub tv_search_source: String, // "both" | "eztv" | "qbt_plugins"
     #[serde(default = "default_eztv_base_url")]
     pub eztv_base_url: String,
+    #[serde(default = "default_akwam_base_url")]
+    pub akwam_base_url: String,
     #[serde(default = "default_subtitle_language")]
     pub subtitle_language: String,
     #[serde(default)]
@@ -66,6 +77,8 @@ pub struct AppSettings {
     pub show_mood_filter: bool,
     #[serde(default)]
     pub auto_notify_up_next: bool,
+    #[serde(default)]
+    pub stremio_addons: Vec<StremioAddonConfig>,
 }
 
 fn default_notification_quality() -> String {
@@ -128,6 +141,10 @@ fn default_tv_search_source() -> String {
 
 fn default_eztv_base_url() -> String {
     "https://eztvx.to".to_string()
+}
+
+fn default_akwam_base_url() -> String {
+    "https://akwam.ss".to_string()
 }
 
 fn default_subtitle_language() -> String {
@@ -669,7 +686,11 @@ pub struct UnifiedTorrentOption {
     pub hash: String,
     pub season: Option<i32>,
     pub episode: Option<i32>,
-    pub source: String, // "yts" | "eztv" | "qbt"
+    pub source: String, // "yts" | "eztv" | "qbt" | "torznab" | "apibay" | "stremio"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<std::collections::HashMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

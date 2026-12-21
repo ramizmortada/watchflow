@@ -1,7 +1,59 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+
+#[derive(Clone)]
+pub struct DirectFileStreamInfo {
+    pub file_path: PathBuf,
+    pub total_size: u64,
+    pub done: bool,
+}
+
+static DIRECT_FILE_STREAMS: OnceLock<Mutex<HashMap<String, DirectFileStreamInfo>>> = OnceLock::new();
+
+fn direct_file_streams() -> &'static Mutex<HashMap<String, DirectFileStreamInfo>> {
+    DIRECT_FILE_STREAMS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn update_direct_file_stream(hash: &str, info: DirectFileStreamInfo) {
+    if let Ok(mut guard) = direct_file_streams().lock() {
+        guard.insert(hash.to_lowercase(), info);
+    }
+}
+
+#[derive(Clone)]
+struct DirectProxyTarget {
+    url: String,
+    headers: HashMap<String, String>,
+}
+
+static DIRECT_PROXY_TARGETS: OnceLock<Mutex<HashMap<String, DirectProxyTarget>>> = OnceLock::new();
+static DIRECT_PROXY_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn proxy_targets() -> &'static Mutex<HashMap<String, DirectProxyTarget>> {
+    DIRECT_PROXY_TARGETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn register_direct_proxy(url: String, headers: Option<HashMap<String, String>>) -> String {
+    let id = DIRECT_PROXY_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let token = format!("d{}", id);
+    if let Ok(mut guard) = proxy_targets().lock() {
+        if guard.len() > 200 {
+            guard.clear();
+        }
+        guard.insert(
+            token.clone(),
+            DirectProxyTarget {
+                url,
+                headers: headers.unwrap_or_default(),
+            },
+        );
+    }
+    token
+}
 
 use crate::builtin_torrent::BuiltinTorrentEngine;
 use crate::db::Database;
@@ -177,13 +229,6 @@ async fn handle_connection(
     let raw_path = parts.next().unwrap_or("/");
     let path = raw_path.split('?').next().unwrap_or("/");
 
-    let Some(hash) = path.strip_prefix("/stream/").map(|s| s.trim().to_lowercase()) else {
-        let _ = stream
-            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            .await;
-        return Ok(());
-    };
-
     let mut range_hdr: Option<String> = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
@@ -192,6 +237,22 @@ async fn handle_connection(
                 break;
             }
         }
+    }
+
+    if let Some(raw_token) = path.strip_prefix("/proxy/").map(|s| s.trim()) {
+        let token = raw_token.split('.').next().unwrap_or(raw_token).to_string();
+        return handle_direct_proxy(stream, client, method, &token, range_hdr).await;
+    }
+
+    let Some(hash) = path.strip_prefix("/stream/").map(|s| s.trim().to_lowercase()) else {
+        let _ = stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+        return Ok(());
+    };
+
+    if hash.starts_with("direct-") {
+        return handle_direct_file_stream(stream, method, &hash, range_hdr).await;
     }
 
     let settings_check = db.get_settings()?;
@@ -419,6 +480,315 @@ async fn handle_connection(
 
         if stream.write_all(&chunk_buf[..read_n]).await.is_err() {
             // Player closed connection or seeked
+            break;
+        }
+        pos += read_n as u64;
+    }
+
+    Ok(())
+}
+
+fn rewrite_m3u8_playlist(
+    body: &str,
+    base_url: &str,
+    headers: &HashMap<String, String>,
+) -> String {
+    let Ok(base) = reqwest::Url::parse(base_url) else {
+        return body.to_string();
+    };
+    let mut out = String::with_capacity(body.len());
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            out.push('\n');
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            if let Some(uri_idx) = trimmed.find("URI=\"") {
+                let start = uri_idx + 5;
+                if let Some(end_rel) = trimmed[start..].find('"') {
+                    let raw_uri = &trimmed[start..start + end_rel];
+                    if let Ok(resolved) = base.join(raw_uri) {
+                        let tok = register_direct_proxy(resolved.to_string(), Some(headers.clone()));
+                        out.push_str(&trimmed[..start]);
+                        out.push_str(&format!("/proxy/{}", tok));
+                        out.push_str(&trimmed[start + end_rel..]);
+                        out.push('\n');
+                        continue;
+                    }
+                }
+            }
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        if let Ok(resolved) = base.join(trimmed) {
+            let tok = register_direct_proxy(resolved.to_string(), Some(headers.clone()));
+            out.push_str(&format!("/proxy/{}\n", tok));
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+async fn handle_direct_proxy(
+    mut stream: TcpStream,
+    _client: reqwest::Client,
+    method: &str,
+    token: &str,
+    range_hdr: Option<String>,
+) -> Result<(), String> {
+    let target = proxy_targets()
+        .lock()
+        .ok()
+        .and_then(|g| g.get(token).cloned());
+    let Some(target) = target else {
+        let _ = stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+        return Ok(());
+    };
+
+    static STREAM_HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+    let http = STREAM_HTTP.get_or_init(|| {
+        reqwest::Client::builder()
+            .danger_accept_invalid_certs(true)
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    });
+
+    let req_method = if method.eq_ignore_ascii_case("HEAD") {
+        reqwest::Method::HEAD
+    } else {
+        reqwest::Method::GET
+    };
+    let send_proxy_req = |target_url: &str| {
+        let mut req = http.request(req_method.clone(), target_url);
+        for (k, v) in &target.headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        if let Some(ref r) = range_hdr {
+            req = req.header("Range", r.as_str());
+        }
+        req.send()
+    };
+
+    let mut resp = match send_proxy_req(&target.url).await {
+        Ok(r) => r,
+        Err(e) => {
+            if let Some(http_url) = target.url.strip_prefix("https://").map(|rest| format!("http://{}", rest)) {
+                match send_proxy_req(&http_url).await {
+                    Ok(r) => r,
+                    Err(e2) => {
+                        eprintln!("[proxy] upstream request failed for {} ({}): {} / {}", target.url, http_url, e, e2);
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .await;
+                        return Ok(());
+                    }
+                }
+            } else {
+                eprintln!("[proxy] upstream request failed for {}: {}", target.url, e);
+                let _ = stream
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+                return Ok(());
+            }
+        }
+    };
+
+    let status = resp.status();
+    if !status.is_success() {
+        eprintln!("[proxy] upstream HTTP {} for {}", status, target.url);
+    }
+    let reason = status.canonical_reason().unwrap_or("OK");
+    let content_type = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+    let is_m3u8 = target.url.to_lowercase().contains(".m3u8")
+        || content_type.contains("mpegurl");
+
+    if is_m3u8 && !method.eq_ignore_ascii_case("HEAD") && status.is_success() {
+        let final_url = resp.url().to_string();
+        if let Ok(text) = resp.text().await {
+            let rewritten = rewrite_m3u8_playlist(&text, &final_url, &target.headers);
+            let bytes = rewritten.as_bytes();
+            let header_block = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                bytes.len()
+            );
+            let _ = stream.write_all(header_block.as_bytes()).await;
+            let _ = stream.write_all(bytes).await;
+            return Ok(());
+        }
+        return Ok(());
+    }
+
+    let is_mpd = target.url.to_lowercase().contains(".mpd")
+        || resp.url().as_str().to_lowercase().contains(".mpd")
+        || content_type.contains("dash+xml");
+    let mut header_block = format!("HTTP/1.1 {} {}\r\n", status.as_u16(), reason);
+    let mut saw_ct = false;
+    for hdr_name in [
+        "content-type",
+        "content-length",
+        "content-range",
+        "accept-ranges",
+    ] {
+        if let Some(val) = resp.headers().get(hdr_name).and_then(|v| v.to_str().ok()) {
+            if hdr_name == "content-type" {
+                saw_ct = true;
+                if val.eq_ignore_ascii_case("application/octet-stream") && !is_mpd {
+                    header_block.push_str("content-type: video/mp4\r\n");
+                    continue;
+                }
+            }
+            header_block.push_str(&format!("{}: {}\r\n", hdr_name, val));
+        }
+    }
+    if !saw_ct {
+        header_block.push_str(if is_mpd {
+            "content-type: application/dash+xml\r\n"
+        } else {
+            "content-type: video/mp4\r\n"
+        });
+    }
+    if resp.headers().get("accept-ranges").is_none() {
+        header_block.push_str("accept-ranges: bytes\r\n");
+    }
+    header_block.push_str("Connection: close\r\n\r\n");
+
+    if stream.write_all(header_block.as_bytes()).await.is_err() {
+        return Ok(());
+    }
+    if method.eq_ignore_ascii_case("HEAD") {
+        return Ok(());
+    }
+
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        if stream.write_all(&chunk).await.is_err() {
+            break;
+        }
+    }
+
+    Ok(())
+}
+
+async fn handle_direct_file_stream(
+    mut stream: TcpStream,
+    method: &str,
+    hash: &str,
+    range_hdr: Option<String>,
+) -> Result<(), String> {
+    let mut info = None;
+    for _ in 0..40 {
+        let found = direct_file_streams()
+            .lock()
+            .ok()
+            .and_then(|g| g.get(hash).cloned());
+        if let Some(ref f) = found {
+            if f.total_size > 0 || f.done {
+                info = found;
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+
+    let Some(info) = info else {
+        let _ = stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+        return Ok(());
+    };
+
+    let disk_len = tokio::fs::metadata(&info.file_path)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let file_size = if info.total_size > 0 {
+        info.total_size
+    } else {
+        disk_len
+    };
+    if file_size == 0 {
+        let _ = stream
+            .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+        return Ok(());
+    }
+
+    let (status_line, start, end) = match range_hdr {
+        Some(ref r) => match parse_range_header(r, file_size) {
+            Some((s, e)) => ("HTTP/1.1 206 Partial Content", s, e),
+            None => {
+                let msg = format!(
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    file_size
+                );
+                let _ = stream.write_all(msg.as_bytes()).await;
+                return Ok(());
+            }
+        },
+        None => ("HTTP/1.1 200 OK", 0, file_size - 1),
+    };
+
+    let content_len = end - start + 1;
+    let headers = if status_line.contains("206") {
+        format!(
+            "{}\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            status_line, start, end, file_size, content_len
+        )
+    } else {
+        format!(
+            "{}\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            status_line, content_len
+        )
+    };
+    stream
+        .write_all(headers.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    if method.eq_ignore_ascii_case("HEAD") {
+        return Ok(());
+    }
+
+    let mut file = tokio::fs::File::open(&info.file_path)
+        .await
+        .map_err(|e| e.to_string())?;
+    if start > 0 {
+        file.seek(std::io::SeekFrom::Start(start))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+
+    let mut pos = start;
+    let mut chunk_buf = vec![0u8; 256 * 1024];
+    while pos <= end {
+        let to_read = ((end - pos + 1) as usize).min(chunk_buf.len());
+        let read_n = file
+            .read(&mut chunk_buf[..to_read])
+            .await
+            .map_err(|e| e.to_string())?;
+        if read_n == 0 {
+            let is_done = direct_file_streams()
+                .lock()
+                .ok()
+                .and_then(|g| g.get(hash).map(|f| f.done))
+                .unwrap_or(true);
+            if is_done {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            continue;
+        }
+        if stream.write_all(&chunk_buf[..read_n]).await.is_err() {
             break;
         }
         pos += read_n as u64;

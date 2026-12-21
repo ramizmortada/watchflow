@@ -1,10 +1,10 @@
 import {
   BellRing,
   Clock,
-  CloudOff,
   Download,
   HardDrive,
   Loader2,
+  Search,
 } from "lucide-react";
 import type { TorrentItem } from "@/types";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -15,6 +15,7 @@ export type StorageAvailability =
   | "available"
   | "checking"
   | "upcoming"
+  /** No cached match yet; shown as "Check availability" since sources may have more. */
   | "not_available";
 
 export interface StorageStateBadgeProps {
@@ -28,7 +29,7 @@ export interface StorageStateBadgeProps {
 /**
  * Single intelligent storage-state pill for media cards.
  * Priority: In Downloads / Downloaded > On disk > Available > Notifying >
- * Checking... > Upcoming > Not available > Not on disk (unknown).
+ * Checking... > Upcoming > Check availability > Not on disk (unknown).
  */
 export function StorageStateBadge({
   onDisk,
@@ -165,18 +166,18 @@ export function StorageStateBadge({
   if (availability === "not_available") {
     return (
       <Tooltip
-        content="No downloadable release found right now — use Notify Me to be alerted if one appears"
+        content="Not confirmed yet — open the title to check all sources, or use Notify Me to be alerted when a release appears"
         side="top"
       >
         <span
           className={cn(
             base,
-            "border-white/15 bg-zinc-900/90 text-zinc-400",
+            "border-white/15 bg-zinc-900/90 text-zinc-300",
             className,
           )}
         >
-          <CloudOff className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-          Not available
+          <Search className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+          Check availability
         </span>
       </Tooltip>
     );

@@ -126,15 +126,22 @@ function providerBadge(source: string) {
   if (s === "eztv") return "border-sky-500/30 bg-sky-500/15 text-sky-300";
   if (s === "apibay") return "border-cyan-500/30 bg-cyan-500/15 text-cyan-300";
   if (s === "torznab") return "border-violet-500/30 bg-violet-500/15 text-violet-300";
+  if (s === "akwam") return "border-orange-500/30 bg-orange-500/15 text-orange-300";
+  if (s === "stremio" || s.startsWith("stremio:")) return "border-fuchsia-500/30 bg-fuchsia-500/15 text-fuchsia-300";
   return "border-amber-500/30 bg-amber-500/15 text-amber-300";
 }
 
 function providerLabel(source: string) {
+  if (source.toLowerCase().startsWith("stremio:")) {
+    return source.slice("stremio:".length).trim() || "Stremio";
+  }
   const s = source.toLowerCase();
   if (s === "yts") return "YTS";
   if (s === "eztv") return "EZTV";
   if (s === "apibay") return "APIBay";
   if (s === "torznab") return "Torznab";
+  if (s === "akwam") return "Akwam";
+  if (s === "stremio") return "Stremio";
   if (s === "qbt") return "qBittorrent";
   return source.toUpperCase();
 }
@@ -308,7 +315,7 @@ export function MediaDetailView({
   const autoSubAttemptedRef = useRef<number | null>(null);
 
   // Download options state
-  const [selectedProvider, setSelectedProvider] = useState<"all" | "yts" | "eztv" | "apibay" | "qbt" | "torznab">("all");
+  const [selectedProvider, setSelectedProvider] = useState<string>("all");
   const [selectedQuality, setSelectedQuality] = useState<string>("all");
   const [customTorrentQuery, setCustomTorrentQuery] = useState("");
   const [submittedTorrentQuery, setSubmittedTorrentQuery] = useState("");
@@ -404,6 +411,26 @@ export function MediaDetailView({
     setStreamError(null);
     setStartingStreamKey(key);
     try {
+      if (opt.direct_url) {
+        const session = await api.startDirectStream({
+          directUrl: opt.direct_url,
+          headers: opt.headers ?? null,
+          savePath: savePath.trim() ? savePath.trim() : null,
+          title: title || opt.title,
+          year,
+          mediaType,
+        });
+        if (!session.hash) {
+          await api.launchStreamPlayer(session.stream_url, null);
+          showToast("Stream ready — launched player");
+          return;
+        }
+        streamLaunchedRef.current = null;
+        setStreamStatus(null);
+        setStreamSession({ session, title: opt.title, key });
+        queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+        return;
+      }
       const session = await api.startTorrentStream({
         magnet: opt.magnet,
         savePath: savePath.trim() ? savePath.trim() : null,
@@ -556,7 +583,7 @@ export function MediaDetailView({
   );
 
   // Same storage-state badge shown on cards, so the detail page reports the
-  // same Available / Notifying / On disk / Upcoming / Not available state.
+  // same Available / Notifying / On disk / Upcoming / Check availability state.
   const offDiskAvailability = useTitleAvailability({
     tmdbId,
     mediaType,
@@ -922,6 +949,7 @@ export function MediaDetailView({
   const {
     data: baseOptions = [],
     isLoading: loadingBaseTorrents,
+    isFetching: fetchingBaseTorrents,
     isError: torrentError,
     error: torrentErrorObj,
     refetch: refetchBaseTorrents,
@@ -959,6 +987,7 @@ export function MediaDetailView({
   const {
     data: targetedOptions = [],
     isLoading: loadingTargetedTorrents,
+    isFetching: fetchingTargetedTorrents,
     refetch: refetchTargetedTorrents,
   } = useQuery({
     queryKey: [
@@ -992,9 +1021,9 @@ export function MediaDetailView({
 
   const options = useMemo(() => {
     const merged = [...baseOptions];
-    const seen = new Set(merged.map((o) => o.hash || o.magnet));
+    const seen = new Set(merged.map((o) => o.hash || o.magnet || o.direct_url || o.title));
     for (const o of targetedOptions) {
-      const k = o.hash || o.magnet;
+      const k = o.hash || o.magnet || o.direct_url || o.title;
       if (!seen.has(k)) {
         seen.add(k);
         merged.push(o);
@@ -1003,12 +1032,34 @@ export function MediaDetailView({
     return merged.sort((a, b) => b.seeds - a.seeds);
   }, [baseOptions, targetedOptions]);
 
+  // When the detail search finds downloadable options, flip the shared
+  // availability result so the badge (and cards) match what the page shows
+  // instead of keeping an older "Check availability" cached answer.
+  useEffect(() => {
+    if (
+      tmdbId === null ||
+      submittedTorrentQuery.trim() !== "" ||
+      options.length === 0
+    ) {
+      return;
+    }
+    const key = ["title-availability", mediaType, tmdbId] as const;
+    if (queryClient.getQueryData<boolean>(key) !== true) {
+      queryClient.setQueryData(key, true);
+    }
+    void api.markTitleAvailable(mediaType, tmdbId).catch(() => {});
+  }, [options.length, tmdbId, mediaType, submittedTorrentQuery, queryClient]);
+
   const loadingTorrents =
-    loadingBaseTorrents || (targetSeasonNum !== null && loadingTargetedTorrents);
+    loadingBaseTorrents ||
+    fetchingBaseTorrents ||
+    (targetSeasonNum !== null && (loadingTargetedTorrents || fetchingTargetedTorrents));
 
   const refetchTorrents = () => {
-    refetchBaseTorrents();
-    if (targetSeasonNum !== null) refetchTargetedTorrents();
+    void refetchBaseTorrents({ cancelRefetch: true });
+    if (targetSeasonNum !== null) {
+      void refetchTargetedTorrents({ cancelRefetch: true });
+    }
   };
 
   const maxTmdbSeason = useMemo(() => {
@@ -1039,7 +1090,7 @@ export function MediaDetailView({
       for (const ep of tmdbEpisodes) set.add(ep.episode_number);
     }
     for (const o of options) {
-      if (selectedProvider !== "all" && o.source.toLowerCase() !== selectedProvider) continue;
+      if (selectedProvider !== "all" && o.source !== selectedProvider) continue;
       if (torrentSeasonFilter !== "all" && o.season !== Number(torrentSeasonFilter)) continue;
       if (o.episode != null) set.add(o.episode);
     }
@@ -1050,7 +1101,7 @@ export function MediaDetailView({
     if (mediaType !== "tv") return false;
     return options.some(
       (o) =>
-        (selectedProvider === "all" || o.source.toLowerCase() === selectedProvider) &&
+        (selectedProvider === "all" || o.source === selectedProvider) &&
         (torrentSeasonFilter === "all" || o.season === Number(torrentSeasonFilter)) &&
         o.season != null &&
         o.episode == null,
@@ -1096,20 +1147,19 @@ export function MediaDetailView({
   const providerCounts = useMemo(() => {
     const counts: Record<string, number> = {
       all: seasonEpisodeFiltered.length,
-      yts: 0,
-      eztv: 0,
-      apibay: 0,
-      torznab: 0,
-      qbt: 0,
     };
     for (const o of seasonEpisodeFiltered) {
-      const s = o.source.toLowerCase();
-      if (s === "yts" || s === "eztv" || s === "apibay" || s === "torznab" || s === "qbt") {
-        counts[s] = (counts[s] ?? 0) + 1;
-      }
+      counts[o.source] = (counts[o.source] ?? 0) + 1;
     }
     return counts;
   }, [seasonEpisodeFiltered]);
+
+  const availableProviders = useMemo(() => {
+    const keys = Object.keys(providerCounts).filter(
+      (k) => k !== "all" && ((providerCounts[k] ?? 0) > 0 || selectedProvider === k),
+    );
+    return keys.sort((a, b) => (providerCounts[b] ?? 0) - (providerCounts[a] ?? 0) || a.localeCompare(b));
+  }, [providerCounts, selectedProvider]);
 
   const qualityCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1132,7 +1182,7 @@ export function MediaDetailView({
   const filteredOptions = useMemo(() => {
     let base = seasonEpisodeFiltered;
     if (selectedProvider !== "all") {
-      base = base.filter((o) => o.source.toLowerCase() === selectedProvider);
+      base = base.filter((o) => o.source === selectedProvider);
     }
     if (selectedQuality !== "all") {
       base = base.filter(
@@ -1300,6 +1350,25 @@ export function MediaDetailView({
     if (!selectedOption) return;
     const option = selectedOption;
     const targetSavePath = savePath.trim() || undefined;
+    if (option.direct_url) {
+      setSelectedOption(null);
+      setAddError(null);
+      try {
+        const outPath = await api.downloadDirectMedia({
+          directUrl: option.direct_url,
+          headers: option.headers ?? null,
+          savePath: targetSavePath ?? null,
+          title: title || option.title,
+          year,
+          mediaType,
+        });
+        queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+        showToast(`Downloading to ${outPath}`);
+      } catch (e) {
+        setAddError(e instanceof Error ? e.message : String(e));
+      }
+      return;
+    }
     const optimisticHash = (option.hash || `pending-${Date.now()}`).toLowerCase();
 
     // Optimistic update: close modal, show Active Download card, and toast immediately
@@ -1680,9 +1749,20 @@ export function MediaDetailView({
               )}
 
               {castMembers.length > 0 && (
-                <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                  <span className="font-medium text-zinc-300">Cast:</span>{" "}
-                  {castMembers.join(", ")}
+                <p className="flex flex-wrap items-center gap-1 text-xs text-[hsl(var(--muted-foreground))]">
+                  <span className="font-medium text-zinc-300">Cast:</span>
+                  {castMembers.map((member, i) => (
+                    <span key={member} className="inline-flex items-center">
+                      {i > 0 && <span className="mr-1">,</span>}
+                      <button
+                        type="button"
+                        onClick={() => onFilterByDirector(member)}
+                        className="font-medium text-zinc-200 hover:text-[hsl(var(--primary))] underline-offset-4 hover:underline cursor-pointer"
+                      >
+                        {member}
+                      </button>
+                    </span>
+                  ))}
                 </p>
               )}
 
@@ -2724,10 +2804,8 @@ export function MediaDetailView({
                   <Select
                     size="sm"
                     value={selectedProvider}
-                    onChange={(e) =>
-                      setSelectedProvider(e.target.value as "all" | "yts" | "eztv" | "apibay" | "qbt" | "torznab")
-                    }
-                    className="w-40"
+                    onChange={(e) => setSelectedProvider(e.target.value)}
+                    className="w-44"
                     icons={{
                       all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
                     }}
@@ -2735,13 +2813,11 @@ export function MediaDetailView({
                     <option value="all">
                       All Providers ({providerCounts.all ?? 0})
                     </option>
-                    {(["yts", "eztv", "apibay", "torznab", "qbt"] as const)
-                      .filter((p) => (providerCounts[p] ?? 0) > 0 || selectedProvider === p)
-                      .map((p) => (
-                        <option key={p} value={p}>
-                          {providerLabel(p)} ({providerCounts[p] ?? 0})
-                        </option>
-                      ))}
+                    {availableProviders.map((p) => (
+                      <option key={p} value={p}>
+                        {providerLabel(p)} ({providerCounts[p] ?? 0})
+                      </option>
+                    ))}
                   </Select>
 
                   {qualityCounts.length > 0 && (

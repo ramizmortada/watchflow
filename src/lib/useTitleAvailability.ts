@@ -69,8 +69,10 @@ export interface TitleAvailabilityOptions {
  * Shared download-availability check for a single title.
  * Every card and page uses this so the same title reports the same state
  * everywhere: Available > Checking > Upcoming (future release year) >
- * Not available. Returns undefined when availability is unknown (no TMDB id
- * or the check failed), so callers fall back to "Not on disk".
+ * Check availability. A cached miss (data === false) is still shown as the
+ * uncertain "Check availability" badge, because sources can add matches later.
+ * Returns undefined when availability is unknown (no TMDB id or the check
+ * failed), so callers fall back to "Not on disk".
  */
 export function useTitleAvailability({
   tmdbId,
@@ -110,6 +112,6 @@ export function useTitleAvailability({
   if (query.data === false) {
     return futureRelease ? "upcoming" : "not_available";
   }
-  // Unknown/error: never claim "Not available" without a definitive answer.
+  // Unknown/error: never claim a title is unavailable without a definitive answer.
   return futureRelease ? "upcoming" : undefined;
 }

@@ -2975,9 +2975,9 @@ export function App() {
           }}
           className={cn(
             "relative z-20 flex-1",
-            selectedId === null && tab === "library" && viewMode === "table"
+            directorTarget === null && selectedId === null && tab === "library" && viewMode === "table"
               ? "flex flex-col overflow-hidden p-6"
-              : selectedId === null && discoverDetailTarget === null && tab === "settings"
+              : directorTarget === null && selectedId === null && discoverDetailTarget === null && tab === "settings"
                 ? "flex overflow-hidden"
                 : selectedId !== null || discoverDetailTarget !== null
                   ? "overflow-y-auto scroll-gutter-stable"

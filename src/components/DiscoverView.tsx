@@ -71,6 +71,8 @@ interface SavedDiscoverFilters {
   genres: string[];
   year: string;
   sortBy: DiscoverSort;
+  language: string;
+  country: string;
 }
 
 function loadSavedDiscoverFilters(): SavedDiscoverFilters {
@@ -81,6 +83,8 @@ function loadSavedDiscoverFilters(): SavedDiscoverFilters {
     genres: [],
     year: "all",
     sortBy: "popularity.desc",
+    language: "all",
+    country: "all",
   };
   try {
     const raw = localStorage.getItem(DISCOVER_FILTERS_KEY);
@@ -99,6 +103,8 @@ function loadSavedDiscoverFilters(): SavedDiscoverFilters {
       genres: Array.isArray(p.genres) ? p.genres.filter((g) => typeof g === "string") : [],
       year: typeof p.year === "string" ? p.year : "all",
       sortBy: p.sortBy && validSorts.includes(p.sortBy) ? p.sortBy : "popularity.desc",
+      language: typeof p.language === "string" ? p.language : "all",
+      country: typeof p.country === "string" ? p.country : "all",
     };
   } catch {
     return defaults;
@@ -129,11 +135,13 @@ export function DiscoverView({
   const [selectedGenres, setSelectedGenres] = useState<string[]>(initialFilters.genres);
   const [selectedYear, setSelectedYear] = useState<string>(initialFilters.year);
   const [sortBy, setSortBy] = useState<DiscoverSort>(initialFilters.sortBy);
+  const [selectedLanguage, setSelectedLanguage] = useState<string>(initialFilters.language);
+  const [selectedCountry, setSelectedCountry] = useState<string>(initialFilters.country);
   const [page, setPage] = useState(1);
 
   useEffect(() => {
     setPage(1);
-  }, [submittedQuery, mediaType, selectedYear, selectedGenres, sortBy]);
+  }, [submittedQuery, mediaType, selectedYear, selectedGenres, sortBy, selectedLanguage, selectedCountry]);
 
   useEffect(() => {
     try {
@@ -144,12 +152,14 @@ export function DiscoverView({
         genres: selectedGenres,
         year: selectedYear,
         sortBy,
+        language: selectedLanguage,
+        country: selectedCountry,
       };
       localStorage.setItem(DISCOVER_FILTERS_KEY, JSON.stringify(payload));
     } catch {
       // ignore storage errors
     }
-  }, [mediaType, storageFilter, trackStatusFilter, selectedGenres, selectedYear, sortBy]);
+  }, [mediaType, storageFilter, trackStatusFilter, selectedGenres, selectedYear, sortBy, selectedLanguage, selectedCountry]);
   const { toast, showToast } = useToast(3500);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -176,13 +186,25 @@ export function DiscoverView({
     isLoading,
     error,
   } = useQuery({
-    queryKey: ["discover-media", submittedQuery, mediaType, page, selectedYear, selectedGenres, sortBy],
+    queryKey: [
+      "discover-media",
+      submittedQuery,
+      mediaType,
+      page,
+      selectedYear,
+      selectedGenres,
+      sortBy,
+      selectedLanguage,
+      selectedCountry,
+    ],
     queryFn: () =>
       api.discoverMedia(submittedQuery, mediaType, {
         page,
         year: selectedYear !== "all" ? selectedYear : undefined,
         genres: selectedGenres.length > 0 ? selectedGenres : undefined,
         sortBy: !submittedQuery.trim() ? sortBy : undefined,
+        language: !submittedQuery.trim() && selectedLanguage !== "all" ? selectedLanguage : undefined,
+        country: !submittedQuery.trim() && selectedCountry !== "all" ? selectedCountry : undefined,
       }),
     staleTime: 15 * 60 * 1000,
     retry: false,
@@ -354,6 +376,58 @@ export function DiscoverView({
             onChange={setSelectedYear}
             align="right"
           />
+
+          {!submittedQuery.trim() && (
+            <>
+              <Select
+                size="sm"
+                value={selectedLanguage}
+                onChange={(e) => setSelectedLanguage(e.target.value)}
+                className="w-36"
+              >
+                <option value="all">All Languages</option>
+                <option value="ar">Arabic</option>
+                <option value="en">English</option>
+                <option value="fr">French</option>
+                <option value="es">Spanish</option>
+                <option value="tr">Turkish</option>
+                <option value="ko">Korean</option>
+                <option value="ja">Japanese</option>
+                <option value="hi">Hindi</option>
+                <option value="de">German</option>
+                <option value="it">Italian</option>
+                <option value="fa">Persian</option>
+              </Select>
+
+              <Select
+                size="sm"
+                value={selectedCountry}
+                onChange={(e) => setSelectedCountry(e.target.value)}
+                className="w-36"
+              >
+                <option value="all">All Countries</option>
+                <option value="EG">Egypt</option>
+                <option value="SA">Saudi Arabia</option>
+                <option value="AE">UAE</option>
+                <option value="LB">Lebanon</option>
+                <option value="SY">Syria</option>
+                <option value="JO">Jordan</option>
+                <option value="MA">Morocco</option>
+                <option value="TN">Tunisia</option>
+                <option value="KW">Kuwait</option>
+                <option value="US">United States</option>
+                <option value="GB">United Kingdom</option>
+                <option value="FR">France</option>
+                <option value="KR">South Korea</option>
+                <option value="JP">Japan</option>
+                <option value="TR">Turkey</option>
+                <option value="IN">India</option>
+                <option value="DE">Germany</option>
+                <option value="ES">Spain</option>
+                <option value="IT">Italy</option>
+              </Select>
+            </>
+          )}
 
           {!submittedQuery.trim() && (
             <Select

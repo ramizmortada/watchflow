@@ -382,6 +382,8 @@ export const api = {
       year?: string;
       genres?: string[];
       sortBy?: string;
+      language?: string;
+      country?: string;
     },
   ) =>
     invoke<DiscoverResponse>("discover_media", {
@@ -391,6 +393,8 @@ export const api = {
       year: options?.year ?? null,
       genres: options?.genres ?? null,
       sortBy: options?.sortBy ?? null,
+      language: options?.language ?? null,
+      country: options?.country ?? null,
     }),
   searchTmdbPeople: (query: string, page?: number) =>
     invoke<TmdbPeopleResponse>("search_tmdb_people", {
@@ -426,6 +430,8 @@ export const api = {
     }>,
   ) =>
     invoke<Record<string, boolean>>("check_discover_availability", { items }),
+  markTitleAvailable: (mediaType: "movie" | "tv", tmdbId: number) =>
+    invoke<void>("mark_title_available", { mediaType, tmdbId }),
   refreshWishlistAvailability: (baselineOnly?: boolean) =>
     invoke<WantToDownloadItem[]>("refresh_wishlist_availability", {
       baselineOnly: baselineOnly ?? false,
@@ -562,6 +568,38 @@ export const api = {
       tmdbId: params.tmdbId ?? null,
       mediaType: params.mediaType ?? null,
     }),
+  startDirectStream: (params: {
+    directUrl: string;
+    headers?: Record<string, string> | null;
+    savePath?: string | null;
+    title?: string | null;
+    year?: number | null;
+    mediaType?: string | null;
+  }) =>
+    invoke<StreamSession>("start_direct_stream", {
+      directUrl: params.directUrl,
+      headers: params.headers ?? null,
+      savePath: params.savePath ?? null,
+      title: params.title ?? null,
+      year: params.year ?? null,
+      mediaType: params.mediaType ?? null,
+    }),
+  downloadDirectMedia: (params: {
+    directUrl: string;
+    headers?: Record<string, string> | null;
+    savePath?: string | null;
+    title: string;
+    year?: number | null;
+    mediaType?: string | null;
+  }) =>
+    invoke<string>("download_direct_media", {
+      directUrl: params.directUrl,
+      headers: params.headers ?? null,
+      savePath: params.savePath ?? null,
+      title: params.title,
+      year: params.year ?? null,
+      mediaType: params.mediaType ?? null,
+    }),
   getStreamBufferStatus: (hash: string) =>
     invoke<StreamBufferStatus>("get_stream_buffer_status", { hash }),
   streamExistingTorrent: (
@@ -598,6 +636,8 @@ export const api = {
     }),
   openDefaultAppsSettings: () => invoke<void>("open_default_apps_settings"),
   testTorznabConnection: () => invoke<string>("test_torznab_connection"),
+  testStremioAddon: (manifestUrl: string) =>
+    invoke<import("../types").StremioAddonConfig>("test_stremio_addon", { manifestUrl }),
   prepareForUpdate: (quitting: boolean) =>
     invoke<void>("prepare_for_update", { quitting }),
   listProfiles: () => invoke<import("@/types").ProfilesManifest>("list_profiles"),

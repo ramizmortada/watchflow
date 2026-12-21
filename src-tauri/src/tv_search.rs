@@ -183,6 +183,8 @@ async fn search_eztv_on_mirror(
                 season,
                 episode,
                 source: "eztv".to_string(),
+                direct_url: None,
+                headers: None,
             }
         })
         .collect();
