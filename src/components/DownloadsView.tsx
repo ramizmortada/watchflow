@@ -13,9 +13,10 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   AppWindow,
   ArrowUpDown,
-  Bell,
-  BellOff,
   Check,
+  Gauge,
+  Turtle,
+  Zap,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
@@ -52,6 +53,7 @@ import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { PaginationBar } from "@/components/ui/pagination-bar";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
+import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { TrackStatusIconBadge } from "@/components/ui/tier-badge";
 import { mediaFromLibraryItem } from "@/components/MediaCard";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
@@ -68,6 +70,9 @@ import { cn, formatBytes, formatDuration, isTorrentPaused } from "@/lib/utils";
 
 interface DownloadsViewProps {
   mediaType?: "all" | "movie" | "tv";
+  /** Download type filter controlled by the main header. */
+  typeFilter?: MediaTypeFilter;
+  onTypeFilterChange?: (value: MediaTypeFilter) => void;
   searchText: string;
   onSearchChange?: (q: string) => void;
   onOpenSettings: () => void;
@@ -272,11 +277,12 @@ class DownloadsErrorBoundary extends Component<
   }
 }
 
-export function DownloadsView({ mediaType = "all", searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenDiscoverDetail, onOpenYts, onOpenDirector }: DownloadsViewProps) {
+export function DownloadsView({ mediaType = "all", typeFilter, searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenDiscoverDetail, onOpenYts, onOpenDirector }: DownloadsViewProps) {
   return (
     <DownloadsErrorBoundary>
       <DownloadsViewInner
         mediaType={mediaType}
+        typeFilter={typeFilter}
         searchText={searchText}
         onSearchChange={onSearchChange}
         onOpenSettings={onOpenSettings}
@@ -289,11 +295,16 @@ export function DownloadsView({ mediaType = "all", searchText, onSearchChange, o
   );
 }
 
-function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenDiscoverDetail, onOpenYts, onOpenDirector }: DownloadsViewProps) {
+function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenDiscoverDetail, onOpenYts, onOpenDirector }: DownloadsViewProps) {
   const queryClient = useQueryClient();
   const [initialFilters] = useState<SavedDownloadsFilters>(() => loadSavedDownloadsFilters());
   const [stateFilter, setStateFilter] = useState<StateFilter>(initialFilters.stateFilter);
-  const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>(initialFilters.mediaTypeFilter);
+  const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>(
+    typeFilter ?? initialFilters.mediaTypeFilter,
+  );
+  useEffect(() => {
+    if (typeFilter) setMediaTypeFilter(typeFilter);
+  }, [typeFilter]);
   const [selectedGenres, setSelectedGenres] = useState<string[]>(initialFilters.genres);
   const [selectedYear, setSelectedYear] = useState<string>(initialFilters.year);
   const [sortBy, setSortBy] = useState<SortOption>(initialFilters.sortBy);
@@ -584,7 +595,6 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
   const ctxLibraryItem = ctxMenu
     ? libraryItemForTorrent(ctxMenu.item)
     : undefined;
-  const ctxWantToWatch = Boolean(ctxLibraryItem?.want_to_watch);
 
   const ctxMenuRef = useRef<HTMLDivElement>(null);
   const [ctxMenuPos, setCtxMenuPos] = useState<{
@@ -613,21 +623,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
       }
     }
     setCtxMenuPos({ left: Math.max(margin, left), top: Math.max(margin, top) });
-  }, [ctxMenu, ctxWantToWatch, selectedHashes, selectionMode]);
-
-  async function handleToggleTorrentWantToWatch(item: TorrentItem) {
-    const libItem = libraryItemForTorrent(item);
-    if (!libItem) return;
-    try {
-      await api.toggleWantToWatch(libItem.id);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["media-list"] }),
-        queryClient.invalidateQueries({ queryKey: ["want-to-download"] }),
-      ]);
-    } catch (err) {
-      setActionError(String(err));
-    }
-  }
+  }, [ctxMenu, selectedHashes, selectionMode]);
 
   // Delete confirmation dialog
   const [deleteTarget, setDeleteTarget] = useState<TorrentItem | null>(null);
@@ -813,6 +809,33 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
       setActionError(String(err));
     }
   }
+
+  const selectionOverlayOpen =
+    bulkDeleteOpen ||
+    locationTargets.length > 0 ||
+    !!deleteTarget ||
+    !!fixTarget ||
+    !!streamSession;
+
+  // Clicking anywhere outside the download cards clears the selection and exits select mode.
+  useEffect(() => {
+    if (!selectionMode) return;
+    function handlePointerDown(e: PointerEvent) {
+      if (selectionOverlayOpen) return;
+      const target = e.target as Element | null;
+      if (!target || typeof target.closest !== "function") return;
+      if (
+        target.closest(
+          "[data-download-card], [data-selection-bar], [data-download-menu], [role='dialog'], [role='menu'], [role='tooltip'], [data-radix-popper-content-wrapper]",
+        )
+      ) {
+        return;
+      }
+      clearSelection();
+    }
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    return () => document.removeEventListener("pointerdown", handlePointerDown, true);
+  }, [selectionMode, selectionOverlayOpen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1142,16 +1165,6 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
     completed: statusPool.filter((t) => matchesStatus(t, "completed")).length,
   };
 
-  const typePool = torrents.filter((t) => matchesFacetFilters(t, "type"));
-  const mediaTypeCounts = {
-    everything: typePool.length,
-    movie: typePool.filter((t) => matchesType(t, "movie")).length,
-    tv: typePool.filter((t) => matchesType(t, "tv")).length,
-    game: typePool.filter((t) => matchesType(t, "game")).length,
-    program: typePool.filter((t) => matchesType(t, "program")).length,
-    other: typePool.filter((t) => matchesType(t, "other")).length,
-  };
-
   const genrePool = torrents.filter((t) => matchesFacetFilters(t, "genre"));
   const genreOptions = Array.from(
     genrePool
@@ -1281,6 +1294,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
       {/* Floating Multi-Action Bar */}
       {selectionMode && (
         <div
+          data-selection-bar
           onClick={(e) => e.stopPropagation()}
           className="fixed bottom-5 left-1/2 z-40 flex max-w-[95vw] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 overflow-visible whitespace-nowrap rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 py-2 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
         >
@@ -1438,28 +1452,6 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                 <option value="completed">Completed ({statusCounts.completed})</option>
               </Select>
 
-              <Select
-                size="sm"
-                value={mediaTypeFilter}
-                onChange={(e) => setMediaTypeFilter(e.target.value as MediaTypeFilter)}
-                className="w-36"
-                icons={{
-                  everything: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-                  movie: <Film className="h-3.5 w-3.5 text-amber-400" />,
-                  tv: <Tv className="h-3.5 w-3.5 text-sky-400" />,
-                  game: <Gamepad2 className="h-3.5 w-3.5 text-violet-400" />,
-                  program: <AppWindow className="h-3.5 w-3.5 text-zinc-400" />,
-                  other: <FolderOpen className="h-3.5 w-3.5 text-amber-400" />,
-                }}
-              >
-                <option value="everything">All Types ({mediaTypeCounts.everything})</option>
-                <option value="movie">Movies ({mediaTypeCounts.movie})</option>
-                <option value="tv">TV Shows ({mediaTypeCounts.tv})</option>
-                <option value="game">Games ({mediaTypeCounts.game})</option>
-                <option value="program">Programs ({mediaTypeCounts.program})</option>
-                <option value="other">Others ({mediaTypeCounts.other})</option>
-              </Select>
-
               <GenreMultiSelect
                 selected={selectedGenres}
                 onChange={setSelectedGenres}
@@ -1498,60 +1490,56 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
             </div>
             <div className="flex items-center gap-1.5">
               {!isQbt && appSettings && (
-                <div className="inline-flex h-8 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
-                  {(
+                <SegmentedTabs
+                  iconOnly
+                  ariaLabel="Download speed limit"
+                  className="h-8"
+                  value={(appSettings.speed_profile || "high") as "low" | "medium" | "high"}
+                  onChange={async (id) => {
+                    const label =
+                      id === "low" ? "Low" : id === "medium" ? "Med" : "High";
+                    try {
+                      const updated = await api.setSpeedProfile(id);
+                      queryClient.setQueryData(["settings"], updated);
+                      showToast(`Speed limit set to ${label}`);
+                    } catch (err) {
+                      setActionError(String(err));
+                    }
+                  }}
+                  items={(
                     [
                       {
                         id: "low",
                         label: "Low",
+                        Icon: Turtle,
                         dl: appSettings.speed_low_dl_kbps ?? 256,
                         ul: appSettings.speed_low_ul_kbps ?? 256,
                       },
                       {
                         id: "medium",
                         label: "Med",
+                        Icon: Gauge,
                         dl: appSettings.speed_medium_dl_kbps ?? 2048,
                         ul: appSettings.speed_medium_ul_kbps ?? 2048,
                       },
                       {
                         id: "high",
                         label: "High",
+                        Icon: Zap,
                         dl: 0,
                         ul: 0,
                       },
                     ] as const
-                  ).map(({ id, label, dl, ul }) => {
-                    const active = (appSettings.speed_profile || "high") === id;
-                    const tip =
+                  ).map(({ id, label, Icon, dl, ul }) => ({
+                    id,
+                    label,
+                    Icon,
+                    title:
                       dl === 0 && ul === 0
                         ? `${label}: Unlimited speed`
-                        : `${label}: ${dl === 0 ? "∞" : `${dl} KB/s`} ↓ · ${ul === 0 ? "∞" : `${ul} KB/s`} ↑`;
-                    return (
-                      <Tooltip key={id} content={tip} side="bottom">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const updated = await api.setSpeedProfile(id);
-                              queryClient.setQueryData(["settings"], updated);
-                              showToast(`Speed limit set to ${label}`);
-                            } catch (err) {
-                              setActionError(String(err));
-                            }
-                          }}
-                          className={cn(
-                            "h-7 rounded-md px-2 text-[11px] font-medium transition-colors duration-150 cursor-pointer",
-                            active
-                              ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                              : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-                          )}
-                        >
-                          {label}
-                        </button>
-                      </Tooltip>
-                    );
-                  })}
-                </div>
+                        : `${label}: ${dl === 0 ? "∞" : `${dl} KB/s`} down · ${ul === 0 ? "∞" : `${ul} KB/s`} up`,
+                  }))}
+                />
               )}
               <div className="inline-flex h-8 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
                 {(
@@ -1781,6 +1769,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                     return (
                       <tr
                         key={item.hash}
+                        data-download-card
                         onClick={() => {
                           if (selectionMode) {
                             toggleSelectHash(item.hash);
@@ -2000,6 +1989,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                 return (
                   <div
                     key={item.hash}
+                    data-download-card
                     onContextMenu={(e) => {
                       e.preventDefault();
                       setCtxMenu({ x: e.clientX, y: e.clientY, item });
@@ -2860,6 +2850,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
       {ctxMenu && (
         <div
           ref={ctxMenuRef}
+          data-download-menu
           onClick={(e) => e.stopPropagation()}
           style={{
             left: ctxMenuPos?.left ?? ctxMenu.x,
@@ -3044,40 +3035,17 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
             <span>Set Location…</span>
           </button>
 
-          {ctxLibraryItem && (
+          {ctxOtherVersions > 0 && (
             <>
               <div className="my-1 border-t border-[hsl(var(--border))]" />
-              <button
-                type="button"
-                onClick={() => {
-                  const target = ctxMenu.item;
-                  setCtxMenu(null);
-                  void handleToggleTorrentWantToWatch(target);
-                }}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer",
-                  ctxWantToWatch ? "text-amber-300" : undefined,
-                )}
-              >
-                {ctxWantToWatch ? (
-                  <BellOff className="h-3.5 w-3.5" />
-                ) : (
-                  <Bell className="h-3.5 w-3.5" />
-                )}
+              <div className="flex items-center gap-2 px-2.5 py-1 text-[10px] text-[hsl(var(--muted-foreground))]">
+                <Layers className="h-3 w-3 shrink-0" />
                 <span>
-                  {ctxWantToWatch ? "Remove Want to Watch" : "Want to Watch"}
+                  {ctxOtherVersions} other{" "}
+                  {ctxOtherVersions === 1 ? "download" : "downloads"} for this
+                  title
                 </span>
-              </button>
-              {ctxOtherVersions > 0 && (
-                <div className="flex items-center gap-2 px-2.5 py-1 text-[10px] text-[hsl(var(--muted-foreground))]">
-                  <Layers className="h-3 w-3 shrink-0" />
-                  <span>
-                    {ctxOtherVersions} other{" "}
-                    {ctxOtherVersions === 1 ? "download" : "downloads"} for this
-                    title
-                  </span>
-                </div>
-              )}
+              </div>
             </>
           )}
 
@@ -3099,39 +3067,32 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
           <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
             Set Type
           </div>
-          {(
-            [
-              { id: "movie", label: "Movie", Icon: Film, color: "text-amber-400" },
-              { id: "tv", label: "TV Show", Icon: Tv, color: "text-sky-400" },
-              { id: "game", label: "Game", Icon: Gamepad2, color: "text-violet-400" },
-              { id: "program", label: "Program", Icon: AppWindow, color: "text-zinc-300" },
-              { id: "other", label: "Other", Icon: FolderOpen, color: "text-amber-400" },
-            ] as const
-          ).map(({ id, label, Icon, color }) => {
-            const current = ctxMenu.item.is_media
-              ? ctxMenu.item.media_type === "tv"
-                ? "tv"
-                : "movie"
-              : ctxMenu.item.media_type === "game"
-                ? "game"
-                : ctxMenu.item.media_type === "other"
-                  ? "other"
-                  : "program";
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => handleSetTorrentType(ctxMenu.item, id)}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
-              >
-                <span className="flex items-center gap-2">
-                  <Icon className={cn("h-3.5 w-3.5", color)} />
-                  <span>{label}</span>
-                </span>
-                {current === id && <Check className="h-3.5 w-3.5 text-emerald-400" />}
-              </button>
-            );
-          })}
+          <div className="px-1.5 pb-1">
+            <SegmentedTabs
+              fullWidth
+              iconOnly
+              ariaLabel="Set Type"
+              value={
+                ctxMenu.item.is_media
+                  ? ctxMenu.item.media_type === "tv"
+                    ? "tv"
+                    : "movie"
+                  : ctxMenu.item.media_type === "game"
+                    ? "game"
+                    : ctxMenu.item.media_type === "other"
+                      ? "other"
+                      : "program"
+              }
+              onChange={(id) => handleSetTorrentType(ctxMenu.item, id)}
+              items={[
+                { id: "movie", label: "Movie", Icon: Film },
+                { id: "tv", label: "TV Show", Icon: Tv },
+                { id: "game", label: "Game", Icon: Gamepad2 },
+                { id: "program", label: "Program", Icon: AppWindow },
+                { id: "other", label: "Other", Icon: FolderOpen },
+              ]}
+            />
+          </div>
 
           <div className="my-1 border-t border-[hsl(var(--border))]" />
           <button

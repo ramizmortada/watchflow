@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
+  AppWindow,
   BarChart3,
   Bell,
   Bookmark,
@@ -28,8 +29,11 @@ import {
   Film,
   Flame,
   FolderCheck,
+  FolderOpen,
   FolderPlus,
+  Gamepad2,
   Home as HomeIcon,
+  Layers,
   LayoutGrid,
   Library,
   ListPlus,
@@ -44,7 +48,7 @@ import {
   RotateCcw,
   Search,
   Settings,
-  Shuffle,
+  Dices,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -94,7 +98,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Toast, useToast } from "@/components/ui/toast";
 import { collectVisibleAvailabilityTargets } from "@/lib/visibleAvailability";
@@ -278,6 +281,37 @@ type NavEntry = {
   scrollTop?: number;
 };
 
+type DownloadsTypeFilter =
+  | "everything"
+  | "movie"
+  | "tv"
+  | "game"
+  | "program"
+  | "other";
+
+const DOWNLOADS_TYPE_FILTERS: readonly DownloadsTypeFilter[] = [
+  "everything",
+  "movie",
+  "tv",
+  "game",
+  "program",
+  "other",
+];
+
+function loadDownloadsTypeFilter(): DownloadsTypeFilter {
+  try {
+    const raw = localStorage.getItem("watchflow_downloads_filters");
+    if (!raw) return "everything";
+    const v = (JSON.parse(raw) as { mediaTypeFilter?: unknown }).mediaTypeFilter;
+    if (typeof v === "string" && (DOWNLOADS_TYPE_FILTERS as readonly string[]).includes(v)) {
+      return v as DownloadsTypeFilter;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "everything";
+}
+
 const LAST_PAGE_KEY = "watchflow_last_page_v1";
 
 function loadLastPage(fallbackTab: NavTab): NavEntry {
@@ -378,6 +412,9 @@ export function App() {
     titleLabel?: string;
   } | null>(null);
   const [downloadsSearch, setDownloadsSearch] = useState("");
+  const [downloadsTypeFilter, setDownloadsTypeFilter] = useState<DownloadsTypeFilter>(
+    loadDownloadsTypeFilter,
+  );
   const [wishlistSearch, setWishlistSearch] = useState("");
   const [discoverQuery, setDiscoverQuery] = useState("");
   const [discoverSubmitted, setDiscoverSubmitted] = useState("");
@@ -588,7 +625,6 @@ export function App() {
       // ignore
     }
   }, [sidebarSections]);
-  const [categorizingMoods, setCategorizingMoods] = useState(false);
   const [sortBy, setSortBy] = useState<`${SortField}:${SortDirection}`>(initialFilters.sortBy);
 
   useEffect(() => {
@@ -1418,27 +1454,6 @@ export function App() {
     setCountryFilter("all");
     if (showInlineStatusFilter) {
       setMoodWatchStatus("all");
-    }
-  }
-
-  async function handleAutoCategorizeMoods() {
-    if (categorizingMoods) return;
-    setCategorizingMoods(true);
-    try {
-      const res = await api.autoCategorizeMoods();
-      await refreshAllLists();
-      setScanProgress({
-        stage: "done",
-        message:
-          res.categorized > 0
-            ? `Auto-categorized ${res.categorized} title${res.categorized === 1 ? "" : "s"} (${res.remaining} uncategorized)`
-            : `No new matches found (${res.remaining} uncategorized)`,
-        current: res.categorized,
-        total: res.categorized + res.remaining,
-      });
-      setTimeout(() => setScanProgress(null), 4000);
-    } finally {
-      setCategorizingMoods(false);
     }
   }
 
@@ -2747,23 +2762,88 @@ export function App() {
             </div>
             {selectedId === null &&
               !discoverDetailTarget &&
+              directorTarget === null &&
+              tab === "downloads" && (
+                <div
+                  role="group"
+                  aria-label="Download type"
+                  className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1"
+                >
+                  {(
+                    [
+                      { id: "everything", label: "All Types", Icon: Layers, color: "text-[hsl(var(--muted-foreground))]" },
+                      { id: "movie", label: "Movies", Icon: Film, color: "text-amber-400" },
+                      { id: "tv", label: "TV Shows", Icon: Tv, color: "text-sky-400" },
+                      { id: "game", label: "Games", Icon: Gamepad2, color: "text-violet-400" },
+                      { id: "program", label: "Programs", Icon: AppWindow, color: "text-zinc-300" },
+                      { id: "other", label: "Others", Icon: FolderOpen, color: "text-amber-400" },
+                    ] as const
+                  ).map(({ id, label, Icon, color }) => {
+                    const active = downloadsTypeFilter === id;
+                    return (
+                      <Tooltip key={id} content={label} side="bottom">
+                        <button
+                          type="button"
+                          title={label}
+                          aria-label={label}
+                          aria-pressed={active}
+                          onClick={() => setDownloadsTypeFilter(id)}
+                          className={cn(
+                            "inline-flex h-7 w-8 items-center justify-center rounded-md transition-colors duration-150 cursor-pointer",
+                            active
+                              ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] shadow-sm"
+                              : "hover:bg-[hsl(var(--accent))]/50",
+                          )}
+                        >
+                          <Icon className={cn("h-3.5 w-3.5", color)} strokeWidth={1.5} />
+                        </button>
+                      </Tooltip>
+                    );
+                  })}
+                </div>
+              )}
+            {selectedId === null &&
+              !discoverDetailTarget &&
               tab !== "home" &&
               tab !== "directors" &&
               directorTarget === null &&
               tab !== "settings" &&
               tab !== "downloads" &&
               !(tab === "library" && watchStatus === "all" && mood === "all") && (
-                <SegmentedTabs
-                  ariaLabel="Media type"
-                  value={mediaTypeFilter}
-                  onChange={setMediaTypeFilter}
-                  className="shrink-0"
-                  items={[
-                    { id: "all", label: "All", Icon: Library },
-                    { id: "movie", label: "Movies", Icon: Film },
-                    { id: "tv", label: "Shows", Icon: Tv },
-                  ]}
-                />
+                <div
+                  role="group"
+                  aria-label="Media type"
+                  className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1"
+                >
+                  {(
+                    [
+                      { id: "all", label: "All", Icon: Library },
+                      { id: "movie", label: "Movies", Icon: Film },
+                      { id: "tv", label: "Shows", Icon: Tv },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const active = mediaTypeFilter === id;
+                    return (
+                      <Tooltip key={id} content={label} side="bottom">
+                        <button
+                          type="button"
+                          title={label}
+                          aria-label={label}
+                          aria-pressed={active}
+                          onClick={() => setMediaTypeFilter(id)}
+                          className={cn(
+                            "inline-flex h-7 w-8 items-center justify-center rounded-md transition-colors duration-150 cursor-pointer",
+                            active
+                              ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] shadow-sm"
+                              : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                          )}
+                        >
+                          <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        </button>
+                      </Tooltip>
+                    );
+                  })}
+                </div>
               )}
             {selectedId === null && discoverDetailTarget === null && directorTarget !== null && (
               <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
@@ -2825,41 +2905,10 @@ export function App() {
             </Tooltip>
             {filteredItems.length > 0 && tab !== "settings" && (
               <Button variant="outline" onClick={handleRandomPick}>
-                <Shuffle className="h-4 w-4" strokeWidth={1.5} />
+                <Dices className="h-4 w-4" strokeWidth={1.5} />
                 Pick Something
               </Button>
             )}
-            {(moodCounts.uncategorized > 0 || mood !== "all") && (
-              <Tooltip
-                content="Auto-categorize unlocked titles using genre and TMDB keyword rules"
-                side="bottom"
-              >
-                <Button
-                  variant={mood === "uncategorized" ? "secondary" : "outline"}
-                  disabled={categorizingMoods}
-                  onClick={handleAutoCategorizeMoods}
-                >
-                  {categorizingMoods ? (
-                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
-                  ) : (
-                    <Sparkles className="h-4 w-4" strokeWidth={1.5} />
-                  )}
-                  Auto-Categorize
-                </Button>
-              </Tooltip>
-            )}
-            <Button
-              variant="secondary"
-              onClick={() => handleScan()}
-              disabled={scanning}
-            >
-              {scanning ? (
-                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
-              ) : (
-                <RefreshCw className="h-4 w-4" strokeWidth={1.5} />
-              )}
-              {scanning ? "Scanning" : "Scan"}
-            </Button>
             <div ref={notifRef} className="relative">
               <Tooltip content="Release Notifications" side="bottom">
                 <Button
@@ -3197,6 +3246,8 @@ export function App() {
           ) : tab === "downloads" ? (
             <DownloadsView
               mediaType={mediaTypeFilter}
+              typeFilter={downloadsTypeFilter}
+              onTypeFilterChange={setDownloadsTypeFilter}
               searchText={downloadsSearch}
               onSearchChange={setDownloadsSearch}
               onOpenSettings={() => {
