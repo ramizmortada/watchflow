@@ -1095,7 +1095,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
   );
 
   return (
-    <div className="space-y-5 pb-12">
+    <div className="space-y-5">
       <Toast message={toast} />
 
       {/* Floating Multi-Action Bar */}

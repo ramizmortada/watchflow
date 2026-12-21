@@ -399,7 +399,8 @@ export interface MediaQuery {
   resolution?: string;
   folder_id?: number;
   library_presence?: "all" | "in_library" | "not_in_library" | "untracked";
-  track_status?: "all" | TrackStatus;
+  /** "revisit" is a derived status (completed + want_to_watch). */
+  track_status?: "all" | TrackStatus | "revisit";
   want_to_watch?: boolean;
   planned_priority?: "all" | PlannedPriority;
   is_favorite?: boolean;

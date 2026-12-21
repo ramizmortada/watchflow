@@ -27,6 +27,7 @@ import { StatusFilterSelect } from "@/components/ui/status-filter-select";
 import { Toast, useToast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
+import { matchesStatusFilter } from "@/lib/mediaStatus";
 import { cn } from "@/lib/utils";
 
 type DirectorFilmographySort =
@@ -186,17 +187,7 @@ export function DirectorView({
       if (storageFilter === "downloads" && !dl) return false;
       if (storageFilter === "wishlist" && !i.in_wishlist) return false;
 
-      if (trackStatusFilter !== "all") {
-        const ts = i.track_status ?? "none";
-        const isPlanned = ts === "planned" || Boolean(i.want_to_watch);
-        if (trackStatusFilter === "planned") {
-          if (!isPlanned) return false;
-        } else if (trackStatusFilter === "untracked") {
-          if (ts !== "none" || i.want_to_watch || i.tier) return false;
-        } else if (ts !== trackStatusFilter) {
-          return false;
-        }
-      }
+      if (!matchesStatusFilter(i, trackStatusFilter)) return false;
 
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
@@ -317,7 +308,7 @@ export function DirectorView({
   }
 
   return (
-    <div className="space-y-6 pb-12">
+    <div className="space-y-6">
       <Toast message={toast} />
 
       {/* Director Hero */}

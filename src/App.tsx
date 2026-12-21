@@ -60,7 +60,12 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import { isItemUntracked } from "@/lib/mediaStatus";
+import {
+  isItemUntracked,
+  isPlannedItem,
+  isRevisitItem,
+  matchesStatusFilter,
+} from "@/lib/mediaStatus";
 import { PlannedPriorityIcon, TierFilterSelect, TierIcon } from "@/components/ui/tier-badge";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import {
@@ -97,6 +102,7 @@ import { PaginationBar } from "@/components/ui/pagination-bar";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
+import { FacetCombobox } from "@/components/ui/facet-combobox";
 import {
   StorageFilterSelect,
   type StorageFilter,
@@ -654,6 +660,8 @@ export function App() {
       effectiveWatchStatus === "watching"
     ) {
       trackStatusFilter = "in_progress";
+    } else if (effectiveWatchStatus === "revisit") {
+      trackStatusFilter = "revisit";
     } else if (
       effectiveWatchStatus === "completed" ||
       effectiveWatchStatus === "watched"
@@ -910,6 +918,13 @@ export function App() {
 
   const filteredItems = useMemo(() => {
     const searchLc = activeQuery.search?.trim().toLowerCase();
+    // Priority views (Up Next / High / Someday) include completed titles queued
+    // for a revisit, matching the sidebar priority counts.
+    const includeRevisitInPlanned = Boolean(
+      activeQuery.track_status === "planned" &&
+        activeQuery.planned_priority &&
+        activeQuery.planned_priority !== "all",
+    );
     return allItems.filter((item) => {
       if (
         activeQuery.media_type &&
@@ -923,12 +938,12 @@ export function App() {
         if (activeQuery.library_presence === "not_in_library" && item.file_count > 0) return false;
         if (activeQuery.library_presence === "untracked" && !isItemUntracked(item)) return false;
       }
-      if (activeQuery.track_status && activeQuery.track_status !== "all") {
-        if (activeQuery.track_status === "planned") {
-          if (item.track_status !== "planned" && !item.want_to_watch) return false;
-        } else if (item.track_status !== activeQuery.track_status) {
-          return false;
-        }
+      if (
+        activeQuery.track_status &&
+        activeQuery.track_status !== "all" &&
+        !matchesStatusFilter(item, activeQuery.track_status, { includeRevisitInPlanned })
+      ) {
+        return false;
       }
       if (activeQuery.planned_priority && activeQuery.planned_priority !== "all") {
         const effective = item.planned_priority ?? "normal";
@@ -1019,10 +1034,16 @@ export function App() {
         return false;
       }
       if (activeQuery.track_status) {
-        const ts = item.track_status ?? "none";
-        if (activeQuery.track_status === "planned") {
-          if (ts !== "planned" && !item.want_to_watch) return false;
-        } else if (ts !== activeQuery.track_status) {
+        const includeRevisitInPlanned = Boolean(
+          activeQuery.track_status === "planned" &&
+            activeQuery.planned_priority &&
+            activeQuery.planned_priority !== "all",
+        );
+        if (
+          !matchesStatusFilter(item, activeQuery.track_status, {
+            includeRevisitInPlanned,
+          })
+        ) {
           return false;
         }
       }
@@ -1291,6 +1312,7 @@ export function App() {
       favorites: 0,
       in_progress: 0,
       completed: 0,
+      revisit: 0,
       on_hold: 0,
       dropped: 0,
       untracked: 0,
@@ -1301,10 +1323,11 @@ export function App() {
       }
       counts.all += 1;
       const ts = item.track_status ?? "none";
-      if (ts === "planned" || item.want_to_watch) counts.planned += 1;
+      if (isPlannedItem(item)) counts.planned += 1;
       if (item.is_favorite || item.tier === "favorite") counts.favorites += 1;
       if (ts === "in_progress") counts.in_progress += 1;
-      if (ts === "completed") counts.completed += 1;
+      if (isRevisitItem(item)) counts.revisit += 1;
+      else if (ts === "completed") counts.completed += 1;
       if (ts === "on_hold") counts.on_hold += 1;
       if (ts === "dropped") counts.dropped += 1;
       if (isItemUntracked(item)) counts.untracked += 1;
@@ -1619,23 +1642,33 @@ export function App() {
     }
   }
 
-  async function handleBulkTrackStatus(status: TrackStatus) {
+  async function handleBulkTrackStatus(status: TrackStatus | "revisit") {
     const ids = Array.from(selectedIds);
     if (bulkBusy || ids.length === 0) return;
     setBulkBusy(true);
     try {
-      await runBulkInChunks(ids, (id) => api.setMediaStatus(id, status));
+      await runBulkInChunks(ids, (id) => {
+        if (status === "revisit") {
+          return api.setMediaStatus(id, "completed", { wantToWatch: true });
+        }
+        if (status === "completed") {
+          return api.setMediaStatus(id, "completed", { wantToWatch: false });
+        }
+        return api.setMediaStatus(id, status);
+      });
       await refreshAllLists();
       const label =
         status === "in_progress"
-          ? "Watching"
+          ? "Active"
           : status === "completed"
             ? "Completed"
-            : status === "on_hold"
-              ? "On Hold"
-              : status === "dropped"
-                ? "Dropped"
-                : "Cleared status";
+            : status === "revisit"
+              ? "Revisit"
+              : status === "on_hold"
+                ? "On Hold"
+                : status === "dropped"
+                  ? "Dropped"
+                  : "Cleared status";
       showBulkFeedback(`${label} for ${ids.length} title(s)`, ids.length);
     } catch (err) {
       showBulkFeedback(String(err), ids.length, true);
@@ -2384,8 +2417,9 @@ export function App() {
                 {(
                   [
                     { id: "planned", label: "Planned", Icon: Bookmark, color: "text-amber-400" },
-                    { id: "in_progress", label: "Watching", Icon: Play, color: "text-sky-400" },
+                    { id: "in_progress", label: "Active", Icon: Play, color: "text-sky-400" },
                     { id: "completed", label: "Completed", Icon: CheckCheck, color: "text-[#4cc38a]" },
+                    { id: "revisit", label: "Revisit", Icon: RotateCcw, color: "text-teal-400" },
                     { id: "on_hold", label: "On Hold", Icon: PauseCircle, color: "text-violet-400" },
                     { id: "dropped", label: "Dropped", Icon: XCircle, color: "text-rose-400/80" },
                     { id: "untracked", label: "Untracked", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
@@ -3461,7 +3495,7 @@ export function App() {
               className={cn(
                 viewMode === "table"
                   ? "flex min-h-0 flex-1 flex-col gap-3"
-                  : "space-y-5 pb-12",
+                  : "space-y-5",
               )}
             >
               <div
@@ -3595,32 +3629,25 @@ export function App() {
                       onChange={setYear}
                       availableYears={filterOptions.years}
                     />
-                    <Select
-                      size="sm"
+                    <FacetCombobox
                       value={languageFilter}
-                      onChange={(e) => setLanguageFilter(e.target.value)}
+                      onChange={setLanguageFilter}
+                      options={languageSelectOptions}
+                      allLabel="All Languages"
+                      searchPlaceholder="Search languages..."
+                      popoverClassName="w-56"
                       className="w-32"
-                    >
-                      <option value="all">All Languages</option>
-                      {languageSelectOptions.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </Select>
-                    <Select
-                      size="sm"
+                    />
+                    <FacetCombobox
                       value={countryFilter}
-                      onChange={(e) => setCountryFilter(e.target.value)}
-                      className="w-32"
-                    >
-                      <option value="all">All Countries</option>
-                      {countrySelectOptions.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </Select>
+                      onChange={setCountryFilter}
+                      options={countrySelectOptions}
+                      allLabel="All Countries"
+                      searchPlaceholder="Search countries..."
+                      showFlags
+                      popoverClassName="w-64"
+                      className="w-36"
+                    />
                   </div>
 
                   <Select
@@ -3642,6 +3669,7 @@ export function App() {
                     <option value="director:desc">Director (Zâ€“A)</option>
                     {(effectiveWatchStatus === "to_watch" ||
                       effectiveWatchStatus === "planned" ||
+                      effectiveWatchStatus === "revisit" ||
                       effectiveWatchStatus.startsWith("prio_")) && (
                       <option value="planned_priority:asc">Priority (Up Next First)</option>
                     )}
@@ -3762,35 +3790,30 @@ export function App() {
                               <span className="text-xs text-[hsl(var(--muted-foreground))]">
                                 Language
                               </span>
-                              <Select
-                                size="sm"
+                              <FacetCombobox
                                 value={languageFilter}
-                                onChange={(e) => setLanguageFilter(e.target.value)}
+                                onChange={setLanguageFilter}
+                                options={languageSelectOptions}
+                                allLabel="All Languages"
+                                searchPlaceholder="Search languages..."
+                                align="right"
                                 className="w-full"
-                              >
-                                <option value="all">All Languages</option>
-                                {languageSelectOptions.map((o) => (
-                                  <option key={o.value} value={o.value}>
-                                    {o.label}
-                                  </option>
-                                ))}
-                              </Select>
+                                popoverClassName="w-60"
+                              />
                               <span className="text-xs text-[hsl(var(--muted-foreground))]">
                                 Country
                               </span>
-                              <Select
-                                size="sm"
+                              <FacetCombobox
                                 value={countryFilter}
-                                onChange={(e) => setCountryFilter(e.target.value)}
+                                onChange={setCountryFilter}
+                                options={countrySelectOptions}
+                                allLabel="All Countries"
+                                searchPlaceholder="Search countries..."
+                                showFlags
+                                align="right"
                                 className="w-full"
-                              >
-                                <option value="all">All Countries</option>
-                                {countrySelectOptions.map((o) => (
-                                  <option key={o.value} value={o.value}>
-                                    {o.label}
-                                  </option>
-                                ))}
-                              </Select>
+                                popoverClassName="w-64"
+                              />
                             </div>
                           </div>
                         )}
@@ -4360,6 +4383,7 @@ export function App() {
                   placeholder: <Plus className="h-3.5 w-3.5 text-[hsl(var(--foreground))]" strokeWidth={1.75} />,
                   in_progress: <Play className="h-3.5 w-3.5 fill-sky-400 text-sky-400" strokeWidth={1.75} />,
                   completed: <CheckCheck className="h-3.5 w-3.5 text-[#4cc38a]" strokeWidth={1.75} />,
+                  revisit: <RotateCcw className="h-3.5 w-3.5 text-teal-400" strokeWidth={1.75} />,
                   on_hold: <Pause className="h-3.5 w-3.5 text-violet-400" strokeWidth={1.75} />,
                   dropped: <XCircle className="h-3.5 w-3.5 text-rose-400" strokeWidth={1.75} />,
                   none: <CircleDashed className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.75} />,
@@ -4367,13 +4391,14 @@ export function App() {
                 onChange={(e) => {
                   const val = e.target.value;
                   if (val !== "placeholder") {
-                    handleBulkTrackStatus(val as TrackStatus);
+                    handleBulkTrackStatus(val as TrackStatus | "revisit");
                   }
                 }}
               >
                 <option value="placeholder">Set Status</option>
-                <option value="in_progress">Watching</option>
+                <option value="in_progress">Active</option>
                 <option value="completed">Watched / Completed</option>
+                <option value="revisit">Revisit</option>
                 <option value="on_hold">On Hold</option>
                 <option value="dropped">Dropped</option>
                 <option value="none">Clear Status</option>

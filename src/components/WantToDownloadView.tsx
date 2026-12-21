@@ -25,12 +25,6 @@ import { Toast, useToast } from "./ui/toast";
 import { Tooltip } from "./ui/tooltip";
 import { DiscoverContextMenu } from "./DiscoverContextMenu";
 import { cn } from "../lib/utils";
-import {
-  TMDB_COUNTRY_OPTIONS,
-  TMDB_LANGUAGE_OPTIONS,
-  countryLabel,
-  languageLabel,
-} from "../lib/tmdbFacets";
 
 interface WantToDownloadViewProps {
   mediaType: "all" | "movie" | "tv";
@@ -73,8 +67,6 @@ export function WantToDownloadView({
   const [availabilityFilter, setAvailabilityFilter] = useState<"all" | "available" | "waiting">("all");
   const [typeFilter, setTypeFilter] = useState<"all" | "movie" | "tv">("all");
   const [qualityFilter, setQualityFilter] = useState<"all" | "2160p" | "1080p" | "720p">("all");
-  const [languageFilter, setLanguageFilter] = useState<string>("all");
-  const [countryFilter, setCountryFilter] = useState<string>("all");
   const [removingKey, setRemovingKey] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -123,33 +115,6 @@ export function WantToDownloadView({
     }
   };
 
-  const languageSelectOptions = useMemo(() => {
-    const opts = [...TMDB_LANGUAGE_OPTIONS];
-    const known = new Set(opts.map((o) => o.value));
-    for (const item of items) {
-      const code = item.original_language;
-      if (code && !known.has(code)) {
-        known.add(code);
-        opts.push({ value: code, label: languageLabel(code) });
-      }
-    }
-    return opts;
-  }, [items]);
-
-  const countrySelectOptions = useMemo(() => {
-    const opts = [...TMDB_COUNTRY_OPTIONS];
-    const known = new Set(opts.map((o) => o.value));
-    for (const item of items) {
-      for (const code of item.origin_country ?? []) {
-        if (code && !known.has(code)) {
-          known.add(code);
-          opts.push({ value: code, label: countryLabel(code) });
-        }
-      }
-    }
-    return opts;
-  }, [items]);
-
   const filteredItems = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     const effectiveType = mediaType !== "all" ? mediaType : typeFilter;
@@ -157,15 +122,6 @@ export function WantToDownloadView({
       if (effectiveType !== "all" && item.media_type !== effectiveType) return false;
       if (availabilityFilter === "available" && !item.is_available) return false;
       if (availabilityFilter === "waiting" && item.is_available) return false;
-      if (languageFilter !== "all" && item.original_language !== languageFilter) {
-        return false;
-      }
-      if (
-        countryFilter !== "all" &&
-        !(item.origin_country ?? []).includes(countryFilter)
-      ) {
-        return false;
-      }
       if (qualityFilter !== "all") {
         const cachedQueries = queryClient.getQueriesData<UnifiedTorrentOption[]>({
           queryKey: ["torrent-search-detail", item.tmdb_id, item.media_type],
@@ -182,7 +138,7 @@ export function WantToDownloadView({
       if (q && !item.title.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [items, mediaType, typeFilter, availabilityFilter, qualityFilter, languageFilter, countryFilter, searchText]);
+  }, [items, mediaType, typeFilter, availabilityFilter, qualityFilter, searchText]);
 
   const availableCount = useMemo(
     () => items.filter((i) => i.is_available).length,
@@ -297,36 +253,6 @@ export function WantToDownloadView({
               <option value="2160p">4K (2160p)</option>
               <option value="1080p">1080p</option>
               <option value="720p">720p</option>
-            </Select>
-          </div>
-          <div>
-            <Select
-              size="sm"
-              className="w-auto"
-              value={languageFilter}
-              onChange={(e) => setLanguageFilter(e.target.value)}
-            >
-              <option value="all">All Languages</option>
-              {languageSelectOptions.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div>
-            <Select
-              size="sm"
-              className="w-auto"
-              value={countryFilter}
-              onChange={(e) => setCountryFilter(e.target.value)}
-            >
-              <option value="all">All Countries</option>
-              {countrySelectOptions.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
             </Select>
           </div>
           <Tooltip

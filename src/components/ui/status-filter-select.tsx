@@ -8,32 +8,42 @@ import {
   ListFilter,
   Pause,
   Play,
+  RotateCcw,
   XCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-function getStatusOptions(mediaType: "movie" | "tv" | "all") {
+function getStatusOptions(
+  mediaType: "movie" | "tv" | "all",
+  includeRevisit: boolean,
+) {
   const completedLabel =
     mediaType === "movie"
       ? "Watched"
       : mediaType === "tv"
         ? "Completed"
         : "Completed";
-  return [
+  const options = [
     { id: "all", label: "All Statuses", Icon: ListFilter, color: "text-[hsl(var(--muted-foreground))]" },
     { id: "planned", label: "Want to Watch", Icon: Bookmark, color: "text-amber-400" },
-    { id: "in_progress", label: "Watching", Icon: Play, color: "text-sky-400" },
+    { id: "in_progress", label: "Active", Icon: Play, color: "text-sky-400" },
     { id: "completed", label: completedLabel, Icon: CheckCheck, color: "text-[#4cc38a]" },
+    { id: "revisit", label: "Revisit", Icon: RotateCcw, color: "text-teal-400" },
     { id: "on_hold", label: "On Hold", Icon: Pause, color: "text-violet-400" },
     { id: "dropped", label: "Dropped", Icon: XCircle, color: "text-rose-400" },
     { id: "untracked", label: "Untracked", Icon: EyeOff, color: "text-[hsl(var(--muted-foreground))]" },
   ] as const;
+  return includeRevisit
+    ? options
+    : options.filter((opt) => opt.id !== "revisit");
 }
 
 export interface StatusFilterSelectProps {
   value: string;
   onChange: (value: string) => void;
   mediaType?: "movie" | "tv" | "all";
+  /** Revisit is derived from library tracking and not available everywhere (e.g. diary entries). */
+  includeRevisit?: boolean;
   className?: string;
 }
 
@@ -41,6 +51,7 @@ export function StatusFilterSelect({
   value,
   onChange,
   mediaType = "all",
+  includeRevisit = true,
   className,
 }: StatusFilterSelectProps) {
   const [isOpen, setIsOpen] = React.useState(false);
@@ -64,7 +75,7 @@ export function StatusFilterSelect({
     };
   }, [isOpen]);
 
-  const options = getStatusOptions(mediaType);
+  const options = getStatusOptions(mediaType, includeRevisit);
   const current = options.find((opt) => opt.id === value) ?? options[0];
   const CurrentIcon = current.Icon;
 

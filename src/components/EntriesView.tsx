@@ -170,6 +170,7 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
             value={statusFilter}
             onChange={setStatusFilter}
             mediaType={mediaType}
+            includeRevisit={false}
           />
 
           <TierFilterSelect value={tierFilter} onChange={setTierFilter} />

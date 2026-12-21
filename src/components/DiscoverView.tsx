@@ -14,6 +14,7 @@ import {
   type StorageFilter,
 } from "@/components/ui/storage-filter-select";
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
+import { FacetCombobox } from "@/components/ui/facet-combobox";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { Toast, useToast } from "@/components/ui/toast";
@@ -21,6 +22,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { PaginationBar } from "@/components/ui/pagination-bar";
 import { cn } from "@/lib/utils";
 import { TMDB_COUNTRY_OPTIONS, TMDB_LANGUAGE_OPTIONS } from "@/lib/tmdbFacets";
+import { matchesStatusFilter } from "@/lib/mediaStatus";
 
 interface DiscoverViewProps {
   mediaType: "all" | "movie" | "tv";
@@ -258,17 +260,7 @@ export function DiscoverView({
     if (storageFilter === "downloads" && !dl) return false;
     if (storageFilter === "wishlist" && !i.in_wishlist) return false;
 
-    if (trackStatusFilter !== "all") {
-      const ts = i.track_status ?? "none";
-      const isPlanned = ts === "planned" || Boolean(i.want_to_watch);
-      if (trackStatusFilter === "planned") {
-        if (!isPlanned) return false;
-      } else if (trackStatusFilter === "untracked") {
-        if (ts !== "none" || i.want_to_watch || i.tier) return false;
-      } else if (ts !== trackStatusFilter) {
-        return false;
-      }
-    }
+    if (!matchesStatusFilter(i, trackStatusFilter)) return false;
 
     if (selectedGenres.length > 0 && !selectedGenres.every((g) => i.genres.includes(g))) {
       return false;
@@ -309,7 +301,7 @@ export function DiscoverView({
   }
 
   return (
-    <div className="space-y-5 pb-12">
+    <div className="space-y-5">
       <Toast message={toast} />
 
       {/* Filter Toolbar */}
@@ -380,33 +372,26 @@ export function DiscoverView({
 
           {!submittedQuery.trim() && (
             <>
-              <Select
-                size="sm"
+              <FacetCombobox
                 value={selectedLanguage}
-                onChange={(e) => setSelectedLanguage(e.target.value)}
-                className="w-36"
-              >
-                <option value="all">All Languages</option>
-                {TMDB_LANGUAGE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </Select>
+                onChange={setSelectedLanguage}
+                options={TMDB_LANGUAGE_OPTIONS}
+                allLabel="All Languages"
+                searchPlaceholder="Search languages..."
+                align="right"
+                className="w-40"
+              />
 
-              <Select
-                size="sm"
+              <FacetCombobox
                 value={selectedCountry}
-                onChange={(e) => setSelectedCountry(e.target.value)}
-                className="w-36"
-              >
-                <option value="all">All Countries</option>
-                {TMDB_COUNTRY_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </Select>
+                onChange={setSelectedCountry}
+                options={TMDB_COUNTRY_OPTIONS}
+                allLabel="All Countries"
+                searchPlaceholder="Search countries..."
+                showFlags
+                align="right"
+                className="w-44"
+              />
             </>
           )}
 

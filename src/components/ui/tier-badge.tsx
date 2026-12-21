@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   Plus,
+  RotateCcw,
   Star,
   Trash2,
   X,
@@ -531,8 +532,10 @@ export function PlannedPriorityMenu({
   );
 }
 
+type StatusMenuKey = Exclude<TrackStatus, "none" | "planned"> | "revisit";
+
 const STATUS_MENU_ITEMS: {
-  key: Exclude<TrackStatus, "none" | "planned">;
+  key: StatusMenuKey;
   Icon: typeof Play;
   iconClass: string;
   buttonClasses: string;
@@ -548,6 +551,12 @@ const STATUS_MENU_ITEMS: {
     Icon: CheckCheck,
     iconClass: "text-[#4cc38a]",
     buttonClasses: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25",
+  },
+  {
+    key: "revisit",
+    Icon: RotateCcw,
+    iconClass: "text-teal-400",
+    buttonClasses: "border-teal-500/40 bg-teal-500/15 text-teal-300 hover:bg-teal-500/25",
   },
   {
     key: "on_hold",
@@ -589,8 +598,12 @@ export function TrackStatusIconBadge({
       : "normal"
     : null;
 
-  const activeStatus =
-    status && status !== "none" && status !== "planned" ? status : null;
+  const isRevisit = status === "completed" && wantToWatch;
+  const activeStatus: StatusMenuKey | null = isRevisit
+    ? "revisit"
+    : status && status !== "none" && status !== "planned"
+      ? status
+      : null;
   const statusMeta = activeStatus
     ? STATUS_MENU_ITEMS.find((m) => m.key === activeStatus)
     : undefined;
@@ -679,12 +692,14 @@ export function TrackStatusIconBadge({
 export function StatusMenu({
   value,
   mediaType,
+  wantToWatch = false,
   onChange,
   className,
 }: {
   value: TrackStatus | null | undefined;
   mediaType: "movie" | "tv";
-  onChange: (status: TrackStatus) => void;
+  wantToWatch?: boolean;
+  onChange: (status: TrackStatus, options?: { wantToWatch?: boolean }) => void;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -706,8 +721,12 @@ export function StatusMenu({
     };
   }, [open]);
 
-  const effectiveStatus =
-    value && value !== "none" && value !== "planned" ? value : null;
+  const isRevisit = value === "completed" && wantToWatch;
+  const effectiveStatus: StatusMenuKey | null = isRevisit
+    ? "revisit"
+    : value && value !== "none" && value !== "planned"
+      ? value
+      : null;
   const activeMeta = effectiveStatus
     ? STATUS_MENU_ITEMS.find((item) => item.key === effectiveStatus) ?? null
     : null;
@@ -745,7 +764,15 @@ export function StatusMenu({
                   key={key}
                   type="button"
                   onClick={() => {
-                    if (!active) onChange(key);
+                    if (!active) {
+                      if (key === "revisit") {
+                        onChange("completed", { wantToWatch: true });
+                      } else if (key === "completed") {
+                        onChange("completed", { wantToWatch: false });
+                      } else {
+                        onChange(key);
+                      }
+                    }
                     setOpen(false);
                   }}
                   className={cn(

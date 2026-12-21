@@ -12,6 +12,7 @@ import {
   Pause,
   Play,
   Plus,
+  RotateCcw,
   Search,
   Star,
   Tv,
@@ -193,14 +194,24 @@ export function CommandSearch({
     return newId;
   }
 
-  async function handleQuickStatus(target: QuickActionTarget, nextStatus: TrackStatus) {
+  async function handleQuickStatus(
+    target: QuickActionTarget,
+    nextStatus: TrackStatus | "revisit",
+  ) {
     if (busyKey) return;
     setBusyKey(target.key);
     try {
+      const status: TrackStatus = nextStatus === "revisit" ? "completed" : nextStatus;
+      const options =
+        nextStatus === "revisit"
+          ? { wantToWatch: true }
+          : nextStatus === "completed"
+            ? { wantToWatch: false }
+            : undefined;
       if (target.libraryId != null) {
-        await api.setMediaStatus(target.libraryId, nextStatus);
+        await api.setMediaStatus(target.libraryId, status, options);
       } else {
-        await ensureLibraryId(target, nextStatus, false);
+        await ensureLibraryId(target, status, options?.wantToWatch ?? false);
       }
       await refreshQueries();
     } finally {
@@ -267,11 +278,13 @@ export function CommandSearch({
 
   function renderQuickActions(target: QuickActionTarget) {
     const isBusy = busyKey === target.key;
-    const statusValue =
-      target.trackStatus === "in_progress" ||
-      target.trackStatus === "completed" ||
-      target.trackStatus === "on_hold" ||
-      target.trackStatus === "dropped"
+    const isRevisit = target.trackStatus === "completed" && target.wantToWatch;
+    const statusValue = isRevisit
+      ? "revisit"
+      : target.trackStatus === "in_progress" ||
+          target.trackStatus === "completed" ||
+          target.trackStatus === "on_hold" ||
+          target.trackStatus === "dropped"
         ? target.trackStatus
         : "placeholder";
     const plannedValue =
@@ -317,6 +330,7 @@ export function CommandSearch({
               placeholder: <Plus className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.75} />,
               in_progress: <Play className="h-3.5 w-3.5 fill-sky-400 text-sky-400" strokeWidth={1.75} />,
               completed: <CheckCheck className="h-3.5 w-3.5 text-[#4cc38a]" strokeWidth={1.75} />,
+              revisit: <RotateCcw className="h-3.5 w-3.5 text-teal-400" strokeWidth={1.75} />,
               on_hold: <Pause className="h-3.5 w-3.5 text-violet-400" strokeWidth={1.75} />,
               dropped: <XCircle className="h-3.5 w-3.5 text-rose-400" strokeWidth={1.75} />,
               none: <CircleDashed className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.75} />,
@@ -324,15 +338,16 @@ export function CommandSearch({
             onChange={(e) => {
               const val = e.target.value;
               if (val !== "placeholder") {
-                handleQuickStatus(target, val as TrackStatus);
+                handleQuickStatus(target, val as TrackStatus | "revisit");
               }
             }}
           >
             <option value="placeholder">Set Status</option>
-            <option value="in_progress">Watching</option>
+            <option value="in_progress">Active</option>
             <option value="completed">
               {target.mediaType === "tv" ? "Completed" : "Watched"}
             </option>
+            <option value="revisit">Revisit</option>
             <option value="on_hold">On Hold</option>
             <option value="dropped">Dropped</option>
             {target.libraryId != null && <option value="none">Clear Status</option>}

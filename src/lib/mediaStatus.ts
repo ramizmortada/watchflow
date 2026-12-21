@@ -58,8 +58,8 @@ export const MEDIA_STATUS_CONFIG: Record<
 > = {
   movie: {
     in_progress: {
-      label: "Watching",
-      actionVerb: "Watching",
+      label: "Active",
+      actionVerb: "Active",
       ...TRACK_STATUS_STYLE.in_progress,
     },
     planned: {
@@ -85,8 +85,8 @@ export const MEDIA_STATUS_CONFIG: Record<
   },
   tv: {
     in_progress: {
-      label: "Watching",
-      actionVerb: "Watching",
+      label: "Active",
+      actionVerb: "Active",
       ...TRACK_STATUS_STYLE.in_progress,
     },
     planned: {
@@ -131,10 +131,67 @@ export function getStatusLabel(
   status: TrackStatus | string | undefined | null,
   mediaType: MediaType | string = "movie",
 ): string {
+  if (status === "revisit") return "Revisit";
   const meta = getStatusMeta(status, mediaType);
   if (meta) return meta.label;
   if (!status || status === "none") return "Untracked";
   return status.replace(/_/g, " ");
+}
+
+/**
+ * Revisit is a derived status for titles that are already completed but
+ * queued to be experienced again (track_status "completed" + want_to_watch).
+ */
+export function isRevisitItem(item: {
+  track_status?: TrackStatus | null;
+  want_to_watch?: boolean;
+}): boolean {
+  return item.track_status === "completed" && Boolean(item.want_to_watch);
+}
+
+/**
+ * Planned membership, excluding completed titles that belong to Revisit.
+ */
+export function isPlannedItem(item: {
+  track_status?: TrackStatus | null;
+  want_to_watch?: boolean;
+}): boolean {
+  if (isRevisitItem(item)) return false;
+  return item.track_status === "planned" || Boolean(item.want_to_watch);
+}
+
+/**
+ * Shared matcher for the status filter across Library, Discover, Director and
+ * List pages. Understands the derived "revisit" status and keeps "completed"
+ * and "planned" mutually exclusive with it.
+ */
+export function matchesStatusFilter(
+  item: {
+    track_status?: TrackStatus | null;
+    want_to_watch?: boolean;
+    tier?: string | null;
+  },
+  filter: string | null | undefined,
+  options?: { includeRevisitInPlanned?: boolean },
+): boolean {
+  if (!filter || filter === "all") return true;
+  const ts = item.track_status ?? "none";
+  const want = Boolean(item.want_to_watch);
+  switch (filter) {
+    case "planned":
+      if (options?.includeRevisitInPlanned) {
+        return ts === "planned" || want;
+      }
+      return ts === "planned" || (want && ts !== "completed");
+    case "revisit":
+      return ts === "completed" && want;
+    case "completed":
+      return ts === "completed" && !want;
+    case "untracked":
+      return ts === "none" && !want && !item.tier;
+    default:
+      return ts === filter;
+  }
 }
 
 export const PLANNED_PRIORITY_ORDER: readonly PlannedPriority[] = [

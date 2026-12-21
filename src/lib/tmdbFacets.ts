@@ -42,72 +42,40 @@ export const TMDB_LANGUAGE_OPTIONS: FacetOption[] = [
   { value: "fil", label: "Filipino" },
 ];
 
-export const TMDB_COUNTRY_OPTIONS: FacetOption[] = [
-  { value: "EG", label: "Egypt" },
-  { value: "SA", label: "Saudi Arabia" },
-  { value: "AE", label: "UAE" },
-  { value: "LB", label: "Lebanon" },
-  { value: "SY", label: "Syria" },
-  { value: "JO", label: "Jordan" },
-  { value: "MA", label: "Morocco" },
-  { value: "TN", label: "Tunisia" },
-  { value: "KW", label: "Kuwait" },
-  { value: "QA", label: "Qatar" },
-  { value: "BH", label: "Bahrain" },
-  { value: "OM", label: "Oman" },
-  { value: "IQ", label: "Iraq" },
-  { value: "YE", label: "Yemen" },
-  { value: "PS", label: "Palestine" },
-  { value: "SD", label: "Sudan" },
-  { value: "DZ", label: "Algeria" },
-  { value: "LY", label: "Libya" },
-  { value: "US", label: "United States" },
-  { value: "GB", label: "United Kingdom" },
-  { value: "FR", label: "France" },
-  { value: "KR", label: "South Korea" },
-  { value: "JP", label: "Japan" },
-  { value: "TR", label: "Turkey" },
-  { value: "IN", label: "India" },
-  { value: "DE", label: "Germany" },
-  { value: "ES", label: "Spain" },
-  { value: "IT", label: "Italy" },
-  { value: "CN", label: "China" },
-  { value: "HK", label: "Hong Kong" },
-  { value: "TW", label: "Taiwan" },
-  { value: "RU", label: "Russia" },
-  { value: "CA", label: "Canada" },
-  { value: "AU", label: "Australia" },
-  { value: "NZ", label: "New Zealand" },
-  { value: "MX", label: "Mexico" },
-  { value: "BR", label: "Brazil" },
-  { value: "AR", label: "Argentina" },
-  { value: "CO", label: "Colombia" },
-  { value: "SE", label: "Sweden" },
-  { value: "NO", label: "Norway" },
-  { value: "DK", label: "Denmark" },
-  { value: "FI", label: "Finland" },
-  { value: "NL", label: "Netherlands" },
-  { value: "BE", label: "Belgium" },
-  { value: "CH", label: "Switzerland" },
-  { value: "AT", label: "Austria" },
-  { value: "PL", label: "Poland" },
-  { value: "CZ", label: "Czech Republic" },
-  { value: "GR", label: "Greece" },
-  { value: "IE", label: "Ireland" },
-  { value: "PT", label: "Portugal" },
-  { value: "IR", label: "Iran" },
-  { value: "IL", label: "Israel" },
-  { value: "TH", label: "Thailand" },
-  { value: "ID", label: "Indonesia" },
-  { value: "MY", label: "Malaysia" },
-  { value: "PH", label: "Philippines" },
-  { value: "VN", label: "Vietnam" },
-  { value: "PK", label: "Pakistan" },
-  { value: "BD", label: "Bangladesh" },
-  { value: "ZA", label: "South Africa" },
-  { value: "NG", label: "Nigeria" },
-  { value: "KE", label: "Kenya" },
-];
+// Complete ISO 3166-1 alpha-2 country list (+ XK for Kosovo, which TMDB uses).
+const ISO_COUNTRY_CODES = [
+  "AD", "AE", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AR", "AS", "AT", "AU", "AW", "AX", "AZ",
+  "BA", "BB", "BD", "BE", "BF", "BG", "BH", "BI", "BJ", "BL", "BM", "BN", "BO", "BQ", "BR", "BS",
+  "BT", "BV", "BW", "BY", "BZ", "CA", "CC", "CD", "CF", "CG", "CH", "CI", "CK", "CL", "CM", "CN",
+  "CO", "CR", "CU", "CV", "CW", "CX", "CY", "CZ", "DE", "DJ", "DK", "DM", "DO", "DZ", "EC", "EE",
+  "EG", "EH", "ER", "ES", "ET", "FI", "FJ", "FK", "FM", "FO", "FR", "GA", "GB", "GD", "GE", "GF",
+  "GG", "GH", "GI", "GL", "GM", "GN", "GP", "GQ", "GR", "GS", "GT", "GU", "GW", "GY", "HK", "HM",
+  "HN", "HR", "HT", "HU", "ID", "IE", "IL", "IM", "IN", "IO", "IQ", "IR", "IS", "IT", "JE", "JM",
+  "JO", "JP", "KE", "KG", "KH", "KI", "KM", "KN", "KP", "KR", "KW", "KY", "KZ", "LA", "LB", "LC",
+  "LI", "LK", "LR", "LS", "LT", "LU", "LV", "LY", "MA", "MC", "MD", "ME", "MF", "MG", "MH", "MK",
+  "ML", "MM", "MN", "MO", "MP", "MQ", "MR", "MS", "MT", "MU", "MV", "MW", "MX", "MY", "MZ", "NA",
+  "NC", "NE", "NF", "NG", "NI", "NL", "NO", "NP", "NR", "NU", "NZ", "OM", "PA", "PE", "PF", "PG",
+  "PH", "PK", "PL", "PM", "PN", "PR", "PS", "PT", "PW", "PY", "QA", "RE", "RO", "RS", "RU", "RW",
+  "SA", "SB", "SC", "SD", "SE", "SG", "SH", "SI", "SJ", "SK", "SL", "SM", "SN", "SO", "SR", "SS",
+  "ST", "SV", "SX", "SY", "SZ", "TC", "TD", "TF", "TG", "TH", "TJ", "TK", "TL", "TM", "TN", "TO",
+  "TR", "TT", "TV", "TW", "TZ", "UA", "UG", "UM", "US", "UY", "UZ", "VA", "VC", "VE", "VG", "VI",
+  "VN", "VU", "WF", "WS", "XK", "YE", "YT", "ZA", "ZM", "ZW",
+] as const;
+
+function buildCountryOptions(): FacetOption[] {
+  let regionNames: Intl.DisplayNames | null = null;
+  try {
+    regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+  } catch {
+    regionNames = null;
+  }
+  return ISO_COUNTRY_CODES.map((code) => ({
+    value: code,
+    label: regionNames?.of(code) ?? code,
+  })).sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export const TMDB_COUNTRY_OPTIONS: FacetOption[] = buildCountryOptions();
 
 const languageLabels = new Map(
   TMDB_LANGUAGE_OPTIONS.map((o) => [o.value.toLowerCase(), o.label]),

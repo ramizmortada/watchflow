@@ -64,7 +64,7 @@ export function StatsView({
       },
       {
         id: "in_progress" as TrackStatus,
-        label: "Watching",
+        label: "Active",
         count: stats.in_progress_count,
         bar: "bg-sky-400",
       },

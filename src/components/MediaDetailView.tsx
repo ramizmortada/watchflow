@@ -1798,8 +1798,12 @@ export function MediaDetailView({
                       <StatusMenu
                         value={item.track_status}
                         mediaType={item.media_type}
-                        onChange={async (next: TrackStatus) => {
-                          await api.setMediaStatus(item.id, next);
+                        wantToWatch={Boolean(item.want_to_watch)}
+                        onChange={async (
+                          next: TrackStatus,
+                          options?: { wantToWatch?: boolean },
+                        ) => {
+                          await api.setMediaStatus(item.id, next, options);
                           await refresh();
                         }}
                       />
@@ -1877,7 +1881,10 @@ export function MediaDetailView({
                         <StatusMenu
                           value="none"
                           mediaType={mediaType}
-                          onChange={async (next: TrackStatus) => {
+                          onChange={async (
+                            next: TrackStatus,
+                            options?: { wantToWatch?: boolean },
+                          ) => {
                             if (next === "none") return;
                             const newId = await api.trackDiscoverTitle({
                               tmdbId,
@@ -1886,6 +1893,7 @@ export function MediaDetailView({
                               year,
                               overview,
                               status: next,
+                              wantToWatch: options?.wantToWatch ?? false,
                             });
                             setTrackedLibraryId(newId);
                             await queryClient.invalidateQueries({ queryKey: ["media-list"] });

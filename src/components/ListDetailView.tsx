@@ -67,6 +67,7 @@ import type {
   Tier,
   TorrentItem,
 } from "@/types";
+import { matchesStatusFilter } from "@/lib/mediaStatus";
 import { cn, formatProfession } from "@/lib/utils";
 
 interface ListDetailViewProps {
@@ -469,15 +470,7 @@ export function ListDetailView({
       if (mediaType !== "all" && item.media.media_type !== mediaType) {
         return false;
       }
-      if (statusFilter !== "all") {
-        if (statusFilter === "planned") {
-          if (item.media.track_status !== "planned" && !item.media.want_to_watch) {
-            return false;
-          }
-        } else if (item.media.track_status !== statusFilter) {
-          return false;
-        }
-      }
+      if (!matchesStatusFilter(item.media, statusFilter)) return false;
       if (
         selectedGenres.length > 0 &&
         !selectedGenres.some((g) => item.media.genres.includes(g))

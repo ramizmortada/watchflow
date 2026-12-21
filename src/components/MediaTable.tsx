@@ -9,6 +9,7 @@ import {
   Film,
   Pause,
   Play,
+  RotateCcw,
   Tv,
   XCircle,
 } from "lucide-react";
@@ -80,7 +81,7 @@ interface MediaTableProps {
   hideLastWatchedColumn?: boolean;
   dimWatched?: boolean;
   onSelectMediaType?: (type: "movie" | "tv") => void;
-  onSelectStatus?: (status: MediaItem["watch_status"]) => void;
+  onSelectStatus?: (status: MediaItem["watch_status"] | "revisit") => void;
   onSelectYear?: (year: number) => void;
   onSelectDirector?: (director: string) => void;
   onSelectGenre?: (genre: string) => void;
@@ -120,6 +121,12 @@ const TRACK_STATUS_META: Record<
     Icon: EyeOff,
     className: "text-[hsl(var(--muted-foreground))] bg-white/5 border-white/10",
   },
+};
+
+const REVISIT_META: { order: number; Icon: typeof CheckCheck; className: string } = {
+  order: 3,
+  Icon: RotateCcw,
+  className: "text-teal-400 bg-teal-500/10 border-teal-500/25",
 };
 
 function formatShortDate(value: string | null): string {
@@ -314,8 +321,11 @@ export function MediaTable({
             const posterUrl = localImageUrl(item.poster_local_path);
             const selected = selectedIds.has(item.id);
             const ts = item.track_status ?? "none";
-            const statusMeta = TRACK_STATUS_META[ts];
-            const statusLabel = getStatusLabel(ts, item.media_type);
+            const isRevisit = ts === "completed" && Boolean(item.want_to_watch);
+            const statusMeta = isRevisit ? REVISIT_META : TRACK_STATUS_META[ts];
+            const statusLabel = isRevisit
+              ? "Revisit"
+              : getStatusLabel(ts, item.media_type);
             const StatusIcon = statusMeta.Icon;
             const playTarget =
               item.media_type === "tv"
@@ -513,7 +523,7 @@ export function MediaTable({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onSelectStatus?.(item.watch_status);
+                          onSelectStatus?.(isRevisit ? "revisit" : item.watch_status);
                         }}
                         title={`Filter by ${statusLabel}`}
                         className={cn(
