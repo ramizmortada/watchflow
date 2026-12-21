@@ -44,6 +44,35 @@ pub fn shared_http_client() -> &'static reqwest::Client {
     &SHARED_HTTP_CLIENT
 }
 
+/// Builds an ordered, deduplicated list of mirror base URLs from a user-configured
+/// string (supporting comma-, semicolon-, or whitespace-separated URLs) followed by
+/// built-in fallback mirrors.
+pub fn build_mirror_candidates(configured: &str, defaults: &[&str]) -> Vec<String> {
+    let mut mirrors: Vec<String> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+
+    let mut push_unique = |raw: &str| {
+        let normalized = raw.trim().trim_end_matches('/');
+        if normalized.is_empty() {
+            return;
+        }
+        let key = normalized.to_ascii_lowercase();
+        if !seen.contains(&key) {
+            seen.push(key);
+            mirrors.push(normalized.to_string());
+        }
+    };
+
+    for part in configured.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+        push_unique(part);
+    }
+    for default_url in defaults {
+        push_unique(default_url);
+    }
+
+    mirrors
+}
+
 pub struct AppState {
     pub db: Arc<Database>,
     pub data_dir: PathBuf,

@@ -154,6 +154,13 @@ fn relevance_score(title: &str, query: &str, max_seeds: i64) -> (i32, i64) {
     (tier, max_seeds)
 }
 
+const DEFAULT_YTS_MIRRORS: &[&str] = &[
+    "https://yts.pw",
+    "https://yts.mx",
+    "https://yts.lt",
+    "https://yts.am",
+];
+
 pub async fn search_movies(
     base_url: &str,
     query: &str,
@@ -161,13 +168,30 @@ pub async fn search_movies(
     sort_by: Option<&str>,
     limit: Option<u32>,
 ) -> Result<Vec<YtsMovie>, String> {
-    let trimmed_base = base_url.trim().trim_end_matches('/');
-    let base = if trimmed_base.is_empty() {
-        "https://yts.pw"
-    } else {
-        trimmed_base
-    };
+    let mirrors = crate::build_mirror_candidates(base_url, DEFAULT_YTS_MIRRORS);
+    let mut last_err = String::new();
 
+    for mirror in &mirrors {
+        match search_movies_on_mirror(mirror, query, genre, sort_by, limit).await {
+            Ok(movies) => return Ok(movies),
+            Err(err) => last_err = err,
+        }
+    }
+
+    Err(if last_err.is_empty() {
+        "YTS search failed across all mirrors".to_string()
+    } else {
+        last_err
+    })
+}
+
+async fn search_movies_on_mirror(
+    base: &str,
+    query: &str,
+    genre: Option<&str>,
+    sort_by: Option<&str>,
+    limit: Option<u32>,
+) -> Result<Vec<YtsMovie>, String> {
     let client = crate::shared_http_client();
 
     let limit_str = limit.unwrap_or(30).min(50).to_string();

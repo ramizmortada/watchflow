@@ -462,6 +462,8 @@ export function SettingsView({
     await handleScan();
   }
 
+  const showDebuggingSettings = import.meta.env.DEV;
+
   const settingsNavItems = [
     { id: "settings-profiles", label: "Profiles", icon: Users },
     { id: "settings-folders", label: "Folders & Scan", icon: FolderPlus },
@@ -471,7 +473,9 @@ export function SettingsView({
     { id: "settings-torrents", label: "Downloads", icon: Download },
     { id: "settings-yts", label: "Search Providers", icon: Globe },
     { id: "settings-data", label: "Import & Export", icon: Upload },
-    { id: "settings-debugging", label: "Debugging", icon: Bug },
+    ...(showDebuggingSettings
+      ? [{ id: "settings-debugging", label: "Debugging", icon: Bug }]
+      : []),
     { id: "settings-updates", label: "Updates & Support", icon: RefreshCw },
   ] as const;
 
@@ -1476,24 +1480,30 @@ export function SettingsView({
             <div className="space-y-2">
               <label className="flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
                 <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-                YTS Mirror URL (Movies)
+                YTS Mirror URL(s) (Movies)
               </label>
               <Input
                 value={ytsBaseUrl}
                 onChange={(e) => setYtsBaseUrl(e.target.value)}
-                placeholder="https://yts.pw"
+                placeholder="https://yts.pw, https://yts.mx"
               />
+              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                Comma-separated custom mirrors optional; built-in fallbacks are tried automatically.
+              </p>
             </div>
             <div className="space-y-2">
               <label className="flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
                 <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-                EZTV Mirror URL (TV Shows)
+                EZTV Mirror URL(s) (TV Shows)
               </label>
               <Input
                 value={eztvBaseUrl}
                 onChange={(e) => setEztvBaseUrl(e.target.value)}
-                placeholder="https://eztvx.to"
+                placeholder="https://eztvx.to, https://eztv.re"
               />
+              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                Comma-separated custom mirrors optional; built-in fallbacks are tried automatically.
+              </p>
             </div>
           </div>
 
@@ -1566,40 +1576,42 @@ export function SettingsView({
         <SettingsDataTab onNotify={(msg) => setMessage(msg)} />
       </div>
 
-      {/* Debugging */}
-      <div id="settings-debugging" className="scroll-mt-6 space-y-3">
-        <div>
-          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
-            <Bug className="h-3.5 w-3.5" />
-            Debugging
-          </h2>
-          <p className="mt-0.5 text-xs text-[hsl(var(--muted-foreground))]">
-            Destructive library reset and diagnostic tools for troubleshooting or testing.
-          </p>
+      {/* Debugging (development builds only) */}
+      {showDebuggingSettings && (
+        <div id="settings-debugging" className="scroll-mt-6 space-y-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              <Bug className="h-3.5 w-3.5" />
+              Debugging
+            </h2>
+            <p className="mt-0.5 text-xs text-[hsl(var(--muted-foreground))]">
+              Destructive library reset and diagnostic tools for troubleshooting or testing.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Tooltip content="Clear indexed items without scanning" side="top">
+              <Button
+                variant="outline"
+                onClick={handleResetOnly}
+                disabled={scanning}
+              >
+                <Trash2 className="h-4 w-4 text-red-400" />
+                Reset Library
+              </Button>
+            </Tooltip>
+            <Tooltip content="Clear indexed items and re-scan from scratch" side="top">
+              <Button
+                variant="outline"
+                onClick={handleResetAndRescan}
+                disabled={scanning || folders.length === 0}
+              >
+                <RotateCcw className="h-4 w-4" />
+                Reset &amp; Re-scan All
+              </Button>
+            </Tooltip>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <Tooltip content="Clear indexed items without scanning" side="top">
-            <Button
-              variant="outline"
-              onClick={handleResetOnly}
-              disabled={scanning}
-            >
-              <Trash2 className="h-4 w-4 text-red-400" />
-              Reset Library
-            </Button>
-          </Tooltip>
-          <Tooltip content="Clear indexed items and re-scan from scratch" side="top">
-            <Button
-              variant="outline"
-              onClick={handleResetAndRescan}
-              disabled={scanning || folders.length === 0}
-            >
-              <RotateCcw className="h-4 w-4" />
-              Reset &amp; Re-scan All
-            </Button>
-          </Tooltip>
-        </div>
-      </div>
+      )}
 
       {/* App Updates & Support */}
       <div id="settings-updates" className="scroll-mt-6 space-y-10">

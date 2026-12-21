@@ -76,6 +76,13 @@ fn detect_quality_and_type(name: &str) -> (String, String) {
     (quality.to_string(), ttype.to_string())
 }
 
+const DEFAULT_EZTV_MIRRORS: &[&str] = &[
+    "https://eztvx.to",
+    "https://eztv.re",
+    "https://eztv.wf",
+    "https://eztv.tf",
+];
+
 pub async fn search_eztv(
     base_url: &str,
     imdb_id: &str,
@@ -85,9 +92,27 @@ pub async fn search_eztv(
         return Ok(vec![]);
     }
 
-    let base = base_url.trim().trim_end_matches('/');
-    let base = if base.is_empty() { "https://eztvx.to" } else { base };
+    let mirrors = crate::build_mirror_candidates(base_url, DEFAULT_EZTV_MIRRORS);
+    let mut last_err = String::new();
 
+    for mirror in &mirrors {
+        match search_eztv_on_mirror(mirror, numeric_id).await {
+            Ok(results) => return Ok(results),
+            Err(err) => last_err = err,
+        }
+    }
+
+    Err(if last_err.is_empty() {
+        "EZTV search failed across all mirrors".to_string()
+    } else {
+        last_err
+    })
+}
+
+async fn search_eztv_on_mirror(
+    base: &str,
+    numeric_id: &str,
+) -> Result<Vec<UnifiedTorrentOption>, String> {
     let client = crate::shared_http_client();
 
     let mut all_raw = Vec::new();
