@@ -19,6 +19,7 @@ import {
   HardDrive,
   Image as ImageIcon,
   Layers,
+  ListPlus,
   Loader2,
   Pause,
   PenSquare,
@@ -54,6 +55,7 @@ import type {
 } from "@/types";
 import { PlannedPriorityMenu, StatusMenu, TierMenu } from "@/components/ui/tier-badge";
 import { EntryComposerDialog } from "@/components/EntryComposerDialog";
+import { AddToListDialog } from "@/components/AddToListDialog";
 import { MediaLogsSection } from "@/components/MediaLogsSection";
 import { MediaDetailSkeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
@@ -287,6 +289,7 @@ export function MediaDetailView({
   const [fixMatchOpen, setFixMatchOpen] = useState(false);
   const [changePosterOpen, setChangePosterOpen] = useState(false);
   const [logComposerOpen, setLogComposerOpen] = useState(false);
+  const [addToListOpen, setAddToListOpen] = useState(false);
   const [activeSeason, setActiveSeason] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [showDownloadOptions, setShowDownloadOptions] = useState(false);
@@ -1706,6 +1709,16 @@ export function MediaDetailView({
                         Add Entry
                       </Button>
 
+                      <Button
+                        variant="outline"
+                        size="default"
+                        className="h-9 gap-1.5 px-3 text-xs font-medium"
+                        onClick={() => setAddToListOpen(true)}
+                      >
+                        <ListPlus className="h-3.5 w-3.5 text-sky-400" />
+                        Add to List
+                      </Button>
+
                       {item.file_count === 0 && (
                         <StorageStateBadge
                           onDisk={false}
@@ -1805,6 +1818,16 @@ export function MediaDetailView({
                             await queryClient.invalidateQueries({ queryKey: ["media-detail", newId] });
                           }}
                         />
+
+                        <Button
+                          variant="outline"
+                          size="default"
+                          className="h-9 gap-1.5 px-3 text-xs font-medium"
+                          onClick={() => setAddToListOpen(true)}
+                        >
+                          <ListPlus className="h-3.5 w-3.5 text-sky-400" />
+                          Add to List
+                        </Button>
                       </>
                     )
                   )}
@@ -3433,6 +3456,28 @@ export function MediaDetailView({
           }}
         />
       )}
+
+      <AddToListDialog
+        open={addToListOpen}
+        onOpenChange={setAddToListOpen}
+        items={
+          item
+            ? [{ media_item_id: item.id, title: item.title }]
+            : tmdbId !== null
+              ? [
+                  {
+                    tmdb_id: tmdbId,
+                    media_type: mediaType,
+                    title,
+                    year,
+                    overview,
+                  },
+                ]
+              : []
+        }
+        titleLabel={item?.title ?? title}
+        onChanged={(msg) => msg && showToast(msg)}
+      />
 
       <Toast message={toastMessage} />
     </div>

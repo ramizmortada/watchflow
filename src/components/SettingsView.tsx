@@ -479,9 +479,30 @@ export function SettingsView({
     { id: "settings-updates", label: "Updates & Support", icon: RefreshCw },
   ] as const;
 
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
   const scrollToSettingsSection = (id: string) => {
     setActiveSection(id);
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const handleSettingsScroll = () => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const containerTop = container.getBoundingClientRect().top;
+    const threshold = containerTop + 120;
+    let currentId: string = settingsNavItems[0].id;
+    for (const item of settingsNavItems) {
+      const el = document.getElementById(item.id);
+      if (!el) continue;
+      if (el.getBoundingClientRect().top <= threshold) {
+        currentId = item.id;
+      }
+    }
+    if (container.scrollTop + container.clientHeight >= container.scrollHeight - 24) {
+      currentId = settingsNavItems[settingsNavItems.length - 1].id;
+    }
+    setActiveSection((prev) => (prev === currentId ? prev : currentId));
   };
 
   return (
@@ -510,8 +531,12 @@ export function SettingsView({
         </nav>
       </aside>
 
-      <div className="min-w-0 flex-1 overflow-y-auto px-8 pt-10 pb-16">
-      <div className="mx-auto max-w-3xl space-y-12">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleSettingsScroll}
+        className="min-w-0 flex-1 overflow-y-auto px-8 pt-10 pb-16"
+      >
+      <div className="mx-auto max-w-3xl space-y-16 pb-12">
       {/* Profiles */}
       <div id="settings-profiles" className="scroll-mt-10 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

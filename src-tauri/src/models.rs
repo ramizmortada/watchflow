@@ -252,7 +252,7 @@ pub struct FilterOptions {
     pub resolutions: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MediaQuery {
     pub media_type: Option<String>,
     pub search: Option<String>,
@@ -747,4 +747,89 @@ pub struct TmdbTitleDetail {
     pub cast_members: Vec<String>,
     pub poster_url: Option<String>,
     pub backdrop_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomListSummary {
+    pub id: i64,
+    pub name: String,
+    pub slug: String,
+    pub description: Option<String>,
+    pub list_mode: String, // "standard" | "ranked"
+    pub list_type: String, // "media" | "person"
+    pub default_view_mode: String,
+    pub default_group_by: String,
+    pub item_count: i64,
+    pub preview_posters: Vec<Option<String>>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomListItemView {
+    pub id: i64,
+    pub list_id: i64,
+    pub media_item_id: i64,
+    pub notes: Option<String>,
+    pub tier: Option<String>,
+    pub sort_order: i64,
+    pub added_at: String,
+    pub media: MediaItem,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomListPersonView {
+    pub id: i64,
+    pub list_id: i64,
+    pub tmdb_person_id: Option<i64>,
+    pub name: String,
+    pub department: Option<String>,
+    pub known_for: Option<String>,
+    pub profile_url: Option<String>,
+    pub notes: Option<String>,
+    pub tier: Option<String>,
+    pub sort_order: i64,
+    pub added_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomListDetail {
+    pub list: CustomListSummary,
+    pub items: Vec<CustomListItemView>,
+    pub people: Vec<CustomListPersonView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListMembershipInfo {
+    pub list_id: i64,
+    pub name: String,
+    pub list_mode: String,
+    pub list_type: String,
+    pub item_count: i64,
+    pub included_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListPersonInput {
+    pub tmdb_person_id: Option<i64>,
+    pub name: String,
+    pub department: Option<String>,
+    pub known_for: Option<String>,
+    pub profile_url: Option<String>,
+    pub notes: Option<String>,
+    pub tier: Option<String>,
+    pub sort_order: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListMediaInput {
+    pub media_item_id: Option<i64>,
+    pub tmdb_id: Option<i64>,
+    pub media_type: Option<String>,
+    pub title: Option<String>,
+    pub year: Option<i32>,
+    pub overview: Option<String>,
+    pub notes: Option<String>,
+    pub tier: Option<String>,
+    pub sort_order: Option<i64>,
 }

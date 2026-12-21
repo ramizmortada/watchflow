@@ -75,16 +75,27 @@ export interface WatchedEpisode {
   watched_at: string;
 }
 
+export type ListMode = "standard" | "ranked";
+export type ListType = "media" | "person";
+export type ListViewMode = "minimal" | "detailed" | "mini" | "notes";
+export type ListGroupBy = "none" | "curator_tier" | "status" | "media_type" | "decade" | "department";
+
 export interface CustomList {
   id: number;
   name: string;
   slug: string;
   description: string | null;
-  list_mode: "standard" | "ranked" | "tiered";
-  default_view_mode: "minimal" | "detailed" | "mini" | "notes";
-  default_group_by: "none" | "curator_tier" | "status" | "media_type" | "decade";
+  list_mode: ListMode;
+  list_type: ListType;
+  default_view_mode: ListViewMode;
+  default_group_by: ListGroupBy;
   created_at: string;
   updated_at: string;
+}
+
+export interface CustomListSummary extends CustomList {
+  item_count: number;
+  preview_posters: Array<string | null>;
 }
 
 export interface CustomListItem {
@@ -95,6 +106,62 @@ export interface CustomListItem {
   tier: Tier | null;
   sort_order: number;
   added_at: string;
+}
+
+export interface CustomListItemView extends CustomListItem {
+  media: MediaItem;
+}
+
+export interface CustomListPersonView {
+  id: number;
+  list_id: number;
+  tmdb_person_id: number | null;
+  name: string;
+  department: string | null;
+  known_for: string | null;
+  profile_url: string | null;
+  notes: string | null;
+  tier: Tier | null;
+  sort_order: number;
+  added_at: string;
+}
+
+export interface CustomListDetail {
+  list: CustomListSummary;
+  items: CustomListItemView[];
+  people: CustomListPersonView[];
+}
+
+export interface ListMembershipInfo {
+  list_id: number;
+  name: string;
+  list_mode: ListMode;
+  list_type: ListType;
+  item_count: number;
+  included_count: number;
+}
+
+export interface ListMediaInput {
+  media_item_id?: number | null;
+  tmdb_id?: number | null;
+  media_type?: "movie" | "tv" | null;
+  title?: string | null;
+  year?: number | null;
+  overview?: string | null;
+  notes?: string | null;
+  tier?: Tier | null;
+  sort_order?: number | null;
+}
+
+export interface ListPersonInput {
+  tmdb_person_id?: number | null;
+  name: string;
+  department?: string | null;
+  known_for?: string | null;
+  profile_url?: string | null;
+  notes?: string | null;
+  tier?: Tier | null;
+  sort_order?: number | null;
 }
 
 export type EntryKind = "log" | "note" | "review";

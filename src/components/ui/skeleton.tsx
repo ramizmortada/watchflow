@@ -78,3 +78,26 @@ export function MediaDetailSkeleton() {
     </div>
   );
 }
+
+export function SettingsSkeleton() {
+  return (
+    <div className="flex h-full w-full overflow-hidden">
+      <div className="hidden w-64 shrink-0 flex-col gap-2 border-r border-[hsl(var(--border))] px-3 py-4 sm:flex">
+        {Array.from({ length: 8 }).map((_, i) => (
+          <Skeleton key={i} className="h-9 w-full rounded-lg" />
+        ))}
+      </div>
+      <div className="flex-1 px-6 py-6">
+        <div className="mx-auto max-w-3xl space-y-8">
+          <div className="space-y-2">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-3 w-64" />
+          </div>
+          <Skeleton className="h-28 w-full rounded-xl" />
+          <Skeleton className="h-36 w-full rounded-xl" />
+          <Skeleton className="h-24 w-full rounded-xl" />
+        </div>
+      </div>
+    </div>
+  );
+}

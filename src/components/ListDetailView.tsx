@@ -1,0 +1,1641 @@
+import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  DndContext,
+  DragOverlay,
+  MouseSensor,
+  TouchSensor,
+  closestCorners,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  rectSortingStrategy,
+  useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  CheckSquare,
+  Copy,
+  Edit3,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
+  GripVertical,
+  LayoutGrid,
+  ListOrdered,
+  ListPlus,
+  MessageSquareText,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { StatusFilterSelect } from "@/components/ui/status-filter-select";
+import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
+import { Tooltip } from "@/components/ui/tooltip";
+import { TierIcon } from "@/components/ui/tier-badge";
+import { MediaCard, mediaFromLibraryItem } from "@/components/MediaCard";
+import { CreateListDialog } from "@/components/CreateListDialog";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import { AddTitlesToListDialog } from "@/components/AddTitlesToListDialog";
+import { AddToListDialog } from "@/components/AddToListDialog";
+import { api, localImageUrl } from "@/lib/api";
+import { TIERS, TIER_CONFIG } from "@/lib/tiers";
+import type {
+  CustomListItemView,
+  CustomListPersonView,
+  ListGroupBy,
+  ListMediaInput,
+  ListMode,
+  ListType,
+  Tier,
+  TorrentItem,
+} from "@/types";
+import { cn } from "@/lib/utils";
+
+interface ListDetailViewProps {
+  listId: number;
+  mediaType?: "all" | "movie" | "tv";
+  onBack: () => void;
+  onOpenTitle: (mediaId: number) => void;
+  onOpenPerson?: (name: string) => void;
+  onOpenList: (listId: number) => void;
+  onQuickPlay?: (filePath: string) => void;
+  findDownloadForItem?: (item: CustomListItemView["media"]) => TorrentItem | undefined;
+  wishlistKeySet: Set<string>;
+  onNotify?: (msg: string) => void;
+}
+
+const TIER_BUCKET_KEYS: Array<Tier | "unranked"> = [...TIERS, "unranked"];
+
+const TIER_BORDER_ACCENT: Record<Tier | "unranked", string> = {
+  favorite: "border-amber-500/35 bg-amber-500/[0.04]",
+  loved: "border-rose-500/35 bg-rose-500/[0.04]",
+  liked: "border-sky-500/35 bg-sky-500/[0.04]",
+  mixed: "border-slate-500/35 bg-slate-500/[0.04]",
+  disliked: "border-orange-500/35 bg-orange-500/[0.04]",
+  unranked: "border-[hsl(var(--border))] bg-[hsl(var(--card))]/30",
+};
+
+function DroppableTierBucket({
+  id,
+  children,
+  className,
+}: {
+  id: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id });
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        "rounded-2xl border p-4 transition-colors",
+        className,
+        isOver && "ring-2 ring-emerald-500/50 bg-emerald-500/[0.06]",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+function SortableMediaWrapper({
+  id,
+  disabled,
+  rankNumber,
+  children,
+}: {
+  id: string;
+  disabled: boolean;
+  rankNumber?: number;
+  children: React.ReactNode;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id, disabled });
+
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.45 : 1,
+  };
+
+  return (
+    <div ref={setNodeRef} style={style} className="relative group/sort">
+      {rankNumber !== undefined && (
+        <div className="pointer-events-none absolute left-2 top-2 z-20 rounded-md bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-300 shadow">
+          #{rankNumber}
+        </div>
+      )}
+      {!disabled && (
+        <button
+          type="button"
+          {...attributes}
+          {...listeners}
+          title="Drag to reorder"
+          className="absolute right-2 top-2 z-20 flex h-6 w-6 items-center justify-center rounded-md bg-black/75 text-white/80 opacity-0 transition-opacity group-hover/sort:opacity-100 hover:bg-black hover:text-white cursor-grab active:cursor-grabbing"
+        >
+          <GripVertical className="h-3.5 w-3.5" />
+        </button>
+      )}
+      {children}
+    </div>
+  );
+}
+
+function ArtistListCard({
+  person,
+  selectionMode,
+  selected,
+  onToggleSelect,
+  onOpen,
+}: {
+  person: CustomListPersonView;
+  selectionMode: boolean;
+  selected: boolean;
+  onToggleSelect: (shiftKey: boolean) => void;
+  onOpen: () => void;
+}) {
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={(e) => {
+        if (selectionMode) {
+          onToggleSelect(e.shiftKey);
+        } else {
+          onOpen();
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          if (selectionMode) onToggleSelect(e.shiftKey);
+          else onOpen();
+        }
+      }}
+      className={cn(
+        "group relative flex flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))]/70 transition-all cursor-pointer",
+        selected
+          ? "border-emerald-500 ring-2 ring-emerald-500/40"
+          : "border-[hsl(var(--border))] hover:border-white/25 hover:bg-[hsl(var(--card))]",
+      )}
+    >
+      <div className="relative aspect-[2/3] w-full overflow-hidden bg-[hsl(var(--muted))]/30">
+        {person.profile_url ? (
+          <img
+            src={person.profile_url}
+            alt={person.name}
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+            loading="lazy"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center text-[hsl(var(--muted-foreground))]/30">
+            <Users className="h-8 w-8" />
+          </div>
+        )}
+        {selectionMode && (
+          <span
+            className={cn(
+              "absolute right-2 top-2 z-20 flex h-5 w-5 items-center justify-center rounded-full border",
+              selected
+                ? "border-emerald-400 bg-emerald-500 text-black"
+                : "border-white/40 bg-black/60 text-transparent",
+            )}
+          >
+            <Check className="h-3 w-3" strokeWidth={2.5} />
+          </span>
+        )}
+      </div>
+      <div className="p-2.5 space-y-0.5">
+        <p className="truncate text-xs font-semibold text-[hsl(var(--foreground))]">
+          {person.name}
+        </p>
+        {person.department && (
+          <p className="truncate text-[10px] text-[hsl(var(--muted-foreground))]">
+            {person.department}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ListDetailView({
+  listId,
+  mediaType = "all",
+  onBack,
+  onOpenTitle,
+  onOpenPerson,
+  onOpenList,
+  onQuickPlay,
+  findDownloadForItem,
+  wishlistKeySet,
+  onNotify,
+}: ListDetailViewProps) {
+  const queryClient = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+  const [departmentFilter, setDepartmentFilter] = useState<string>("all");
+  const [sortBy, setSortBy] = useState<"order" | "rating" | "release" | "title" | "department">("order");
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
+  const [groupBy, setGroupBy] = useState<ListGroupBy>("none");
+  const [viewMode, setViewMode] = useState<"grid" | "notes">("grid");
+  const [reorderMode, setReorderMode] = useState(false);
+
+  // Dialog states
+  const [editOpen, setEditOpen] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [addTitlesOpen, setAddTitlesOpen] = useState(false);
+  const [addDefaultTier, setAddDefaultTier] = useState<Tier | null>(null);
+  const [addToOtherListOpen, setAddToOtherListOpen] = useState(false);
+
+  // Selection mode for bulk actions
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [lastSelectedIdx, setLastSelectedIdx] = useState<number | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  // Notes inline editing
+  const [editingNoteId, setEditingNoteId] = useState<number | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+
+  // Dragging state
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
+  );
+
+  const { data: detail, isLoading } = useQuery({
+    queryKey: ["custom-list-detail", listId],
+    queryFn: () => api.getCustomListDetail(listId),
+  });
+
+  const list = detail?.list;
+  const isPersonList = list?.list_type === "person";
+  const items = useMemo(() => detail?.items ?? [], [detail]);
+  const people = useMemo(() => detail?.people ?? [], [detail]);
+
+  const existingMediaIds = useMemo(
+    () => new Set(items.map((i) => i.media_item_id)),
+    [items],
+  );
+
+  const existingTmdbKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const i of items) {
+      if (i.media.tmdb_id != null) {
+        set.add(`${i.media.media_type}:${i.media.tmdb_id}`);
+      }
+    }
+    return set;
+  }, [items]);
+
+  const existingPersonNames = useMemo(
+    () => new Set(people.map((p) => p.name.toLowerCase())),
+    [people],
+  );
+
+  const availableGenreOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of items) {
+      for (const g of item.media.genres) {
+        counts.set(g, (counts.get(g) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, count]) => ({ name, count }));
+  }, [items]);
+
+  const availableDepartments = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of people) {
+      if (p.department) set.add(p.department);
+    }
+    return Array.from(set).sort();
+  }, [people]);
+
+  const hasActiveFilters =
+    search.trim() !== "" ||
+    statusFilter !== "all" ||
+    selectedGenres.length > 0 ||
+    departmentFilter !== "all" ||
+    sortBy !== "order";
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const listCopy = items.filter((item) => {
+      if (mediaType !== "all" && item.media.media_type !== mediaType) {
+        return false;
+      }
+      if (statusFilter !== "all") {
+        if (statusFilter === "planned") {
+          if (item.media.track_status !== "planned" && !item.media.want_to_watch) {
+            return false;
+          }
+        } else if (item.media.track_status !== statusFilter) {
+          return false;
+        }
+      }
+      if (
+        selectedGenres.length > 0 &&
+        !selectedGenres.some((g) => item.media.genres.includes(g))
+      ) {
+        return false;
+      }
+      if (q) {
+        const titleMatch = item.media.title.toLowerCase().includes(q);
+        const noteMatch = (item.notes ?? "").toLowerCase().includes(q);
+        if (!titleMatch && !noteMatch) return false;
+      }
+      return true;
+    });
+
+    const dir = sortOrder === "asc" ? 1 : -1;
+    listCopy.sort((a, b) => {
+      switch (sortBy) {
+        case "rating":
+          return ((a.media.rating ?? -1) - (b.media.rating ?? -1)) * dir;
+        case "release":
+          return ((a.media.year ?? 0) - (b.media.year ?? 0)) * dir;
+        case "title":
+          return a.media.title.localeCompare(b.media.title) * dir;
+        case "order":
+        default:
+          return (a.sort_order - b.sort_order) * dir;
+      }
+    });
+
+    return listCopy;
+  }, [items, search, mediaType, statusFilter, selectedGenres, sortBy, sortOrder]);
+
+  const filteredPeople = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const listCopy = people.filter((p) => {
+      if (departmentFilter !== "all" && p.department !== departmentFilter) {
+        return false;
+      }
+      if (q) {
+        const nameMatch = p.name.toLowerCase().includes(q);
+        const noteMatch = (p.notes ?? "").toLowerCase().includes(q);
+        if (!nameMatch && !noteMatch) return false;
+      }
+      return true;
+    });
+
+    const dir = sortOrder === "asc" ? 1 : -1;
+    listCopy.sort((a, b) => {
+      switch (sortBy) {
+        case "department":
+          return (a.department ?? "").localeCompare(b.department ?? "") * dir;
+        case "title":
+          return a.name.localeCompare(b.name) * dir;
+        case "order":
+        default:
+          return (a.sort_order - b.sort_order) * dir;
+      }
+    });
+
+    return listCopy;
+  }, [people, search, departmentFilter, sortBy, sortOrder]);
+
+  const invalidateList = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["custom-list-detail", listId] }),
+      queryClient.invalidateQueries({ queryKey: ["custom-lists"] }),
+      queryClient.invalidateQueries({ queryKey: ["lists-for-media"] }),
+    ]);
+  };
+
+  const handleUpdateList = async (params: {
+    name: string;
+    description: string;
+    listMode: ListMode;
+    listType: ListType;
+  }) => {
+    setEditBusy(true);
+    try {
+      await api.updateCustomList({
+        listId,
+        name: params.name,
+        description: params.description,
+        listMode: params.listMode,
+      });
+      await invalidateList();
+      onNotify?.(`Updated "${params.name}".`);
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const handleDuplicate = async () => {
+    if (!list) return;
+    const copy = await api.duplicateCustomList(list.id);
+    await queryClient.invalidateQueries({ queryKey: ["custom-lists"] });
+    onNotify?.(`Duplicated as "${copy.name}".`);
+    onOpenList(copy.id);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!list || deleteBusy) return;
+    setDeleteBusy(true);
+    try {
+      await api.deleteCustomList(list.id);
+      await queryClient.invalidateQueries({ queryKey: ["custom-lists"] });
+      await queryClient.invalidateQueries({ queryKey: ["lists-for-media"] });
+      onNotify?.(`Deleted "${list.name}".`);
+      onBack();
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const handleExport = async (format: "json" | "csv") => {
+    if (!list) return;
+    let content = "";
+    if (isPersonList) {
+      if (format === "json") {
+        content = JSON.stringify(
+          {
+            name: list.name,
+            description: list.description,
+            list_mode: list.list_mode,
+            list_type: "person",
+            exported_at: new Date().toISOString(),
+            items: people.map((p, index) => ({
+              rank: index + 1,
+              name: p.name,
+              tmdb_person_id: p.tmdb_person_id,
+              department: p.department,
+              known_for: p.known_for,
+              tier: p.tier,
+              notes: p.notes,
+            })),
+          },
+          null,
+          2,
+        );
+      } else {
+        const esc = (v: unknown) => {
+          const s = String(v ?? "");
+          return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        };
+        const header = ["Position", "Name", "Department", "Known For", "Tier", "Notes"];
+        const rows = people.map((p, idx) =>
+          [idx + 1, p.name, p.department ?? "", p.known_for ?? "", p.tier ?? "", p.notes ?? ""]
+            .map(esc)
+            .join(","),
+        );
+        content = [header.join(","), ...rows].join("\n");
+      }
+    } else if (format === "json") {
+      content = JSON.stringify(
+        {
+          name: list.name,
+          description: list.description,
+          list_mode: list.list_mode,
+          list_type: "media",
+          exported_at: new Date().toISOString(),
+          items: items.map((item, index) => ({
+            rank: index + 1,
+            title: item.media.title,
+            year: item.media.year,
+            media_type: item.media.media_type,
+            tmdb_id: item.media.tmdb_id,
+            tier: item.tier,
+            notes: item.notes,
+            personal_tier: item.media.tier,
+            track_status: item.media.track_status,
+          })),
+        },
+        null,
+        2,
+      );
+    } else {
+      const esc = (v: unknown) => {
+        const s = String(v ?? "");
+        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const header = ["Position", "Title", "Year", "Type", "TMDB ID", "Tier", "Notes"];
+      const rows = items.map((item, idx) =>
+        [
+          idx + 1,
+          item.media.title,
+          item.media.year ?? "",
+          item.media.media_type,
+          item.media.tmdb_id ?? "",
+          item.tier ?? "",
+          item.notes ?? "",
+        ]
+          .map(esc)
+          .join(","),
+      );
+      content = [header.join(","), ...rows].join("\n");
+    }
+
+    const safeSlug = list.slug || "custom-list";
+    await api.saveTextFile(`${safeSlug}.${format}`, content);
+    onNotify?.(`Exported "${list.name}" as ${format.toUpperCase()}.`);
+  };
+
+  const activeSelectionOrder = useMemo(
+    () =>
+      isPersonList
+        ? filteredPeople.map((p) => p.id)
+        : filteredItems.map((i) => i.media_item_id),
+    [isPersonList, filteredPeople, filteredItems],
+  );
+
+  const handleToggleSelect = (entryId: number, idx: number, shiftKey: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (shiftKey && lastSelectedIdx !== null) {
+        const [start, end] =
+          lastSelectedIdx < idx ? [lastSelectedIdx, idx] : [idx, lastSelectedIdx];
+        for (let i = start; i <= end; i++) {
+          const targetId = activeSelectionOrder[i];
+          if (targetId !== undefined) next.add(targetId);
+        }
+      } else {
+        if (next.has(entryId)) next.delete(entryId);
+        else next.add(entryId);
+      }
+      return next;
+    });
+    setLastSelectedIdx(idx);
+  };
+
+  const handleBulkRemove = async () => {
+    if (selectedIds.size === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      const ids = Array.from(selectedIds);
+      if (isPersonList) {
+        await api.removePeopleFromList(listId, ids);
+      } else {
+        await api.removeItemsFromList(listId, ids);
+      }
+      await invalidateList();
+      setSelectedIds(new Set());
+      onNotify?.(`Removed ${ids.length} item${ids.length === 1 ? "" : "s"} from list.`);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkSetListTier = async (tier: Tier | null) => {
+    if (selectedIds.size === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      const ids = Array.from(selectedIds);
+      if (isPersonList) {
+        await api.bulkSetListPersonTier(listId, ids, tier);
+      } else {
+        await api.bulkSetListItemTier(listId, ids, tier);
+      }
+      await invalidateList();
+      onNotify?.(
+        tier
+          ? `Set tier to ${TIER_CONFIG[tier].label} for ${ids.length} item${ids.length === 1 ? "" : "s"}.`
+          : `Cleared tier for ${ids.length} item${ids.length === 1 ? "" : "s"}.`,
+      );
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleSaveNote = async (entryId: number) => {
+    if (isPersonList) {
+      await api.updateListPerson({
+        listId,
+        personRowId: entryId,
+        notes: noteDraft,
+      });
+    } else {
+      await api.updateListItem({
+        listId,
+        mediaItemId: entryId,
+        notes: noteDraft,
+      });
+    }
+    setEditingNoteId(null);
+    await invalidateList();
+    onNotify?.("Saved item note.");
+  };
+
+  // Tier view is controlled by Group By: Tier ("curator_tier")
+  const isTieredView = groupBy === "curator_tier";
+  const canDragReorder =
+    !hasActiveFilters &&
+    !selectionMode &&
+    viewMode === "grid" &&
+    (reorderMode || list?.list_mode === "ranked" || isTieredView);
+
+  const handleDragStart = (event: DragStartEvent) => {
+    setActiveDragId(String(event.active.id));
+  };
+
+  const handleDragEnd = async (event: DragEndEvent) => {
+    setActiveDragId(null);
+    const { active, over } = event;
+    if (!over) return;
+
+    const activeStr = String(active.id);
+    const overStr = String(over.id);
+    if (!activeStr.startsWith("item-")) return;
+
+    const activeEntryId = Number(activeStr.replace("item-", ""));
+    if (!Number.isFinite(activeEntryId)) return;
+
+    if (isTieredView) {
+      let targetTier: Tier | null | undefined = undefined;
+      if (overStr.startsWith("tier-")) {
+        const raw = overStr.replace("tier-", "");
+        targetTier = raw === "unranked" ? null : (raw as Tier);
+      } else if (overStr.startsWith("item-")) {
+        const overId = Number(overStr.replace("item-", ""));
+        if (isPersonList) {
+          const overPerson = people.find((p) => p.id === overId);
+          if (overPerson) targetTier = (overPerson.tier as Tier | null) ?? null;
+        } else {
+          const overItem = items.find((i) => i.media_item_id === overId);
+          if (overItem) targetTier = (overItem.tier as Tier | null) ?? null;
+        }
+      }
+
+      const currentTier = isPersonList
+        ? (people.find((p) => p.id === activeEntryId)?.tier ?? null)
+        : (items.find((i) => i.media_item_id === activeEntryId)?.tier ?? null);
+
+      if (targetTier !== undefined && currentTier !== targetTier) {
+        if (isPersonList) {
+          await api.updateListPerson({
+            listId,
+            personRowId: activeEntryId,
+            tier: targetTier,
+            clearTier: targetTier === null,
+          });
+        } else {
+          await api.updateListItem({
+            listId,
+            mediaItemId: activeEntryId,
+            tier: targetTier,
+            clearTier: targetTier === null,
+          });
+        }
+        await invalidateList();
+        return;
+      }
+    }
+
+    if (overStr.startsWith("item-") && activeStr !== overStr) {
+      const overId = Number(overStr.replace("item-", ""));
+      if (isPersonList) {
+        const oldIdx = people.findIndex((p) => p.id === activeEntryId);
+        const newIdx = people.findIndex((p) => p.id === overId);
+        if (oldIdx !== -1 && newIdx !== -1) {
+          const reordered = arrayMove(people, oldIdx, newIdx);
+          await api.reorderListPeople(
+            listId,
+            reordered.map((p) => p.id),
+          );
+          await invalidateList();
+        }
+      } else {
+        const oldIdx = items.findIndex((i) => i.media_item_id === activeEntryId);
+        const newIdx = items.findIndex((i) => i.media_item_id === overId);
+        if (oldIdx !== -1 && newIdx !== -1) {
+          const reordered = arrayMove(items, oldIdx, newIdx);
+          await api.reorderListItems(
+            listId,
+            reordered.map((i) => i.media_item_id),
+          );
+          await invalidateList();
+        }
+      }
+    }
+  };
+
+  const selectedBatchInputs = useMemo<ListMediaInput[]>(() => {
+    if (isPersonList) return [];
+    return items
+      .filter((i) => selectedIds.has(i.media_item_id))
+      .map((i) => ({
+        media_item_id: i.media_item_id,
+        title: i.media.title,
+      }));
+  }, [isPersonList, items, selectedIds]);
+
+  const activeDragMedia = useMemo(() => {
+    if (isPersonList || !activeDragId?.startsWith("item-")) return null;
+    const mid = Number(activeDragId.replace("item-", ""));
+    return items.find((i) => i.media_item_id === mid) ?? null;
+  }, [isPersonList, activeDragId, items]);
+
+  const activeDragPerson = useMemo(() => {
+    if (!isPersonList || !activeDragId?.startsWith("item-")) return null;
+    const pid = Number(activeDragId.replace("item-", ""));
+    return people.find((p) => p.id === pid) ?? null;
+  }, [isPersonList, activeDragId, people]);
+
+  // Grouping helper for non-tier groupBy options
+  const groupedMediaSections = useMemo(() => {
+    if (isPersonList || isTieredView || groupBy === "none") return null;
+
+    const buckets = new Map<string, CustomListItemView[]>();
+    for (const item of filteredItems) {
+      let key = "Other";
+      if (groupBy === "media_type") {
+        key = item.media.media_type === "tv" ? "TV Shows" : "Movies";
+      } else if (groupBy === "status") {
+        key = item.media.track_status || "untracked";
+      } else if (groupBy === "decade") {
+        key = item.media.year
+          ? `${Math.floor(item.media.year / 10) * 10}s`
+          : "Unknown Year";
+      }
+      const arr = buckets.get(key) ?? [];
+      arr.push(item);
+      buckets.set(key, arr);
+    }
+    return Array.from(buckets.entries());
+  }, [isPersonList, filteredItems, groupBy, isTieredView]);
+
+  const groupedPeopleSections = useMemo(() => {
+    if (!isPersonList || isTieredView || groupBy !== "department") return null;
+    const buckets = new Map<string, CustomListPersonView[]>();
+    for (const p of filteredPeople) {
+      const key = p.department || "Other";
+      const arr = buckets.get(key) ?? [];
+      arr.push(p);
+      buckets.set(key, arr);
+    }
+    return Array.from(buckets.entries());
+  }, [isPersonList, filteredPeople, groupBy, isTieredView]);
+
+  const backdropSrc = useMemo(() => {
+    if (isPersonList) {
+      return people.find((p) => p.profile_url)?.profile_url ?? null;
+    }
+    const firstWithBackdrop = items.find((i) => i.media.backdrop_local_path);
+    if (firstWithBackdrop?.media.backdrop_local_path) {
+      return localImageUrl(firstWithBackdrop.media.backdrop_local_path);
+    }
+    const firstWithPoster = items.find((i) => i.media.poster_local_path);
+    if (firstWithPoster?.media.poster_local_path) {
+      return localImageUrl(firstWithPoster.media.poster_local_path);
+    }
+    return null;
+  }, [isPersonList, items, people]);
+
+  if (isLoading || !list) {
+    return (
+      <div className="space-y-4">
+        <div className="h-44 animate-pulse rounded-xl bg-[hsl(var(--card))]/40" />
+      </div>
+    );
+  }
+
+  const totalCount = isPersonList ? people.length : items.length;
+  const filteredCount = isPersonList ? filteredPeople.length : filteredItems.length;
+
+  const renderMediaCard = (item: CustomListItemView, idx: number, showRank: boolean) => {
+    const media = mediaFromLibraryItem(item.media, {
+      inWishlist:
+        item.media.tmdb_id != null &&
+        wishlistKeySet.has(`${item.media.media_type}:${item.media.tmdb_id}`),
+    });
+
+    return (
+      <SortableMediaWrapper
+        key={item.media_item_id}
+        id={`item-${item.media_item_id}`}
+        disabled={!canDragReorder}
+        rankNumber={showRank ? idx + 1 : undefined}
+      >
+        <MediaCard
+          media={media}
+          downloadMatch={findDownloadForItem?.(item.media)}
+          selectionMode={selectionMode}
+          selected={selectedIds.has(item.media_item_id)}
+          onToggleSelect={(shiftKey) =>
+            handleToggleSelect(item.media_item_id, idx, Boolean(shiftKey))
+          }
+          onSelect={() => {
+            if (selectionMode) return;
+            onOpenTitle(item.media_item_id);
+          }}
+          onQuickPlay={onQuickPlay}
+        />
+      </SortableMediaWrapper>
+    );
+  };
+
+  const renderPersonCard = (person: CustomListPersonView, idx: number, showRank: boolean) => (
+    <SortableMediaWrapper
+      key={person.id}
+      id={`item-${person.id}`}
+      disabled={!canDragReorder}
+      rankNumber={showRank ? idx + 1 : undefined}
+    >
+      <ArtistListCard
+        person={person}
+        selectionMode={selectionMode}
+        selected={selectedIds.has(person.id)}
+        onToggleSelect={(shiftKey) => handleToggleSelect(person.id, idx, shiftKey)}
+        onOpen={() => onOpenPerson?.(person.name)}
+      />
+    </SortableMediaWrapper>
+  );
+
+  return (
+    <div className="space-y-6 pb-16">
+      {/* Atmospheric Backdrop Header */}
+      <div className="relative -mx-6 -mt-6 flex min-h-[210px] items-end overflow-hidden px-6 pt-20 pb-7">
+        {backdropSrc && (
+          <>
+            <div
+              className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-30 blur-[2px] scale-105"
+              style={{ backgroundImage: `url(${backdropSrc})` }}
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[hsl(var(--background))]/20 via-[hsl(var(--background))]/65 to-[hsl(var(--background))]" />
+          </>
+        )}
+
+        <div className="relative z-10 flex w-full flex-wrap items-end justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-semibold tracking-tight text-[hsl(var(--foreground))]">
+                {list.name}
+              </h1>
+              {isPersonList && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-xs font-medium text-sky-300">
+                  <Users className="h-3 w-3" />
+                  Artists
+                </span>
+              )}
+              {list.list_mode === "ranked" && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-300">
+                  <ListOrdered className="h-3 w-3" />
+                  Ranked
+                </span>
+              )}
+              <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                {totalCount}{" "}
+                {isPersonList
+                  ? totalCount === 1
+                    ? "artist"
+                    : "artists"
+                  : totalCount === 1
+                    ? "title"
+                    : "titles"}
+              </span>
+            </div>
+            {list.description && (
+              <p className="max-w-2xl text-sm text-[hsl(var(--muted-foreground))]">
+                {list.description}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                setAddDefaultTier(null);
+                setAddTitlesOpen(true);
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {isPersonList ? "Add Artists" : "Add Titles"}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
+              <Edit3 className="h-3.5 w-3.5" />
+              Edit
+            </Button>
+            <Button size="sm" variant="outline" onClick={handleDuplicate}>
+              <Copy className="h-3.5 w-3.5" />
+              Duplicate
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => handleExport("json")}
+              title="Export as JSON"
+            >
+              <FileJson className="h-3.5 w-3.5" />
+              JSON
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => handleExport("csv")}
+              title="Export as CSV"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              CSV
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setDeleteOpen(true)}
+              className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Borderless Filters & Controls Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[180px] flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={
+              isPersonList ? "Filter artists or notes..." : "Filter titles or notes..."
+            }
+            className="h-8 pl-8 text-xs"
+          />
+        </div>
+
+        {isPersonList ? (
+          availableDepartments.length > 0 && (
+            <div className="w-40">
+              <Select
+                size="sm"
+                value={departmentFilter}
+                onChange={(e) => setDepartmentFilter(e.target.value)}
+              >
+                <option value="all">All Departments</option>
+                {availableDepartments.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )
+        ) : (
+          <>
+            <StatusFilterSelect
+              value={statusFilter}
+              onChange={setStatusFilter}
+              mediaType={mediaType}
+            />
+
+            <GenreMultiSelect
+              selected={selectedGenres}
+              onChange={setSelectedGenres}
+              options={availableGenreOptions}
+              align="left"
+            />
+          </>
+        )}
+
+        <div className="w-36">
+          <Select
+            size="sm"
+            value={sortBy}
+            onChange={(e) =>
+              setSortBy(
+                e.target.value as
+                  | "order"
+                  | "rating"
+                  | "release"
+                  | "title"
+                  | "department",
+              )
+            }
+          >
+            <option value="order">Custom Order</option>
+            {isPersonList ? (
+              <>
+                <option value="title">Name (A-Z)</option>
+                <option value="department">Department</option>
+              </>
+            ) : (
+              <>
+                <option value="rating">TMDB Rating</option>
+                <option value="release">Release Year</option>
+                <option value="title">Title (A-Z)</option>
+              </>
+            )}
+          </Select>
+        </div>
+
+        <Tooltip
+          content={sortOrder === "asc" ? "Sort Ascending" : "Sort Descending"}
+          side="top"
+        >
+          <Button
+            type="button"
+            size="icon"
+            variant="outline"
+            className="h-8 w-8"
+            onClick={() => setSortOrder((p) => (p === "asc" ? "desc" : "asc"))}
+          >
+            {sortOrder === "asc" ? (
+              <ArrowUp className="h-3.5 w-3.5" />
+            ) : (
+              <ArrowDown className="h-3.5 w-3.5" />
+            )}
+          </Button>
+        </Tooltip>
+
+        <div className="w-40">
+          <Select
+            size="sm"
+            value={groupBy}
+            onChange={(e) => setGroupBy(e.target.value as ListGroupBy)}
+          >
+            <option value="none">Group: None</option>
+            <option value="curator_tier">Group: Tier</option>
+            {isPersonList ? (
+              <option value="department">Group: Department</option>
+            ) : (
+              <>
+                <option value="media_type">Group: Type</option>
+                <option value="status">Group: Status</option>
+                <option value="decade">Group: Decade</option>
+              </>
+            )}
+          </Select>
+        </div>
+
+        <div className="flex items-center gap-0.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
+          <Tooltip content="Grid View" side="top">
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              className={cn(
+                "flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
+                viewMode === "grid"
+                  ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                  : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+              )}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip content="Notes View" side="top">
+            <button
+              type="button"
+              onClick={() => setViewMode("notes")}
+              className={cn(
+                "flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
+                viewMode === "notes"
+                  ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                  : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+              )}
+            >
+              <FileText className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+        </div>
+
+        {list.list_mode === "standard" && !isTieredView && !hasActiveFilters && (
+          <Tooltip
+            content={reorderMode ? "Done Reordering" : "Reorder Items"}
+            side="top"
+          >
+            <Button
+              type="button"
+              size="icon"
+              variant={reorderMode ? "default" : "outline"}
+              className="h-8 w-8"
+              onClick={() => setReorderMode((v) => !v)}
+            >
+              <GripVertical className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+        )}
+
+        <Tooltip
+          content={
+            selectionMode
+              ? `Exit Selection (${selectedIds.size})`
+              : "Select Items"
+          }
+          side="top"
+        >
+          <Button
+            type="button"
+            size="icon"
+            variant={selectionMode ? "default" : "outline"}
+            className="h-8 w-8"
+            onClick={() => {
+              setSelectionMode((v) => !v);
+              setSelectedIds(new Set());
+              setLastSelectedIdx(null);
+            }}
+          >
+            <CheckSquare className="h-3.5 w-3.5" />
+          </Button>
+        </Tooltip>
+
+        {hasActiveFilters && (
+          <Tooltip content="Reset Filters" side="top">
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8"
+              onClick={() => {
+                setSearch("");
+                setStatusFilter("all");
+                setSelectedGenres([]);
+                setDepartmentFilter("all");
+                setSortBy("order");
+                setSortOrder("asc");
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+        )}
+      </div>
+
+      {/* Content */}
+      {totalCount === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))]/25 py-16 text-center">
+          <ListPlus className="mb-3 h-8 w-8 text-[hsl(var(--muted-foreground))]/60" />
+          <p className="text-sm font-medium text-[hsl(var(--foreground))]">
+            This list is empty
+          </p>
+          <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
+            {isPersonList
+              ? "Add directors, actors, or crew from TMDB."
+              : "Add movies or TV shows from your library or TMDB Discover."}
+          </p>
+          <Button
+            size="sm"
+            className="mt-4"
+            onClick={() => {
+              setAddDefaultTier(null);
+              setAddTitlesOpen(true);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {isPersonList ? "Add Artists" : "Add Titles"}
+          </Button>
+        </div>
+      ) : filteredCount === 0 ? (
+        <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/30 py-12 text-center text-xs text-[hsl(var(--muted-foreground))]">
+          No items match the current filters.
+        </div>
+      ) : viewMode === "notes" ? (
+        <div className="space-y-2.5">
+          {(isPersonList ? filteredPeople : filteredItems).map((entry, idx) => {
+            const entryId = isPersonList
+              ? (entry as CustomListPersonView).id
+              : (entry as CustomListItemView).media_item_id;
+            const entryTitle = isPersonList
+              ? (entry as CustomListPersonView).name
+              : (entry as CustomListItemView).media.title;
+            const entrySub = isPersonList
+              ? (entry as CustomListPersonView).department
+              : (entry as CustomListItemView).media.year
+                ? `(${(entry as CustomListItemView).media.year})`
+                : null;
+            const posterSrc = isPersonList
+              ? (entry as CustomListPersonView).profile_url
+              : localImageUrl((entry as CustomListItemView).media.poster_local_path);
+            const isEditingThis = editingNoteId === entryId;
+
+            return (
+              <div
+                key={entryId}
+                className="flex flex-col gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/60 p-3.5 sm:flex-row sm:items-start"
+              >
+                <div
+                  onClick={() =>
+                    isPersonList
+                      ? onOpenPerson?.(entryTitle)
+                      : onOpenTitle(entryId)
+                  }
+                  className="h-24 w-16 shrink-0 overflow-hidden rounded-md bg-[hsl(var(--muted))]/30 cursor-pointer"
+                >
+                  {posterSrc && (
+                    <img
+                      src={posterSrc}
+                      alt=""
+                      className="h-full w-full object-cover"
+                    />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {list.list_mode === "ranked" && (
+                        <span className="font-mono text-xs font-bold text-amber-400">
+                          #{idx + 1}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isPersonList
+                            ? onOpenPerson?.(entryTitle)
+                            : onOpenTitle(entryId)
+                        }
+                        className="text-sm font-semibold text-[hsl(var(--foreground))] hover:text-emerald-300 cursor-pointer"
+                      >
+                        {entryTitle}
+                      </button>
+                      {entrySub && (
+                        <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                          {entrySub}
+                        </span>
+                      )}
+                      {entry.tier && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[hsl(var(--border))] px-2 py-0.5 text-[10px]">
+                          <TierIcon tier={entry.tier} className="h-3 w-3" />
+                          {TIER_CONFIG[entry.tier]?.label}
+                        </span>
+                      )}
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs"
+                      onClick={() => {
+                        setEditingNoteId(entryId);
+                        setNoteDraft(entry.notes ?? "");
+                      }}
+                    >
+                      <MessageSquareText className="h-3.5 w-3.5" />
+                      {entry.notes ? "Edit Note" : "Add Note"}
+                    </Button>
+                  </div>
+
+                  {isEditingThis ? (
+                    <div className="space-y-2">
+                      <textarea
+                        value={noteDraft}
+                        onChange={(e) => setNoteDraft(e.target.value)}
+                        rows={2}
+                        placeholder="Write a note about why this is on the list..."
+                        className="w-full rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-xs text-[hsl(var(--foreground))]"
+                        autoFocus
+                      />
+                      <div className="flex justify-end gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setEditingNoteId(null)}
+                        >
+                          Cancel
+                        </Button>
+                        <Button size="sm" onClick={() => handleSaveNote(entryId)}>
+                          Save Note
+                        </Button>
+                      </div>
+                    </div>
+                  ) : entry.notes ? (
+                    <p className="text-xs leading-relaxed text-[hsl(var(--muted-foreground))]">
+                      {entry.notes}
+                    </p>
+                  ) : (
+                    <p className="text-xs italic text-[hsl(var(--muted-foreground))]/50">
+                      No note yet.
+                    </p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCorners}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+        >
+          {isTieredView ? (
+            <div className="space-y-4">
+              {TIER_BUCKET_KEYS.map((bucketKey) => {
+                const bucketPeople = isPersonList
+                  ? filteredPeople.filter((p) => (p.tier ?? "unranked") === bucketKey)
+                  : [];
+                const bucketMedia = !isPersonList
+                  ? filteredItems.filter(
+                      (i) => (i.tier ?? i.media.tier ?? "unranked") === bucketKey,
+                    )
+                  : [];
+                const bucketCount = isPersonList
+                  ? bucketPeople.length
+                  : bucketMedia.length;
+                const label =
+                  bucketKey === "unranked"
+                    ? "Unranked"
+                    : TIER_CONFIG[bucketKey].label;
+
+                return (
+                  <DroppableTierBucket
+                    key={bucketKey}
+                    id={`tier-${bucketKey}`}
+                    className={TIER_BORDER_ACCENT[bucketKey]}
+                  >
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        {bucketKey !== "unranked" && (
+                          <TierIcon tier={bucketKey} className="h-4 w-4" />
+                        )}
+                        <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">
+                          {label}
+                        </h3>
+                        <span className="rounded-full bg-[hsl(var(--background))]/70 px-2 py-0.5 text-[11px] text-[hsl(var(--muted-foreground))]">
+                          {bucketCount}
+                        </span>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-xs"
+                        onClick={() => {
+                          setAddDefaultTier(
+                            bucketKey === "unranked" ? null : bucketKey,
+                          );
+                          setAddTitlesOpen(true);
+                        }}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add to {label}
+                      </Button>
+                    </div>
+
+                    <SortableContext
+                      items={
+                        isPersonList
+                          ? bucketPeople.map((p) => `item-${p.id}`)
+                          : bucketMedia.map((i) => `item-${i.media_item_id}`)
+                      }
+                      strategy={rectSortingStrategy}
+                    >
+                      {bucketCount === 0 ? (
+                        <div className="rounded-xl border border-dashed border-[hsl(var(--border))]/60 py-6 text-center text-xs text-[hsl(var(--muted-foreground))]/70">
+                          Drop items here to assign {label}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                          {isPersonList
+                            ? bucketPeople.map((p, idx) =>
+                                renderPersonCard(p, idx, false),
+                              )
+                            : bucketMedia.map((item, idx) =>
+                                renderMediaCard(item, idx, false),
+                              )}
+                        </div>
+                      )}
+                    </SortableContext>
+                  </DroppableTierBucket>
+                );
+              })}
+            </div>
+          ) : isPersonList && groupedPeopleSections ? (
+            <div className="space-y-6">
+              {groupedPeopleSections.map(([groupTitle, groupPeople]) => (
+                <div key={groupTitle} className="space-y-3">
+                  <div className="flex items-center gap-2 border-b border-[hsl(var(--border))] pb-1.5">
+                    <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">
+                      {groupTitle}
+                    </h3>
+                    <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                      ({groupPeople.length})
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                    {groupPeople.map((p, idx) =>
+                      renderPersonCard(p, idx, list.list_mode === "ranked"),
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : !isPersonList && groupedMediaSections ? (
+            <div className="space-y-6">
+              {groupedMediaSections.map(([groupTitle, groupItems]) => (
+                <div key={groupTitle} className="space-y-3">
+                  <div className="flex items-center gap-2 border-b border-[hsl(var(--border))] pb-1.5">
+                    <h3 className="text-sm font-semibold capitalize text-[hsl(var(--foreground))]">
+                      {groupTitle.replace("_", " ")}
+                    </h3>
+                    <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                      ({groupItems.length})
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                    {groupItems.map((item, idx) =>
+                      renderMediaCard(item, idx, list.list_mode === "ranked"),
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <SortableContext
+              items={
+                isPersonList
+                  ? filteredPeople.map((p) => `item-${p.id}`)
+                  : filteredItems.map((i) => `item-${i.media_item_id}`)
+              }
+              strategy={rectSortingStrategy}
+            >
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                {isPersonList
+                  ? filteredPeople.map((p, idx) =>
+                      renderPersonCard(p, idx, list.list_mode === "ranked"),
+                    )
+                  : filteredItems.map((item, idx) =>
+                      renderMediaCard(item, idx, list.list_mode === "ranked"),
+                    )}
+              </div>
+            </SortableContext>
+          )}
+
+          <DragOverlay>
+            {activeDragMedia ? (
+              <div className="w-36 opacity-90 shadow-2xl">
+                <MediaCard
+                  media={mediaFromLibraryItem(activeDragMedia.media, {
+                    inWishlist: false,
+                  })}
+                  onSelect={() => {}}
+                />
+              </div>
+            ) : activeDragPerson ? (
+              <div className="w-36 opacity-90 shadow-2xl">
+                <ArtistListCard
+                  person={activeDragPerson}
+                  selectionMode={false}
+                  selected={false}
+                  onToggleSelect={() => {}}
+                  onOpen={() => {}}
+                />
+              </div>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
+      )}
+
+      {/* Floating Bulk Action Bar */}
+      {selectionMode && (
+        <div className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 px-4 py-2.5 shadow-2xl backdrop-blur-md">
+          <span className="text-xs font-medium text-[hsl(var(--foreground))]">
+            {selectedIds.size} selected
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={bulkBusy}
+            onClick={() => setSelectedIds(new Set(activeSelectionOrder))}
+          >
+            Select All
+          </Button>
+          {!isPersonList && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={selectedIds.size === 0 || bulkBusy}
+              onClick={() => setAddToOtherListOpen(true)}
+            >
+              <ListPlus className="h-3.5 w-3.5" />
+              Add to List
+            </Button>
+          )}
+
+          {isTieredView && (
+            <div className="flex items-center gap-1 border-l border-[hsl(var(--border))] pl-2">
+              {TIERS.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  disabled={selectedIds.size === 0 || bulkBusy}
+                  onClick={() => handleBulkSetListTier(t)}
+                  title={`Set tier: ${TIER_CONFIG[t].label}`}
+                  className="rounded-md p-1.5 hover:bg-[hsl(var(--accent))] disabled:opacity-40 cursor-pointer"
+                >
+                  <TierIcon tier={t} className="h-3.5 w-3.5" />
+                </button>
+              ))}
+              <button
+                type="button"
+                disabled={selectedIds.size === 0 || bulkBusy}
+                onClick={() => handleBulkSetListTier(null)}
+                title="Clear tier"
+                className="rounded-md px-1.5 py-1 text-[11px] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] disabled:opacity-40 cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={selectedIds.size === 0 || bulkBusy}
+            onClick={handleBulkRemove}
+            className="text-red-400 hover:bg-red-500/15"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Remove
+          </Button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectionMode(false);
+              setSelectedIds(new Set());
+            }}
+            className="rounded p-1 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      <CreateListDialog
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        onSubmit={handleUpdateList}
+        isSubmitting={editBusy}
+        initialValues={{
+          name: list.name,
+          description: list.description ?? "",
+          listMode: list.list_mode,
+          listType: list.list_type,
+        }}
+        title="Edit Custom List"
+        submitLabel="Save Changes"
+      />
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        busy={deleteBusy}
+        title="Delete Custom List"
+        description={`Delete "${list.name}"? This removes the list and its notes/rankings, but keeps all items in your library.`}
+        deleteFilesLabel="Delete List"
+        onOpenChange={setDeleteOpen}
+        onDeleteFiles={handleConfirmDelete}
+      />
+
+      <AddTitlesToListDialog
+        open={addTitlesOpen}
+        onOpenChange={setAddTitlesOpen}
+        listId={listId}
+        listName={list.name}
+        listType={list.list_type}
+        existingMediaIds={existingMediaIds}
+        existingTmdbKeys={existingTmdbKeys}
+        existingPersonNames={existingPersonNames}
+        defaultTier={addDefaultTier}
+        onAdded={(count) =>
+          onNotify?.(
+            `Added ${count} ${isPersonList ? "artist" : "title"}${count === 1 ? "" : "s"} to "${list.name}".`,
+          )
+        }
+      />
+
+      {!isPersonList && (
+        <AddToListDialog
+          open={addToOtherListOpen}
+          onOpenChange={setAddToOtherListOpen}
+          items={selectedBatchInputs}
+          onOpenList={onOpenList}
+          onChanged={(msg) => msg && onNotify?.(msg)}
+        />
+      )}
+    </div>
+  );
+}

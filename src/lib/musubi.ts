@@ -380,3 +380,464 @@ export function parseMusubiFile(content: string, fileName?: string): ParsedMusub
   }
   return parseMusubiCSV(content);
 }
+
+export type MusubiListItemType = MusubiMediaType | "person";
+
+export interface ParsedMusubiListItem {
+  title: string;
+  mediaId?: string | number;
+  tmdbId?: string | number;
+  mediaType: MusubiListItemType;
+  year?: number;
+  tier?: MusubiTier;
+  notes?: string;
+  department?: string;
+  knownFor?: string;
+  posterPath?: string;
+  position: number;
+}
+
+export interface ParsedMusubiListBundle {
+  name: string;
+  description?: string;
+  listMode: "standard" | "ranked" | "tiered";
+  listType: "media" | "person";
+  items: ParsedMusubiListItem[];
+}
+
+const VALID_LIST_ITEM_TYPES = new Set<string>(["movie", "tv", "game", "book", "person"]);
+
+export interface ParsedMusubiListsFile {
+  lists: ParsedMusubiListBundle[];
+  format: "json" | "csv";
+  totalItems: number;
+  skippedRows: number;
+  skippedTemplateLists: number;
+}
+
+function normalizeListModeValue(raw: unknown, isRanked?: unknown): "standard" | "ranked" | "tiered" {
+  const m = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (m === "tiered") return "tiered";
+  if (m === "ranked") return "ranked";
+  if (m === "standard") return "standard";
+  if (isRanked === false) return "standard";
+  return "ranked";
+}
+
+function extractYearFromDateOrNum(rawReleaseDate: unknown, rawYear?: unknown): number | undefined {
+  if (typeof rawYear === "number" && Number.isFinite(rawYear) && rawYear > 1800) {
+    return Math.round(rawYear);
+  }
+  if (typeof rawYear === "string" && /^\d{4}$/.test(rawYear.trim())) {
+    return parseInt(rawYear.trim(), 10);
+  }
+  if (typeof rawReleaseDate === "string") {
+    const match = rawReleaseDate.trim().match(/^(\d{4})/);
+    if (match) return parseInt(match[1], 10);
+  }
+  return undefined;
+}
+
+export function parseMusubiListsFile(content: string, fileName?: string): ParsedMusubiListsFile {
+  const trimmed = content.trim();
+  const isJson =
+    trimmed.startsWith("[") ||
+    trimmed.startsWith("{") ||
+    Boolean(fileName?.toLowerCase().endsWith(".json"));
+
+  if (isJson) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(content);
+    } catch {
+      throw new Error("Invalid JSON file. Could not parse Musubi lists export.");
+    }
+
+    const rawBundles: Array<{ list: Record<string, unknown>; items: unknown[] }> = [];
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const obj = parsed as Record<string, unknown>;
+      if (Array.isArray(obj.lists)) {
+        for (const entry of obj.lists) {
+          if (entry && typeof entry === "object") {
+            const e = entry as Record<string, unknown>;
+            const listMeta = (e.list && typeof e.list === "object" ? e.list : {}) as Record<string, unknown>;
+            const items = Array.isArray(e.items) ? e.items : [];
+            rawBundles.push({ list: listMeta, items });
+          }
+        }
+      } else if (Array.isArray(obj.items)) {
+        const listMeta = (obj.list && typeof obj.list === "object" ? obj.list : {}) as Record<string, unknown>;
+        rawBundles.push({ list: listMeta, items: obj.items });
+      }
+    }
+
+    if (rawBundles.length === 0) {
+      throw new Error("JSON must contain a Musubi 'lists' array or a single list with 'items'.");
+    }
+
+    const lists: ParsedMusubiListBundle[] = [];
+    let totalItems = 0;
+    let skippedRows = 0;
+    let skippedTemplateLists = 0;
+
+    for (const bundle of rawBundles) {
+      const rawMode =
+        typeof bundle.list.listMode === "string"
+          ? bundle.list.listMode.trim().toLowerCase()
+          : "";
+      if (rawMode === "template") {
+        skippedTemplateLists++;
+        continue;
+      }
+      const name =
+        typeof bundle.list.name === "string" && bundle.list.name.trim()
+          ? bundle.list.name.trim()
+          : fileName?.replace(/\.[^.]+$/, "").trim() || "Imported List";
+      const description =
+        typeof bundle.list.description === "string" && bundle.list.description.trim()
+          ? bundle.list.description.trim()
+          : undefined;
+      const listMode = normalizeListModeValue(bundle.list.listMode, bundle.list.isRanked);
+
+      const items: ParsedMusubiListItem[] = [];
+      bundle.items.forEach((raw, idx) => {
+        if (!raw || typeof raw !== "object") {
+          skippedRows++;
+          return;
+        }
+        const r = raw as Record<string, unknown>;
+        const title = typeof r.title === "string" ? r.title.trim() : "";
+        const mediaTypeRaw = typeof r.mediaType === "string" ? r.mediaType.trim().toLowerCase() : "";
+        if (!title || !VALID_LIST_ITEM_TYPES.has(mediaTypeRaw)) {
+          skippedRows++;
+          return;
+        }
+        const mediaId = normalizeMediaId(r.mediaId ?? r.tmdbId);
+        const tmdbId = normalizeMediaId(r.tmdbId ?? r.mediaId);
+        const year = extractYearFromDateOrNum(r.releaseDate, r.year);
+        const tier = normalizeTier(r.tier);
+        const notes = typeof r.notes === "string" && r.notes.trim() ? r.notes.trim() : undefined;
+        const department = typeof r.department === "string" && r.department.trim() ? r.department.trim() : undefined;
+        const knownFor = typeof r.knownFor === "string" && r.knownFor.trim() ? r.knownFor.trim() : undefined;
+        const posterPath = typeof r.posterPath === "string" && r.posterPath.trim() ? r.posterPath.trim() : undefined;
+        const position = typeof r.position === "number" && Number.isFinite(r.position) ? r.position : idx + 1;
+
+        items.push({
+          title,
+          mediaId,
+          tmdbId,
+          mediaType: mediaTypeRaw as MusubiListItemType,
+          year,
+          tier,
+          notes,
+          department,
+          knownFor,
+          posterPath,
+          position,
+        });
+      });
+
+      const explicitListType =
+        typeof bundle.list.listType === "string" && bundle.list.listType.trim().toLowerCase() === "person"
+          ? "person"
+          : items.length > 0 && items.every((i) => i.mediaType === "person")
+            ? "person"
+            : "media";
+
+      totalItems += items.length;
+      lists.push({ name, description, listMode, listType: explicitListType, items });
+    }
+
+    return { lists, format: "json", totalItems, skippedRows, skippedTemplateLists };
+  }
+
+  // CSV path (supports both multi-list with "List Name" and single-list CSV)
+  const rows = tokenizeCSV(content);
+  if (rows.length < 2) {
+    throw new Error("CSV file is empty or missing data rows.");
+  }
+
+  const headers = rows[0].map((h) => h.trim().toLowerCase());
+  const col = (name: string) => headers.indexOf(name.toLowerCase());
+
+  const listNameIdx = col("List Name");
+  const titleIdx = col("Title");
+  const typeIdx = col("Type");
+  const yearIdx = col("Year");
+  const tierIdx = col("Tier");
+  const notesIdx = col("Notes");
+  const promptIdx = col("Prompt");
+  const deptIdx = col("Department");
+  const knownForIdx = col("Known For");
+  const posterIdx = col("Poster Path");
+  const posIdx = col("Position");
+  const mediaIdIdx = col("Media ID");
+
+  if (titleIdx === -1 || typeIdx === -1) {
+    throw new Error("Invalid Musubi list CSV: missing required 'Title' or 'Type' column.");
+  }
+
+  const fallbackName = fileName?.replace(/\.[^.]+$/, "").trim() || "Imported List";
+  const grouped = new Map<string, ParsedMusubiListItem[]>();
+  const templateListNames = new Set<string>();
+  let totalItems = 0;
+  let skippedRows = 0;
+
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.length === 1 && !row[0].trim()) continue;
+    const title = unescapeFormulaPrefix(row[titleIdx] ?? "").trim();
+    const mediaTypeRaw = (row[typeIdx] ?? "").trim().toLowerCase();
+    if (!title || !VALID_LIST_ITEM_TYPES.has(mediaTypeRaw)) {
+      skippedRows++;
+      continue;
+    }
+
+    const listName =
+      listNameIdx >= 0
+        ? unescapeFormulaPrefix(row[listNameIdx] ?? "").trim() || fallbackName
+        : fallbackName;
+    if (promptIdx >= 0 && (row[promptIdx] ?? "").trim().length > 0) {
+      templateListNames.add(listName);
+    }
+    const mediaId = mediaIdIdx >= 0 ? normalizeMediaId(row[mediaIdIdx]) : undefined;
+    const year = yearIdx >= 0 ? extractYearFromDateOrNum(undefined, row[yearIdx]) : undefined;
+    const tier = tierIdx >= 0 ? normalizeTier(row[tierIdx]) : undefined;
+    const notes =
+      notesIdx >= 0
+        ? unescapeFormulaPrefix(row[notesIdx] ?? "").trim() || undefined
+        : undefined;
+    const department =
+      deptIdx >= 0
+        ? unescapeFormulaPrefix(row[deptIdx] ?? "").trim() || undefined
+        : undefined;
+    const knownFor =
+      knownForIdx >= 0
+        ? unescapeFormulaPrefix(row[knownForIdx] ?? "").trim() || undefined
+        : undefined;
+    const posterPath =
+      posterIdx >= 0
+        ? unescapeFormulaPrefix(row[posterIdx] ?? "").trim() || undefined
+        : undefined;
+    const pos =
+      posIdx >= 0 && /^\d+$/.test((row[posIdx] ?? "").trim())
+        ? parseInt(row[posIdx].trim(), 10)
+        : i;
+
+    const bucket = grouped.get(listName) ?? [];
+    bucket.push({
+      title,
+      mediaId,
+      tmdbId: mediaId,
+      mediaType: mediaTypeRaw as MusubiListItemType,
+      year,
+      tier,
+      notes,
+      department,
+      knownFor,
+      posterPath,
+      position: pos,
+    });
+    grouped.set(listName, bucket);
+    totalItems++;
+  }
+
+  let skippedTemplateLists = 0;
+  const lists: ParsedMusubiListBundle[] = [];
+  totalItems = 0;
+  for (const [name, items] of grouped.entries()) {
+    if (templateListNames.has(name)) {
+      skippedTemplateLists++;
+      continue;
+    }
+    totalItems += items.length;
+    lists.push({
+      name,
+      listMode: items.some((it) => it.tier) ? "tiered" : "standard",
+      listType:
+        items.length > 0 && items.every((it) => it.mediaType === "person")
+          ? "person"
+          : "media",
+      items: items.sort((a, b) => a.position - b.position),
+    });
+  }
+
+  return { lists, format: "csv", totalItems, skippedRows, skippedTemplateLists };
+}
+
+export interface ParsedMusubiEntry {
+  title: string;
+  mediaId?: string | number;
+  tmdbId?: string | number;
+  mediaType: MusubiMediaType;
+  year?: number;
+  kind: "log" | "note" | "review";
+  status?: MusubiStatus;
+  tier?: MusubiTier;
+  loggedDate?: string;
+  datePrecision: "day" | "month" | "year";
+  isRewatch: boolean;
+  isReview: boolean;
+  hasSpoilers: boolean;
+  body?: string;
+}
+
+export interface ParsedMusubiEntriesFile {
+  entries: ParsedMusubiEntry[];
+  format: "json" | "csv";
+  totalRows: number;
+  skippedRows: number;
+}
+
+function normalizeEntryKind(rawKind: unknown, isReview: boolean, body?: string): "log" | "note" | "review" {
+  const k = typeof rawKind === "string" ? rawKind.trim().toLowerCase() : "";
+  if (k === "review" || isReview) return "review";
+  if (k === "note" || k === "post") return "note";
+  if (k === "log") return "log";
+  return body ? "note" : "log";
+}
+
+function normalizeDatePrecision(raw: unknown): "day" | "month" | "year" {
+  const p = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (p === "month" || p === "year") return p;
+  return "day";
+}
+
+export function parseMusubiEntriesFile(content: string, fileName?: string): ParsedMusubiEntriesFile {
+  const trimmed = content.trim();
+  const isJson =
+    trimmed.startsWith("[") ||
+    trimmed.startsWith("{") ||
+    Boolean(fileName?.toLowerCase().endsWith(".json"));
+
+  if (isJson) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(content);
+    } catch {
+      throw new Error("Invalid JSON file. Could not parse Musubi entries/diary export.");
+    }
+    const rawArray = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).entries)
+        ? ((parsed as Record<string, unknown>).entries as unknown[])
+        : null;
+    if (!rawArray) {
+      throw new Error("JSON must contain an array of Musubi entries or diary items.");
+    }
+
+    const entries: ParsedMusubiEntry[] = [];
+    let skippedRows = 0;
+
+    for (const raw of rawArray) {
+      if (!raw || typeof raw !== "object") {
+        skippedRows++;
+        continue;
+      }
+      const r = raw as Record<string, unknown>;
+      const title = typeof r.title === "string" ? r.title.trim() : "";
+      const mediaTypeRaw = typeof r.mediaType === "string" ? r.mediaType.trim().toLowerCase() : "";
+      if (!title || !VALID_MEDIA_TYPES.has(mediaTypeRaw)) {
+        skippedRows++;
+        continue;
+      }
+      const body = typeof r.body === "string" && r.body.trim() ? r.body.trim() : undefined;
+      const isReview = Boolean(r.isReview) || String(r.kind ?? "").toLowerCase() === "review";
+      const kind = normalizeEntryKind(r.kind, isReview, body);
+      const statusRaw = typeof r.status === "string" ? r.status.trim().toLowerCase() : "";
+      const status = VALID_STATUSES.has(statusRaw) ? (statusRaw as MusubiStatus) : undefined;
+
+      entries.push({
+        title,
+        mediaId: normalizeMediaId(r.mediaId ?? r.tmdbId),
+        tmdbId: normalizeMediaId(r.tmdbId ?? r.mediaId),
+        mediaType: mediaTypeRaw as MusubiMediaType,
+        year: extractYearFromDateOrNum(r.releaseDate, r.year),
+        kind,
+        status,
+        tier: normalizeTier(r.tier),
+        loggedDate: typeof r.loggedDate === "string" && r.loggedDate.trim() ? r.loggedDate.trim() : undefined,
+        datePrecision: normalizeDatePrecision(r.datePrecision),
+        isRewatch: Boolean(r.isRewatch),
+        isReview,
+        hasSpoilers: Boolean(r.hasSpoilers),
+        body,
+      });
+    }
+
+    return { entries, format: "json", totalRows: rawArray.length, skippedRows };
+  }
+
+  // CSV path (supports both exportEntriesToCSV and exportDiaryToCSV)
+  const rows = tokenizeCSV(content);
+  if (rows.length < 2) {
+    throw new Error("CSV file is empty or missing data rows.");
+  }
+
+  const headers = rows[0].map((h) => h.trim().toLowerCase());
+  const col = (name: string) => headers.indexOf(name.toLowerCase());
+
+  const titleIdx = col("Title");
+  const typeIdx = col("Media Type");
+  const yearIdx = col("Year");
+  const kindIdx = col("Kind");
+  const statusIdx = col("Status");
+  const tierIdx = col("Tier");
+  const loggedDateIdx = col("Logged Date");
+  const precisionIdx = col("Date Precision");
+  const rewatchIdx = col("Rewatch");
+  const spoilersIdx = col("Spoilers");
+  const bodyIdx = col("Body");
+  const mediaIdIdx = col("Media ID");
+
+  if (titleIdx === -1 || typeIdx === -1) {
+    throw new Error("Invalid Musubi entries/diary CSV: missing 'Title' or 'Media Type' column.");
+  }
+
+  const entries: ParsedMusubiEntry[] = [];
+  let skippedRows = 0;
+
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.length === 1 && !row[0].trim()) continue;
+    const title = unescapeFormulaPrefix(row[titleIdx] ?? "").trim();
+    const mediaTypeRaw = (row[typeIdx] ?? "").trim().toLowerCase();
+    if (!title || !VALID_MEDIA_TYPES.has(mediaTypeRaw)) {
+      skippedRows++;
+      continue;
+    }
+
+    const body =
+      bodyIdx >= 0
+        ? unescapeFormulaPrefix(row[bodyIdx] ?? "").trim() || undefined
+        : undefined;
+    const rawKind = kindIdx >= 0 ? row[kindIdx] : undefined;
+    const isReview = String(rawKind ?? "").trim().toLowerCase() === "review";
+    const kind = normalizeEntryKind(rawKind, isReview, body);
+    const statusRaw = statusIdx >= 0 ? (row[statusIdx] ?? "").trim().toLowerCase() : "";
+    const status = VALID_STATUSES.has(statusRaw) ? (statusRaw as MusubiStatus) : undefined;
+    const mediaId = mediaIdIdx >= 0 ? normalizeMediaId(row[mediaIdIdx]) : undefined;
+
+    entries.push({
+      title,
+      mediaId,
+      tmdbId: mediaId,
+      mediaType: mediaTypeRaw as MusubiMediaType,
+      year: yearIdx >= 0 ? extractYearFromDateOrNum(undefined, row[yearIdx]) : undefined,
+      kind,
+      status,
+      tier: tierIdx >= 0 ? normalizeTier(row[tierIdx]) : undefined,
+      loggedDate:
+        loggedDateIdx >= 0 && (row[loggedDateIdx] ?? "").trim()
+          ? (row[loggedDateIdx] ?? "").trim()
+          : undefined,
+      datePrecision: precisionIdx >= 0 ? normalizeDatePrecision(row[precisionIdx]) : "day",
+      isRewatch: rewatchIdx >= 0 && (row[rewatchIdx] ?? "").trim().toLowerCase() === "yes",
+      isReview,
+      hasSpoilers: spoilersIdx >= 0 && (row[spoilersIdx] ?? "").trim().toLowerCase() === "yes",
+      body,
+    });
+  }
+
+  return { entries, format: "csv", totalRows: rows.length - 1, skippedRows };
+}

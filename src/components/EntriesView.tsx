@@ -212,7 +212,7 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 pb-8 lg:grid-cols-2">
+          <div className="columns-1 gap-4 space-y-4 pb-8 md:columns-2 xl:columns-3">
             {entries.map((item) => {
               const posterUrl = localImageUrl(item.poster_local_path);
               const hasBody = Boolean(item.body && item.body.trim().length > 0);
@@ -220,7 +220,7 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
                 <article
                   key={item.id}
                   onClick={() => onOpenDetail(item.media_item_id, item.id)}
-                  className="group flex cursor-pointer gap-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3.5 transition-colors hover:border-white/20"
+                  className="break-inside-avoid group flex cursor-pointer gap-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3.5 transition-colors hover:border-white/20"
                 >
                   <button
                     type="button"

@@ -5,6 +5,8 @@ import type {
   AiMoodSuggestion,
   AppSettings,
   AutoCategorizeResult,
+  CustomListDetail,
+  CustomListSummary,
   DetectedPlayer,
   DiaryQuery,
   DiaryEntryItem,
@@ -13,6 +15,9 @@ import type {
   EntriesQuery,
   Entry,
   FilterOptions,
+  ListMediaInput,
+  ListMembershipInfo,
+  ListPersonInput,
   MediaDetail,
   MediaItem,
   MediaQuery,
@@ -607,6 +612,106 @@ export const api = {
     invoke<import("@/types").ProfilesManifest>("switch_profile", { id }),
   deleteProfile: (id: string) =>
     invoke<import("@/types").ProfilesManifest>("delete_profile", { id }),
+  listCustomLists: () => invoke<CustomListSummary[]>("list_custom_lists"),
+  getCustomListDetail: (listId: number) =>
+    invoke<CustomListDetail>("get_custom_list_detail", { listId }),
+  createCustomList: (params: {
+    name: string;
+    description?: string | null;
+    listMode: "standard" | "ranked";
+    listType?: "media" | "person";
+  }) =>
+    invoke<CustomListSummary>("create_custom_list", {
+      name: params.name,
+      description: params.description ?? null,
+      listMode: params.listMode,
+      listType: params.listType ?? "media",
+    }),
+  updateCustomList: (params: {
+    listId: number;
+    name: string;
+    description?: string | null;
+    listMode: "standard" | "ranked";
+    defaultViewMode?: string | null;
+    defaultGroupBy?: string | null;
+  }) =>
+    invoke<CustomListSummary>("update_custom_list", {
+      listId: params.listId,
+      name: params.name,
+      description: params.description ?? null,
+      listMode: params.listMode,
+      defaultViewMode: params.defaultViewMode ?? null,
+      defaultGroupBy: params.defaultGroupBy ?? null,
+    }),
+  deleteCustomList: (listId: number) =>
+    invoke<void>("delete_custom_list", { listId }),
+  duplicateCustomList: (listId: number, newName?: string | null) =>
+    invoke<CustomListSummary>("duplicate_custom_list", {
+      listId,
+      newName: newName ?? null,
+    }),
+  addItemsToList: (listId: number, items: ListMediaInput[]) =>
+    invoke<number>("add_items_to_list", { listId, items }),
+  removeItemsFromList: (listId: number, mediaItemIds: number[]) =>
+    invoke<number>("remove_items_from_list", { listId, mediaItemIds }),
+  updateListItem: (params: {
+    listId: number;
+    mediaItemId: number;
+    notes?: string | null;
+    tier?: string | null;
+    clearTier?: boolean;
+  }) =>
+    invoke<void>("update_list_item", {
+      listId: params.listId,
+      mediaItemId: params.mediaItemId,
+      notes: params.notes ?? null,
+      tier: params.tier ?? null,
+      clearTier: params.clearTier ?? false,
+    }),
+  reorderListItems: (listId: number, orderedMediaItemIds: number[]) =>
+    invoke<void>("reorder_list_items", { listId, orderedMediaItemIds }),
+  bulkSetListItemTier: (
+    listId: number,
+    mediaItemIds: number[],
+    tier?: string | null,
+  ) =>
+    invoke<number>("bulk_set_list_item_tier", {
+      listId,
+      mediaItemIds,
+      tier: tier ?? null,
+    }),
+  getListsForMedia: (mediaItemIds: number[]) =>
+    invoke<ListMembershipInfo[]>("get_lists_for_media", { mediaItemIds }),
+  addPeopleToList: (listId: number, people: ListPersonInput[]) =>
+    invoke<number>("add_people_to_list", { listId, people }),
+  removePeopleFromList: (listId: number, personRowIds: number[]) =>
+    invoke<number>("remove_people_from_list", { listId, personRowIds }),
+  updateListPerson: (params: {
+    listId: number;
+    personRowId: number;
+    notes?: string | null;
+    tier?: string | null;
+    clearTier?: boolean;
+  }) =>
+    invoke<void>("update_list_person", {
+      listId: params.listId,
+      personRowId: params.personRowId,
+      notes: params.notes ?? null,
+      tier: params.tier ?? null,
+      clearTier: params.clearTier ?? false,
+    }),
+  reorderListPeople: (listId: number, orderedPersonRowIds: number[]) =>
+    invoke<void>("reorder_list_people", { listId, orderedPersonRowIds }),
+  bulkSetListPersonTier: (
+    listId: number,
+    personRowIds: number[],
+    tier?: string | null,
+  ) =>
+    invoke<number>("bulk_set_list_person_tier", {
+      listId,
+      personRowIds,
+      tier: tier ?? null,
+    }),
 };
 
 export async function installAppUpdate(update: {

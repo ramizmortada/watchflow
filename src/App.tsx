@@ -31,6 +31,7 @@ import {
   Home as HomeIcon,
   LayoutGrid,
   Library,
+  ListPlus,
   Loader2,
   MessageSquare,
   Minus,
@@ -69,6 +70,7 @@ import {
 import type {
   DiscoverDetailTarget,
   DiscoverItem,
+  ListMediaInput,
   MediaItem,
   MediaQuery,
   ScanProgress,
@@ -97,7 +99,7 @@ import {
   type StorageFilter,
 } from "@/components/ui/storage-filter-select";
 import { MediaCard, mediaFromLibraryItem } from "@/components/MediaCard";
-import { MediaGridSkeleton } from "@/components/ui/skeleton";
+import { MediaGridSkeleton, SettingsSkeleton } from "@/components/ui/skeleton";
 import {
   MediaTable,
   sortMediaItems,
@@ -118,6 +120,9 @@ import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { AddTitleFolderDialog } from "@/components/AddTitleFolderDialog";
 import { AddProfileDialog } from "@/components/AddProfileDialog";
 import { AddExternalTorrentDialog } from "@/components/AddExternalTorrentDialog";
+import { ListsView } from "@/components/ListsView";
+import { ListDetailView } from "@/components/ListDetailView";
+import { AddToListDialog } from "@/components/AddToListDialog";
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 const EntryComposerDialog = lazy(() =>
   import("@/components/EntryComposerDialog").then((m) => ({ default: m.EntryComposerDialog })),
@@ -149,7 +154,7 @@ const EntriesView = lazy(() =>
 import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { cn } from "@/lib/utils";
 
-type NavTab = "home" | "library" | "diary" | "entries" | "directors" | "discover" | "wishlist" | "downloads" | "settings";
+type NavTab = "home" | "library" | "diary" | "entries" | "lists" | "directors" | "discover" | "wishlist" | "downloads" | "settings";
 type MediaTypeFilter = "all" | "movie" | "tv";
 type ViewMode = "table" | "medium";
 
@@ -260,7 +265,7 @@ function loadLastPage(fallbackTab: NavTab): NavEntry {
       return { tab: fallbackTab, selectedId: null, discoverDetailTarget: null, directorTarget: null };
     }
     const parsed = JSON.parse(raw) as Partial<NavEntry>;
-    const validTabs: NavTab[] = ["home", "library", "directors", "discover", "wishlist", "downloads", "settings"];
+    const validTabs: NavTab[] = ["home", "library", "lists", "directors", "discover", "wishlist", "downloads", "settings"];
     const tab = parsed.tab && validTabs.includes(parsed.tab) ? parsed.tab : fallbackTab;
     const selectedId = typeof parsed.selectedId === "number" ? parsed.selectedId : null;
     const directorTarget = typeof parsed.directorTarget === "string" && parsed.directorTarget.trim() ? parsed.directorTarget : null;
@@ -333,6 +338,11 @@ export function App() {
   const mainRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
   const [settingsSection, setSettingsSection] = useState<"torrents" | "yts" | null>(null);
+  const [selectedListId, setSelectedListId] = useState<number | null>(null);
+  const [addToListTarget, setAddToListTarget] = useState<{
+    items: ListMediaInput[];
+    titleLabel?: string;
+  } | null>(null);
   const [downloadsSearch, setDownloadsSearch] = useState("");
   const [wishlistSearch, setWishlistSearch] = useState("");
   const [discoverQuery, setDiscoverQuery] = useState("");
@@ -2342,6 +2352,22 @@ export function App() {
                 <FileText className="h-4 w-4 shrink-0 text-sky-400" strokeWidth={1.5} />
                 <span>Entries</span>
               </button>
+
+              <button
+                onClick={() => {
+                  setSelectedListId(null);
+                  switchTab("lists");
+                }}
+                className={cn(
+                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+                  tab === "lists" && selectedId === null
+                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <ListPlus className="h-4 w-4 shrink-0 text-amber-400" strokeWidth={1.5} />
+                <span>Lists</span>
+              </button>
             </div>
 
             {/* Status */}
@@ -2916,7 +2942,15 @@ export function App() {
                   : "overflow-y-auto scroll-gutter-stable p-6",
           )}
         >
-          <Suspense fallback={<MediaGridSkeleton count={12} showSectionTitle />}>
+          <Suspense
+            fallback={
+              tab === "settings" ? (
+                <SettingsSkeleton />
+              ) : (
+                <MediaGridSkeleton count={12} showSectionTitle />
+              )
+            }
+          >
           {selectedId !== null || discoverDetailTarget !== null ? (
             <MediaDetailView
               mediaId={selectedId}
@@ -2969,6 +3003,27 @@ export function App() {
               mediaType={mediaTypeFilter}
               onOpenDetail={(id, entryId) => openDetail(id, entryId)}
             />
+          ) : tab === "lists" ? (
+            selectedListId !== null ? (
+              <ListDetailView
+                listId={selectedListId}
+                mediaType={mediaTypeFilter}
+                onBack={() => setSelectedListId(null)}
+                onOpenTitle={(id) => openDetail(id)}
+                onOpenPerson={(name) => openDirectorPage(name)}
+                onOpenList={(id) => setSelectedListId(id)}
+                onQuickPlay={handleQuickPlay}
+                findDownloadForItem={findDownloadForItem}
+                wishlistKeySet={wishlistKeySet}
+              />
+            ) : (
+              <ListsView
+                onOpenList={(id) => setSelectedListId(id)}
+                onOpenImportIntoList={() => {
+                  switchTab("settings");
+                }}
+              />
+            )
           ) : tab === "wishlist" ? (
             <WantToDownloadView
               mediaType={mediaTypeFilter}
@@ -3808,6 +3863,28 @@ export function App() {
               currentTier: it.tier,
             });
           }}
+          onAddToList={(it) => {
+            if (it.id > 0) {
+              setAddToListTarget({
+                items: [{ media_item_id: it.id, title: it.title }],
+                titleLabel: it.title,
+              });
+            } else if (contextMenu.discoverItem) {
+              const d = contextMenu.discoverItem;
+              setAddToListTarget({
+                items: [
+                  {
+                    tmdb_id: d.tmdb_id,
+                    media_type: d.media_type,
+                    title: d.title,
+                    year: d.year,
+                    overview: d.overview,
+                  },
+                ],
+                titleLabel: d.title,
+              });
+            }
+          }}
           onOpenDetail={
             contextMenu.discoverItem
               ? () => {
@@ -4191,6 +4268,25 @@ export function App() {
                 </Button>
               </Tooltip>
             )}
+            <Tooltip content="Add to List" side="top">
+              <Button
+                size="icon"
+                variant="outline"
+                className="h-8 w-8"
+                aria-label="Add to List"
+                disabled={bulkBusy || selectedIds.size === 0}
+                onClick={() => {
+                  const chosen = allItems
+                    .filter((i) => selectedIds.has(i.id))
+                    .map((i) => ({ media_item_id: i.id, title: i.title }));
+                  if (chosen.length > 0) {
+                    setAddToListTarget({ items: chosen });
+                  }
+                }}
+              >
+                <ListPlus className="h-3.5 w-3.5 text-sky-400" />
+              </Button>
+            </Tooltip>
             <Tooltip content="Remove from Tracking" side="top">
               <Button
                 size="icon"
@@ -4234,6 +4330,19 @@ export function App() {
       })()}
 
       {/* Persistent Scan Progress Toast */}
+      <AddToListDialog
+        open={Boolean(addToListTarget)}
+        onOpenChange={(o) => !o && setAddToListTarget(null)}
+        items={addToListTarget?.items ?? []}
+        titleLabel={addToListTarget?.titleLabel}
+        onOpenList={(listId) => {
+          setSelectedId(null);
+          setDiscoverDetailTarget(null);
+          setDirectorTarget(null);
+          setSelectedListId(listId);
+          switchTab("lists");
+        }}
+      />
       {scanProgress && (
         <div className="fixed bottom-5 right-5 z-50 w-80 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-4 shadow-[0_12px_32px_rgba(0,0,0,0.5)]">
           <div className="flex items-start justify-between gap-2">

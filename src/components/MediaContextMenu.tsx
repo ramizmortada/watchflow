@@ -9,6 +9,7 @@ import {
   FolderCheck,
   FolderOpen,
   Image as ImageIcon,
+  ListPlus,
   PenSquare,
   Play,
   RefreshCw,
@@ -45,6 +46,7 @@ interface MediaContextMenuProps {
   onToggleFavorite?: (item: MediaItem) => void;
   onClearTracking?: (item: MediaItem) => void;
   onLogEntry?: (item: MediaItem) => void;
+  onAddToList?: (item: MediaItem) => void;
   showMoodFilter?: boolean;
   onSetMood: (item: MediaItem, mood: Mood) => void;
   onOpenExplorer: (filePath: string) => void;
@@ -75,6 +77,7 @@ export function MediaContextMenu({
   onSetTier,
   onClearTracking,
   onLogEntry,
+  onAddToList,
   onOpenExplorer,
   onApplyFolderPoster,
   onResetFolderPoster,
@@ -357,6 +360,20 @@ export function MediaContextMenu({
           >
             <PenSquare className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.75} />
             <span>Log or Review...</span>
+          </button>
+        )}
+
+        {onAddToList && (
+          <button
+            type="button"
+            onClick={() => {
+              onAddToList(item);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium hover:bg-white/[0.06] cursor-pointer"
+          >
+            <ListPlus className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.75} />
+            <span>Add to List...</span>
           </button>
         )}
 

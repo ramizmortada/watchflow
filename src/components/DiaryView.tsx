@@ -264,7 +264,7 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                         <th className="px-3 py-2.5">Title</th>
                         <th className="w-28 px-3 py-2.5 text-center">Type</th>
                         <th className="w-32 px-3 py-2.5 text-center">Rating</th>
-                        <th className="hidden md:table-cell w-56 px-3 py-2.5">Note</th>
+                        <th className="hidden md:table-cell w-80 lg:w-[26rem] px-3 py-2.5">Note</th>
                         <th className="w-24 px-4 py-2.5 text-right">Actions</th>
                       </tr>
                     </thead>
@@ -370,7 +370,7 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                             <td className="hidden md:table-cell px-3 py-2.5">
                               {hasBody ? (
                                 <p
-                                  className="max-w-[210px] truncate text-xs text-[hsl(var(--muted-foreground))]"
+                                  className="max-w-xs lg:max-w-md line-clamp-2 text-xs text-[hsl(var(--muted-foreground))]"
                                   title={item.body ?? undefined}
                                 >
                                   {item.body}
