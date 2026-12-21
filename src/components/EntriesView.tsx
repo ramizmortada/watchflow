@@ -29,6 +29,7 @@ import {
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
 import { TierBadge, TierFilterSelect } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 interface EntriesViewProps {
   mediaType: "all" | "movie" | "tv";
@@ -92,6 +93,8 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
   const [search, setSearch] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<DiaryEntryItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DiaryEntryItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const { data: entries = [], isLoading } = useQuery({
     queryKey: ["entries", mediaType, entryType, statusFilter, tierFilter, sortBy, search],
@@ -106,13 +109,20 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
       }),
   });
 
-  async function handleDelete(entryId: number, mediaItemId: number) {
-    await api.deleteEntry(entryId);
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["entries"] }),
-      queryClient.invalidateQueries({ queryKey: ["diary"] }),
-      queryClient.invalidateQueries({ queryKey: ["media-entries", mediaItemId] }),
-    ]);
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await api.deleteEntry(deleteTarget.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["entries"] }),
+        queryClient.invalidateQueries({ queryKey: ["diary"] }),
+        queryClient.invalidateQueries({ queryKey: ["media-entries", deleteTarget.media_item_id] }),
+      ]);
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
+    }
   }
 
   const editTarget: EntryComposerTarget | null = editingItem
@@ -286,7 +296,7 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
                             className="h-7 w-7 text-rose-400 hover:bg-rose-500/15 hover:text-rose-300"
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleDelete(item.id, item.media_item_id);
+                              setDeleteTarget(item);
                             }}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -329,6 +339,22 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
         }}
         target={editTarget}
         initialEntry={editingItem ? toEditableEntry(editingItem) : null}
+      />
+
+      <DeleteConfirmDialog
+        open={deleteTarget !== null}
+        busy={deleting}
+        title="Delete Entry?"
+        description={
+          deleteTarget
+            ? `This will permanently remove this log for "${deleteTarget.title}".`
+            : ""
+        }
+        deleteFilesLabel="Delete Entry"
+        onOpenChange={(o) => {
+          if (!o) setDeleteTarget(null);
+        }}
+        onDeleteFiles={confirmDelete}
       />
     </div>
   );

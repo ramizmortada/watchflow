@@ -567,3 +567,14 @@ export interface TmdbTitleDetail {
   poster_url: string | null;
   backdrop_url: string | null;
 }
+
+export interface ProfileInfo {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
+export interface ProfilesManifest {
+  active_profile_id: string;
+  profiles: ProfileInfo[];
+}

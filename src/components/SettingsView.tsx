@@ -26,6 +26,8 @@ import {
   Trash2,
   Tv,
   Upload,
+  UserPlus,
+  Users,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -34,7 +36,8 @@ import { Select } from "@/components/ui/select";
 import { Toast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import { SettingsDataTab } from "@/components/SettingsDataTab";
-import type { ScanResult } from "@/types";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import type { ProfileInfo, ScanResult } from "@/types";
 
 interface SettingsViewProps {
   scanTarget: "movie" | "tv" | "all" | null;
@@ -42,6 +45,8 @@ interface SettingsViewProps {
   onRematchUnmatched: () => Promise<ScanResult | null>;
   focusSection?: "torrents" | "yts" | null;
   onFocusedSection?: () => void;
+  onProfileChanged?: (action: () => Promise<unknown>) => Promise<void>;
+  onOpenAddProfile?: () => void;
 }
 
 const SPEED_PRESET_OPTIONS = [
@@ -87,6 +92,8 @@ export function SettingsView({
   onRematchUnmatched,
   focusSection,
   onFocusedSection,
+  onProfileChanged,
+  onOpenAddProfile,
 }: SettingsViewProps) {
   const scanning = scanTarget !== null;
   const queryClient = useQueryClient();
@@ -385,6 +392,17 @@ export function SettingsView({
     }
   }
 
+  const [deleteProfileTarget, setDeleteProfileTarget] = useState<ProfileInfo | null>(null);
+  const [deletingProfile, setDeletingProfile] = useState(false);
+  const [deleteFolderTarget, setDeleteFolderTarget] = useState<{ id: number; path: string } | null>(null);
+  const [deletingFolder, setDeletingFolder] = useState(false);
+
+  const { data: profilesManifest } = useQuery({
+    queryKey: ["profiles"],
+    queryFn: api.listProfiles,
+    staleTime: 60_000,
+  });
+
   async function handleRemoveFolder(id: number) {
     await api.removeFolder(id);
     await queryClient.invalidateQueries({ queryKey: ["folders"] });
@@ -424,6 +442,7 @@ export function SettingsView({
   }
 
   const settingsNavItems = [
+    { id: "settings-profiles", label: "Profiles", icon: Users },
     { id: "settings-folders", label: "Folders & Scan", icon: FolderPlus },
     { id: "settings-playback", label: "Library & Playback", icon: PlaySquare },
     { id: "settings-subtitles", label: "Subtitles", icon: Subtitles },
@@ -468,6 +487,81 @@ export function SettingsView({
 
       <div className="min-w-0 flex-1 overflow-y-auto px-8 pt-10 pb-16">
       <div className="mx-auto max-w-3xl space-y-12">
+      {/* Profiles */}
+      <div id="settings-profiles" className="scroll-mt-10 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              <Users className="h-3.5 w-3.5" />
+              Profiles
+            </h2>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Each profile has its own library, watch tracking, diary, and folders. API keys are shared.
+            </p>
+          </div>
+          {onOpenAddProfile && (
+            <Button type="button" variant="outline" size="sm" onClick={onOpenAddProfile}>
+              <UserPlus className="h-3.5 w-3.5" />
+              Add Profile
+            </Button>
+          )}
+        </div>
+
+        <div className="divide-y divide-[hsl(var(--border))] rounded-lg border border-[hsl(var(--border))]">
+          {(profilesManifest?.profiles ?? []).map((prof) => {
+            const isActive = prof.id === profilesManifest?.active_profile_id;
+            const canDelete = (profilesManifest?.profiles.length ?? 0) > 1;
+            return (
+              <div key={prof.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                      {prof.name}
+                    </span>
+                    {isActive && (
+                      <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                        Active
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {!isActive && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        if (onProfileChanged) {
+                          onProfileChanged(() => api.switchProfile(prof.id));
+                        }
+                      }}
+                    >
+                      Switch
+                    </Button>
+                  )}
+                  <Tooltip
+                    content={canDelete ? "Delete profile" : "Cannot delete the last profile"}
+                    side="top"
+                  >
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      disabled={!canDelete}
+                      className="h-8 w-8 text-rose-400 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
+                      onClick={() => setDeleteProfileTarget(prof)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </Tooltip>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Folders & Scan */}
       <div id="settings-folders" className="scroll-mt-10 space-y-8">
       <section className="space-y-3">
@@ -518,7 +612,7 @@ export function SettingsView({
                   <Button
                     variant="ghost"
                     size="icon"
-                    onClick={() => handleRemoveFolder(f.id)}
+                    onClick={() => setDeleteFolderTarget({ id: f.id, path: f.path })}
                   >
                     <Trash2 className="h-4 w-4 text-red-400" />
                   </Button>
@@ -578,7 +672,7 @@ export function SettingsView({
                   <Button
                     variant="ghost"
                     size="icon"
-                    onClick={() => handleRemoveFolder(f.id)}
+                    onClick={() => setDeleteFolderTarget({ id: f.id, path: f.path })}
                   >
                     <Trash2 className="h-4 w-4 text-red-400" />
                   </Button>
@@ -611,7 +705,7 @@ export function SettingsView({
                   <Button
                     variant="ghost"
                     size="icon"
-                    onClick={() => handleRemoveFolder(f.id)}
+                    onClick={() => setDeleteFolderTarget({ id: f.id, path: f.path })}
                   >
                     <Trash2 className="h-4 w-4 text-red-400" />
                   </Button>
@@ -1588,6 +1682,63 @@ export function SettingsView({
       </div>
       </div>
       <Toast message={message} />
+
+      <DeleteConfirmDialog
+        open={deleteProfileTarget !== null}
+        busy={deletingProfile}
+        title="Delete Profile?"
+        description={
+          deleteProfileTarget
+            ? `This will permanently delete "${deleteProfileTarget.name}" and its entire library, watch history, and settings.`
+            : ""
+        }
+        deleteFilesLabel="Delete Profile"
+        onOpenChange={(o) => {
+          if (!o) setDeleteProfileTarget(null);
+        }}
+        onDeleteFiles={async () => {
+          if (!deleteProfileTarget) return;
+          setDeletingProfile(true);
+          try {
+            const targetId = deleteProfileTarget.id;
+            const isActive = targetId === profilesManifest?.active_profile_id;
+            setDeleteProfileTarget(null);
+            if (isActive && onProfileChanged) {
+              await onProfileChanged(() => api.deleteProfile(targetId));
+            } else {
+              await api.deleteProfile(targetId);
+              await queryClient.invalidateQueries({ queryKey: ["profiles"] });
+            }
+          } finally {
+            setDeletingProfile(false);
+          }
+        }}
+      />
+
+      <DeleteConfirmDialog
+        open={deleteFolderTarget !== null}
+        busy={deletingFolder}
+        title="Remove Folder?"
+        description={
+          deleteFolderTarget
+            ? `Remove "${deleteFolderTarget.path}" from watched folders and clear its indexed items from this profile?`
+            : ""
+        }
+        deleteFilesLabel="Remove Folder"
+        onOpenChange={(o) => {
+          if (!o) setDeleteFolderTarget(null);
+        }}
+        onDeleteFiles={async () => {
+          if (!deleteFolderTarget) return;
+          setDeletingFolder(true);
+          try {
+            await handleRemoveFolder(deleteFolderTarget.id);
+            setDeleteFolderTarget(null);
+          } finally {
+            setDeletingFolder(false);
+          }
+        }}
+      />
     </div>
     </div>
   );

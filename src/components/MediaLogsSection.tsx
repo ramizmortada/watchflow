@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { TierBadge } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { EntryComposerDialog } from "@/components/EntryComposerDialog";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 interface MediaLogsSectionProps {
   mediaItemId: number;
@@ -39,6 +40,8 @@ export function MediaLogsSection({
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<Entry | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Entry | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const { data: entries = [] } = useQuery({
     queryKey: ["media-entries", mediaItemId],
@@ -62,13 +65,21 @@ export function MediaLogsSection({
 
   if (entries.length === 0) return null;
 
-  async function handleDelete(entryId: number) {
-    await api.deleteEntry(entryId);
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["media-entries", mediaItemId] }),
-      queryClient.invalidateQueries({ queryKey: ["diary"] }),
-    ]);
-    onChanged?.();
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await api.deleteEntry(deleteTarget.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["media-entries", mediaItemId] }),
+        queryClient.invalidateQueries({ queryKey: ["diary"] }),
+        queryClient.invalidateQueries({ queryKey: ["entries"] }),
+      ]);
+      setDeleteTarget(null);
+      onChanged?.();
+    } finally {
+      setDeleting(false);
+    }
   }
 
   return (
@@ -128,7 +139,7 @@ export function MediaLogsSection({
                   variant="ghost"
                   size="icon"
                   className="h-7 w-7 text-rose-400 hover:bg-rose-500/15 hover:text-rose-300"
-                  onClick={() => handleDelete(entry.id)}
+                  onClick={() => setDeleteTarget(entry)}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
@@ -155,6 +166,18 @@ export function MediaLogsSection({
         }}
         initialEntry={editing}
         onSaved={onChanged}
+      />
+
+      <DeleteConfirmDialog
+        open={deleteTarget !== null}
+        busy={deleting}
+        title="Delete Entry?"
+        description={`This will permanently remove this log for "${title}".`}
+        deleteFilesLabel="Delete Entry"
+        onOpenChange={(o) => {
+          if (!o) setDeleteTarget(null);
+        }}
+        onDeleteFiles={confirmDelete}
       />
     </div>
   );

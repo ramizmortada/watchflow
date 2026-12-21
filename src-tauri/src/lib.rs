@@ -5,6 +5,7 @@ mod folder_icon;
 mod gemini;
 mod models;
 mod parser;
+mod profiles;
 mod scanner;
 mod stream;
 mod subtitles;
@@ -81,6 +82,151 @@ impl AppState {
         self.cancel_requested.store(false, Ordering::SeqCst);
         Ok(ScanGuard(&self.is_scanning))
     }
+}
+
+#[tauri::command]
+fn list_profiles(state: State<AppState>) -> Result<profiles::ProfilesManifest, String> {
+    profiles::load_profiles(&state.data_dir)
+}
+
+fn switch_profile_inner(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    profile_id: &str,
+) -> Result<profiles::ProfilesManifest, String> {
+    let mut manifest = profiles::load_profiles(&state.data_dir)?;
+    if !manifest.profiles.iter().any(|p| p.id == profile_id) {
+        return Err(format!("Profile '{}' not found", profile_id));
+    }
+    if manifest.active_profile_id == profile_id {
+        return Ok(manifest);
+    }
+
+    if let Ok(mut guard) = state.watcher.lock() {
+        *guard = None;
+    }
+
+    let target_db = profiles::profile_db_path(&state.data_dir, profile_id);
+    state.db.swap_db(target_db)?;
+
+    manifest.active_profile_id = profile_id.to_string();
+    profiles::save_profiles(&state.data_dir, &manifest)?;
+
+    if let Ok(settings) = state.db.get_settings() {
+        let (dl, ul) = settings.active_speed_limits();
+        state.builtin_torrent.set_speed_limits(dl, ul);
+    }
+    let _ = refresh_watchers(app, state);
+    Ok(manifest)
+}
+
+#[tauri::command]
+fn create_profile(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    name: String,
+    copy_current: bool,
+    switch_to: bool,
+) -> Result<profiles::ProfilesManifest, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Profile name cannot be empty".to_string());
+    }
+
+    let mut manifest = profiles::load_profiles(&state.data_dir)?;
+    let id = profiles::slugify_profile_id(trimmed, &manifest.profiles);
+    let new_dir = profiles::profile_dir(&state.data_dir, &id);
+    std::fs::create_dir_all(&new_dir).map_err(|e| e.to_string())?;
+    let new_db = profiles::profile_db_path(&state.data_dir, &id);
+
+    if copy_current {
+        let _ = state.db.checkpoint();
+        let current_db = profiles::profile_db_path(&state.data_dir, &manifest.active_profile_id);
+        if current_db.exists() {
+            std::fs::copy(&current_db, &new_db).map_err(|e| e.to_string())?;
+        }
+    } else {
+        let _ = Database::init_with_shared_keys(
+            new_db,
+            Some(profiles::shared_keys_path(&state.data_dir)),
+        )?;
+    }
+
+    manifest.profiles.push(profiles::ProfileInfo {
+        id: id.clone(),
+        name: trimmed.to_string(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    });
+    profiles::save_profiles(&state.data_dir, &manifest)?;
+
+    if switch_to {
+        switch_profile_inner(&app, &state, &id)
+    } else {
+        Ok(manifest)
+    }
+}
+
+#[tauri::command]
+fn rename_profile(
+    state: State<AppState>,
+    id: String,
+    name: String,
+) -> Result<profiles::ProfilesManifest, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Profile name cannot be empty".to_string());
+    }
+    let mut manifest = profiles::load_profiles(&state.data_dir)?;
+    let found = manifest
+        .profiles
+        .iter_mut()
+        .find(|p| p.id == id)
+        .ok_or_else(|| format!("Profile '{}' not found", id))?;
+    found.name = trimmed.to_string();
+    profiles::save_profiles(&state.data_dir, &manifest)?;
+    Ok(manifest)
+}
+
+#[tauri::command]
+fn switch_profile(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    id: String,
+) -> Result<profiles::ProfilesManifest, String> {
+    switch_profile_inner(&app, &state, &id)
+}
+
+#[tauri::command]
+fn delete_profile(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    id: String,
+) -> Result<profiles::ProfilesManifest, String> {
+    let mut manifest = profiles::load_profiles(&state.data_dir)?;
+    if manifest.profiles.len() <= 1 {
+        return Err("Cannot delete the last remaining profile".to_string());
+    }
+    if !manifest.profiles.iter().any(|p| p.id == id) {
+        return Err(format!("Profile '{}' not found", id));
+    }
+
+    if manifest.active_profile_id == id {
+        let fallback_id = manifest
+            .profiles
+            .iter()
+            .find(|p| p.id != id)
+            .map(|p| p.id.clone())
+            .ok_or_else(|| "No fallback profile available".to_string())?;
+        manifest = switch_profile_inner(&app, &state, &fallback_id)?;
+    }
+
+    manifest.profiles.retain(|p| p.id != id);
+    profiles::save_profiles(&state.data_dir, &manifest)?;
+    let dir = profiles::profile_dir(&state.data_dir, &id);
+    if dir.exists() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    Ok(manifest)
 }
 
 #[tauri::command]
@@ -3208,7 +3354,10 @@ pub fn run() {
                 .expect("failed to resolve app data dir");
             std::fs::create_dir_all(&data_dir).ok();
 
-            let db_path = data_dir.join("watchflow.db");
+            let (_profiles_manifest, db_path) =
+                profiles::ensure_profiles_initialized(&data_dir)
+                    .expect("failed to initialize profiles");
+            let sk_path = profiles::shared_keys_path(&data_dir);
             let cache_dir = data_dir.join("cache");
             std::fs::create_dir_all(&cache_dir).ok();
 
@@ -3240,12 +3389,28 @@ pub fn run() {
                 }
             }
 
-            let db = Arc::new(Database::init(db_path).expect("failed to initialize sqlite db"));
+            let db = Arc::new(
+                Database::init_with_shared_keys(db_path, Some(sk_path.clone()))
+                    .expect("failed to initialize sqlite db"),
+            );
+            let initial_settings = db.get_settings().ok();
+            if !sk_path.exists() {
+                if let Some(ref s) = initial_settings {
+                    let _ = profiles::write_shared_keys(
+                        &sk_path,
+                        &profiles::SharedApiKeys {
+                            tmdb_api_key: s.tmdb_api_key.trim().to_string(),
+                            use_custom_tmdb_key: Some(s.use_custom_tmdb_key),
+                            gemini_api_key: s.gemini_api_key.trim().to_string(),
+                            subdl_api_key: s.subdl_api_key.trim().to_string(),
+                        },
+                    );
+                }
+            }
             let qbt_client = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(20))
                 .build()
                 .expect("failed to build http client");
-            let initial_settings = db.get_settings().ok();
             let default_dl = initial_settings
                 .as_ref()
                 .map(|s| s.default_download_dir.trim())
@@ -3493,6 +3658,11 @@ pub fn run() {
             resolve_tmdb_movie_by_imdb,
             get_tmdb_title_detail,
             prepare_for_update,
+            list_profiles,
+            create_profile,
+            rename_profile,
+            switch_profile,
+            delete_profile,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

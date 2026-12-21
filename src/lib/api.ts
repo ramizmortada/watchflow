@@ -593,6 +593,19 @@ export const api = {
   testTorznabConnection: () => invoke<string>("test_torznab_connection"),
   prepareForUpdate: (quitting: boolean) =>
     invoke<void>("prepare_for_update", { quitting }),
+  listProfiles: () => invoke<import("@/types").ProfilesManifest>("list_profiles"),
+  createProfile: (name: string, copyCurrent: boolean, switchTo = true) =>
+    invoke<import("@/types").ProfilesManifest>("create_profile", {
+      name,
+      copyCurrent,
+      switchTo,
+    }),
+  renameProfile: (id: string, name: string) =>
+    invoke<import("@/types").ProfilesManifest>("rename_profile", { id, name }),
+  switchProfile: (id: string) =>
+    invoke<import("@/types").ProfilesManifest>("switch_profile", { id }),
+  deleteProfile: (id: string) =>
+    invoke<import("@/types").ProfilesManifest>("delete_profile", { id }),
 };
 
 export async function installAppUpdate(update: {

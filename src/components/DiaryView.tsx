@@ -22,6 +22,7 @@ import { Select } from "@/components/ui/select";
 import { EntryTypeFilterSelect } from "@/components/ui/entry-filter-selects";
 import { TierBadge, TierFilterSelect } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 interface DiaryViewProps {
   mediaType: "all" | "movie" | "tv";
@@ -88,6 +89,8 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
   const [search, setSearch] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<DiaryEntryItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DiaryEntryItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const { data: diary, isLoading } = useQuery({
     queryKey: ["diary", mediaType, entryType, tierFilter, selectedMonth, rewatchesOnly, search],
@@ -117,13 +120,20 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
     return groups;
   }, [diary]);
 
-  async function handleDelete(entryId: number, mediaItemId: number) {
-    await api.deleteEntry(entryId);
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["diary"] }),
-      queryClient.invalidateQueries({ queryKey: ["entries"] }),
-      queryClient.invalidateQueries({ queryKey: ["media-entries", mediaItemId] }),
-    ]);
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await api.deleteEntry(deleteTarget.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["diary"] }),
+        queryClient.invalidateQueries({ queryKey: ["entries"] }),
+        queryClient.invalidateQueries({ queryKey: ["media-entries", deleteTarget.media_item_id] }),
+      ]);
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
+    }
   }
 
   const editTarget: EntryComposerTarget | null = editingItem
@@ -393,7 +403,7 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      handleDelete(item.id, item.media_item_id);
+                                      setDeleteTarget(item);
                                     }}
                                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-400 cursor-pointer"
                                   >
@@ -422,6 +432,22 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
         }}
         target={editTarget}
         initialEntry={editingItem ? toEditableEntry(editingItem) : null}
+      />
+
+      <DeleteConfirmDialog
+        open={deleteTarget !== null}
+        busy={deleting}
+        title="Delete Diary Entry?"
+        description={
+          deleteTarget
+            ? `This will permanently remove this log for "${deleteTarget.title}".`
+            : ""
+        }
+        deleteFilesLabel="Delete Entry"
+        onOpenChange={(o) => {
+          if (!o) setDeleteTarget(null);
+        }}
+        onDeleteFiles={confirmDelete}
       />
     </div>
   );

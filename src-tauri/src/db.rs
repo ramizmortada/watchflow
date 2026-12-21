@@ -287,10 +287,39 @@ pub fn is_derived_untracked(
 
 pub struct Database {
     pub conn: Mutex<Connection>,
+    pub shared_keys_path: Option<PathBuf>,
 }
 
 impl Database {
     pub fn init(db_path: PathBuf) -> Result<Self, String> {
+        Self::init_with_shared_keys(db_path, None)
+    }
+
+    pub fn init_with_shared_keys(
+        db_path: PathBuf,
+        shared_keys_path: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let conn = Self::open_and_migrate(db_path)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+            shared_keys_path,
+        })
+    }
+
+    pub fn swap_db(&self, db_path: PathBuf) -> Result<(), String> {
+        let new_conn = Self::open_and_migrate(db_path)?;
+        let mut guard = self.conn.lock().map_err(|e| e.to_string())?;
+        *guard = new_conn;
+        Ok(())
+    }
+
+    pub fn checkpoint(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        Ok(())
+    }
+
+    fn open_and_migrate(db_path: PathBuf) -> Result<Connection, String> {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -813,9 +842,7 @@ impl Database {
             }
         }
 
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        Ok(conn)
     }
 
     pub fn migrate_cache_prefix(&self, old_prefix: &str, new_prefix: &str) -> Result<(), String> {
@@ -835,8 +862,13 @@ impl Database {
     }
 
     pub fn get_settings(&self) -> Result<AppSettings, String> {
+        let shared_keys = self
+            .shared_keys_path
+            .as_ref()
+            .and_then(|p| crate::profiles::read_shared_keys(p));
+
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let tmdb_api_key = conn
+        let mut tmdb_api_key = conn
             .query_row(
                 "SELECT value FROM settings WHERE key = 'tmdb_api_key'",
                 [],
@@ -845,6 +877,12 @@ impl Database {
             .optional()
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
+
+        if let Some(ref shared) = shared_keys {
+            if !shared.tmdb_api_key.trim().is_empty() {
+                tmdb_api_key = shared.tmdb_api_key.clone();
+            }
+        }
 
         let use_custom_tmdb_key = conn
             .query_row(
@@ -855,6 +893,7 @@ impl Database {
             .optional()
             .map_err(|e| e.to_string())?
             .map(|v| v == "true")
+            .or_else(|| shared_keys.as_ref().and_then(|s| s.use_custom_tmdb_key))
             .unwrap_or_else(|| !tmdb_api_key.trim().is_empty());
 
         let player_path = conn
@@ -878,7 +917,7 @@ impl Database {
             .map(|v| v == "true")
             .unwrap_or(false);
 
-        let gemini_api_key = conn
+        let mut gemini_api_key = conn
             .query_row(
                 "SELECT value FROM settings WHERE key = 'gemini_api_key'",
                 [],
@@ -1034,7 +1073,7 @@ impl Database {
             .filter(|s| s == "both" || s == "fallback")
             .unwrap_or_else(|| "both".to_string());
 
-        let subdl_api_key = conn
+        let mut subdl_api_key = conn
             .query_row(
                 "SELECT value FROM settings WHERE key = 'subdl_api_key'",
                 [],
@@ -1159,6 +1198,15 @@ impl Database {
             .map_err(|e| e.to_string())?
             .map(|v| v == "true")
             .unwrap_or(false);
+
+        if let Some(ref shared) = shared_keys {
+            if !shared.gemini_api_key.trim().is_empty() {
+                gemini_api_key = shared.gemini_api_key.clone();
+            }
+            if !shared.subdl_api_key.trim().is_empty() {
+                subdl_api_key = shared.subdl_api_key.clone();
+            }
+        }
 
         Ok(AppSettings {
             tmdb_api_key,
@@ -1380,6 +1428,17 @@ impl Database {
             params![if settings.auto_notify_up_next { "true" } else { "false" }],
         )
         .map_err(|e| e.to_string())?;
+
+        if let Some(ref sk_path) = self.shared_keys_path {
+            let shared = crate::profiles::SharedApiKeys {
+                tmdb_api_key: settings.tmdb_api_key.trim().to_string(),
+                use_custom_tmdb_key: Some(settings.use_custom_tmdb_key),
+                gemini_api_key: settings.gemini_api_key.trim().to_string(),
+                subdl_api_key: settings.subdl_api_key.trim().to_string(),
+            };
+            let _ = crate::profiles::write_shared_keys(sk_path, &shared);
+        }
+
         Ok(())
     }
 

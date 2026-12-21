@@ -13,10 +13,10 @@ export interface DeleteConfirmDialogProps {
   busy: boolean;
   title: string;
   description: string;
-  keepFilesLabel: string;
+  keepFilesLabel?: string;
   deleteFilesLabel: string;
   onOpenChange: (open: boolean) => void;
-  onKeepFiles: () => void;
+  onKeepFiles?: () => void;
   onDeleteFiles: () => void;
 }
 
@@ -42,14 +42,25 @@ export function DeleteConfirmDialog({
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <div className="mt-4 flex flex-col gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={onKeepFiles}
-          >
-            {keepFilesLabel}
-          </Button>
+          {keepFilesLabel && onKeepFiles ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={onKeepFiles}
+            >
+              {keepFilesLabel}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+          )}
           <Button
             type="button"
             variant="destructive"
