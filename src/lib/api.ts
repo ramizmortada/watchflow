@@ -355,6 +355,8 @@ export const api = {
     }),
   qbtFixMatch: (hash: string, tmdbId: number, mediaType: string) =>
     invoke<void>("qbt_fix_match", { hash, tmdbId, mediaType }),
+  qbtClearMatch: (hash: string) =>
+    invoke<number>("qbt_clear_match", { hash }),
   qbtSetTorrentType: (
     hash: string,
     title: string,

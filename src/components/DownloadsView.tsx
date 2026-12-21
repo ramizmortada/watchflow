@@ -1,17 +1,29 @@
-import { Component, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  Component,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   AppWindow,
   ArrowUpDown,
+  Bell,
+  BellOff,
   Check,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronUp,
   Download,
+  ExternalLink,
   Film,
+  FolderInput,
   FolderOpen,
   Gamepad2,
   Layers,
@@ -29,16 +41,19 @@ import {
   Table2,
   Trash2,
   Tv,
+  Unlink,
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import type { DiscoverDetailTarget, StreamBufferStatus, StreamSession, TorrentItem, TmdbSearchCandidate } from "@/types";
+import type { DiscoverDetailTarget, MediaItem, StreamBufferStatus, StreamSession, TorrentItem, TmdbSearchCandidate } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { PaginationBar } from "@/components/ui/pagination-bar";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
+import { TrackStatusIconBadge } from "@/components/ui/tier-badge";
+import { mediaFromLibraryItem } from "@/components/MediaCard";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { Toast, useToast } from "@/components/ui/toast";
@@ -78,6 +93,13 @@ const DEFAULT_TABLE_COLUMNS: TableSortCol[] = [
   "seeds",
   "peers",
 ];
+
+/** Canonical title key shared by multiple torrent versions of the same title. */
+function torrentTitleKey(t: TorrentItem): string | null {
+  if (t.media_item_id != null) return `media:${t.media_item_id}`;
+  if (t.is_media && t.tmdb_id != null) return `tmdb:${t.media_type}:${t.tmdb_id}`;
+  return null;
+}
 
 function normalizeTableColumns(raw: unknown): TableSortCol[] {
   if (!Array.isArray(raw)) return DEFAULT_TABLE_COLUMNS;
@@ -372,7 +394,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
       return { col, dir: defaultDir };
     });
   }
-  const [locationTarget, setLocationTarget] = useState<TorrentItem | null>(null);
+  const [locationTargets, setLocationTargets] = useState<TorrentItem[]>([]);
   const [locationInput, setLocationInput] = useState("");
   const [locationMoveFiles, setLocationMoveFiles] = useState(true);
   const [locationBusy, setLocationBusy] = useState(false);
@@ -493,8 +515,9 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
   }
 
   function openTorrentTitlePage(item: TorrentItem) {
-    if (item.media_item_id && onOpenMedia) {
-      onOpenMedia(item.media_item_id);
+    const libItem = libraryItemForTorrent(item);
+    if (libItem && onOpenMedia) {
+      onOpenMedia(libItem.id);
       return;
     }
     if (item.is_media && item.tmdb_id && onOpenDiscoverDetail) {
@@ -508,7 +531,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
         director: item.director,
         genres: item.genres,
         runtime: item.runtime,
-        inLibraryId: item.media_item_id,
+        inLibraryId: libItem?.id ?? item.media_item_id,
       });
     }
   }
@@ -527,6 +550,85 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
     item: TorrentItem;
   } | null>(null);
 
+  // Library state for title actions on matched downloads (same cache key as App).
+  const { data: libraryItems = [] } = useQuery({
+    queryKey: ["media-list", "all-unfiltered"],
+    queryFn: () => api.listMedia({ sort_by: "added_desc" }),
+  });
+  const libraryById = useMemo(() => {
+    const map = new Map<number, MediaItem>();
+    for (const it of libraryItems) map.set(it.id, it);
+    return map;
+  }, [libraryItems]);
+  const libraryByTmdb = useMemo(() => {
+    const map = new Map<string, MediaItem>();
+    for (const it of libraryItems) {
+      if (it.tmdb_id != null) {
+        map.set(`${it.media_type === "tv" ? "tv" : "movie"}:${it.tmdb_id}`, it);
+      }
+    }
+    return map;
+  }, [libraryItems]);
+  function libraryItemForTorrent(t: TorrentItem): MediaItem | undefined {
+    if (t.media_item_id != null) {
+      const byId = libraryById.get(t.media_item_id);
+      if (byId) return byId;
+    }
+    if (t.is_media && t.tmdb_id != null) {
+      return libraryByTmdb.get(
+        `${t.media_type === "tv" ? "tv" : "movie"}:${t.tmdb_id}`,
+      );
+    }
+    return undefined;
+  }
+  const ctxLibraryItem = ctxMenu
+    ? libraryItemForTorrent(ctxMenu.item)
+    : undefined;
+  const ctxWantToWatch = Boolean(ctxLibraryItem?.want_to_watch);
+
+  const ctxMenuRef = useRef<HTMLDivElement>(null);
+  const [ctxMenuPos, setCtxMenuPos] = useState<{
+    left: number;
+    top: number;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!ctxMenu) {
+      setCtxMenuPos(null);
+      return;
+    }
+    const el = ctxMenuRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const margin = 12;
+    let left = ctxMenu.x;
+    let top = ctxMenu.y;
+    if (left + rect.width > window.innerWidth - margin) {
+      left = Math.max(margin, window.innerWidth - margin - rect.width);
+    }
+    if (top + rect.height > window.innerHeight - margin) {
+      top = ctxMenu.y - rect.height;
+      if (top < margin) {
+        top = Math.max(margin, window.innerHeight - margin - rect.height);
+      }
+    }
+    setCtxMenuPos({ left: Math.max(margin, left), top: Math.max(margin, top) });
+  }, [ctxMenu, ctxWantToWatch, selectedHashes, selectionMode]);
+
+  async function handleToggleTorrentWantToWatch(item: TorrentItem) {
+    const libItem = libraryItemForTorrent(item);
+    if (!libItem) return;
+    try {
+      await api.toggleWantToWatch(libItem.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["media-list"] }),
+        queryClient.invalidateQueries({ queryKey: ["want-to-download"] }),
+      ]);
+    } catch (err) {
+      setActionError(String(err));
+    }
+  }
+
   // Delete confirmation dialog
   const [deleteTarget, setDeleteTarget] = useState<TorrentItem | null>(null);
   const [removeFromQbt, setRemoveFromQbt] = useState(true);
@@ -540,6 +642,11 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
   const [fixMediaType, setFixMediaType] = useState<"movie" | "tv">("movie");
   const [fixResults, setFixResults] = useState<TmdbSearchCandidate[]>([]);
   const [fixSearching, setFixSearching] = useState(false);
+  const [fixTitle, setFixTitle] = useState("");
+  const [fixNonMediaType, setFixNonMediaType] = useState<
+    "game" | "program" | "other"
+  >("other");
+  const [fixClearing, setFixClearing] = useState(false);
   const [rematching, setRematching] = useState(false);
 
   const { data: folders = [] } = useQuery({
@@ -906,7 +1013,49 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
     setFixTarget(item);
     setFixQuery(item.title);
     setFixMediaType(item.media_type === "tv" ? "tv" : "movie");
+    setFixTitle(item.title);
+    setFixNonMediaType(
+      item.media_type === "game"
+        ? "game"
+        : item.media_type === "program"
+          ? "program"
+          : "other",
+    );
     setFixResults([]);
+    setFixClearing(false);
+  }
+
+  async function applyNonMediaFix(e: React.FormEvent) {
+    e.preventDefault();
+    if (!fixTarget) return;
+    const title = fixTitle.trim() || fixTarget.title;
+    try {
+      await api.qbtSetTorrentType(fixTarget.hash, title, fixNonMediaType);
+      setFixTarget(null);
+      await refetchTorrents();
+      showToast(`Saved "${title}" as ${fixNonMediaType}`);
+    } catch (err) {
+      setActionError(String(err));
+    }
+  }
+
+  async function clearFixMatch() {
+    if (!fixTarget) return;
+    const itemLabel = fixTarget.title || fixTarget.name;
+    setFixClearing(true);
+    setActionError(null);
+    try {
+      await api.qbtClearMatch(fixTarget.hash);
+      setFixTarget(null);
+      await refetchTorrents();
+      queryClient.invalidateQueries({ queryKey: ["media-list"] });
+      queryClient.invalidateQueries({ queryKey: ["media-detail"] });
+      showToast(`Cleared match for "${itemLabel}"`);
+    } catch (err) {
+      setActionError(String(err));
+    } finally {
+      setFixClearing(false);
+    }
   }
 
   async function runFixSearch(e: React.FormEvent) {
@@ -1094,6 +1243,37 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
     safePage * pageSize,
   );
 
+  const ctxBulk =
+    ctxMenu !== null &&
+    selectionMode &&
+    selectedHashes.has(ctxMenu.item.hash) &&
+    selectedHashes.size > 1;
+  const ctxTargets = ctxMenu
+    ? ctxBulk
+      ? torrents.filter((t) => selectedHashes.has(t.hash))
+      : [ctxMenu.item]
+    : [];
+  const ctxTitleKey = ctxMenu ? torrentTitleKey(ctxMenu.item) : null;
+  const ctxOtherVersions =
+    ctxMenu && ctxTitleKey
+      ? torrents.filter(
+          (t) =>
+            t.hash !== ctxMenu.item.hash && torrentTitleKey(t) === ctxTitleKey,
+        ).length
+      : 0;
+  const ctxCanOpenTitle = ctxMenu
+    ? Boolean(
+        (ctxLibraryItem && onOpenMedia) ||
+          (ctxMenu.item.is_media &&
+            ctxMenu.item.tmdb_id != null &&
+            onOpenDiscoverDetail),
+      )
+    : false;
+
+  const deleteTitleCount = new Set(
+    activeDeleteTargets.map((t) => torrentTitleKey(t) ?? `hash:${t.hash}`),
+  ).size;
+
   return (
     <div className="space-y-5">
       <Toast message={toast} />
@@ -1156,6 +1336,23 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Recheck
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={selectedHashes.size === 0 || bulkBusy}
+            onClick={() => {
+              const targets = torrents.filter((t) => selectedHashes.has(t.hash));
+              if (targets.length === 0) return;
+              setLocationTargets(targets);
+              setLocationInput(
+                targets[0].save_path || targets[0].content_path || "",
+              );
+              setLocationMoveFiles(true);
+            }}
+          >
+            <FolderInput className="h-3.5 w-3.5" />
+            Set Location
           </Button>
           <Button
             size="sm"
@@ -1587,17 +1784,8 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                         onClick={() => {
                           if (selectionMode) {
                             toggleSelectHash(item.hash);
-                          } else if (item.media_item_id && onOpenMedia) {
-                            onOpenMedia(item.media_item_id);
-                          } else if (item.tmdb_id && item.is_media && onOpenDiscoverDetail) {
-                            onOpenDiscoverDetail({
-                              tmdbId: item.tmdb_id,
-                              mediaType: item.media_type === "tv" ? "tv" : "movie",
-                              title: item.title || item.name,
-                              year: item.year ?? null,
-                              posterSrc: posterSrc ?? null,
-                              overview: null,
-                            });
+                          } else {
+                            openTorrentTitlePage(item);
                           }
                         }}
                         onContextMenu={(e) => {
@@ -1804,6 +1992,10 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                 const speed = formatSpeed(item.dlspeed);
                 const eta = formatEta(item.eta);
                 const selected = selectedHashes.has(item.hash);
+                const matchedLibraryItem = libraryItemForTorrent(item);
+                const matchedLibraryMedia = matchedLibraryItem
+                  ? mediaFromLibraryItem(matchedLibraryItem)
+                  : null;
 
                 return (
                   <div
@@ -1863,7 +2055,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
 
                       {/* Top badges */}
                       <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-1">
-                        <div className="flex flex-wrap items-center gap-1">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1">
                           {(selectionMode || selected) && (
                             <button
                               type="button"
@@ -1893,25 +2085,42 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                                     : "movie"
                             }
                           />
-                          {item.resolution && (
-                            <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
-                              {item.resolution}
-                            </span>
-                          )}
-                          {item.runtime != null && item.runtime > 0 && (
-                            <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
-                              {formatDuration(item.runtime)}
-                            </span>
+                          {matchedLibraryMedia && (
+                            <TrackStatusIconBadge
+                              status={matchedLibraryMedia.trackStatus}
+                              wantToWatch={matchedLibraryMedia.wantToWatch}
+                              plannedPriority={matchedLibraryMedia.plannedPriority}
+                              tier={matchedLibraryMedia.tier}
+                              untracked={matchedLibraryMedia.untracked}
+                              mediaType={matchedLibraryMedia.mediaType}
+                            />
                           )}
                         </div>
-                        <span
-                          className={cn(
-                            "inline-flex h-5 shrink-0 items-center rounded border px-1.5 font-mono text-[10px] font-medium leading-none backdrop-blur-sm tabular-nums",
-                            badge.tone,
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <span
+                            className={cn(
+                              "inline-flex h-5 items-center rounded border px-1.5 font-mono text-[10px] font-medium leading-none backdrop-blur-sm tabular-nums",
+                              badge.tone,
+                            )}
+                          >
+                            {badge.text}
+                          </span>
+                          {(item.resolution ||
+                            (item.runtime != null && item.runtime > 0)) && (
+                            <div className="flex flex-col items-end gap-1">
+                              {item.resolution && (
+                                <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
+                                  {item.resolution}
+                                </span>
+                              )}
+                              {item.runtime != null && item.runtime > 0 && (
+                                <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
+                                  {formatDuration(item.runtime)}
+                                </span>
+                              )}
+                            </div>
                           )}
-                        >
-                          {badge.text}
-                        </span>
+                        </div>
                       </div>
 
                       {/* Progress overlay */}
@@ -2152,27 +2361,30 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                             <FolderOpen className="h-3.5 w-3.5" />
                           </Button>
                         </Tooltip>
-                        {item.is_media && (
-                          <Tooltip content="Fix TMDB Match" side="top">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 px-2"
-                              onClick={() => openFixMatch(item)}
-                            >
-                              <Sparkles className="h-3.5 w-3.5" />
-                            </Button>
-                          </Tooltip>
-                        )}
-                        {item.media_item_id && onOpenMedia && (
+                        <Tooltip
+                          content={
+                            item.is_media ? "Fix TMDB Match" : "Fix Match"
+                          }
+                          side="top"
+                        >
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2"
+                            onClick={() => openFixMatch(item)}
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                          </Button>
+                        </Tooltip>
+                        {matchedLibraryItem && onOpenMedia && (
                           <Tooltip content="Open in Library" side="top">
                             <Button
                               type="button"
                               size="sm"
                               variant="ghost"
                               className="h-7 px-2 text-emerald-400 hover:text-emerald-300"
-                              onClick={() => onOpenMedia(item.media_item_id!)}
+                              onClick={() => onOpenMedia(matchedLibraryItem.id)}
                             >
                               <Library className="h-3.5 w-3.5" />
                             </Button>
@@ -2372,10 +2584,14 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
             <DialogTitle>
               {activeDeleteTargets.length === 1
                 ? <>Remove &ldquo;{activeDeleteTargets[0].title}&rdquo;</>
-                : `Remove ${activeDeleteTargets.length} downloads`}
+                : deleteTitleCount === activeDeleteTargets.length
+                  ? `Remove ${activeDeleteTargets.length} downloads`
+                  : `Remove ${activeDeleteTargets.length} downloads (${deleteTitleCount} titles)`}
             </DialogTitle>
             <DialogDescription>
-              Choose what you want to remove.
+              {activeDeleteTargets.length === 1 || deleteTitleCount === activeDeleteTargets.length
+                ? "Choose what you want to remove."
+                : `These downloads belong to ${deleteTitleCount} titles. Removing from the library affects the title, not just one version.`}
             </DialogDescription>
           </DialogHeader>
 
@@ -2414,7 +2630,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                   <div className="text-xs text-[hsl(var(--muted-foreground))]">
                     {activeDeleteTargets.length === 1
                       ? "Removes the title from your Watchflow library."
-                      : "Removes the matching titles from your Watchflow library."}
+                      : `Removes the matching ${deleteTitleCount} ${deleteTitleCount === 1 ? "title" : "titles"} from your Watchflow library.`}
                   </div>
                 </div>
               </label>
@@ -2483,34 +2699,43 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
         </DialogContent>
       </Dialog>
 
-      {/* Fix TMDB Match Dialog */}
-      <Dialog open={!!fixTarget} onOpenChange={(o) => !o && setFixTarget(null)}>
+      {/* Fix Match Dialog */}
+      <Dialog
+        open={!!fixTarget}
+        onOpenChange={(o) => {
+          if (!o && !fixClearing) setFixTarget(null);
+        }}
+      >
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>Fix TMDB Match</DialogTitle>
+            <DialogTitle>
+              {fixTarget?.is_media ? "Fix TMDB Match" : "Fix Match"}
+            </DialogTitle>
             <DialogDescription className="line-clamp-1">
               {fixTarget?.name}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={runFixSearch} className="flex gap-2">
-            <Input
-              value={fixQuery}
-              onChange={(e) => setFixQuery(e.target.value)}
-              placeholder="Title or TMDB ID..."
-              autoFocus
-            />
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setFixMediaType((m) => (m === "movie" ? "tv" : "movie"))}
-            >
-              {fixMediaType === "movie" ? "Movie" : "TV"}
-            </Button>
-            <Button type="submit" disabled={fixSearching}>
-              {fixSearching ? <Loader2 className="h-4 w-4 animate-spin" /> : "Search"}
-            </Button>
-          </form>
-          <div className="max-h-72 space-y-2 overflow-y-auto">
+          {fixTarget?.is_media ? (
+            <>
+              <form onSubmit={runFixSearch} className="flex gap-2">
+                <Input
+                  value={fixQuery}
+                  onChange={(e) => setFixQuery(e.target.value)}
+                  placeholder="Title or TMDB ID..."
+                  autoFocus
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setFixMediaType((m) => (m === "movie" ? "tv" : "movie"))}
+                >
+                  {fixMediaType === "movie" ? "Movie" : "TV"}
+                </Button>
+                <Button type="submit" disabled={fixSearching}>
+                  {fixSearching ? <Loader2 className="h-4 w-4 animate-spin" /> : "Search"}
+                </Button>
+              </form>
+              <div className="max-h-72 space-y-2 overflow-y-auto">
             {fixResults.map((c) => (
               <button
                 key={`${c.media_type}-${c.tmdb_id}`}
@@ -2537,20 +2762,186 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                 </div>
               </button>
             ))}
-          </div>
+              </div>
+              <div className="flex items-center justify-between gap-2.5 border-t border-[hsl(var(--border))] pt-3">
+                <p className="text-[11px] leading-tight text-[hsl(var(--muted-foreground))]">
+                  Wrong title? Clear the match to unlink it from this TMDB ID and
+                  let it match again.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0 gap-1.5 text-rose-400 hover:bg-rose-500/10 hover:text-rose-300"
+                  disabled={fixClearing}
+                  onClick={() => void clearFixMatch()}
+                >
+                  {fixClearing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Unlink className="h-3.5 w-3.5" />
+                  )}
+                  Clear Match
+                </Button>
+              </div>
+            </>
+          ) : (
+            <form onSubmit={applyNonMediaFix} className="space-y-4">
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                  Title
+                </label>
+                <Input
+                  value={fixTitle}
+                  onChange={(e) => setFixTitle(e.target.value)}
+                  placeholder="Title..."
+                  autoFocus
+                />
+              </div>
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                  Type
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "game", label: "Game", Icon: Gamepad2, color: "text-violet-400" },
+                      { id: "program", label: "Program", Icon: AppWindow, color: "text-zinc-300" },
+                      { id: "other", label: "Other", Icon: FolderOpen, color: "text-amber-400" },
+                    ] as const
+                  ).map(({ id, label, Icon, color }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setFixNonMediaType(id)}
+                      className={cn(
+                        "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer",
+                        fixNonMediaType === id
+                          ? "border-[hsl(var(--primary))]/60 bg-[hsl(var(--primary))]/15 text-[hsl(var(--foreground))]"
+                          : "border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                      )}
+                    >
+                      <Icon className={cn("h-3.5 w-3.5", color)} />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="text-[11px] leading-tight text-[hsl(var(--muted-foreground))]">
+                Clear the saved match to unlink this download and let Watchflow
+                re-detect its title and type from the torrent name.
+              </p>
+              <div className="flex items-center justify-between gap-2 border-t border-[hsl(var(--border))] pt-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 text-rose-400 hover:bg-rose-500/10 hover:text-rose-300"
+                  disabled={fixClearing}
+                  onClick={() => void clearFixMatch()}
+                >
+                  {fixClearing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Unlink className="h-3.5 w-3.5" />
+                  )}
+                  Clear Match
+                </Button>
+                <Button type="submit" size="sm">
+                  Save
+                </Button>
+              </div>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
 
       {/* Card Right-Click Context Menu */}
       {ctxMenu && (
         <div
+          ref={ctxMenuRef}
           onClick={(e) => e.stopPropagation()}
           style={{
-            left: Math.min(ctxMenu.x, window.innerWidth - 220),
-            top: Math.min(ctxMenu.y, window.innerHeight - 320),
+            left: ctxMenuPos?.left ?? ctxMenu.x,
+            top: ctxMenuPos?.top ?? ctxMenu.y,
+            visibility: ctxMenuPos ? "visible" : "hidden",
           }}
-          className="fixed z-50 w-52 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1.5 shadow-2xl"
+          className="fixed z-50 w-56 max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1.5 shadow-2xl"
         >
+          {ctxBulk ? (
+            <>
+              <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                {ctxTargets.length} selected
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCtxMenu(null);
+                  void handleBulkResume();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>Resume / Start</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCtxMenu(null);
+                  void handleBulkPause();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
+              >
+                <Pause className="h-3.5 w-3.5" />
+                <span>Pause</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const hashes = ctxTargets.map((t) => t.hash);
+                  setCtxMenu(null);
+                  void handleRecheck(hashes);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Force Recheck</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targets = ctxTargets;
+                  setCtxMenu(null);
+                  if (targets.length === 0) return;
+                  setLocationTargets(targets);
+                  setLocationInput(
+                    targets[0].save_path || targets[0].content_path || "",
+                  );
+                  setLocationMoveFiles(true);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
+              >
+                <FolderInput className="h-3.5 w-3.5" />
+                <span>Set Location…</span>
+              </button>
+              <div className="my-1 border-t border-[hsl(var(--border))]" />
+              <button
+                type="button"
+                onClick={() => {
+                  setCtxMenu(null);
+                  setRemoveFromQbt(true);
+                  setRemoveFromLibrary(false);
+                  setDeleteFiles(false);
+                  setBulkDeleteOpen(true);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Remove {ctxTargets.length} Torrents…</span>
+              </button>
+            </>
+          ) : (
+            <>
           <button
             type="button"
             onClick={() => {
@@ -2585,6 +2976,47 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
             <RefreshCw className="h-3.5 w-3.5" />
             <span>Force Recheck</span>
           </button>
+
+          <div className="my-1 border-t border-[hsl(var(--border))]" />
+
+          {ctxCanOpenTitle && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = ctxMenu.item;
+                setCtxMenu(null);
+                openTorrentTitlePage(target);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>Open Title Details</span>
+            </button>
+          )}
+          {ctxMenu.item.is_media && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = ctxMenu.item;
+                setCtxMenu(null);
+                if (
+                  streamSession?.session.hash === target.hash.toLowerCase() &&
+                  streamStatus?.ready
+                ) {
+                  void api.launchStreamPlayer(
+                    streamSession.session.stream_url,
+                    streamStatus.file_path,
+                  );
+                } else {
+                  void handleStreamCard(target);
+                }
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
+            >
+              <Play className="h-3.5 w-3.5" />
+              <span>Play / Stream</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -2602,29 +3034,66 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
             onClick={() => {
               const target = ctxMenu.item;
               setCtxMenu(null);
-              setLocationTarget(target);
+              setLocationTargets([target]);
               setLocationInput(target.save_path || target.content_path || "");
               setLocationMoveFiles(true);
             }}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
           >
-            <FolderOpen className="h-3.5 w-3.5" />
+            <FolderInput className="h-3.5 w-3.5" />
             <span>Set Location…</span>
           </button>
-          {ctxMenu.item.is_media && (
-            <button
-              type="button"
-              onClick={() => {
-                const target = ctxMenu.item;
-                setCtxMenu(null);
-                openFixMatch(target);
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Fix TMDB Match</span>
-            </button>
+
+          {ctxLibraryItem && (
+            <>
+              <div className="my-1 border-t border-[hsl(var(--border))]" />
+              <button
+                type="button"
+                onClick={() => {
+                  const target = ctxMenu.item;
+                  setCtxMenu(null);
+                  void handleToggleTorrentWantToWatch(target);
+                }}
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer",
+                  ctxWantToWatch ? "text-amber-300" : undefined,
+                )}
+              >
+                {ctxWantToWatch ? (
+                  <BellOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Bell className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {ctxWantToWatch ? "Remove Want to Watch" : "Want to Watch"}
+                </span>
+              </button>
+              {ctxOtherVersions > 0 && (
+                <div className="flex items-center gap-2 px-2.5 py-1 text-[10px] text-[hsl(var(--muted-foreground))]">
+                  <Layers className="h-3 w-3 shrink-0" />
+                  <span>
+                    {ctxOtherVersions} other{" "}
+                    {ctxOtherVersions === 1 ? "download" : "downloads"} for this
+                    title
+                  </span>
+                </div>
+              )}
+            </>
           )}
+
+          <div className="my-1 border-t border-[hsl(var(--border))]" />
+          <button
+            type="button"
+            onClick={() => {
+              const target = ctxMenu.item;
+              setCtxMenu(null);
+              openFixMatch(target);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>{ctxMenu.item.is_media ? "Fix TMDB Match" : "Fix Match"}</span>
+          </button>
 
           <div className="my-1 border-t border-[hsl(var(--border))]" />
           <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
@@ -2668,6 +3137,24 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
           <button
             type="button"
             onClick={() => {
+              const hash = ctxMenu.item.hash;
+              setCtxMenu(null);
+              toggleSelectHash(hash);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
+          >
+            <CheckSquare className="h-3.5 w-3.5" />
+            <span>
+              {selectionMode && selectedHashes.has(ctxMenu.item.hash)
+                ? "Remove from Selection"
+                : "Add to Selection"}
+            </span>
+          </button>
+
+          <div className="my-1 border-t border-[hsl(var(--border))]" />
+          <button
+            type="button"
+            onClick={() => {
               const target = ctxMenu.item;
               setCtxMenu(null);
               setRemoveFromQbt(true);
@@ -2680,6 +3167,8 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
             <Trash2 className="h-3.5 w-3.5" />
             <span>Remove Torrent</span>
           </button>
+            </>
+          )}
         </div>
       )}
 
@@ -2744,16 +3233,18 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
       )}
 
       <Dialog
-        open={locationTarget !== null}
+        open={locationTargets.length > 0}
         onOpenChange={(open) => {
-          if (!open && !locationBusy) setLocationTarget(null);
+          if (!open && !locationBusy) setLocationTargets([]);
         }}
       >
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Set Location</DialogTitle>
             <DialogDescription className="truncate">
-              {locationTarget?.title || locationTarget?.name}
+              {locationTargets.length === 1
+                ? locationTargets[0].title || locationTargets[0].name
+                : `Move ${locationTargets.length} downloads to one folder`}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 pt-2">
@@ -2802,7 +3293,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                 size="sm"
                 variant="ghost"
                 disabled={locationBusy}
-                onClick={() => setLocationTarget(null)}
+                onClick={() => setLocationTargets([])}
               >
                 Cancel
               </Button>
@@ -2811,16 +3302,23 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                 size="sm"
                 disabled={locationBusy || !locationInput.trim()}
                 onClick={async () => {
-                  if (!locationTarget) return;
+                  if (locationTargets.length === 0) return;
                   setLocationBusy(true);
                   setActionError(null);
+                  const destination = locationInput.trim();
                   try {
-                    await api.qbtSetLocation(
-                      locationTarget.hash,
-                      locationInput.trim(),
-                      locationMoveFiles,
+                    for (const target of locationTargets) {
+                      await api.qbtSetLocation(
+                        target.hash,
+                        destination,
+                        locationMoveFiles,
+                      );
+                    }
+                    const moved = locationTargets.length;
+                    setLocationTargets([]);
+                    setToast(
+                      `Moved ${moved} ${moved === 1 ? "download" : "downloads"}`,
                     );
-                    setLocationTarget(null);
                     setTimeout(() => {
                       void refetchTorrents();
                     }, 600);

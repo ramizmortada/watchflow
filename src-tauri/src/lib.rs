@@ -1644,6 +1644,11 @@ fn qbt_set_torrent_type(
 }
 
 #[tauri::command]
+fn qbt_clear_match(state: State<'_, AppState>, hash: String) -> Result<usize, String> {
+    state.db.delete_torrent_match(&hash)
+}
+
+#[tauri::command]
 async fn yts_search_movies(
     state: State<'_, AppState>,
     query: String,
@@ -4567,6 +4572,7 @@ pub fn run() {
             qbt_set_location,
             qbt_add_magnet,
             qbt_fix_match,
+            qbt_clear_match,
             qbt_set_torrent_type,
             yts_search_movies,
             yts_preview_torrent,

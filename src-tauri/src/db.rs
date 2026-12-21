@@ -1569,6 +1569,17 @@ impl Database {
         .map_err(|e| e.to_string())
     }
 
+    pub fn delete_torrent_match(&self, hash: &str) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let deleted = conn
+            .execute(
+                "DELETE FROM torrent_matches WHERE LOWER(hash) = LOWER(?1)",
+                params![hash],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(deleted)
+    }
+
     pub fn clear_unmatched_torrent_matches(&self) -> Result<usize, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let deleted = conn
@@ -1661,6 +1672,7 @@ impl Database {
              VALUES (?1, NULL, ?2, ?3, NULL, NULL, '[]', NULL, NULL, NULL, NULL, ?4, NULL, 1, ?5)
              ON CONFLICT(hash) DO UPDATE SET
                media_type = excluded.media_type,
+               title = CASE WHEN excluded.title != '' THEN excluded.title ELSE torrent_matches.title END,
                is_media = excluded.is_media,
                files_checked = 1,
                updated_at = excluded.updated_at",
