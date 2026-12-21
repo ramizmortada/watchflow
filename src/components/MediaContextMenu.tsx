@@ -47,6 +47,7 @@ interface MediaContextMenuProps {
   onClearTracking?: (item: MediaItem) => void;
   onLogEntry?: (item: MediaItem) => void;
   onAddToList?: (item: MediaItem) => void;
+  onRemoveFromList?: (item: MediaItem) => void;
   showMoodFilter?: boolean;
   onSetMood: (item: MediaItem, mood: Mood) => void;
   onOpenExplorer: (filePath: string) => void;
@@ -78,6 +79,7 @@ export function MediaContextMenu({
   onClearTracking,
   onLogEntry,
   onAddToList,
+  onRemoveFromList,
   onOpenExplorer,
   onApplyFolderPoster,
   onResetFolderPoster,
@@ -374,6 +376,20 @@ export function MediaContextMenu({
           >
             <ListPlus className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.75} />
             <span>Add to List...</span>
+          </button>
+        )}
+
+        {onRemoveFromList && (
+          <button
+            type="button"
+            onClick={() => {
+              onRemoveFromList(item);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+          >
+            <Trash2 className="h-3.5 w-3.5 text-rose-400" strokeWidth={1.75} />
+            <span>Remove from List</span>
           </button>
         )}
 

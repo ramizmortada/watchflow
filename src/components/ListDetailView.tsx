@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
@@ -6,11 +6,13 @@ import {
   MouseSensor,
   TouchSensor,
   closestCorners,
+  pointerWithin,
   useDroppable,
   useSensor,
   useSensors,
   type DragEndEvent,
   type DragStartEvent,
+  type Modifier,
 } from "@dnd-kit/core";
 import {
   SortableContext,
@@ -76,38 +78,51 @@ interface ListDetailViewProps {
   onOpenList: (listId: number) => void;
   onQuickPlay?: (filePath: string) => void;
   findDownloadForItem?: (item: CustomListItemView["media"]) => TorrentItem | undefined;
+  onContextMenu?: (e: React.MouseEvent, item: CustomListItemView["media"]) => void;
   wishlistKeySet: Set<string>;
   onNotify?: (msg: string) => void;
 }
 
 const TIER_BUCKET_KEYS: Array<Tier | "unranked"> = [...TIERS, "unranked"];
 
-const TIER_BORDER_ACCENT: Record<Tier | "unranked", string> = {
-  favorite: "border-amber-500/35 bg-amber-500/[0.04]",
-  loved: "border-rose-500/35 bg-rose-500/[0.04]",
-  liked: "border-sky-500/35 bg-sky-500/[0.04]",
-  mixed: "border-slate-500/35 bg-slate-500/[0.04]",
-  disliked: "border-orange-500/35 bg-orange-500/[0.04]",
-  unranked: "border-[hsl(var(--border))] bg-[hsl(var(--card))]/30",
+const centerPosterOnCursor: Modifier = ({
+  activatorEvent,
+  draggingNodeRect,
+  transform,
+}) => {
+  if (
+    draggingNodeRect &&
+    activatorEvent &&
+    "clientX" in activatorEvent &&
+    "clientY" in activatorEvent
+  ) {
+    const evt = activatorEvent as MouseEvent;
+    const offsetX = evt.clientX - draggingNodeRect.left;
+    const offsetY = evt.clientY - draggingNodeRect.top;
+    // Overlay poster is w-36 (144px) x aspect-[2/3] (216px)
+    return {
+      ...transform,
+      x: transform.x + offsetX - 72,
+      y: transform.y + offsetY - 108,
+    };
+  }
+  return transform;
 };
 
 function DroppableTierBucket({
   id,
   children,
-  className,
 }: {
   id: string;
   children: React.ReactNode;
-  className?: string;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id });
   return (
     <div
       ref={setNodeRef}
       className={cn(
-        "rounded-2xl border p-4 transition-colors",
-        className,
-        isOver && "ring-2 ring-emerald-500/50 bg-emerald-500/[0.06]",
+        "rounded-2xl transition-colors",
+        isOver && "bg-emerald-500/[0.06]",
       )}
     >
       {children}
@@ -119,11 +134,15 @@ function SortableMediaWrapper({
   id,
   disabled,
   rankNumber,
+  justDraggedRef,
+  onRemove,
   children,
 }: {
   id: string;
   disabled: boolean;
   rankNumber?: number;
+  justDraggedRef?: React.MutableRefObject<boolean>;
+  onRemove?: () => void;
   children: React.ReactNode;
 }) {
   const {
@@ -136,27 +155,46 @@ function SortableMediaWrapper({
   } = useSortable({ id, disabled });
 
   const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.45 : 1,
+    transform: CSS.Translate.toString(transform),
+    transition: isDragging ? "none" : transition || undefined,
+    zIndex: isDragging ? 50 : undefined,
   };
 
   return (
-    <div ref={setNodeRef} style={style} className="relative group/sort">
+    <div
+      ref={setNodeRef}
+      style={style}
+      {...(disabled ? {} : attributes)}
+      {...(disabled ? {} : listeners)}
+      onClickCapture={(e) => {
+        if (justDraggedRef?.current) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+      className={cn(
+        "group/listcard relative touch-pan-y select-none",
+        !disabled && "cursor-grab active:cursor-grabbing",
+        isDragging && "!transition-none opacity-25",
+      )}
+    >
       {rankNumber !== undefined && (
         <div className="pointer-events-none absolute left-2 top-2 z-20 rounded-md bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-300 shadow">
           #{rankNumber}
         </div>
       )}
-      {!disabled && (
+      {onRemove && (
         <button
           type="button"
-          {...attributes}
-          {...listeners}
-          title="Drag to reorder"
-          className="absolute right-2 top-2 z-20 flex h-6 w-6 items-center justify-center rounded-md bg-black/75 text-white/80 opacity-0 transition-opacity group-hover/sort:opacity-100 hover:bg-black hover:text-white cursor-grab active:cursor-grabbing"
+          title="Remove from list"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+          className="absolute right-2 top-2 z-30 flex h-6 w-6 items-center justify-center rounded-full bg-black/75 text-white/80 opacity-0 shadow transition-opacity group-hover/listcard:opacity-100 hover:bg-rose-500 hover:text-white cursor-pointer"
         >
-          <GripVertical className="h-3.5 w-3.5" />
+          <X className="h-3.5 w-3.5" />
         </button>
       )}
       {children}
@@ -242,6 +280,27 @@ function ArtistListCard({
   );
 }
 
+interface SavedListPrefs {
+  search?: string;
+  statusFilter?: string;
+  selectedGenres?: string[];
+  departmentFilter?: string;
+  sortBy?: "order" | "rating" | "release" | "title" | "department";
+  sortOrder?: "asc" | "desc";
+  groupBy?: ListGroupBy;
+  viewMode?: "grid" | "notes";
+}
+
+function loadListPrefs(listId: number): SavedListPrefs {
+  try {
+    const raw = localStorage.getItem(`watchflow_list_prefs_${listId}`);
+    if (!raw) return {};
+    return JSON.parse(raw) as SavedListPrefs;
+  } catch {
+    return {};
+  }
+}
+
 export function ListDetailView({
   listId,
   mediaType = "all",
@@ -251,19 +310,61 @@ export function ListDetailView({
   onOpenList,
   onQuickPlay,
   findDownloadForItem,
+  onContextMenu,
   wishlistKeySet,
   onNotify,
 }: ListDetailViewProps) {
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
-  const [departmentFilter, setDepartmentFilter] = useState<string>("all");
-  const [sortBy, setSortBy] = useState<"order" | "rating" | "release" | "title" | "department">("order");
-  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
-  const [groupBy, setGroupBy] = useState<ListGroupBy>("none");
-  const [viewMode, setViewMode] = useState<"grid" | "notes">("grid");
+  const initialPrefs = useMemo(() => loadListPrefs(listId), [listId]);
+  const [search, setSearch] = useState(initialPrefs.search ?? "");
+  const [statusFilter, setStatusFilter] = useState<string>(initialPrefs.statusFilter ?? "all");
+  const [selectedGenres, setSelectedGenres] = useState<string[]>(initialPrefs.selectedGenres ?? []);
+  const [departmentFilter, setDepartmentFilter] = useState<string>(initialPrefs.departmentFilter ?? "all");
+  const [sortBy, setSortBy] = useState<"order" | "rating" | "release" | "title" | "department">(initialPrefs.sortBy ?? "order");
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">(initialPrefs.sortOrder ?? "asc");
+  const [groupBy, setGroupBy] = useState<ListGroupBy>(initialPrefs.groupBy ?? "none");
+  const [viewMode, setViewMode] = useState<"grid" | "notes">(initialPrefs.viewMode ?? "grid");
   const [reorderMode, setReorderMode] = useState(false);
+
+  useEffect(() => {
+    const p = loadListPrefs(listId);
+    setSearch(p.search ?? "");
+    setStatusFilter(p.statusFilter ?? "all");
+    setSelectedGenres(p.selectedGenres ?? []);
+    setDepartmentFilter(p.departmentFilter ?? "all");
+    setSortBy(p.sortBy ?? "order");
+    setSortOrder(p.sortOrder ?? "asc");
+    setGroupBy(p.groupBy ?? "none");
+    setViewMode(p.viewMode ?? "grid");
+  }, [listId]);
+
+  useEffect(() => {
+    try {
+      const payload: SavedListPrefs = {
+        search,
+        statusFilter,
+        selectedGenres,
+        departmentFilter,
+        sortBy,
+        sortOrder,
+        groupBy,
+        viewMode,
+      };
+      localStorage.setItem(`watchflow_list_prefs_${listId}`, JSON.stringify(payload));
+    } catch {
+      // ignore storage errors
+    }
+  }, [
+    listId,
+    search,
+    statusFilter,
+    selectedGenres,
+    departmentFilter,
+    sortBy,
+    sortOrder,
+    groupBy,
+    viewMode,
+  ]);
 
   // Dialog states
   const [editOpen, setEditOpen] = useState(false);
@@ -286,10 +387,11 @@ export function ListDetailView({
 
   // Dragging state
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const justDraggedRef = useRef(false);
 
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 5 } }),
   );
 
   const { data: detail, isLoading } = useQuery({
@@ -299,8 +401,19 @@ export function ListDetailView({
 
   const list = detail?.list;
   const isPersonList = list?.list_type === "person";
-  const items = useMemo(() => detail?.items ?? [], [detail]);
-  const people = useMemo(() => detail?.people ?? [], [detail]);
+  const [localItems, setLocalItems] = useState<CustomListItemView[]>([]);
+  const [localPeople, setLocalPeople] = useState<CustomListPersonView[]>([]);
+
+  useEffect(() => {
+    setLocalItems(detail?.items ?? []);
+  }, [detail?.items]);
+
+  useEffect(() => {
+    setLocalPeople(detail?.people ?? []);
+  }, [detail?.people]);
+
+  const items = localItems;
+  const people = localPeople;
 
   const existingMediaIds = useMemo(
     () => new Set(items.map((i) => i.media_item_id)),
@@ -655,15 +768,24 @@ export function ListDetailView({
   const canDragReorder =
     !hasActiveFilters &&
     !selectionMode &&
-    viewMode === "grid" &&
     (reorderMode || list?.list_mode === "ranked" || isTieredView);
 
   const handleDragStart = (event: DragStartEvent) => {
+    justDraggedRef.current = false;
     setActiveDragId(String(event.active.id));
+  };
+
+  const handleDragCancel = () => {
+    setActiveDragId(null);
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
     setActiveDragId(null);
+    justDraggedRef.current = true;
+    window.setTimeout(() => {
+      justDraggedRef.current = false;
+    }, 120);
+
     const { active, over } = event;
     if (!over) return;
 
@@ -686,16 +808,26 @@ export function ListDetailView({
           if (overPerson) targetTier = (overPerson.tier as Tier | null) ?? null;
         } else {
           const overItem = items.find((i) => i.media_item_id === overId);
-          if (overItem) targetTier = (overItem.tier as Tier | null) ?? null;
+          if (overItem) {
+            targetTier =
+              ((overItem.tier ?? overItem.media.tier) as Tier | null) ?? null;
+          }
         }
       }
 
       const currentTier = isPersonList
         ? (people.find((p) => p.id === activeEntryId)?.tier ?? null)
-        : (items.find((i) => i.media_item_id === activeEntryId)?.tier ?? null);
+        : ((items.find((i) => i.media_item_id === activeEntryId)?.tier ??
+            items.find((i) => i.media_item_id === activeEntryId)?.media.tier) ??
+          null);
 
       if (targetTier !== undefined && currentTier !== targetTier) {
         if (isPersonList) {
+          setLocalPeople((prev) =>
+            prev.map((p) =>
+              p.id === activeEntryId ? { ...p, tier: targetTier ?? null } : p,
+            ),
+          );
           await api.updateListPerson({
             listId,
             personRowId: activeEntryId,
@@ -703,6 +835,13 @@ export function ListDetailView({
             clearTier: targetTier === null,
           });
         } else {
+          setLocalItems((prev) =>
+            prev.map((i) =>
+              i.media_item_id === activeEntryId
+                ? { ...i, tier: targetTier ?? null }
+                : i,
+            ),
+          );
           await api.updateListItem({
             listId,
             mediaItemId: activeEntryId,
@@ -721,7 +860,11 @@ export function ListDetailView({
         const oldIdx = people.findIndex((p) => p.id === activeEntryId);
         const newIdx = people.findIndex((p) => p.id === overId);
         if (oldIdx !== -1 && newIdx !== -1) {
-          const reordered = arrayMove(people, oldIdx, newIdx);
+          const reordered = arrayMove(people, oldIdx, newIdx).map((p, idx) => ({
+            ...p,
+            sort_order: idx,
+          }));
+          setLocalPeople(reordered);
           await api.reorderListPeople(
             listId,
             reordered.map((p) => p.id),
@@ -732,7 +875,11 @@ export function ListDetailView({
         const oldIdx = items.findIndex((i) => i.media_item_id === activeEntryId);
         const newIdx = items.findIndex((i) => i.media_item_id === overId);
         if (oldIdx !== -1 && newIdx !== -1) {
-          const reordered = arrayMove(items, oldIdx, newIdx);
+          const reordered = arrayMove(items, oldIdx, newIdx).map((i, idx) => ({
+            ...i,
+            sort_order: idx,
+          }));
+          setLocalItems(reordered);
           await api.reorderListItems(
             listId,
             reordered.map((i) => i.media_item_id),
@@ -826,6 +973,20 @@ export function ListDetailView({
   const totalCount = isPersonList ? people.length : items.length;
   const filteredCount = isPersonList ? filteredPeople.length : filteredItems.length;
 
+  const handleRemoveSingleMedia = async (mediaItemId: number, title: string) => {
+    setLocalItems((prev) => prev.filter((i) => i.media_item_id !== mediaItemId));
+    await api.removeItemsFromList(listId, [mediaItemId]);
+    await invalidateList();
+    onNotify?.(`Removed "${title}" from list.`);
+  };
+
+  const handleRemoveSinglePerson = async (personRowId: number, name: string) => {
+    setLocalPeople((prev) => prev.filter((p) => p.id !== personRowId));
+    await api.removePeopleFromList(listId, [personRowId]);
+    await invalidateList();
+    onNotify?.(`Removed "${name}" from list.`);
+  };
+
   const renderMediaCard = (item: CustomListItemView, idx: number, showRank: boolean) => {
     const media = mediaFromLibraryItem(item.media, {
       inWishlist:
@@ -839,6 +1000,12 @@ export function ListDetailView({
         id={`item-${item.media_item_id}`}
         disabled={!canDragReorder}
         rankNumber={showRank ? idx + 1 : undefined}
+        justDraggedRef={justDraggedRef}
+        onRemove={
+          selectionMode
+            ? undefined
+            : () => handleRemoveSingleMedia(item.media_item_id, item.media.title)
+        }
       >
         <MediaCard
           media={media}
@@ -853,6 +1020,7 @@ export function ListDetailView({
             onOpenTitle(item.media_item_id);
           }}
           onQuickPlay={onQuickPlay}
+          onContextMenu={(e) => onContextMenu?.(e, item.media)}
         />
       </SortableMediaWrapper>
     );
@@ -864,6 +1032,12 @@ export function ListDetailView({
       id={`item-${person.id}`}
       disabled={!canDragReorder}
       rankNumber={showRank ? idx + 1 : undefined}
+      justDraggedRef={justDraggedRef}
+      onRemove={
+        selectionMode
+          ? undefined
+          : () => handleRemoveSinglePerson(person.id, person.name)
+      }
     >
       <ArtistListCard
         person={person}
@@ -875,17 +1049,146 @@ export function ListDetailView({
     </SortableMediaWrapper>
   );
 
+  const renderNoteRow = (
+    entry: CustomListItemView | CustomListPersonView,
+    idx: number,
+    showRank: boolean,
+  ) => {
+    const entryId = isPersonList
+      ? (entry as CustomListPersonView).id
+      : (entry as CustomListItemView).media_item_id;
+    const entryTitle = isPersonList
+      ? (entry as CustomListPersonView).name
+      : (entry as CustomListItemView).media.title;
+    const entrySub = isPersonList
+      ? (entry as CustomListPersonView).department
+      : (entry as CustomListItemView).media.year
+        ? `(${(entry as CustomListItemView).media.year})`
+        : null;
+    const posterSrc = isPersonList
+      ? (entry as CustomListPersonView).profile_url
+      : localImageUrl((entry as CustomListItemView).media.poster_local_path);
+    const effectiveTier = isPersonList
+      ? entry.tier
+      : (entry.tier ?? (entry as CustomListItemView).media.tier);
+    const isEditingThis = editingNoteId === entryId;
+
+    return (
+      <SortableMediaWrapper
+        key={entryId}
+        id={`item-${entryId}`}
+        disabled={!canDragReorder}
+        justDraggedRef={justDraggedRef}
+      >
+        <div className="flex flex-col gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/60 p-3.5 sm:flex-row sm:items-start">
+          <div
+            onClick={() =>
+              isPersonList ? onOpenPerson?.(entryTitle) : onOpenTitle(entryId)
+            }
+            className="h-24 w-16 shrink-0 overflow-hidden rounded-md bg-[hsl(var(--muted))]/30 cursor-pointer"
+          >
+            {posterSrc && (
+              <img
+                src={posterSrc}
+                alt=""
+                className="h-full w-full object-cover"
+              />
+            )}
+          </div>
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {showRank && (
+                  <span className="font-mono text-xs font-bold text-amber-400">
+                    #{idx + 1}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    isPersonList
+                      ? onOpenPerson?.(entryTitle)
+                      : onOpenTitle(entryId)
+                  }
+                  className="text-sm font-semibold text-[hsl(var(--foreground))] hover:text-emerald-300 cursor-pointer"
+                >
+                  {entryTitle}
+                </button>
+                {entrySub && (
+                  <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                    {entrySub}
+                  </span>
+                )}
+                {effectiveTier && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[hsl(var(--border))] px-2 py-0.5 text-[10px]">
+                    <TierIcon tier={effectiveTier} className="h-3 w-3" />
+                    {TIER_CONFIG[effectiveTier]?.label}
+                  </span>
+                )}
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 text-xs"
+                onClick={() => {
+                  setEditingNoteId(entryId);
+                  setNoteDraft(entry.notes ?? "");
+                }}
+              >
+                <MessageSquareText className="h-3.5 w-3.5" />
+                {entry.notes ? "Edit Note" : "Add Note"}
+              </Button>
+            </div>
+
+            {isEditingThis ? (
+              <div className="space-y-2">
+                <textarea
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  rows={2}
+                  placeholder="Write a note about why this is on the list..."
+                  className="w-full rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-xs text-[hsl(var(--foreground))]"
+                  autoFocus
+                />
+                <div className="flex justify-end gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setEditingNoteId(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button size="sm" onClick={() => handleSaveNote(entryId)}>
+                    Save Note
+                  </Button>
+                </div>
+              </div>
+            ) : entry.notes ? (
+              <p className="text-xs leading-relaxed text-[hsl(var(--muted-foreground))]">
+                {entry.notes}
+              </p>
+            ) : (
+              <p className="text-xs italic text-[hsl(var(--muted-foreground))]/50">
+                No note yet.
+              </p>
+            )}
+          </div>
+        </div>
+      </SortableMediaWrapper>
+    );
+  };
+
   return (
     <div className="space-y-6 pb-16">
       {/* Atmospheric Backdrop Header */}
-      <div className="relative -mx-6 -mt-6 flex min-h-[210px] items-end overflow-hidden px-6 pt-20 pb-7">
+      <div className="relative -mx-6 -mt-6 flex min-h-[300px] sm:min-h-[340px] items-end overflow-hidden px-6 pt-36 pb-8">
         {backdropSrc && (
           <>
             <div
-              className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-30 blur-[2px] scale-105"
+              className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-35 blur-[2px] scale-105"
               style={{ backgroundImage: `url(${backdropSrc})` }}
             />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[hsl(var(--background))]/20 via-[hsl(var(--background))]/65 to-[hsl(var(--background))]" />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[hsl(var(--background))]/10 via-[hsl(var(--background))]/60 to-[hsl(var(--background))]" />
           </>
         )}
 
@@ -1213,137 +1516,16 @@ export function ListDetailView({
         <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/30 py-12 text-center text-xs text-[hsl(var(--muted-foreground))]">
           No items match the current filters.
         </div>
-      ) : viewMode === "notes" ? (
-        <div className="space-y-2.5">
-          {(isPersonList ? filteredPeople : filteredItems).map((entry, idx) => {
-            const entryId = isPersonList
-              ? (entry as CustomListPersonView).id
-              : (entry as CustomListItemView).media_item_id;
-            const entryTitle = isPersonList
-              ? (entry as CustomListPersonView).name
-              : (entry as CustomListItemView).media.title;
-            const entrySub = isPersonList
-              ? (entry as CustomListPersonView).department
-              : (entry as CustomListItemView).media.year
-                ? `(${(entry as CustomListItemView).media.year})`
-                : null;
-            const posterSrc = isPersonList
-              ? (entry as CustomListPersonView).profile_url
-              : localImageUrl((entry as CustomListItemView).media.poster_local_path);
-            const isEditingThis = editingNoteId === entryId;
-
-            return (
-              <div
-                key={entryId}
-                className="flex flex-col gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/60 p-3.5 sm:flex-row sm:items-start"
-              >
-                <div
-                  onClick={() =>
-                    isPersonList
-                      ? onOpenPerson?.(entryTitle)
-                      : onOpenTitle(entryId)
-                  }
-                  className="h-24 w-16 shrink-0 overflow-hidden rounded-md bg-[hsl(var(--muted))]/30 cursor-pointer"
-                >
-                  {posterSrc && (
-                    <img
-                      src={posterSrc}
-                      alt=""
-                      className="h-full w-full object-cover"
-                    />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      {list.list_mode === "ranked" && (
-                        <span className="font-mono text-xs font-bold text-amber-400">
-                          #{idx + 1}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          isPersonList
-                            ? onOpenPerson?.(entryTitle)
-                            : onOpenTitle(entryId)
-                        }
-                        className="text-sm font-semibold text-[hsl(var(--foreground))] hover:text-emerald-300 cursor-pointer"
-                      >
-                        {entryTitle}
-                      </button>
-                      {entrySub && (
-                        <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                          {entrySub}
-                        </span>
-                      )}
-                      {entry.tier && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[hsl(var(--border))] px-2 py-0.5 text-[10px]">
-                          <TierIcon tier={entry.tier} className="h-3 w-3" />
-                          {TIER_CONFIG[entry.tier]?.label}
-                        </span>
-                      )}
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 text-xs"
-                      onClick={() => {
-                        setEditingNoteId(entryId);
-                        setNoteDraft(entry.notes ?? "");
-                      }}
-                    >
-                      <MessageSquareText className="h-3.5 w-3.5" />
-                      {entry.notes ? "Edit Note" : "Add Note"}
-                    </Button>
-                  </div>
-
-                  {isEditingThis ? (
-                    <div className="space-y-2">
-                      <textarea
-                        value={noteDraft}
-                        onChange={(e) => setNoteDraft(e.target.value)}
-                        rows={2}
-                        placeholder="Write a note about why this is on the list..."
-                        className="w-full rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-xs text-[hsl(var(--foreground))]"
-                        autoFocus
-                      />
-                      <div className="flex justify-end gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setEditingNoteId(null)}
-                        >
-                          Cancel
-                        </Button>
-                        <Button size="sm" onClick={() => handleSaveNote(entryId)}>
-                          Save Note
-                        </Button>
-                      </div>
-                    </div>
-                  ) : entry.notes ? (
-                    <p className="text-xs leading-relaxed text-[hsl(var(--muted-foreground))]">
-                      {entry.notes}
-                    </p>
-                  ) : (
-                    <p className="text-xs italic text-[hsl(var(--muted-foreground))]/50">
-                      No note yet.
-                    </p>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
       ) : (
         <DndContext
           sensors={sensors}
-          collisionDetection={closestCorners}
+          collisionDetection={isTieredView ? pointerWithin : closestCorners}
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
+          onDragCancel={handleDragCancel}
         >
           {isTieredView ? (
-            <div className="space-y-4">
+            <div className="space-y-6">
               {TIER_BUCKET_KEYS.map((bucketKey) => {
                 const bucketPeople = isPersonList
                   ? filteredPeople.filter((p) => (p.tier ?? "unranked") === bucketKey)
@@ -1365,9 +1547,8 @@ export function ListDetailView({
                   <DroppableTierBucket
                     key={bucketKey}
                     id={`tier-${bucketKey}`}
-                    className={TIER_BORDER_ACCENT[bucketKey]}
                   >
-                    <div className="mb-3 flex items-center justify-between gap-2">
+                    <div className="mb-3 flex items-center justify-between gap-2 border-b border-[hsl(var(--border))]/60 pb-2">
                       <div className="flex items-center gap-2">
                         {bucketKey !== "unranked" && (
                           <TierIcon tier={bucketKey} className="h-4 w-4" />
@@ -1375,7 +1556,7 @@ export function ListDetailView({
                         <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">
                           {label}
                         </h3>
-                        <span className="rounded-full bg-[hsl(var(--background))]/70 px-2 py-0.5 text-[11px] text-[hsl(var(--muted-foreground))]">
+                        <span className="rounded-full bg-[hsl(var(--card))] px-2 py-0.5 text-[11px] text-[hsl(var(--muted-foreground))]">
                           {bucketCount}
                         </span>
                       </div>
@@ -1408,6 +1589,16 @@ export function ListDetailView({
                         <div className="rounded-xl border border-dashed border-[hsl(var(--border))]/60 py-6 text-center text-xs text-[hsl(var(--muted-foreground))]/70">
                           Drop items here to assign {label}
                         </div>
+                      ) : viewMode === "notes" ? (
+                        <div className="space-y-2.5">
+                          {isPersonList
+                            ? bucketPeople.map((p, idx) =>
+                                renderNoteRow(p, idx, false),
+                              )
+                            : bucketMedia.map((item, idx) =>
+                                renderNoteRow(item, idx, false),
+                              )}
+                        </div>
                       ) : (
                         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
                           {isPersonList
@@ -1436,11 +1627,19 @@ export function ListDetailView({
                       ({groupPeople.length})
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-                    {groupPeople.map((p, idx) =>
-                      renderPersonCard(p, idx, list.list_mode === "ranked"),
-                    )}
-                  </div>
+                  {viewMode === "notes" ? (
+                    <div className="space-y-2.5">
+                      {groupPeople.map((p, idx) =>
+                        renderNoteRow(p, idx, list.list_mode === "ranked"),
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                      {groupPeople.map((p, idx) =>
+                        renderPersonCard(p, idx, list.list_mode === "ranked"),
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -1456,11 +1655,19 @@ export function ListDetailView({
                       ({groupItems.length})
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-                    {groupItems.map((item, idx) =>
-                      renderMediaCard(item, idx, list.list_mode === "ranked"),
-                    )}
-                  </div>
+                  {viewMode === "notes" ? (
+                    <div className="space-y-2.5">
+                      {groupItems.map((item, idx) =>
+                        renderNoteRow(item, idx, list.list_mode === "ranked"),
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                      {groupItems.map((item, idx) =>
+                        renderMediaCard(item, idx, list.list_mode === "ranked"),
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -1473,37 +1680,50 @@ export function ListDetailView({
               }
               strategy={rectSortingStrategy}
             >
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-                {isPersonList
-                  ? filteredPeople.map((p, idx) =>
-                      renderPersonCard(p, idx, list.list_mode === "ranked"),
-                    )
-                  : filteredItems.map((item, idx) =>
-                      renderMediaCard(item, idx, list.list_mode === "ranked"),
-                    )}
-              </div>
+              {viewMode === "notes" ? (
+                <div className="space-y-2.5">
+                  {isPersonList
+                    ? filteredPeople.map((p, idx) =>
+                        renderNoteRow(p, idx, list.list_mode === "ranked"),
+                      )
+                    : filteredItems.map((item, idx) =>
+                        renderNoteRow(item, idx, list.list_mode === "ranked"),
+                      )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                  {isPersonList
+                    ? filteredPeople.map((p, idx) =>
+                        renderPersonCard(p, idx, list.list_mode === "ranked"),
+                      )
+                    : filteredItems.map((item, idx) =>
+                        renderMediaCard(item, idx, list.list_mode === "ranked"),
+                      )}
+                </div>
+              )}
             </SortableContext>
           )}
 
-          <DragOverlay>
+          <DragOverlay dropAnimation={null} modifiers={[centerPosterOnCursor]}>
             {activeDragMedia ? (
-              <div className="w-36 opacity-90 shadow-2xl">
-                <MediaCard
-                  media={mediaFromLibraryItem(activeDragMedia.media, {
-                    inWishlist: false,
-                  })}
-                  onSelect={() => {}}
-                />
+              <div className="aspect-[2/3] w-36 overflow-hidden rounded-xl border border-white/20 bg-[hsl(var(--card))] shadow-2xl">
+                {activeDragMedia.media.poster_local_path && (
+                  <img
+                    src={localImageUrl(activeDragMedia.media.poster_local_path) ?? undefined}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                )}
               </div>
             ) : activeDragPerson ? (
-              <div className="w-36 opacity-90 shadow-2xl">
-                <ArtistListCard
-                  person={activeDragPerson}
-                  selectionMode={false}
-                  selected={false}
-                  onToggleSelect={() => {}}
-                  onOpen={() => {}}
-                />
+              <div className="aspect-[2/3] w-36 overflow-hidden rounded-xl border border-white/20 bg-[hsl(var(--card))] shadow-2xl">
+                {activeDragPerson.profile_url && (
+                  <img
+                    src={activeDragPerson.profile_url}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                )}
               </div>
             ) : null}
           </DragOverlay>

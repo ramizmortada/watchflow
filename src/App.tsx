@@ -339,6 +339,18 @@ export function App() {
   const scrollPositionsRef = useRef<Record<string, number>>({});
   const [settingsSection, setSettingsSection] = useState<"torrents" | "yts" | null>(null);
   const [selectedListId, setSelectedListId] = useState<number | null>(null);
+  const { data: customListsForHeader = [] } = useQuery({
+    queryKey: ["custom-lists"],
+    queryFn: () => api.listCustomLists(),
+    enabled: tab === "lists",
+  });
+  const activeListSummary = useMemo(
+    () =>
+      selectedListId !== null
+        ? customListsForHeader.find((l) => l.id === selectedListId) ?? null
+        : null,
+    [customListsForHeader, selectedListId],
+  );
   const [addToListTarget, setAddToListTarget] = useState<{
     items: ListMediaInput[];
     titleLabel?: string;
@@ -2653,6 +2665,19 @@ export function App() {
                 </span>
               </div>
             )}
+            {selectedId === null &&
+              discoverDetailTarget === null &&
+              directorTarget === null &&
+              tab === "lists" &&
+              selectedListId !== null &&
+              activeListSummary && (
+                <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
+                  <ListPlus className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                    {activeListSummary.name}
+                  </span>
+                </div>
+              )}
             {(selectedId !== null || discoverDetailTarget !== null) && (() => {
               const detailItem =
                 selectedId !== null ? allItems.find((i) => i.id === selectedId) ?? null : null;
@@ -3014,6 +3039,9 @@ export function App() {
                 onOpenList={(id) => setSelectedListId(id)}
                 onQuickPlay={handleQuickPlay}
                 findDownloadForItem={findDownloadForItem}
+                onContextMenu={(e, item) =>
+                  setContextMenu({ x: e.clientX, y: e.clientY, item })
+                }
                 wishlistKeySet={wishlistKeySet}
               />
             ) : (
@@ -3885,6 +3913,20 @@ export function App() {
               });
             }
           }}
+          onRemoveFromList={
+            tab === "lists" && selectedListId !== null
+              ? async (it) => {
+                  await api.removeItemsFromList(selectedListId, [it.id]);
+                  await Promise.all([
+                    queryClient.invalidateQueries({
+                      queryKey: ["custom-list-detail", selectedListId],
+                    }),
+                    queryClient.invalidateQueries({ queryKey: ["custom-lists"] }),
+                    queryClient.invalidateQueries({ queryKey: ["lists-for-media"] }),
+                  ]);
+                }
+              : undefined
+          }
           onOpenDetail={
             contextMenu.discoverItem
               ? () => {
