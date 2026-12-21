@@ -352,6 +352,8 @@ export interface MediaItem {
   next_episode_file_path: string | null;
   next_episode_id: number | null;
   primary_file_path: string | null;
+  original_language?: string | null;
+  origin_country?: string[];
 }
 
 export interface MediaFile {
@@ -403,6 +405,8 @@ export interface MediaQuery {
   is_favorite?: boolean;
   tier?: "all" | Tier | "unrated";
   sort_by?: string;
+  language?: string;
+  country?: string;
 }
 
 export interface ScanResult {
@@ -531,6 +535,8 @@ export interface WantToDownloadItem {
   last_seen_season: number | null;
   last_seen_episode: number | null;
   latest_release_label: string | null;
+  original_language?: string | null;
+  origin_country?: string[];
 }
 
 export interface DiscoverItem {

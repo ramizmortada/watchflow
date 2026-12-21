@@ -85,6 +85,43 @@ struct DetailResponse {
     keywords: Option<KeywordsBlock>,
     created_by: Option<Vec<CreatorItem>>,
     credits: Option<Credits>,
+    #[serde(default)]
+    original_language: Option<String>,
+    #[serde(default)]
+    origin_country: Option<Vec<String>>,
+    #[serde(default)]
+    production_countries: Option<Vec<ProductionCountry>>,
+}
+
+#[derive(Deserialize)]
+struct ProductionCountry {
+    iso_3166_1: String,
+}
+
+fn detail_origin_countries(
+    origin: &Option<Vec<String>>,
+    production: &Option<Vec<ProductionCountry>>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(list) = origin {
+        for c in list {
+            let t = c.trim();
+            if !t.is_empty() && !out.iter().any(|x| x == t) {
+                out.push(t.to_string());
+            }
+        }
+    }
+    if out.is_empty() {
+        if let Some(list) = production {
+            for c in list {
+                let t = c.iso_3166_1.trim();
+                if !t.is_empty() && !out.iter().any(|x| x == t) {
+                    out.push(t.to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 #[derive(Deserialize)]
@@ -373,6 +410,14 @@ pub async fn apply_tmdb_match(
         .runtime
         .or_else(|| detail.episode_run_time.and_then(|v| v.into_iter().next()));
 
+    let original_language: Option<String> = detail
+        .original_language
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    let origin_country = detail_origin_countries(&detail.origin_country, &detail.production_countries);
+
     let images_dir = cache_dir.join("images");
     std::fs::create_dir_all(&images_dir).map_err(|e| e.to_string())?;
 
@@ -401,6 +446,11 @@ pub async fn apply_tmdb_match(
     let genres_json = serde_json::to_string(&genres).unwrap_or_else(|_| "[]".to_string());
     let keywords_json = serde_json::to_string(&keywords).unwrap_or_else(|_| "[]".to_string());
     let cast_json = serde_json::to_string(&cast_members).unwrap_or_else(|_| "[]".to_string());
+    let origin_country_json = if origin_country.is_empty() {
+        "[]".to_string()
+    } else {
+        serde_json::to_string(&origin_country).unwrap_or_else(|_| "[]".to_string())
+    };
     let auto_mood = crate::db::classify_mood(&genres, &keywords);
 
     let external_id = detail.id.to_string();
@@ -482,9 +532,19 @@ pub async fn apply_tmdb_match(
                     external_id = COALESCE(external_id, ?1),
                     total_seasons = COALESCE(?2, total_seasons),
                     total_episodes = COALESCE(?3, total_episodes),
+                    original_language = COALESCE(?6, original_language),
+                    origin_country_json = CASE WHEN ?7 != '[]' THEN ?7 ELSE origin_country_json END,
                     updated_at = ?4
                  WHERE id = ?5",
-                params![external_id, total_seasons, total_episodes, now, target_id],
+                params![
+                    external_id,
+                    total_seasons,
+                    total_episodes,
+                    now,
+                    target_id,
+                    original_language,
+                    origin_country_json
+                ],
             )
             .map_err(|e| e.to_string())?;
             conn.execute("DELETE FROM media_items WHERE id = ?1", params![item_id])
@@ -511,6 +571,8 @@ pub async fn apply_tmdb_match(
                     poster_local_path = COALESCE(?13, poster_local_path),
                     backdrop_local_path = COALESCE(?14, backdrop_local_path),
                     mood = CASE WHEN mood_locked = 0 AND mood = 'uncategorized' THEN ?15 ELSE mood END,
+                    original_language = COALESCE(?21, original_language),
+                    origin_country_json = CASE WHEN ?22 != '[]' THEN ?22 ELSE origin_country_json END,
                     updated_at = ?20
                  WHERE id = ?16",
                 params![
@@ -533,7 +595,9 @@ pub async fn apply_tmdb_match(
                     external_id,
                     total_seasons,
                     total_episodes,
-                    now
+                    now,
+                    original_language,
+                    origin_country_json
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -637,6 +701,120 @@ pub async fn backfill_missing_keywords(db: &Database, api_key: &str) -> Result<u
                                 updated += 1;
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(updated)
+}
+
+pub async fn fetch_title_facets(
+    api_key: &str,
+    tmdb_id: i64,
+    media_type: &str,
+) -> Option<(Option<String>, Vec<String>)> {
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" };
+    let client = http_client().ok()?;
+    let resp = tmdb_get(&client, api_key, &format!("{}/{}", endpoint, tmdb_id))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let detail: DetailResponse = resp.json().await.ok()?;
+    let language = detail
+        .original_language
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let countries = detail_origin_countries(&detail.origin_country, &detail.production_countries);
+    Some((language, countries))
+}
+
+pub async fn backfill_language_country(db: &Database, api_key: &str) -> Result<usize, String> {
+    if api_key.trim().is_empty() {
+        return Ok(0);
+    }
+    // (row id, tmdb id, media type, is_want_to_download)
+    let targets: Vec<(i64, i64, String, bool)> = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        let mut rows: Vec<(i64, i64, String, bool)> = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, tmdb_id, media_type
+                     FROM media_items
+                     WHERE tmdb_id IS NOT NULL AND original_language IS NULL",
+                )
+                .map_err(|e| e.to_string())?;
+            let mapped = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(|e| e.to_string())?;
+            for r in mapped.flatten() {
+                rows.push((r.0, r.1, r.2, false));
+            }
+        }
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, tmdb_id, media_type
+                     FROM want_to_download
+                     WHERE original_language IS NULL",
+                )
+                .map_err(|e| e.to_string())?;
+            let mapped = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(|e| e.to_string())?;
+            for r in mapped.flatten() {
+                rows.push((r.0, r.1, r.2, true));
+            }
+        }
+        rows
+    };
+
+    if targets.is_empty() {
+        return Ok(0);
+    }
+
+    let mut updated = 0usize;
+
+    for chunk in targets.chunks(8) {
+        let mut handles = Vec::with_capacity(chunk.len());
+        for (row_id, tmdb_id, media_type, is_wtd) in chunk {
+            let api_key = api_key.to_string();
+            let media_type = media_type.clone();
+            let row_id = *row_id;
+            let tmdb_id = *tmdb_id;
+            let is_wtd = *is_wtd;
+            handles.push(tokio::spawn(async move {
+                let (lang, countries) = fetch_title_facets(&api_key, tmdb_id, &media_type).await?;
+                Some((row_id, is_wtd, lang, countries))
+            }));
+        }
+
+        for h in handles {
+            if let Ok(Some((row_id, is_wtd, lang, countries))) = h.await {
+                if lang.is_none() && countries.is_empty() {
+                    continue;
+                }
+                let countries_json = if countries.is_empty() {
+                    "[]".to_string()
+                } else {
+                    serde_json::to_string(&countries).unwrap_or_else(|_| "[]".to_string())
+                };
+                if let Ok(conn) = db.conn.lock() {
+                    let table = if is_wtd { "want_to_download" } else { "media_items" };
+                    let sql = format!(
+                        "UPDATE {} SET
+                            original_language = COALESCE(?1, original_language),
+                            origin_country_json = CASE WHEN ?2 != '[]' THEN ?2 ELSE origin_country_json END
+                         WHERE id = ?3",
+                        table
+                    );
+                    if conn.execute(&sql, params![lang, countries_json, row_id]).is_ok() {
+                        updated += 1;
                     }
                 }
             }

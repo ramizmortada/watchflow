@@ -1742,6 +1742,8 @@ async fn add_want_to_download(
         last_seen_season: None,
         last_seen_episode: None,
         latest_release_label: None,
+        original_language: None,
+        origin_country: vec![],
     };
 
     if let Ok(m) = tmdb::fetch_torrent_tmdb_match(
@@ -1762,6 +1764,13 @@ async fn add_want_to_download(
         item.genres = m.genres;
         item.runtime = m.runtime;
         item.poster_local_path = m.poster_local_path;
+    }
+
+    if let Some((lang, countries)) =
+        tmdb::fetch_title_facets(settings.effective_tmdb_api_key(), tmdb_id, endpoint).await
+    {
+        item.original_language = lang;
+        item.origin_country = countries;
     }
 
     state.db.upsert_want_to_download(&item)?;
@@ -1992,6 +2001,8 @@ async fn check_availability_internal(
     items: Vec<AvailabilityCheckInput>,
     _include_qbt_plugins: bool,
     quality_filter: Option<&str>,
+    force: bool,
+    include_stremio: bool,
 ) -> Result<std::collections::HashMap<String, bool>, String> {
     let qf_owned = quality_filter.unwrap_or("any").to_string();
     let mut out = std::collections::HashMap::new();
@@ -1999,11 +2010,13 @@ async fn check_availability_internal(
     for item in items {
         let key = format!("{}-{}", item.media_type, item.tmdb_id);
         let cache_key = format!("avail:{}:{}:{}", item.media_type, item.tmdb_id, qf_owned);
-        if let Some(cached) = state.db.get_cached_response(&cache_key) {
-            out.insert(key, cached == "1");
-        } else {
-            to_check.push(item);
+        if !force {
+            if let Some(cached) = state.db.get_cached_response(&cache_key) {
+                out.insert(key, cached == "1");
+                continue;
+            }
         }
+        to_check.push(item);
     }
 
     if to_check.is_empty() {
@@ -2032,7 +2045,7 @@ async fn check_availability_internal(
                 None,
                 None,
                 None,
-                false,
+                include_stremio,
             )
             .await
             {
@@ -2044,12 +2057,12 @@ async fn check_availability_internal(
                 // persist it as a negative result.
                 Err(_) => None,
             };
-            (key, cache_key, available)
+            (key, cache_key, item.tmdb_id, item.media_type, available)
         });
     }
 
     while let Some(res) = join_set.join_next().await {
-        if let Ok((k, cache_key, maybe_available)) = res {
+        if let Ok((k, cache_key, tmdb_id, media_type, maybe_available)) = res {
             if let Some(v) = maybe_available {
                 // Negatives expire much sooner than positives so a title whose
                 // sources gained a release isn't stuck as unavailable for hours.
@@ -2057,6 +2070,16 @@ async fn check_availability_internal(
                 state
                     .db
                     .set_cached_response(&cache_key, if v { "1" } else { "0" }, ttl);
+                // A manual recheck also refreshes Notifying entries so those
+                // cards flip to Available alongside the regular badge.
+                if force {
+                    let _ = state.db.set_want_to_download_availability(
+                        tmdb_id,
+                        &media_type,
+                        v,
+                        false,
+                    );
+                }
                 out.insert(k, v);
             } else {
                 out.insert(k, false);
@@ -2085,7 +2108,18 @@ async fn check_discover_availability(
     state: State<'_, AppState>,
     items: Vec<AvailabilityCheckInput>,
 ) -> Result<std::collections::HashMap<String, bool>, String> {
-    check_availability_internal(state, items, true, None).await
+    check_availability_internal(state, items, true, None, false, false).await
+}
+
+/// Manual "Check availability" recheck: bypasses cached negative answers,
+/// searches the same sources as the detail page (including Stremio add-ons),
+/// caches the fresh result, and syncs Notifying rows.
+#[tauri::command]
+async fn recheck_discover_availability(
+    state: State<'_, AppState>,
+    items: Vec<AvailabilityCheckInput>,
+) -> Result<std::collections::HashMap<String, bool>, String> {
+    check_availability_internal(state, items, true, None, true, true).await
 }
 
 fn compute_highest_tv_release(options: &[UnifiedTorrentOption]) -> Option<(i32, i32, String)> {
@@ -2294,6 +2328,8 @@ async fn refresh_wishlist_availability(
             movie_inputs,
             false,
             Some(&settings.notification_quality),
+            false,
+            false,
         )
         .await?;
         for i in items.iter().filter(|i| i.media_type != "tv") {
@@ -4329,6 +4365,7 @@ pub fn run() {
             ))
             .expect("failed to start local stream server");
             let initial_external = extract_external_torrents(std::env::args().skip(1));
+            let db_for_facets = db.clone();
             let state = AppState {
                 db,
                 data_dir: data_dir.clone(),
@@ -4356,6 +4393,22 @@ pub fn run() {
                 let _ = win.set_focus();
             }
             app.manage(state);
+
+            // Backfill original language / origin country for existing titles in background
+            {
+                let facet_key = initial_settings
+                    .as_ref()
+                    .map(|s| s.effective_tmdb_api_key().trim().to_string())
+                    .unwrap_or_default();
+                let facet_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(n) = tmdb::backfill_language_country(&db_for_facets, &facet_key).await {
+                        if n > 0 {
+                            let _ = facet_handle.emit("library-facets-updated", ());
+                        }
+                    }
+                });
+            }
 
             // System tray icon & background download menu
             let show_item = tauri::menu::MenuItem::with_id(app, "tray_show", "Show Watchflow", true, None::<&str>)?;
@@ -4523,6 +4576,7 @@ pub fn run() {
             add_want_to_download,
             remove_want_to_download,
             check_discover_availability,
+            recheck_discover_availability,
             mark_title_available,
             refresh_wishlist_availability,
             mark_wishlist_notification_read,

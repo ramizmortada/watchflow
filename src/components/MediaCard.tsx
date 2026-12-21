@@ -219,6 +219,12 @@ export function MediaCard({
   }
 
   const hasYear = media.year !== null && media.year > 0;
+  const needsAvailabilityCheck =
+    media.tmdbId != null &&
+    !media.onDisk &&
+    !media.inWishlist &&
+    !downloadMatch &&
+    availability === "not_available";
   const metaFallback =
     media.tmdbId == null
       ? media.mediaType === "tv"
@@ -228,6 +234,12 @@ export function MediaCard({
 
   return (
     <div
+      data-availability-card="true"
+      data-availability-needs-check={needsAvailabilityCheck ? "true" : "false"}
+      data-availability-tmdb-id={media.tmdbId ?? ""}
+      data-availability-media-type={media.mediaType}
+      data-availability-title={media.title}
+      data-availability-year={hasYear ? media.year : ""}
       onClick={handleClick}
       onContextMenu={(e) => {
         if (onContextMenu) {

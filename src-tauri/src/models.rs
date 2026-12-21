@@ -234,6 +234,10 @@ pub struct MediaItem {
     pub next_episode_file_path: Option<String>,
     pub next_episode_id: Option<i64>,
     pub primary_file_path: Option<String>,
+    #[serde(default)]
+    pub original_language: Option<String>,
+    #[serde(default)]
+    pub origin_country: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -289,6 +293,8 @@ pub struct MediaQuery {
     pub is_favorite: Option<bool>,
     pub tier: Option<String>, // "all" | "favorite" | "loved" | "liked" | "mixed" | "disliked" | "unrated"
     pub sort_by: Option<String>, // "added_desc" | "year_desc" | "rating_desc" | "title_asc" | "last_watched_desc"
+    pub language: Option<String>, // ISO 639-1 original language, or "all"
+    pub country: Option<String>,  // ISO 3166-1 origin/production country, or "all"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -625,6 +631,10 @@ pub struct WantToDownloadItem {
     pub last_seen_episode: Option<i32>,
     #[serde(default)]
     pub latest_release_label: Option<String>,
+    #[serde(default)]
+    pub original_language: Option<String>,
+    #[serde(default)]
+    pub origin_country: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

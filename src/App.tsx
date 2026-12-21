@@ -91,6 +91,8 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Tooltip } from "@/components/ui/tooltip";
+import { Toast, useToast } from "@/components/ui/toast";
+import { collectVisibleAvailabilityTargets } from "@/lib/visibleAvailability";
 import { PaginationBar } from "@/components/ui/pagination-bar";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
@@ -155,6 +157,12 @@ const EntriesView = lazy(() =>
 );
 import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { cn } from "@/lib/utils";
+import {
+  TMDB_COUNTRY_OPTIONS,
+  TMDB_LANGUAGE_OPTIONS,
+  countryLabel,
+  languageLabel,
+} from "@/lib/tmdbFacets";
 
 type NavTab = "home" | "library" | "diary" | "entries" | "lists" | "stats" | "directors" | "discover" | "wishlist" | "downloads" | "settings";
 type MediaTypeFilter = "all" | "movie" | "tv";
@@ -175,6 +183,8 @@ interface SavedFilters {
   libraryPresence: StorageFilter;
   tierFilter: "all" | Tier | "unrated";
   sortBy: `${SortField}:${SortDirection}`;
+  language: string;
+  country: string;
 }
 
 function loadSavedFilters(): SavedFilters {
@@ -191,6 +201,8 @@ function loadSavedFilters(): SavedFilters {
     libraryPresence: "all",
     tierFilter: "all",
     sortBy: "added_at:desc",
+    language: "all",
+    country: "all",
   };
   try {
     const raw = localStorage.getItem(FILTERS_STORAGE_KEY);
@@ -244,6 +256,8 @@ function loadSavedFilters(): SavedFilters {
           ? parsed.tierFilter
           : "all",
       sortBy,
+      language: typeof parsed.language === "string" ? parsed.language : "all",
+      country: typeof parsed.country === "string" ? parsed.country : "all",
     };
   } catch {
     return defaults;
@@ -510,6 +524,8 @@ export function App() {
   const [tierFilter, setTierFilter] = useState<"all" | Tier | "unrated">(
     initialFilters.tierFilter,
   );
+  const [languageFilter, setLanguageFilter] = useState<string>(initialFilters.language);
+  const [countryFilter, setCountryFilter] = useState<string>(initialFilters.country);
   const showInlineStatusFilter = mood !== "all" || (tab === "library" && watchStatus === "all");
   const effectiveWatchStatus = showInlineStatusFilter ? moodWatchStatus : watchStatus;
   const [sidebarSections, setSidebarSections] = useState<{
@@ -591,13 +607,15 @@ export function App() {
       libraryPresence,
       tierFilter,
       sortBy,
+      language: languageFilter,
+      country: countryFilter,
     };
     try {
       localStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // ignore storage quota errors
     }
-  }, [tab, mediaTypeFilter, search, genres, year, watchStatus, moodWatchStatus, mood, libraryPresence, tierFilter, sortBy]);
+  }, [tab, mediaTypeFilter, search, genres, year, watchStatus, moodWatchStatus, mood, libraryPresence, tierFilter, sortBy, languageFilter, countryFilter]);
 
   const [sortField, sortDir] = sortBy.split(":") as [SortField, SortDirection];
 
@@ -661,8 +679,10 @@ export function App() {
       library_presence: presenceQuery,
       tier: effectiveTier,
       sort_by: "added_desc",
+      language: languageFilter !== "all" ? languageFilter : undefined,
+      country: countryFilter !== "all" ? countryFilter : undefined,
     };
-  }, [tab, mediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter]);
+  }, [tab, mediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter, languageFilter, countryFilter]);
 
   const { data: allItems = [], isLoading } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
@@ -688,6 +708,33 @@ export function App() {
     }
     return s;
   }, [wishlistItems]);
+
+  const languageSelectOptions = useMemo(() => {
+    const opts = [...TMDB_LANGUAGE_OPTIONS];
+    const known = new Set(opts.map((o) => o.value));
+    for (const item of allItems) {
+      const code = item.original_language;
+      if (code && !known.has(code)) {
+        known.add(code);
+        opts.push({ value: code, label: languageLabel(code) });
+      }
+    }
+    return opts;
+  }, [allItems]);
+
+  const countrySelectOptions = useMemo(() => {
+    const opts = [...TMDB_COUNTRY_OPTIONS];
+    const known = new Set(opts.map((o) => o.value));
+    for (const item of allItems) {
+      for (const code of item.origin_country ?? []) {
+        if (code && !known.has(code)) {
+          known.add(code);
+          opts.push({ value: code, label: countryLabel(code) });
+        }
+      }
+    }
+    return opts;
+  }, [allItems]);
 
   const findDownloadForItem = (item: MediaItem) =>
     qbtTorrents.find(
@@ -911,6 +958,15 @@ export function App() {
           if (!itemGenresLc.includes(req.toLowerCase())) return false;
         }
       }
+      if (activeQuery.language && item.original_language !== activeQuery.language) {
+        return false;
+      }
+      if (
+        activeQuery.country &&
+        !(item.origin_country ?? []).includes(activeQuery.country)
+      ) {
+        return false;
+      }
       if (searchLc) {
         const inTitle = item.title.toLowerCase().includes(searchLc);
         const inOrig = item.original_title?.toLowerCase().includes(searchLc) ?? false;
@@ -946,7 +1002,7 @@ export function App() {
 
   useEffect(() => {
     setPage(1);
-  }, [tab, mediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter, sortField, sortDir]);
+  }, [tab, mediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter, languageFilter, countryFilter, sortField, sortDir]);
 
   const totalPages = Math.max(1, Math.ceil(sortedItems.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -991,6 +1047,15 @@ export function App() {
         return false;
       }
       if (mood !== "all" && item.mood !== mood) {
+        return false;
+      }
+      if (languageFilter !== "all" && item.original_language !== languageFilter) {
+        return false;
+      }
+      if (
+        countryFilter !== "all" &&
+        !(item.origin_country ?? []).includes(countryFilter)
+      ) {
         return false;
       }
       if (searchLc) {
@@ -1054,7 +1119,7 @@ export function App() {
         .sort((a, b) => a.name.localeCompare(b.name)),
       years: Array.from(yearSet).sort((a, b) => b - a),
     };
-  }, [allItems, tab, mediaTypeFilter, activeQuery, mood, search, genres, year]);
+  }, [allItems, tab, mediaTypeFilter, activeQuery, mood, search, genres, year, languageFilter, countryFilter]);
 
   // Listen for external magnet: links or .torrent files (cold start & warm launch)
   useEffect(() => {
@@ -1161,6 +1226,17 @@ export function App() {
       handleScan(undefined, { silent: true });
     }
   }, [folders.length]);
+
+  // Refresh when background language/country backfill finishes
+  useEffect(() => {
+    const unlistenPromise = listen("library-facets-updated", () => {
+      queryClient.invalidateQueries({ queryKey: ["media-list"] });
+      queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
+    });
+    return () => {
+      unlistenPromise.then((u) => u());
+    };
+  }, [queryClient]);
 
   // Listen for filesystem changes in watched folders
   useEffect(() => {
@@ -1305,6 +1381,8 @@ export function App() {
     year !== "all" ||
     libraryPresence !== "all" ||
     tierFilter !== "all" ||
+    languageFilter !== "all" ||
+    countryFilter !== "all" ||
     (showInlineStatusFilter && moodWatchStatus !== "all");
 
   function clearFilters() {
@@ -1313,6 +1391,8 @@ export function App() {
     setYear("all");
     setLibraryPresence("all");
     setTierFilter("all");
+    setLanguageFilter("all");
+    setCountryFilter("all");
     if (showInlineStatusFilter) {
       setMoodWatchStatus("all");
     }
@@ -1866,60 +1946,34 @@ export function App() {
   }
 
   const [refreshingPage, setRefreshingPage] = useState(false);
+  const { toast } = useToast(3600);
 
+  /**
+   * The toolbar Refresh button force-rechecks every visible card that
+   * currently shows "Check availability", then performs the exact same full
+   * page reload as Ctrl+R / right-click > Reload so every page, component and
+   * cached query starts fresh.
+   */
   async function handleRefreshPage() {
     if (refreshingPage) return;
     setRefreshingPage(true);
+    // Collect targets before the reload clears the badges.
+    const targets = collectVisibleAvailabilityTargets();
     try {
-      if (selectedId !== null) {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["media-detail", selectedId] }),
-          queryClient.invalidateQueries({ queryKey: ["torrents"] }),
-          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
-        ]);
-      } else if (discoverDetailTarget !== null) {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["discover-detail"] }),
-          queryClient.invalidateQueries({ queryKey: ["torrents"] }),
-          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
-        ]);
-      } else if (directorTarget !== null) {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["tmdb-person", directorTarget] }),
-          queryClient.invalidateQueries({ queryKey: ["title-availability"] }),
-          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
-          queryClient.invalidateQueries({ queryKey: ["want-to-download"] }),
-        ]);
-      } else if (tab === "discover") {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["discover-media"] }),
-          queryClient.invalidateQueries({ queryKey: ["title-availability"] }),
-          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
-          queryClient.invalidateQueries({ queryKey: ["want-to-download"] }),
-        ]);
-      } else if (tab === "wishlist") {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["want-to-download"] }),
-          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
-        ]);
-      } else if (tab === "downloads") {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] }),
-          queryClient.invalidateQueries({ queryKey: ["qbt-status"] }),
-        ]);
-      } else if (tab === "settings") {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["settings"] }),
-          queryClient.invalidateQueries({ queryKey: ["qbt-status"] }),
-        ]);
-      } else {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["media-list"] }),
-          queryClient.invalidateQueries({ queryKey: ["filter-options"] }),
-        ]);
+      const batchSize = 4;
+      for (let i = 0; i < targets.length; i += batchSize) {
+        const batch = targets.slice(i, i + batchSize);
+        try {
+          await api.recheckDiscoverAvailability(batch);
+        } catch {
+          // A failed batch shouldn't stop the page reload.
+        }
       }
     } finally {
       setRefreshingPage(false);
+      // Full webview reload: refreshes data, images, local component state
+      // and stale caches just like the browser/context-menu Reload action.
+      window.location.reload();
     }
   }
 
@@ -2638,14 +2692,17 @@ export function App() {
                   <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
                 </Button>
               </Tooltip>
-              <Tooltip content="Refresh current page" side="bottom">
+              <Tooltip
+                content="Refresh page and recheck visible titles that say Check availability"
+                side="bottom"
+              >
                 <Button
                   type="button"
                   variant="outline"
                   size="icon"
                   disabled={refreshingPage}
                   onClick={handleRefreshPage}
-                  aria-label="Refresh current page"
+                  aria-label="Refresh current page and check availability for visible titles"
                 >
                   <RefreshCw
                     className={cn("h-4 w-4", refreshingPage && "animate-spin")}
@@ -3538,6 +3595,32 @@ export function App() {
                       onChange={setYear}
                       availableYears={filterOptions.years}
                     />
+                    <Select
+                      size="sm"
+                      value={languageFilter}
+                      onChange={(e) => setLanguageFilter(e.target.value)}
+                      className="w-32"
+                    >
+                      <option value="all">All Languages</option>
+                      {languageSelectOptions.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select
+                      size="sm"
+                      value={countryFilter}
+                      onChange={(e) => setCountryFilter(e.target.value)}
+                      className="w-32"
+                    >
+                      <option value="all">All Countries</option>
+                      {countrySelectOptions.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </Select>
                   </div>
 
                   <Select
@@ -3587,7 +3670,9 @@ export function App() {
                       (libraryPresence !== "all" ? 1 : 0) +
                       (tierFilter !== "all" ? 1 : 0) +
                       (genres.length > 0 ? 1 : 0) +
-                      (year !== "all" ? 1 : 0);
+                      (year !== "all" ? 1 : 0) +
+                      (languageFilter !== "all" ? 1 : 0) +
+                      (countryFilter !== "all" ? 1 : 0);
                     return (
                       <div
                         ref={filtersPopoverRef}
@@ -3674,6 +3759,38 @@ export function App() {
                                 availableYears={filterOptions.years}
                                 className="w-full"
                               />
+                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                                Language
+                              </span>
+                              <Select
+                                size="sm"
+                                value={languageFilter}
+                                onChange={(e) => setLanguageFilter(e.target.value)}
+                                className="w-full"
+                              >
+                                <option value="all">All Languages</option>
+                                {languageSelectOptions.map((o) => (
+                                  <option key={o.value} value={o.value}>
+                                    {o.label}
+                                  </option>
+                                ))}
+                              </Select>
+                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                                Country
+                              </span>
+                              <Select
+                                size="sm"
+                                value={countryFilter}
+                                onChange={(e) => setCountryFilter(e.target.value)}
+                                className="w-full"
+                              >
+                                <option value="all">All Countries</option>
+                                {countrySelectOptions.map((o) => (
+                                  <option key={o.value} value={o.value}>
+                                    {o.label}
+                                  </option>
+                                ))}
+                              </Select>
                             </div>
                           </div>
                         )}
@@ -4531,6 +4648,7 @@ export function App() {
           </DialogContent>
         </Dialog>
       )}
+      <Toast message={toast} />
     </div>
   );
 }

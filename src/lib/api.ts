@@ -430,6 +430,15 @@ export const api = {
     }>,
   ) =>
     invoke<Record<string, boolean>>("check_discover_availability", { items }),
+  recheckDiscoverAvailability: (
+    items: Array<{
+      tmdb_id: number;
+      media_type: "movie" | "tv";
+      title: string;
+      year: number | null;
+    }>,
+  ) =>
+    invoke<Record<string, boolean>>("recheck_discover_availability", { items }),
   markTitleAvailable: (mediaType: "movie" | "tv", tmdbId: number) =>
     invoke<void>("mark_title_available", { mediaType, tmdbId }),
   refreshWishlistAvailability: (baselineOnly?: boolean) =>

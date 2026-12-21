@@ -31,11 +31,22 @@ function OffDiskStorageBadge({ item }: { item: MediaItem }) {
     enabled: item.file_count === 0,
   });
   return (
-    <StorageStateBadge
-      onDisk={false}
-      availability={availability}
-      className="text-[10px] font-normal"
-    />
+    <span
+      data-availability-card="true"
+      data-availability-needs-check={
+        availability === "not_available" ? "true" : "false"
+      }
+      data-availability-tmdb-id={item.tmdb_id ?? ""}
+      data-availability-media-type={item.media_type}
+      data-availability-title={item.title}
+      data-availability-year={item.year ?? ""}
+    >
+      <StorageStateBadge
+        onDisk={false}
+        availability={availability}
+        className="text-[10px] font-normal"
+      />
+    </span>
   );
 }
 

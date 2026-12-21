@@ -20,6 +20,7 @@ import { Toast, useToast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import { PaginationBar } from "@/components/ui/pagination-bar";
 import { cn } from "@/lib/utils";
+import { TMDB_COUNTRY_OPTIONS, TMDB_LANGUAGE_OPTIONS } from "@/lib/tmdbFacets";
 
 interface DiscoverViewProps {
   mediaType: "all" | "movie" | "tv";
@@ -386,17 +387,11 @@ export function DiscoverView({
                 className="w-36"
               >
                 <option value="all">All Languages</option>
-                <option value="ar">Arabic</option>
-                <option value="en">English</option>
-                <option value="fr">French</option>
-                <option value="es">Spanish</option>
-                <option value="tr">Turkish</option>
-                <option value="ko">Korean</option>
-                <option value="ja">Japanese</option>
-                <option value="hi">Hindi</option>
-                <option value="de">German</option>
-                <option value="it">Italian</option>
-                <option value="fa">Persian</option>
+                {TMDB_LANGUAGE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
               </Select>
 
               <Select
@@ -406,25 +401,11 @@ export function DiscoverView({
                 className="w-36"
               >
                 <option value="all">All Countries</option>
-                <option value="EG">Egypt</option>
-                <option value="SA">Saudi Arabia</option>
-                <option value="AE">UAE</option>
-                <option value="LB">Lebanon</option>
-                <option value="SY">Syria</option>
-                <option value="JO">Jordan</option>
-                <option value="MA">Morocco</option>
-                <option value="TN">Tunisia</option>
-                <option value="KW">Kuwait</option>
-                <option value="US">United States</option>
-                <option value="GB">United Kingdom</option>
-                <option value="FR">France</option>
-                <option value="KR">South Korea</option>
-                <option value="JP">Japan</option>
-                <option value="TR">Turkey</option>
-                <option value="IN">India</option>
-                <option value="DE">Germany</option>
-                <option value="ES">Spain</option>
-                <option value="IT">Italy</option>
+                {TMDB_COUNTRY_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
               </Select>
             </>
           )}

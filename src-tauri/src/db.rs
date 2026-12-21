@@ -604,6 +604,18 @@ impl Database {
                 [],
             );
         }
+        if !wtd_cols.iter().any(|c| c == "original_language") {
+            let _ = conn.execute(
+                "ALTER TABLE want_to_download ADD COLUMN original_language TEXT",
+                [],
+            );
+        }
+        if !wtd_cols.iter().any(|c| c == "origin_country_json") {
+            let _ = conn.execute(
+                "ALTER TABLE want_to_download ADD COLUMN origin_country_json TEXT",
+                [],
+            );
+        }
 
         // Migrate torrent_matches columns safely without wiping existing Fix Match rows
         let tm_cols: Vec<String> = conn
@@ -752,6 +764,9 @@ impl Database {
             ("updated_at", "TEXT"),
             ("sync_dirty", "INTEGER NOT NULL DEFAULT 0"),
             ("synced_at", "TEXT"),
+            ("auto_match_disabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("original_language", "TEXT"),
+            ("origin_country_json", "TEXT"),
         ] {
             if !media_cols.iter().any(|n| n == col_name) {
                 let sql = format!("ALTER TABLE media_items ADD COLUMN {} {}", col_name, col_def);
@@ -1659,7 +1674,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at, is_available, available_at, notified_read, last_seen_season, last_seen_episode, latest_release_label, notified_cleared
+                "SELECT id, tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at, is_available, available_at, notified_read, last_seen_season, last_seen_episode, latest_release_label, notified_cleared, original_language, origin_country_json
                  FROM want_to_download
                  ORDER BY id DESC",
             )
@@ -1671,6 +1686,7 @@ impl Database {
                 let is_avail: i64 = row.get(12)?;
                 let is_read: i64 = row.get(14)?;
                 let is_cleared: i64 = row.get(18)?;
+                let origin_country_str: Option<String> = row.get(20)?;
                 Ok(WantToDownloadItem {
                     id: row.get(0)?,
                     tmdb_id: row.get(1)?,
@@ -1691,6 +1707,10 @@ impl Database {
                     last_seen_season: row.get(15)?,
                     last_seen_episode: row.get(16)?,
                     latest_release_label: row.get(17)?,
+                    original_language: row.get(19)?,
+                    origin_country: origin_country_str
+                        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+                        .unwrap_or_default(),
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -1866,9 +1886,14 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
         let genres_json = serde_json::to_string(&item.genres).unwrap_or_else(|_| "[]".to_string());
+        let origin_country_json = if item.origin_country.is_empty() {
+            "[]".to_string()
+        } else {
+            serde_json::to_string(&item.origin_country).unwrap_or_else(|_| "[]".to_string())
+        };
         conn.execute(
-            "INSERT INTO want_to_download (tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "INSERT INTO want_to_download (tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at, original_language, origin_country_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(tmdb_id, media_type) DO UPDATE SET
                title = excluded.title,
                year = COALESCE(excluded.year, want_to_download.year),
@@ -1877,7 +1902,9 @@ impl Database {
                runtime = COALESCE(excluded.runtime, want_to_download.runtime),
                poster_local_path = COALESCE(excluded.poster_local_path, want_to_download.poster_local_path),
                overview = COALESCE(excluded.overview, want_to_download.overview),
-               preferred_quality = COALESCE(excluded.preferred_quality, want_to_download.preferred_quality)",
+               preferred_quality = COALESCE(excluded.preferred_quality, want_to_download.preferred_quality),
+               original_language = COALESCE(excluded.original_language, want_to_download.original_language),
+               origin_country_json = CASE WHEN excluded.origin_country_json != '[]' THEN excluded.origin_country_json ELSE want_to_download.origin_country_json END",
             params![
                 item.tmdb_id,
                 item.media_type,
@@ -1889,7 +1916,9 @@ impl Database {
                 item.poster_local_path,
                 item.overview,
                 item.preferred_quality,
-                now
+                now,
+                item.original_language,
+                origin_country_json
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -2169,7 +2198,8 @@ impl Database {
                         last_watched_at, added_at,
                         external_id, track_status, want_to_watch, planned_priority, is_favorite,
                         tier, total_seasons, total_episodes, last_watched_season, last_watched_episode,
-                        completed_at, updated_at, sync_dirty, synced_at
+                        completed_at, updated_at, sync_dirty, synced_at,
+                        original_language, origin_country_json
                  FROM media_items",
             )
             .map_err(|e| e.to_string())?;
@@ -2179,6 +2209,7 @@ impl Database {
                 let genres_str: String = row.get(8)?;
                 let keywords_str: String = row.get(9)?;
                 let cast_str: String = row.get(10)?;
+                let origin_country_str: Option<String> = row.get(35)?;
                 Ok(MediaItem {
                     id: row.get(0)?,
                     tmdb_id: row.get(1)?,
@@ -2223,6 +2254,10 @@ impl Database {
                     next_episode_file_path: None,
                     next_episode_id: None,
                     primary_file_path: None,
+                    original_language: row.get(34)?,
+                    origin_country: origin_country_str
+                        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+                        .unwrap_or_default(),
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -2422,6 +2457,22 @@ impl Database {
                     return false;
                 }
             }
+            if let Some(lang) = &query.language {
+                if !lang.is_empty()
+                    && lang != "all"
+                    && item.original_language.as_deref() != Some(lang.as_str())
+                {
+                    return false;
+                }
+            }
+            if let Some(country) = &query.country {
+                if !country.is_empty()
+                    && country != "all"
+                    && !item.origin_country.iter().any(|c| c == country)
+                {
+                    return false;
+                }
+            }
             if let Some(fid) = query.folder_id {
                 let has_folder: bool = conn
                     .query_row(
@@ -2598,13 +2649,15 @@ impl Database {
                         last_watched_at, added_at,
                         external_id, track_status, want_to_watch, planned_priority, is_favorite,
                         tier, total_seasons, total_episodes, last_watched_season, last_watched_episode,
-                        completed_at, updated_at, sync_dirty, synced_at
+                        completed_at, updated_at, sync_dirty, synced_at,
+                        original_language, origin_country_json
                  FROM media_items WHERE id = ?1",
                 params![media_id],
                 |row| {
                     let genres_str: String = row.get(8)?;
                     let keywords_str: String = row.get(9)?;
                     let cast_str: String = row.get(10)?;
+                    let origin_country_str: Option<String> = row.get(35)?;
                     Ok(MediaItem {
                         id: row.get(0)?,
                         tmdb_id: row.get(1)?,
@@ -2649,6 +2702,10 @@ impl Database {
                         next_episode_file_path: None,
                         next_episode_id: None,
                         primary_file_path: None,
+                        original_language: row.get(34)?,
+                        origin_country: origin_country_str
+                            .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+                            .unwrap_or_default(),
                     })
                 },
             )
@@ -3784,8 +3841,8 @@ impl Database {
             .unwrap_or(&file_name)
             .to_string();
         conn.execute(
-            "INSERT INTO media_items (media_type, title, track_status, watch_status, want_to_watch, added_at, updated_at)
-             VALUES (?1, ?2, 'none', 'untracked', 0, ?3, ?3)",
+            "INSERT INTO media_items (media_type, title, track_status, watch_status, want_to_watch, added_at, updated_at, auto_match_disabled)
+             VALUES (?1, ?2, 'none', 'untracked', 0, ?3, ?3, 1)",
             params![media_type, clean_title, now],
         )
         .map_err(|e| e.to_string())?;

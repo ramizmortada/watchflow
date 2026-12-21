@@ -58,6 +58,7 @@ import { PlannedPriorityMenu, StatusMenu, TierMenu } from "@/components/ui/tier-
 import { EntryComposerDialog } from "@/components/EntryComposerDialog";
 import { AddToListDialog } from "@/components/AddToListDialog";
 import { MediaLogsSection } from "@/components/MediaLogsSection";
+import { FileContextMenu } from "@/components/FileContextMenu";
 import { MediaDetailSkeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -374,6 +375,11 @@ export function MediaDetailView({
   const [deleteLibraryOpen, setDeleteLibraryOpen] = useState(false);
   const [deletingLibrary, setDeletingLibrary] = useState(false);
   const [togglingNotify, setTogglingNotify] = useState(false);
+  const [fileMenu, setFileMenu] = useState<{
+    x: number;
+    y: number;
+    file: MediaFile;
+  } | null>(null);
   const { toast: toastMessage, showToast } = useToast(3000);
 
   useEffect(() => {
@@ -1296,6 +1302,24 @@ export function MediaDetailView({
     await refresh();
   }
 
+  async function handleShowFileInExplorer(path: string) {
+    try {
+      await api.openInExplorer(path);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleUnlinkFile(file: MediaFile) {
+    try {
+      await api.unlinkMediaFile(file.id);
+      showToast(`Unlinked ${file.file_name} from this title`);
+      await refresh();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   async function handleToggleNotify() {
     if (!tmdbId) return;
     setTogglingNotify(true);
@@ -2142,6 +2166,15 @@ export function MediaDetailView({
                     return (
                       <div
                         key={`ep-${ep.episode_number}-file-${file.id}`}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setFileMenu({
+                            x: e.clientX,
+                            y: e.clientY,
+                            file,
+                          });
+                        }}
                         className={cn(
                           "group flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] transition-[border-color,opacity] duration-150 hover:border-white/20",
                           epWatched && "opacity-55 hover:opacity-95",
@@ -2376,6 +2409,15 @@ export function MediaDetailView({
                 return (
                   <div
                     key={file.id}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setFileMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        file,
+                      });
+                    }}
                     className={cn(
                       "group flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] transition-[border-color,opacity] duration-150 hover:border-white/20",
                       file.watched && "opacity-55 hover:opacity-95",
@@ -3652,6 +3694,20 @@ export function MediaDetailView({
         titleLabel={item?.title ?? title}
         onChanged={(msg) => msg && showToast(msg)}
       />
+
+      {fileMenu && (
+        <FileContextMenu
+          x={fileMenu.x}
+          y={fileMenu.y}
+          fileName={fileMenu.file.file_name}
+          onClose={() => setFileMenu(null)}
+          onPlay={() => void handlePlay(fileMenu.file.file_path)}
+          onShowInExplorer={() =>
+            void handleShowFileInExplorer(fileMenu.file.file_path)
+          }
+          onUnlink={() => void handleUnlinkFile(fileMenu.file)}
+        />
+      )}
 
       <Toast message={toastMessage} />
     </div>

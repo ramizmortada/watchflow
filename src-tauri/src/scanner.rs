@@ -353,6 +353,7 @@ pub async fn rematch_unmatched(
                  JOIN media_files mf ON mf.media_item_id = m.id
                  LEFT JOIN watched_folders wf ON wf.id = mf.folder_id
                  WHERE m.tmdb_id IS NULL
+                   AND COALESCE(m.auto_match_disabled, 0) = 0
                  GROUP BY m.id",
             )
             .map_err(|e| e.to_string())?;
