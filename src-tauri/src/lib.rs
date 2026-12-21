@@ -308,7 +308,7 @@ async fn scan_library(
         Vec::new()
     };
 
-    scanner::scan_all_folders(
+    let res = scanner::scan_all_folders(
         &app,
         &state.db,
         &state.cache_dir,
@@ -316,7 +316,11 @@ async fn scan_library(
         &state.cancel_requested,
         incomplete_paths,
     )
-    .await
+    .await;
+    if res.is_ok() {
+        let _ = state.db.clear_unmatched_torrent_matches();
+    }
+    res
 }
 
 #[tauri::command]
@@ -332,7 +336,16 @@ async fn rematch_unmatched(
 ) -> Result<ScanResult, String> {
     let _guard = state.try_acquire_scan()?;
 
-    scanner::rematch_unmatched(&app, &state.db, &state.cache_dir, &state.cancel_requested).await
+    let res = scanner::rematch_unmatched(&app, &state.db, &state.cache_dir, &state.cancel_requested).await;
+    if res.is_ok() {
+        let _ = state.db.clear_unmatched_torrent_matches();
+    }
+    res
+}
+
+#[tauri::command]
+fn qbt_rematch_unmatched(state: State<'_, AppState>) -> Result<usize, String> {
+    state.db.clear_unmatched_torrent_matches()
 }
 
 #[tauri::command]
@@ -3621,6 +3634,7 @@ pub fn run() {
             qbt_resume_torrents,
             qbt_delete_torrents,
             qbt_recheck_torrents,
+            qbt_rematch_unmatched,
             qbt_set_location,
             qbt_add_magnet,
             qbt_fix_match,

@@ -540,6 +540,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
   const [fixMediaType, setFixMediaType] = useState<"movie" | "tv">("movie");
   const [fixResults, setFixResults] = useState<TmdbSearchCandidate[]>([]);
   const [fixSearching, setFixSearching] = useState(false);
+  const [rematching, setRematching] = useState(false);
 
   const { data: folders = [] } = useQuery({
     queryKey: ["folders"],
@@ -1191,10 +1192,10 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
 
       <div className="space-y-4">
           {/* Toolbar */}
-          <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
+            <div className="flex flex-wrap items-center gap-1.5">
               {onSearchChange && (
-                <div className="relative w-56">
+                <div className="relative w-44">
                   <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
                   <Input
                     value={searchText}
@@ -1224,7 +1225,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                 size="sm"
                 value={stateFilter}
                 onChange={(e) => setStateFilter(e.target.value as StateFilter)}
-                className="w-44"
+                className="w-36"
                 icons={{
                   all: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
                   downloading: <Download className="h-3.5 w-3.5 text-sky-400" />,
@@ -1244,7 +1245,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                 size="sm"
                 value={mediaTypeFilter}
                 onChange={(e) => setMediaTypeFilter(e.target.value as MediaTypeFilter)}
-                className="w-44"
+                className="w-36"
                 icons={{
                   everything: <Layers className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
                   movie: <Film className="h-3.5 w-3.5 text-amber-400" />,
@@ -1280,7 +1281,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                 size="sm"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
-                className="w-40"
+                className="w-36"
                 icons={{
                   added_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
                   status: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
@@ -1298,7 +1299,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                 <option value="title_asc">Sort: Title (A–Z)</option>
               </Select>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               {!isQbt && appSettings && (
                 <div className="inline-flex h-8 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
                   {(
@@ -1378,6 +1379,32 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                   </Tooltip>
                 ))}
               </div>
+              <Tooltip content="Re-match unmatched downloads with TMDB and your library" side="bottom">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 w-8 p-0"
+                  aria-label="Re-match unmatched downloads"
+                  disabled={rematching}
+                  onClick={async () => {
+                    setRematching(true);
+                    try {
+                      const cleared = await api.qbtRematchUnmatched();
+                      await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+                      showToast(
+                        cleared > 0
+                          ? `Re-matching ${cleared} unmatched download${cleared === 1 ? "" : "s"}...`
+                          : "Refreshing download matches...",
+                      );
+                    } finally {
+                      setRematching(false);
+                    }
+                  }}
+                >
+                  <Sparkles className={cn("h-3.5 w-3.5", rematching && "animate-pulse")} />
+                </Button>
+              </Tooltip>
               <Button
                 type="button"
                 variant={selectionMode ? "secondary" : "outline"}
@@ -1652,7 +1679,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
                             case "progress":
                               return (
                                 <td key={col} className="px-3 py-2">
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex items-center gap-1.5">
                                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
                                       <div
                                         className={cn(
@@ -2300,7 +2327,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
               >
                 Cancel
               </Button>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <Button
                   type="button"
                   variant="outline"
@@ -2432,7 +2459,7 @@ function DownloadsViewInner({ searchText, onSearchChange, onOpenSettings, onOpen
               >
                 Select All
               </Button>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <Button
                   type="button"
                   variant="outline"

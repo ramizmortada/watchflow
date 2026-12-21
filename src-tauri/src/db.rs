@@ -1485,6 +1485,17 @@ impl Database {
         .map_err(|e| e.to_string())
     }
 
+    pub fn clear_unmatched_torrent_matches(&self) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let deleted = conn
+            .execute(
+                "DELETE FROM torrent_matches WHERE is_media = 1 AND tmdb_id IS NULL",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(deleted)
+    }
+
     pub fn upsert_torrent_match(&self, m: &TorrentMatch) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();

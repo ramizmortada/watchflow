@@ -314,6 +314,7 @@ export const api = {
     invoke<void>("qbt_delete_torrents", { hashes, deleteFiles }),
   qbtRecheckTorrents: (hashes: string[]) =>
     invoke<void>("qbt_recheck_torrents", { hashes }),
+  qbtRematchUnmatched: () => invoke<number>("qbt_rematch_unmatched"),
   qbtSetLocation: (hash: string, location: string, moveFiles: boolean) =>
     invoke<void>("qbt_set_location", { hash, location, moveFiles }),
   qbtAddMagnet: (
