@@ -38,6 +38,7 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { openInPlayer } from "@/lib/playback";
 import { useTitleAvailability } from "@/lib/useTitleAvailability";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import {
@@ -507,7 +508,14 @@ export function MediaDetailView({
         if (st.ready && streamLaunchedRef.current !== streamSession.session.hash) {
           streamLaunchedRef.current = streamSession.session.hash;
           try {
-            await api.launchStreamPlayer(streamSession.session.stream_url, st.file_path);
+            await openInPlayer(
+              {
+                kind: "stream",
+                url: streamSession.session.stream_url,
+                filePath: st.file_path,
+              },
+              { title: streamSession.title },
+            );
             showToast("Stream ready — launched player");
           } catch (e) {
             setStreamError(e instanceof Error ? e.message : String(e));
@@ -541,7 +549,10 @@ export function MediaDetailView({
           mediaType,
         });
         if (!session.hash) {
-          await api.launchStreamPlayer(session.stream_url, null);
+          await openInPlayer(
+            { kind: "stream", url: session.stream_url, filePath: null },
+            { title: title || opt.title },
+          );
           showToast("Stream ready — launched player");
           return;
         }
@@ -1495,7 +1506,7 @@ export function MediaDetailView({
   async function handlePlay(path: string) {
     setActionError(null);
     try {
-      await api.playInPlayer(path);
+      await openInPlayer({ kind: "local", path });
       await refresh();
     } catch (err) {
       setActionError(String(err));
@@ -2885,14 +2896,16 @@ export function MediaDetailView({
                                 disabled={isStartingThis}
                                 onClick={() => {
                                   if (isStreamingThis && streamStatus?.ready && streamSession) {
-                                    api
-                                      .launchStreamPlayer(
-                                        streamSession.session.stream_url,
-                                        streamStatus.file_path,
-                                      )
-                                      .catch((e) =>
-                                        setStreamError(e instanceof Error ? e.message : String(e)),
-                                      );
+                                    openInPlayer(
+                                      {
+                                        kind: "stream",
+                                        url: streamSession.session.stream_url,
+                                        filePath: streamStatus.file_path,
+                                      },
+                                      { title: streamSession.title },
+                                    ).catch((e) =>
+                                      setStreamError(e instanceof Error ? e.message : String(e)),
+                                    );
                                   } else {
                                     handleStreamActiveTorrent(t);
                                   }

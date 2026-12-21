@@ -64,6 +64,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { openInPlayer } from "@/lib/playback";
 import {
   isItemUntracked,
   isPlannedItem,
@@ -166,6 +167,7 @@ const EntriesView = lazy(() =>
 );
 import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { cn } from "@/lib/utils";
+import PlayerWindow from "@/components/player/PlayerWindow";
 import {
   TMDB_COUNTRY_OPTIONS,
   TMDB_LANGUAGE_OPTIONS,
@@ -1525,7 +1527,7 @@ export function App() {
   }
 
   async function handleQuickPlay(filePath: string) {
-    await api.playInPlayer(filePath);
+    await openInPlayer({ kind: "local", path: filePath });
     await queryClient.invalidateQueries({ queryKey: ["media-list"] });
   }
 
@@ -4742,4 +4744,13 @@ export function App() {
   );
 }
 
-export default App;
+/**
+ * Routes on the Tauri window label: the dedicated `player` window renders the
+ * player shell, every other window renders the main app.
+ */
+function WindowRouter() {
+  const isPlayerWindow = getCurrentWindow().label === "player";
+  return isPlayerWindow ? <PlayerWindow /> : <App />;
+}
+
+export default WindowRouter;

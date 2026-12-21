@@ -6,6 +6,7 @@ mod folder_icon;
 mod gemini;
 mod models;
 mod parser;
+mod player;
 mod profiles;
 mod scanner;
 mod stream;
@@ -837,6 +838,257 @@ fn set_file_watched(
     watched: bool,
 ) -> Result<(), String> {
     state.db.set_file_watched(file_id, watched)
+}
+
+#[tauri::command]
+fn player_probe() -> player::PlayerProbe {
+    let bundled_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let dev = player::dev_mpv_path();
+    let installed: Vec<PathBuf> = detect_video_players()
+        .into_iter()
+        .map(|p| PathBuf::from(p.path))
+        .collect();
+    player::probe(bundled_dir.as_deref(), Some(&dev), &installed)
+}
+
+#[tauri::command]
+fn player_ensure() -> Result<player::PlayerSnapshot, String> {
+    let bundled_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let dev = player::dev_mpv_path();
+    let installed: Vec<PathBuf> = detect_video_players()
+        .into_iter()
+        .map(|p| PathBuf::from(p.path))
+        .collect();
+    player::ensure_idle_session(bundled_dir.as_deref(), Some(&dev), &installed)
+}
+
+#[tauri::command]
+fn player_get_state() -> player::PlayerSnapshot {
+    player::current_snapshot()
+}
+
+#[tauri::command]
+fn player_command(command: serde_json::Value) -> Result<(), String> {
+    player::send_session_command(command)
+}
+
+#[tauri::command]
+fn player_shutdown() {
+    player::shutdown_session();
+}
+
+fn player_mpv_paths() -> (Option<PathBuf>, PathBuf, Vec<PathBuf>) {
+    let bundled_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let dev = player::dev_mpv_path();
+    let installed: Vec<PathBuf> = detect_video_players()
+        .into_iter()
+        .map(|p| PathBuf::from(p.path))
+        .collect();
+    (bundled_dir, dev, installed)
+}
+
+const PLAYER_VOLUME: u8 = 80;
+
+/// Creates the video host window inside `window` and starts mpv attached to it
+/// (returns the live snapshot when a session is already attached). `rect` is
+/// the stage rectangle `[x, y, width, height]` in physical pixels relative to
+/// the player's client area; `None` fills the client area until the React
+/// stage reports its own rectangle.
+fn attach_player_window(
+    app: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
+    rect: Option<[i32; 4]>,
+) -> Result<player::PlayerSnapshot, String> {
+    #[cfg(windows)]
+    let (parent_hwnd, x, y, width, height) = {
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        match rect {
+            Some([x, y, width, height]) => (hwnd, x, y, width.max(1), height.max(1)),
+            None => {
+                let size = window.inner_size().map_err(|e| e.to_string())?;
+                (
+                    hwnd,
+                    0,
+                    0,
+                    (size.width as i32).max(1),
+                    (size.height as i32).max(1),
+                )
+            }
+        }
+    };
+    #[cfg(not(windows))]
+    let (parent_hwnd, x, y, width, height) = (0isize, 0i32, 0i32, 0i32, 0i32);
+    let (bundled, dev, installed) = player_mpv_paths();
+    player::attach_session(
+        app,
+        parent_hwnd,
+        x,
+        y,
+        width,
+        height,
+        bundled.as_deref(),
+        Some(&dev),
+        &installed,
+        PLAYER_VOLUME,
+    )
+}
+
+/// Creates the video host window inside the player window and starts mpv
+/// attached to it (no-op if already attached). `rect` is the stage rectangle
+/// `[x, y, width, height]` in physical pixels relative to the player's client
+/// area; when omitted the host fills the client area. Returns the initial snapshot.
+#[tauri::command]
+async fn player_attach(
+    app: tauri::AppHandle,
+    rect: Option<[i32; 4]>,
+) -> Result<player::PlayerSnapshot, String> {
+    let window = app
+        .get_webview_window(PLAYER_WINDOW_LABEL)
+        .ok_or_else(|| "The player window is not open.".to_string())?;
+    attach_player_window(&app, &window, rect)
+}
+
+/// Video rectangle in physical pixels relative to the player window's client area.
+#[tauri::command]
+async fn player_set_video_rect(
+    app: tauri::AppHandle,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<(), String> {
+    player::set_video_rect(&app, x, y, width, height)
+}
+
+/// Loads a local video file or an http(s) stream URL into the attached mpv,
+/// replacing the current one. `title` is shown in the player header (derived
+/// from the path / URL when omitted). When the player window is open but its
+/// mpv process is gone (crash / killed), a fresh session is attached to the
+/// same window first so the incoming load recovers playback.
+#[tauri::command]
+async fn player_load(
+    app: tauri::AppHandle,
+    path: String,
+    title: Option<String>,
+) -> Result<(), String> {
+    if !player::is_attached() {
+        if let Some(window) = app.get_webview_window(PLAYER_WINDOW_LABEL) {
+            attach_player_window(&app, &window, None)?;
+        }
+    }
+    player::load_file(&path, title.as_deref())
+}
+
+/// Whether the player window is open and its video host + mpv are attached.
+#[tauri::command]
+fn player_is_attached() -> bool {
+    player::is_attached()
+}
+
+/// Opens a file or stream URL in the user's chosen external player (or the
+/// Windows default), without touching the library. Used by the built-in
+/// player's error fallback. HTTP URLs try detected media players first, since
+/// the Windows default handler for a URL would be a browser.
+#[tauri::command]
+fn player_open_external(state: State<AppState>, file_path: String) -> Result<(), String> {
+    let settings = state.db.get_settings()?;
+    let target = file_path.trim();
+    if target.is_empty() {
+        return Err("There is nothing to open.".to_string());
+    }
+    let configured = settings.player_path.trim();
+    if !configured.is_empty() && PathBuf::from(configured).exists() {
+        return spawn_player_with_optional_sub(configured, target, None);
+    }
+    if player::is_stream_url(target) {
+        for candidate in detect_video_players() {
+            if PathBuf::from(&candidate.path).exists() {
+                return spawn_player_with_optional_sub(&candidate.path, target, None);
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", "", target])
+            .spawn()
+            .map_err(|e| format!("Failed to open in the default app: {}", e))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("No external player is configured.".to_string())
+    }
+}
+
+const PLAYER_WINDOW_LABEL: &str = "player";
+
+/// Serializes player-window creation/focus so two rapid Play clicks cannot
+/// race to build two windows with the same label (or attach twice).
+static PLAYER_WINDOW_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Opens the built-in player window, or brings the existing one to the front.
+/// If the window is still open but its mpv session is gone (mpv crashed or was
+/// killed), a fresh session is attached to it so the next `player_load` works.
+///
+/// Must stay `async`: synchronous commands run on the UI thread, and building a
+/// webview window waits on that same thread, so a sync command deadlocks (the
+/// window appears but stays blank at `about:blank`).
+#[tauri::command]
+async fn player_open_window(app: tauri::AppHandle, title: Option<String>) -> Result<(), String> {
+    // No `.await` inside this function, so holding the guard is fine.
+    let _guard = PLAYER_WINDOW_LOCK.lock().map_err(|e| e.to_string())?;
+    if let Some(window) = app.get_webview_window(PLAYER_WINDOW_LABEL) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        if !player::is_attached() {
+            attach_player_window(&app, &window, None)?;
+        }
+        return Ok(());
+    }
+
+    let window_title = title
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "Watchflow Player".to_string());
+
+    let window = tauri::WebviewWindowBuilder::new(
+        &app,
+        PLAYER_WINDOW_LABEL,
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title(&window_title)
+    .inner_size(1120.0, 700.0)
+    .min_inner_size(720.0, 420.0)
+    .center()
+    .decorations(false)
+    // Layout B (see docs/builtin-player-plan.md, A5): opaque dark window with
+    // the native video host layered above the webview inside the stage rect.
+    .background_color(tauri::window::Color(11, 11, 12, 255))
+    .build()
+    .map_err(|e| format!("Failed to open the player window: {}", e))?;
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+/// Closes the built-in player window and stops its mpv process.
+#[tauri::command]
+async fn player_close_window(app: tauri::AppHandle) -> Result<(), String> {
+    player::shutdown_session();
+    if let Some(window) = app.get_webview_window(PLAYER_WINDOW_LABEL) {
+        window
+            .close()
+            .map_err(|e| format!("Failed to close the player window: {}", e))?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -4250,7 +4502,7 @@ fn get_library_stats(
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let incoming = extract_external_torrents(args.into_iter().skip(1));
             if !incoming.is_empty() {
@@ -4484,6 +4736,16 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == PLAYER_WINDOW_LABEL {
+                // The player window owns mpv: closing it stops playback.
+                if matches!(
+                    event,
+                    tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+                ) {
+                    player::shutdown_session();
+                }
+                return;
+            }
             if window.label() != "main" {
                 return;
             }
@@ -4502,8 +4764,27 @@ pub fn run() {
                     }
                 }
             }
+            if let tauri::WindowEvent::Destroyed = event {
+                // Closing the main window closes the player too.
+                if let Some(player_window) = window.app_handle().get_webview_window(PLAYER_WINDOW_LABEL) {
+                    let _ = player_window.close();
+                }
+                player::shutdown_session();
+            }
         })
         .invoke_handler(tauri::generate_handler![
+            player_probe,
+            player_ensure,
+            player_get_state,
+            player_command,
+            player_shutdown,
+            player_attach,
+            player_set_video_rect,
+            player_load,
+            player_is_attached,
+            player_open_external,
+            player_open_window,
+            player_close_window,
             get_settings,
             save_settings,
             set_speed_profile,
@@ -4633,6 +4914,14 @@ pub fn run() {
             bulk_set_list_person_tier,
             get_library_stats,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+    app.run(|_app_handle, event| {
+        // Last-resort cleanup: whichever exit path is taken (tray Quit,
+        // updater relaunch, last window closed), mpv and its control pipe must
+        // not outlive the app.
+        if let tauri::RunEvent::Exit = event {
+            player::shutdown_session();
+        }
+    });
 }

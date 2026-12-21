@@ -1,0 +1,204 @@
+import { useState } from "react";
+import {
+  Loader2,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import type { PlayerSnapshot } from "@/lib/player/api";
+import SeekBar from "./SeekBar";
+
+interface ControlBarProps {
+  snap: PlayerSnapshot;
+  /** Live position from mpv in ms (already adjusted by the parent's seek hold). */
+  positionMs: number;
+  durationMs: number;
+  /** Buffered position in ms (>= positionMs), or equal to positionMs when unknown. */
+  bufferedMs: number;
+  dragging: boolean;
+  onDraggingChange: (dragging: boolean) => void;
+  busyLabel: string | null;
+  isFullscreen: boolean;
+  onSeek: (ms: number) => void;
+  onTogglePlay: () => void;
+  onSeekBy: (seconds: number) => void;
+  onVolumeChange: (volume: number) => void;
+  onToggleMute: () => void;
+  onToggleFullscreen: () => void;
+}
+
+const iconButton =
+  "inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent";
+
+export function formatTime(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) ms = 0;
+  const total = Math.floor(ms / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const mm = hours > 0 ? String(minutes).padStart(2, "0") : String(minutes);
+  const ss = String(seconds).padStart(2, "0");
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/**
+ * Bottom control bar (A6). Layout B: this bar lives *below* the native video
+ * host, never over it, so every control is plain DOM in the reserved 64 px.
+ */
+export default function ControlBar({
+  snap,
+  positionMs,
+  durationMs,
+  bufferedMs,
+  dragging,
+  onDraggingChange,
+  busyLabel,
+  isFullscreen,
+  onSeek,
+  onTogglePlay,
+  onSeekBy,
+  onVolumeChange,
+  onToggleMute,
+  onToggleFullscreen,
+}: ControlBarProps) {
+  const [hoverMs, setHoverMs] = useState<number | null>(null);
+
+  // Until mpv reports the file as loaded, only replaying an ended file is
+  // allowed; an error disables playback controls entirely.
+  const ended = snap.eofReached && !snap.loaded && !snap.error;
+  const ready = snap.loaded || ended;
+  const controlsDisabled = !ready || !!snap.error;
+
+  const shownMs = dragging && hoverMs !== null ? hoverMs : positionMs;
+  const shownBuffered = Math.max(bufferedMs, shownMs);
+  const duration = Math.max(0, durationMs || snap.durationMs || 0);
+  const volume = Math.min(100, Math.max(0, Math.round(snap.volume)));
+  const muted = snap.muted || volume === 0;
+  const VolumeIcon = muted ? VolumeX : volume < 50 ? Volume1 : Volume2;
+
+  return (
+    <footer className="absolute inset-x-0 bottom-0 z-10 flex h-16 flex-col border-t border-white/5 bg-[#0b0b0c]">
+      <div className="px-4 pt-1.5">
+        <SeekBar
+          positionMs={shownMs}
+          durationMs={duration}
+          bufferedMs={shownBuffered}
+          disabled={!snap.loaded || !!snap.error || duration <= 0}
+          onSeek={onSeek}
+          onDraggingChange={(next) => {
+            if (!next) setHoverMs(null);
+            onDraggingChange(next);
+          }}
+          onHoverChange={setHoverMs}
+        />
+      </div>
+
+      <div className="flex min-h-0 flex-1 items-center gap-0.5 px-2 pb-1">
+        <button
+          type="button"
+          onClick={onTogglePlay}
+          disabled={controlsDisabled}
+          aria-label={snap.paused || ended ? "Play" : "Pause"}
+          title={snap.paused || ended ? "Play" : "Pause"}
+          className={`${iconButton} text-white`}
+        >
+          {snap.paused || ended ? (
+            <Play className="h-[18px] w-[18px] fill-current" strokeWidth={1.5} />
+          ) : (
+            <Pause className="h-[18px] w-[18px] fill-current" strokeWidth={1.5} />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSeekBy(-10)}
+          disabled={controlsDisabled}
+          aria-label="Back 10 seconds"
+          title="Back 10 seconds"
+          className={`${iconButton} relative`}
+        >
+          <RotateCcw className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          <span className="pointer-events-none absolute text-[8px] font-bold leading-none">10</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSeekBy(10)}
+          disabled={controlsDisabled}
+          aria-label="Forward 10 seconds"
+          title="Forward 10 seconds"
+          className={`${iconButton} relative`}
+        >
+          <RotateCw className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          <span className="pointer-events-none absolute text-[8px] font-bold leading-none">10</span>
+        </button>
+
+        <div
+          className="ml-2 flex shrink-0 items-baseline gap-1 text-[12px] tabular-nums text-zinc-300"
+          title="Position / duration"
+        >
+          <span className={hoverMs !== null ? "text-white" : undefined}>{formatTime(shownMs)}</span>
+          <span className="text-zinc-600">/</span>
+          <span className="text-zinc-400">{formatTime(duration)}</span>
+        </div>
+
+        {busyLabel && (
+          <span className="ml-3 inline-flex shrink-0 items-center gap-1.5 text-xs text-zinc-400">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+            {busyLabel}
+          </span>
+        )}
+        {ended && !busyLabel && (
+          <span className="ml-3 shrink-0 text-xs text-zinc-500">Finished</span>
+        )}
+
+        <div className="min-w-2 flex-1" />
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={onToggleMute}
+            disabled={controlsDisabled}
+            aria-label={snap.muted ? "Unmute" : "Mute"}
+            title={snap.muted ? "Unmute" : "Mute"}
+            className={iconButton}
+          >
+            <VolumeIcon className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={volume}
+            disabled={controlsDisabled}
+            aria-label="Volume"
+            title={`Volume ${volume}%`}
+            onChange={(event) => onVolumeChange(Number(event.target.value))}
+            className="h-1 w-20 cursor-pointer accent-zinc-100 disabled:cursor-default disabled:opacity-35"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleFullscreen}
+          aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          title={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          className={`${iconButton} ml-1`}
+        >
+          {isFullscreen ? (
+            <Minimize2 className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          ) : (
+            <Maximize2 className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          )}
+        </button>
+      </div>
+    </footer>
+  );
+}

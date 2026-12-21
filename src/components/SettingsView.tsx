@@ -124,6 +124,7 @@ export function SettingsView({
   const [tmdbKey, setTmdbKey] = useState("");
   const [useCustomTmdbKey, setUseCustomTmdbKey] = useState(false);
   const [playerPath, setPlayerPath] = useState("");
+  const [playerMode, setPlayerMode] = useState<"builtin" | "external">("external");
   const [autoApplyFolderPosters, setAutoApplyFolderPosters] = useState(false);
   const [geminiKey, setGeminiKey] = useState("");
   const [defaultDownloadDir, setDefaultDownloadDir] = useState("");
@@ -190,6 +191,7 @@ export function SettingsView({
       setTmdbKey(settings.tmdb_api_key);
       setUseCustomTmdbKey(Boolean(settings.use_custom_tmdb_key));
       setPlayerPath(settings.player_path);
+      setPlayerMode(settings.player_mode === "builtin" ? "builtin" : "external");
       setAutoApplyFolderPosters(settings.auto_apply_folder_posters);
       setGeminiKey(settings.gemini_api_key);
       setDefaultDownloadDir(settings.default_download_dir || "");
@@ -233,6 +235,7 @@ export function SettingsView({
         tmdb_api_key: settings.tmdb_api_key,
         use_custom_tmdb_key: Boolean(settings.use_custom_tmdb_key),
         player_path: settings.player_path,
+        player_mode: settings.player_mode === "builtin" ? "builtin" : "external",
         auto_apply_folder_posters: settings.auto_apply_folder_posters,
         gemini_api_key: settings.gemini_api_key,
         gemini_model: "gemini-3.5-flash-lite",
@@ -278,6 +281,7 @@ export function SettingsView({
       tmdb_api_key: tmdbKey,
       use_custom_tmdb_key: useCustomTmdbKey,
       player_path: playerPath,
+      player_mode: playerMode,
       auto_apply_folder_posters: autoApplyFolderPosters,
       gemini_api_key: geminiKey,
       gemini_model: "gemini-3.5-flash-lite",
@@ -315,6 +319,7 @@ export function SettingsView({
       tmdbKey,
       useCustomTmdbKey,
       playerPath,
+      playerMode,
       autoApplyFolderPosters,
       geminiKey,
       defaultDownloadDir,
@@ -406,6 +411,7 @@ export function SettingsView({
     });
     if (typeof selected === "string" && selected.trim()) {
       setPlayerPath(selected);
+      setPlayerMode("external");
     }
   }
 
@@ -946,41 +952,70 @@ export function SettingsView({
             <PlaySquare className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
             Video Player
           </label>
-          {detectedPlayers.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant={playerMode === "builtin" ? "default" : "outline"}
+              onClick={() => setPlayerMode("builtin")}
+            >
+              Built-in
+              <span
+                className={
+                  playerMode === "builtin"
+                    ? "ml-0.5 rounded bg-[hsl(var(--primary))]/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                    : "ml-0.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[hsl(var(--muted-foreground))]"
+                }
+              >
+                Beta
+              </span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={playerMode === "external" && playerPath === "" ? "default" : "outline"}
+              onClick={() => {
+                setPlayerPath("");
+                setPlayerMode("external");
+              }}
+            >
+              System Default
+            </Button>
+            {detectedPlayers.map((p) => (
               <Button
+                key={p.path}
                 type="button"
                 size="sm"
-                variant={playerPath === "" ? "default" : "outline"}
-                onClick={() => setPlayerPath("")}
+                variant={
+                  playerMode === "external" && playerPath === p.path ? "default" : "outline"
+                }
+                onClick={() => {
+                  setPlayerPath(p.path);
+                  setPlayerMode("external");
+                }}
               >
-                System Default
+                {p.name}
               </Button>
-              {detectedPlayers.map((p) => (
-                <Button
-                  key={p.path}
-                  type="button"
-                  size="sm"
-                  variant={playerPath === p.path ? "default" : "outline"}
-                  onClick={() => setPlayerPath(p.path)}
-                >
-                  {p.name}
-                </Button>
-              ))}
-            </div>
-          )}
+            ))}
+          </div>
           <div className="flex gap-2">
             <Input
               value={playerPath}
-              onChange={(e) => setPlayerPath(e.target.value)}
+              onChange={(e) => {
+                setPlayerPath(e.target.value);
+                setPlayerMode("external");
+              }}
               placeholder="Leave empty for Windows default player, or browse for an .exe..."
+              className={playerMode === "builtin" ? "opacity-60" : undefined}
             />
             <Button type="button" variant="outline" onClick={handlePickPlayer}>
               Browse...
             </Button>
           </div>
           <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            Leave empty to open videos with your system default player, or pick an installed player above.
+            {playerMode === "builtin"
+              ? "Videos and streams open in Watchflow's own player window. The external player above is only used as a fallback."
+              : "Leave empty to open videos with your system default player, or pick an installed player above."}
           </p>
         </div>
 

@@ -953,6 +953,17 @@ impl Database {
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
 
+        let player_mode = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'player_mode'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .filter(|mode| mode == "builtin" || mode == "external")
+            .unwrap_or_else(|| "external".to_string());
+
         let auto_apply_folder_posters = conn
             .query_row(
                 "SELECT value FROM settings WHERE key = 'auto_apply_folder_posters'",
@@ -1281,6 +1292,7 @@ impl Database {
             tmdb_api_key,
             use_custom_tmdb_key,
             player_path,
+            player_mode,
             auto_apply_folder_posters,
             gemini_api_key,
             gemini_model,
@@ -1334,6 +1346,16 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('player_path', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![settings.player_path.trim()],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('player_mode', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![if settings.player_mode == "builtin" {
+                "builtin"
+            } else {
+                "external"
+            }],
         )
         .map_err(|e| e.to_string())?;
         conn.execute(

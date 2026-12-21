@@ -9,6 +9,8 @@ export interface AppSettings {
   tmdb_api_key: string;
   use_custom_tmdb_key: boolean;
   player_path: string;
+  /** "builtin" = Watchflow's own player window; "external" = player_path / detected player / system default. */
+  player_mode: "builtin" | "external";
   auto_apply_folder_posters: boolean;
   gemini_api_key: string;
   gemini_model: string;

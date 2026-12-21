@@ -46,6 +46,7 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { openInPlayer } from "@/lib/playback";
 import type { DiscoverDetailTarget, MediaItem, StreamBufferStatus, StreamSession, TorrentItem, TmdbSearchCandidate } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -485,7 +486,14 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
         if (st.ready && streamLaunchedRef.current !== streamSession.session.hash) {
           streamLaunchedRef.current = streamSession.session.hash;
           try {
-            await api.launchStreamPlayer(streamSession.session.stream_url, st.file_path);
+            await openInPlayer(
+              {
+                kind: "stream",
+                url: streamSession.session.stream_url,
+                filePath: st.file_path,
+              },
+              { title: streamSession.title },
+            );
             setToast("Stream ready — launched player");
           } catch (e) {
             setToast(e instanceof Error ? e.message : String(e));
@@ -2317,9 +2325,15 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
                                   streamSession?.session.hash === item.hash.toLowerCase() &&
                                   streamStatus?.ready
                                 ) {
-                                  api.launchStreamPlayer(
-                                    streamSession.session.stream_url,
-                                    streamStatus.file_path,
+                                  void openInPlayer(
+                                    {
+                                      kind: "stream",
+                                      url: streamSession.session.stream_url,
+                                      filePath: streamStatus.file_path,
+                                    },
+                                    { title: streamSession.title },
+                                  ).catch((e) =>
+                                    setToast(e instanceof Error ? e.message : String(e)),
                                   );
                                 } else {
                                   handleStreamCard(item);
@@ -3000,9 +3014,15 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
                   streamSession?.session.hash === target.hash.toLowerCase() &&
                   streamStatus?.ready
                 ) {
-                  void api.launchStreamPlayer(
-                    streamSession.session.stream_url,
-                    streamStatus.file_path,
+                  void openInPlayer(
+                    {
+                      kind: "stream",
+                      url: streamSession.session.stream_url,
+                      filePath: streamStatus.file_path,
+                    },
+                    { title: streamSession.title },
+                  ).catch((e) =>
+                    setToast(e instanceof Error ? e.message : String(e)),
                   );
                 } else {
                   void handleStreamCard(target);

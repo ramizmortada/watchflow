@@ -15,6 +15,10 @@ pub struct AppSettings {
     #[serde(default)]
     pub use_custom_tmdb_key: bool,
     pub player_path: String,
+    /// "builtin" opens Watchflow's own player window; "external" uses `player_path`,
+    /// a detected media player, or the system default.
+    #[serde(default = "default_player_mode")]
+    pub player_mode: String,
     #[serde(default)]
     pub auto_apply_folder_posters: bool,
     #[serde(default)]
@@ -91,6 +95,10 @@ fn default_gemini_model() -> String {
 
 fn default_torrent_engine() -> String {
     "builtin".to_string()
+}
+
+fn default_player_mode() -> String {
+    "external".to_string()
 }
 
 fn default_close_to_tray() -> bool {
