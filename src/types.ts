@@ -60,6 +60,8 @@ export interface AppSettings {
   stremio_addons?: StremioAddonConfig[];
   /** Built-in player shortcut overrides (D1): action id → binding, e.g. { "cycle-subtitles": "KeyX" }. */
   player_shortcuts?: Record<string, string>;
+  /** Built-in player mouse & wheel bindings (E1): gesture id → action id, e.g. { "left": "play-pause" }. */
+  player_mouse_buttons?: Record<string, string>;
 }
 
 export interface AiChatMessage {
@@ -134,6 +136,10 @@ export interface SaveEntryResult {
 export interface PlaybackCompletionOutcome {
   newly_watched: boolean;
   can_undo: boolean;
+  /** `"movie"` or `"tv"`. */
+  media_type: string;
+  /** True when this newly ticked TV episode finished the last unwatched episode. */
+  series_complete: boolean;
 }
 
 /** Resume point and watch time of one playable (movie = season 0 / episode 0). */

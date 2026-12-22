@@ -3,7 +3,7 @@
 //! Step A2: locating the bundled mpv binary and probing its version. Later
 //! steps add the IPC channel (A3), the player window (A4) and video embedding (A5).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -148,6 +148,8 @@ pub fn build_spawn_args(wid: u64, pipe_name: &str, volume: u8) -> Vec<String> {
         format!("--input-ipc-server={}", pipe_path),
         "--no-osc".to_string(),
         "--osd-level=0".to_string(),
+        // External osd-overlay toasts draw a compact box behind the text (D3).
+        "--osd-border-style=opaque-box".to_string(),
         "--input-default-bindings=no".to_string(),
         "--input-vo-keyboard=no".to_string(),
         "--resume-playback=no".to_string(),
@@ -1207,6 +1209,7 @@ impl PlayerSession {
         if let Some(stop) = self.pointer_stop.take() {
             stop.store(true, Ordering::SeqCst);
         }
+        set_overlay_regions(Vec::new());
         self.process.shutdown();
         if let Some(mut host) = self.host.take() {
             host.destroy();
@@ -1214,25 +1217,179 @@ impl PlayerSession {
     }
 }
 
-/// Returns the cursor position when it is over the given top-level window.
+/// Returns the cursor position in screen coordinates.
 #[cfg(windows)]
-fn cursor_over_window(window_hwnd: isize) -> Option<(i32, i32)> {
-    use windows::Win32::Foundation::{HWND, POINT};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetCursorPos, WindowFromPoint, GA_ROOT,
-    };
+fn cursor_position() -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
     unsafe {
         let mut point = POINT::default();
         GetCursorPos(&mut point).ok()?;
-        let under = WindowFromPoint(point);
+        Some((point.x, point.y))
+    }
+}
+
+#[cfg(not(windows))]
+fn cursor_position() -> Option<(i32, i32)> {
+    None
+}
+
+/// True when `under` (the HWND under the cursor) belongs to the player window
+/// or to one of its Round 5 transparent fullscreen chrome overlay windows.
+/// The cursor is usually over mpv's child window, a WebView2 child, or a
+/// chrome WebView2 child, so check the top-level root explicitly first (the
+/// chrome windows are tracked by HWND), then fall back to the root owner.
+#[cfg(windows)]
+fn hwnd_belongs_to_player(window_hwnd: isize, under_hwnd: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT, GA_ROOTOWNER};
+    unsafe {
+        let under = HWND(under_hwnd as *mut core::ffi::c_void);
+        let player = HWND(window_hwnd as *mut core::ffi::c_void);
+        if under == player {
+            return true;
+        }
+        let root = GetAncestor(under, GA_ROOT);
+        if root == player {
+            return true;
+        }
+        if !root.0.is_null() {
+            if let Ok(hwnds) = chrome_hwnds_slot().lock() {
+                if hwnds.contains(&(root.0 as isize)) {
+                    return true;
+                }
+            }
+        }
+        GetAncestor(under, GA_ROOTOWNER) == player
+    }
+}
+
+/// True when `point` (screen coordinates) is over the given top-level window
+/// or one of its owned windows (Round 5: the transparent fullscreen chrome
+/// overlay windows are owned by the player).
+#[cfg(windows)]
+fn point_over_window(window_hwnd: isize, point: (i32, i32)) -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::WindowFromPoint;
+    unsafe {
+        let under = WindowFromPoint(POINT {
+            x: point.0,
+            y: point.1,
+        });
         if under.0.is_null() {
+            return false;
+        }
+        hwnd_belongs_to_player(window_hwnd, under.0 as isize)
+    }
+}
+
+#[cfg(not(windows))]
+fn point_over_window(_window_hwnd: isize, _point: (i32, i32)) -> bool {
+    false
+}
+
+/// Round 5: top-level HWNDs of the transparent fullscreen chrome overlay
+/// windows (`player-chrome-header` / `player-chrome-footer`). The pointer
+/// watcher treats them as part of the player window (hover zones) but never
+/// as the video host: no gestures, drag or wheel volume over the bars.
+fn chrome_hwnds_slot() -> &'static Mutex<Vec<isize>> {
+    static HWNDS: OnceLock<Mutex<Vec<isize>>> = OnceLock::new();
+    HWNDS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Replaces the registered chrome overlay window handles (called by `lib.rs`
+/// whenever the chrome windows are created or destroyed).
+pub fn set_chrome_hwnds(hwnds: Vec<isize>) {
+    if let Ok(mut slot) = chrome_hwnds_slot().lock() {
+        *slot = hwnds;
+    }
+}
+
+/// Top-level HWND under `point` (screen coordinates), or 0.
+#[cfg(windows)]
+fn root_window_at(point: (i32, i32)) -> isize {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
+    unsafe {
+        let under = WindowFromPoint(POINT {
+            x: point.0,
+            y: point.1,
+        });
+        if under.0.is_null() {
+            return 0;
+        }
+        GetAncestor(under, GA_ROOT).0 as isize
+    }
+}
+
+#[cfg(not(windows))]
+fn root_window_at(_point: (i32, i32)) -> isize {
+    0
+}
+
+/// True when `point` is over one of the fullscreen chrome overlay windows.
+fn point_over_chrome(point: (i32, i32)) -> bool {
+    let root = root_window_at(point);
+    if root == 0 {
+        return false;
+    }
+    chrome_hwnds_slot()
+        .lock()
+        .map(|hwnds| hwnds.contains(&root))
+        .unwrap_or(false)
+}
+
+/// Screen rect `(left, top, width, height)` of a top-level window, in physical
+/// pixels.
+#[cfg(windows)]
+fn window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    if hwnd == 0 {
+        return None;
+    }
+    unsafe {
+        let mut rect = RECT::default();
+        if GetWindowRect(HWND(hwnd as *mut core::ffi::c_void), &mut rect).is_err() {
             return None;
         }
-        // The cursor is usually over mpv's child window or the webview, so
-        // compare the top-level ancestor with the player window.
-        let root = GetAncestor(under, GA_ROOT);
-        if root == HWND(window_hwnd as *mut core::ffi::c_void) {
-            Some((point.x, point.y))
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        Some((rect.left, rect.top, width, height))
+    }
+}
+
+#[cfg(not(windows))]
+fn window_rect(_hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    None
+}
+
+/// Cursor position in host-local physical pixels when `point` (screen
+/// coordinates) is over the video host rectangle, else `None`.
+#[cfg(windows)]
+fn point_in_host(host_hwnd: isize, point: (i32, i32)) -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    if host_hwnd == 0 {
+        return None;
+    }
+    unsafe {
+        let mut rect = RECT::default();
+        if GetWindowRect(HWND(host_hwnd as *mut core::ffi::c_void), &mut rect).is_err() {
+            return None;
+        }
+        if rect.right - rect.left <= 1 || rect.bottom - rect.top <= 1 {
+            return None;
+        }
+        if point.0 >= rect.left
+            && point.0 < rect.right
+            && point.1 >= rect.top
+            && point.1 < rect.bottom
+        {
+            Some((point.0 - rect.left, point.1 - rect.top))
         } else {
             None
         }
@@ -1240,15 +1397,8 @@ fn cursor_over_window(window_hwnd: isize) -> Option<(i32, i32)> {
 }
 
 #[cfg(not(windows))]
-fn cursor_over_window(_window_hwnd: isize) -> Option<(i32, i32)> {
+fn point_in_host(_host_hwnd: isize, _point: (i32, i32)) -> Option<(i32, i32)> {
     None
-}
-
-/// True while the left mouse button is held down.
-#[cfg(windows)]
-fn left_button_down() -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
-    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 }
 }
 
 /// True when `point` (screen coordinates) is over the video host rectangle.
@@ -1295,12 +1445,422 @@ fn start_window_drag(window_hwnd: isize) {
     }
 }
 
-/// A6: layout B puts the native video host above the webview, so once the
+// ---------------------------------------------------------------------------
+// E1: mouse & wheel gestures over the native video host
+// ---------------------------------------------------------------------------
+
+/// A mouse button the watcher polls over the video host. The gesture id is the
+/// payload sent to the UI and matches `src/lib/player/mouse.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PointerButton {
+    Left,
+    Right,
+    Middle,
+    Back,
+    Forward,
+}
+
+impl PointerButton {
+    const ALL: [PointerButton; 5] = [
+        PointerButton::Left,
+        PointerButton::Right,
+        PointerButton::Middle,
+        PointerButton::Back,
+        PointerButton::Forward,
+    ];
+
+    fn index(self) -> usize {
+        match self {
+            PointerButton::Left => 0,
+            PointerButton::Right => 1,
+            PointerButton::Middle => 2,
+            PointerButton::Back => 3,
+            PointerButton::Forward => 4,
+        }
+    }
+
+    fn gesture(self) -> &'static str {
+        match self {
+            PointerButton::Left => "left",
+            PointerButton::Right => "right",
+            PointerButton::Middle => "middle",
+            PointerButton::Back => "back",
+            PointerButton::Forward => "forward",
+        }
+    }
+}
+
+/// Something the watcher should do after feeding an event to `GestureMachine`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GestureEffect {
+    /// Emit `player://mouse-action` with this gesture id.
+    Emit(&'static str),
+    /// Hand the left press to Windows' window-move loop (no click).
+    StartDrag,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PointerEvent {
+    Down {
+        button: PointerButton,
+        pos: (i32, i32),
+        at: Instant,
+        over_host: bool,
+    },
+    Up {
+        button: PointerButton,
+        pos: (i32, i32),
+        at: Instant,
+        over_host: bool,
+    },
+    Move {
+        pos: (i32, i32),
+    },
+}
+
+/// Movement (px) after which a left press over the video becomes a window drag.
+const DRAG_THRESHOLD_PX: i32 = 4;
+/// Movement (px) allowed between the two clicks of a double-click.
+const DOUBLE_CLICK_SLOP_PX: i32 = 4;
+/// Win32 `WHEEL_DELTA`: wheel units per notch.
+const WHEEL_DELTA: i32 = 120;
+
+fn distance(a: (i32, i32), b: (i32, i32)) -> i32 {
+    (a.0 - b.0).abs().max((a.1 - b.1).abs())
+}
+
+#[derive(Debug, Clone, Copy)]
+struct LeftPress {
+    start: (i32, i32),
+    /// When the left button went down (double-click timing is press-to-press).
+    down_at: Instant,
+    /// True when the left button went down over the video host.
+    over_host: bool,
+    /// The press turned into a window drag; its release is not a click.
+    dragging: bool,
+}
+
+/// Pure click / double-click / drag state machine for the pointer watcher
+/// (E1). Win32 only supplies the events; this keeps the rules testable.
+///
+/// - A left press over the host only becomes a click when it is released
+///   without moving further than `drag_threshold`; crossing the threshold asks
+///   for a window drag and suppresses the click. There is no single-click
+///   delay: a valid left release emits `left` immediately.
+/// - A second press that starts within the system double-click time and is
+///   released within `DOUBLE_CLICK_SLOP_PX` of the previous click emits
+///   `double` instead of a second `left` (the first `left` was already sent).
+/// - The other buttons fire on release, provided the press started over the
+///   host; they do not drag the window.
+#[derive(Debug)]
+struct GestureMachine {
+    double_click_time: Duration,
+    drag_threshold: i32,
+    left: Option<LeftPress>,
+    /// Release time and position of the previous left click, the anchor for a
+    /// possible double-click.
+    last_click: Option<(Instant, (i32, i32))>,
+    /// Non-left buttons whose press started over the host.
+    armed: [bool; 5],
+}
+
+impl GestureMachine {
+    fn new(double_click_time: Duration, drag_threshold: i32) -> Self {
+        Self {
+            double_click_time,
+            drag_threshold,
+            left: None,
+            last_click: None,
+            armed: [false; 5],
+        }
+    }
+
+    fn on_event(&mut self, event: PointerEvent) -> Vec<GestureEffect> {
+        let mut effects = Vec::new();
+
+        match event {
+            PointerEvent::Move { pos } => {
+                if let Some(left) = self.left.as_mut() {
+                    if !left.dragging
+                        && left.over_host
+                        && distance(left.start, pos) > self.drag_threshold
+                    {
+                        left.dragging = true;
+                        effects.push(GestureEffect::StartDrag);
+                    }
+                }
+            }
+            PointerEvent::Down {
+                button: PointerButton::Left,
+                pos,
+                at,
+                over_host,
+            } => {
+                if over_host {
+                    self.left = Some(LeftPress {
+                        start: pos,
+                        down_at: at,
+                        over_host,
+                        dragging: false,
+                    });
+                }
+            }
+            PointerEvent::Up {
+                button: PointerButton::Left,
+                pos,
+                at,
+                over_host,
+            } => {
+                let Some(left) = self.left.take() else {
+                    return effects;
+                };
+                if left.dragging || !left.over_host || !over_host {
+                    return effects;
+                }
+                let is_double = self
+                    .last_click
+                    .map(|(last_at, last_pos)| {
+                        left.down_at.saturating_duration_since(last_at) <= self.double_click_time
+                            && distance(last_pos, pos) <= DOUBLE_CLICK_SLOP_PX
+                    })
+                    .unwrap_or(false);
+                if is_double {
+                    self.last_click = None;
+                    effects.push(GestureEffect::Emit("double"));
+                } else {
+                    self.last_click = Some((at, pos));
+                    effects.push(GestureEffect::Emit("left"));
+                }
+            }
+            PointerEvent::Down {
+                button,
+                over_host,
+                ..
+            } => {
+                if over_host {
+                    self.armed[button.index()] = true;
+                }
+            }
+            PointerEvent::Up {
+                button,
+                over_host,
+                ..
+            } => {
+                let index = button.index();
+                if self.armed[index] {
+                    self.armed[index] = false;
+                    if over_host {
+                        effects.push(GestureEffect::Emit(button.gesture()));
+                    }
+                }
+            }
+        }
+        effects
+    }
+}
+
+/// Accumulates raw wheel deltas into notches (E1): one `wheel-up` /
+/// `wheel-down` gesture per `WHEEL_DELTA` (120) units. Partial scrolls in one
+/// direction carry over; reversing direction starts a fresh count.
+#[derive(Debug, Default)]
+struct WheelAccumulator {
+    up: i32,
+    down: i32,
+}
+
+impl WheelAccumulator {
+    fn reset(&mut self) {
+        self.up = 0;
+        self.down = 0;
+    }
+
+    /// Feeds one raw delta (positive = wheel up / away from the user) and
+    /// returns the gesture ids that completed a notch.
+    fn push(&mut self, delta: i32) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if delta > 0 {
+            self.up += delta;
+            self.down = 0;
+            while self.up >= WHEEL_DELTA {
+                self.up -= WHEEL_DELTA;
+                out.push("wheel-up");
+            }
+        } else if delta < 0 {
+            self.down += -delta;
+            self.up = 0;
+            while self.down >= WHEEL_DELTA {
+                self.down -= WHEEL_DELTA;
+                out.push("wheel-down");
+            }
+        }
+        out
+    }
+}
+
+/// Sends one `player://mouse-action` event to the player window (E1).
+fn emit_mouse_action(app: &tauri::AppHandle, gesture: &str) {
+    use tauri::Emitter;
+    let _ = app.emit_to("player", "player://mouse-action", json!({ "gesture": gesture }));
+}
+
+/// Sends one `player://overlay-action` event to the player window (Round 4).
+/// The payload is the overlay region id the user clicked (e.g. `toast:action:0`,
+/// `countdown:play`, `countdown:cancel`).
+fn emit_overlay_action(app: &tauri::AppHandle, id: &str) {
+    use tauri::Emitter;
+    let _ = app.emit_to("player", "player://overlay-action", json!({ "id": id }));
+}
+
+// ----- Round 4: interactive hit regions over the video ---------------------
+
+/// A clickable / blocking rectangle over the native video host. The React
+/// player draws bottom-right overlay cards (completion toast, next-episode
+/// countdown) with mpv's `osd-overlay` and reports their rectangles here in
+/// physical pixels relative to the video host's top-left. The pointer watcher
+/// suppresses play/pause and window drags inside these rectangles and emits
+/// `player://overlay-action` on a left click.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OverlayRegion {
+    pub id: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+fn overlay_regions_slot() -> &'static Mutex<Vec<OverlayRegion>> {
+    static REGIONS: OnceLock<Mutex<Vec<OverlayRegion>>> = OnceLock::new();
+    REGIONS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Replaces the overlay hit regions (called by the player window whenever the
+/// bottom-right cards change). An empty list clears them.
+pub fn set_overlay_regions(regions: Vec<OverlayRegion>) {
+    if let Ok(mut slot) = overlay_regions_slot().lock() {
+        *slot = regions;
+    }
+}
+
+/// Topmost overlay region containing the host-local point `(x, y)`.
+fn hit_test_overlay(regions: &[OverlayRegion], x: i32, y: i32) -> Option<String> {
+    regions
+        .iter()
+        .rev()
+        .find(|r| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+        .map(|r| r.id.clone())
+}
+
+// ----- Win32 pieces of the pointer watcher ---------------------------------
+
+/// True while `button` is held down.
+#[cfg(windows)]
+fn button_down(button: PointerButton) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2,
+    };
+    let vk = match button {
+        PointerButton::Left => VK_LBUTTON,
+        PointerButton::Right => VK_RBUTTON,
+        PointerButton::Middle => VK_MBUTTON,
+        PointerButton::Back => VK_XBUTTON1,
+        PointerButton::Forward => VK_XBUTTON2,
+    };
+    unsafe { GetAsyncKeyState(vk.0 as i32) < 0 }
+}
+
+/// The system double-click time (`GetDoubleClickTime`), clamped to a sane range.
+#[cfg(windows)]
+fn system_double_click_time() -> Duration {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+    let ms = unsafe { GetDoubleClickTime() }.clamp(100, 2_000);
+    Duration::from_millis(ms as u64)
+}
+
+/// State the low-level mouse hook callback reads on the watcher thread.
+#[cfg(windows)]
+struct WheelHook {
+    window_hwnd: isize,
+    host_hwnd: isize,
+    accumulator: WheelAccumulator,
+    /// Gestures completed by the hook, drained and emitted by the loop below.
+    pending: Vec<&'static str>,
+}
+
+#[cfg(windows)]
+impl WheelHook {
+    /// Counts a wheel delta only while the wheel is over the video host and
+    /// the player window is in the foreground; resets partial counts elsewhere.
+    fn on_wheel(&mut self, delta: i32, point: (i32, i32)) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        let foreground =
+            unsafe { GetForegroundWindow() } == HWND(self.window_hwnd as *mut core::ffi::c_void);
+        // Round 5: wheel over the fullscreen chrome bars never changes volume.
+        if !foreground || !point_over_host(self.host_hwnd, point) || point_over_chrome(point) {
+            self.accumulator.reset();
+            return;
+        }
+        self.pending.extend(self.accumulator.push(delta));
+    }
+}
+
+#[cfg(windows)]
+thread_local! {
+    /// Installed on the pointer watcher thread only; the hook callback runs
+    /// on the thread that installed it.
+    static WHEEL_HOOK: std::cell::RefCell<Option<WheelHook>> = std::cell::RefCell::new(None);
+}
+
+/// Low-level mouse hook callback (`WH_MOUSE_LL`, E1): only reads the wheel
+/// delta and queues it; the watcher loop emits the resulting gestures, so the
+/// callback stays short (Windows drops slow low-level hooks).
+#[cfg(windows)]
+unsafe extern "system" fn low_level_mouse_proc(
+    code: i32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, MSLLHOOKSTRUCT, WM_MOUSEWHEEL,
+    };
+    if code >= 0 && wparam.0 == WM_MOUSEWHEEL as usize {
+        let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+        // mouseData high word is the signed wheel delta.
+        let delta = ((info.mouseData >> 16) & 0xFFFF) as i16 as i32;
+        let point = (info.pt.x, info.pt.y);
+        let _ = WHEEL_HOOK.try_with(|cell| {
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                if let Some(hook) = guard.as_mut() {
+                    hook.on_wheel(delta, point);
+                }
+            }
+        });
+    }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// Drains the watcher thread's message queue without blocking, so the system
+/// can deliver `WH_MOUSE_LL` callbacks (the thread does not block in
+/// `GetMessage`, which lets the loop also poll buttons and notice `stop`).
+#[cfg(windows)]
+unsafe fn pump_mouse_messages() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
+    };
+    let mut msg = MSG::default();
+    while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+        let _ = unsafe { TranslateMessage(&msg) };
+        unsafe { DispatchMessageW(&msg) };
+    }
+}
+
+/// A6/E1: layout B puts the native video host above the webview, so once the
 /// chrome hides the webview receives no mouse events over the video. This
 /// thread watches the cursor and emits `player://pointer-active` whenever it
-/// moves over the player window, so the UI can bring the controls back.
-/// It also lets a press on the video area drag the player window (the webview
-/// handler covers the header, footer and empty/error panels).
+/// moves over the player window, so the UI can bring the controls back. It
+/// also turns clicks, double-clicks and wheel notches over the video host into
+/// `player://mouse-action` events (E1) and starts a window drag when a left
+/// press moves past the drag threshold.
 fn spawn_pointer_watcher(
     app: &tauri::AppHandle,
     window_hwnd: isize,
@@ -1312,32 +1872,173 @@ fn spawn_pointer_watcher(
     let spawned = std::thread::Builder::new()
         .name("player-pointer".to_string())
         .spawn(move || {
-            let mut last: Option<(i32, i32)> = None;
-            let mut button_was_down = false;
-            while !stop.load(Ordering::SeqCst) {
-                match cursor_over_window(window_hwnd) {
-                    Some(pos) => {
-                        if last != Some(pos) {
-                            last = Some(pos);
-                            let _ = app.emit_to("player", "player://pointer-active", ());
+            #[cfg(windows)]
+            {
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL,
+                };
+
+                // The hook needs the thread's message queue; installing it
+                // creates that queue.
+                WHEEL_HOOK.with(|cell| {
+                    *cell.borrow_mut() = Some(WheelHook {
+                        window_hwnd,
+                        host_hwnd,
+                        accumulator: WheelAccumulator::default(),
+                        pending: Vec::new(),
+                    });
+                });
+                let hook = unsafe {
+                    SetWindowsHookExW(WH_MOUSE_LL, Some(low_level_mouse_proc), None, 0)
+                }
+                .ok();
+
+                let mut machine =
+                    GestureMachine::new(system_double_click_time(), DRAG_THRESHOLD_PX);
+                let mut button_was_down = [false; 5];
+                let mut last: Option<(i32, i32)> = None;
+                let mut was_over = false;
+                // Overlay region id where the current left press started (if any).
+                let mut overlay_press: Option<String> = None;
+
+                while !stop.load(Ordering::SeqCst) {
+                    // Let the system deliver queued low-level hook callbacks.
+                    // SAFETY: called on the thread that installed the hook.
+                    unsafe { pump_mouse_messages() };
+
+                    let cursor = cursor_position();
+                    let over_window = cursor
+                        .map(|pos| point_over_window(window_hwnd, pos))
+                        .unwrap_or(false);
+                    // Round 5: the fullscreen chrome overlay windows are owned
+                    // by the player, so hovering them still counts as over the
+                    // player window for the top/bottom hover zones.
+                    let over_chrome = cursor.map(point_over_chrome).unwrap_or(false);
+                    if over_window {
+                        if last != cursor {
+                            last = cursor;
+                            // Pointer position in physical pixels relative to
+                            // the player window: the UI uses it to pick the
+                            // top (header) or bottom (footer) hover zone.
+                            let payload = match (cursor, window_rect(window_hwnd)) {
+                                (Some(pos), Some((left, top, width, height))) => json!({
+                                    "x": pos.0 - left,
+                                    "y": pos.1 - top,
+                                    "width": width,
+                                    "height": height,
+                                }),
+                                _ => json!({}),
+                            };
+                            let _ = app.emit_to("player", "player://pointer-active", payload);
                         }
-                        #[cfg(windows)]
-                        {
-                            let down = left_button_down();
-                            if down && !button_was_down && point_over_host(host_hwnd, pos) {
-                                start_window_drag(window_hwnd);
-                            }
-                            button_was_down = down;
-                        }
-                        #[cfg(not(windows))]
-                        let _ = host_hwnd;
-                    }
-                    None => {
+                    } else {
                         last = None;
-                        button_was_down = false;
+                    }
+                    if was_over && !over_window {
+                        let _ = app.emit_to("player", "player://pointer-left", ());
+                    }
+                    was_over = over_window;
+                    // Gestures only count over the video host, and only when
+                    // the pointer is really over this window (not occluded) and
+                    // not over a fullscreen chrome bar.
+                    let over_host = over_window
+                        && !over_chrome
+                        && cursor
+                            .map(|pos| point_over_host(host_hwnd, pos))
+                            .unwrap_or(false);
+                    // Overlay cards sit on top of the video: presses inside a
+                    // card region never start a drag or a video gesture.
+                    let overlay_hit = if over_host {
+                        cursor
+                            .and_then(|pos| point_in_host(host_hwnd, pos))
+                            .and_then(|(hx, hy)| {
+                                overlay_regions_slot()
+                                    .lock()
+                                    .ok()
+                                    .and_then(|regions| hit_test_overlay(&regions, hx, hy))
+                            })
+                    } else {
+                        None
+                    };
+                    let gesture_over_host = over_host && overlay_hit.is_none();
+
+                    let wheel = WHEEL_HOOK.with(|cell| {
+                        cell.borrow_mut()
+                            .as_mut()
+                            .map(|state| std::mem::take(&mut state.pending))
+                            .unwrap_or_default()
+                    });
+                    // Scrolling with the cursor over an overlay card does nothing.
+                    if overlay_hit.is_none() {
+                        for gesture in wheel {
+                            emit_mouse_action(&app, gesture);
+                        }
+                    }
+
+                    let pos = cursor.unwrap_or((i32::MIN / 2, i32::MIN / 2));
+                    let now = Instant::now();
+                    let mut effects = machine.on_event(PointerEvent::Move { pos });
+                    for button in PointerButton::ALL {
+                        let down = button_down(button);
+                        let index = button.index();
+                        if down != button_was_down[index] {
+                            if button == PointerButton::Left {
+                                // Left clicks on an overlay button fire on release
+                                // inside the same region; the gesture machine only
+                                // sees presses over free video.
+                                if down {
+                                    overlay_press = overlay_hit.clone();
+                                } else if let Some(id) = overlay_press.take() {
+                                    if overlay_hit.as_deref() == Some(id.as_str()) {
+                                        emit_overlay_action(&app, &id);
+                                    }
+                                }
+                            }
+                            let event = if down {
+                                PointerEvent::Down {
+                                    button,
+                                    pos,
+                                    at: now,
+                                    over_host: gesture_over_host,
+                                }
+                            } else {
+                                PointerEvent::Up {
+                                    button,
+                                    pos,
+                                    at: now,
+                                    over_host: gesture_over_host,
+                                }
+                            };
+                            effects.extend(machine.on_event(event));
+                        }
+                        button_was_down[index] = down;
+                    }
+                    for effect in effects {
+                        match effect {
+                            GestureEffect::Emit(gesture) => emit_mouse_action(&app, gesture),
+                            // Blocks in Windows' move loop until the button is
+                            // released; the release is then seen on the next poll.
+                            GestureEffect::StartDrag => start_window_drag(window_hwnd),
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(25));
+                }
+
+                if let Some(hook) = hook {
+                    unsafe {
+                        let _ = UnhookWindowsHookEx(hook);
                     }
                 }
-                thread::sleep(Duration::from_millis(50));
+                WHEEL_HOOK.with(|cell| {
+                    *cell.borrow_mut() = None;
+                });
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = (window_hwnd, host_hwnd);
+                while !stop.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(50));
+                }
             }
         });
     let _ = spawned;
@@ -1460,6 +2161,9 @@ pub fn attach_session(
         }
     };
 
+    // A fresh host starts with no overlay cards; the player window reports
+    // them again once its toast / countdown state is drawn.
+    set_overlay_regions(Vec::new());
     let pointer_stop = Arc::new(AtomicBool::new(false));
     spawn_pointer_watcher(app, parent_hwnd, host.raw(), Arc::clone(&pointer_stop));
     *session_slot().lock().map_err(|e| e.to_string())? = Some(PlayerSession {
@@ -1775,6 +2479,9 @@ mod tests {
         // No mpv-owned keyboard bindings or on-screen controls; React draws them.
         assert!(args.contains(&"--input-default-bindings=no".to_string()));
         assert!(args.contains(&"--no-osc".to_string()));
+        // OSD toasts are external overlays drawn in an opaque box, not built-in OSD.
+        assert!(args.contains(&"--osd-level=0".to_string()));
+        assert!(args.contains(&"--osd-border-style=opaque-box".to_string()));
         // Volume is clamped.
         assert!(build_spawn_args(1, "p", 250).contains(&"--volume=100".to_string()));
     }
@@ -1782,6 +2489,29 @@ mod tests {
     #[test]
     fn sidecar_name_matches_tauri_expectation() {
         assert_eq!(sidecar_file_name(), "mpv-x86_64-pc-windows-msvc.exe");
+    }
+
+    #[test]
+    fn overlay_hit_test_returns_topmost_region() {
+        // Round 4: bottom-right overlay card buttons are hit-tested against
+        // physical-pixel rectangles (half-open bounds), topmost region first.
+        let regions = vec![
+            OverlayRegion { id: "card:toast".to_string(), x: 100, y: 100, width: 200, height: 40 },
+            OverlayRegion { id: "toast:action:0".to_string(), x: 250, y: 108, width: 40, height: 24 },
+            OverlayRegion { id: "countdown:cancel".to_string(), x: 250, y: 108, width: 40, height: 24 },
+        ];
+        assert_eq!(hit_test_overlay(&regions, 120, 120).as_deref(), Some("card:toast"));
+        // The later region wins where button regions overlap.
+        assert_eq!(
+            hit_test_overlay(&regions, 250, 108).as_deref(),
+            Some("countdown:cancel")
+        );
+        assert_eq!(hit_test_overlay(&regions, 289, 131).as_deref(), Some("countdown:cancel"));
+        // Right / bottom edges are exclusive; points outside miss.
+        assert_eq!(hit_test_overlay(&regions, 290, 120).as_deref(), Some("card:toast"));
+        assert_eq!(hit_test_overlay(&regions, 300, 120), None);
+        assert_eq!(hit_test_overlay(&regions, 99, 120), None);
+        assert_eq!(hit_test_overlay(&regions, 120, 140), None);
     }
 
     #[test]
@@ -2235,6 +2965,203 @@ mod tests {
         );
         assert_eq!(crashed.position_ms, 5_000.0);
         assert_eq!(crashed.duration_ms, Some(6_000.0));
+    }
+
+    // ----- E1: gesture state machine & wheel accumulator ----------------------
+
+    fn ms(base: Instant, millis: u64) -> Instant {
+        base + Duration::from_millis(millis)
+    }
+
+    fn down(button: PointerButton, pos: (i32, i32), at: Instant, over_host: bool) -> PointerEvent {
+        PointerEvent::Down {
+            button,
+            pos,
+            at,
+            over_host,
+        }
+    }
+
+    fn up(button: PointerButton, pos: (i32, i32), at: Instant, over_host: bool) -> PointerEvent {
+        PointerEvent::Up {
+            button,
+            pos,
+            at,
+            over_host,
+        }
+    }
+
+    #[test]
+    fn single_left_click_fires_immediately_on_release() {
+        let base = Instant::now();
+        let mut machine = GestureMachine::new(Duration::from_millis(500), DRAG_THRESHOLD_PX);
+        assert!(machine
+            .on_event(down(PointerButton::Left, (10, 10), ms(base, 0), true))
+            .is_empty());
+        // Released without moving: emitted right away, no double-click delay.
+        assert_eq!(
+            machine.on_event(up(PointerButton::Left, (11, 12), ms(base, 50), true)),
+            vec![GestureEffect::Emit("left")]
+        );
+    }
+
+    #[test]
+    fn double_click_emits_double_on_the_second_release() {
+        let base = Instant::now();
+        let mut machine = GestureMachine::new(Duration::from_millis(500), DRAG_THRESHOLD_PX);
+        machine.on_event(down(PointerButton::Left, (10, 10), ms(base, 0), true));
+        // The first click is emitted immediately.
+        assert_eq!(
+            machine.on_event(up(PointerButton::Left, (10, 10), ms(base, 40), true)),
+            vec![GestureEffect::Emit("left")]
+        );
+        // Second press inside the double-click window, near the first click.
+        let effects = machine.on_event(down(PointerButton::Left, (12, 11), ms(base, 180), true));
+        assert!(effects.is_empty());
+        assert_eq!(
+            machine.on_event(up(PointerButton::Left, (12, 11), ms(base, 220), true)),
+            vec![GestureEffect::Emit("double")]
+        );
+        // The double-click consumed the anchor: a third quick click is a single.
+        machine.on_event(down(PointerButton::Left, (12, 11), ms(base, 300), true));
+        assert_eq!(
+            machine.on_event(up(PointerButton::Left, (12, 11), ms(base, 320), true)),
+            vec![GestureEffect::Emit("left")]
+        );
+    }
+
+    #[test]
+    fn two_slow_clicks_emit_single_left_each() {
+        let base = Instant::now();
+        let mut machine = GestureMachine::new(Duration::from_millis(500), DRAG_THRESHOLD_PX);
+        machine.on_event(down(PointerButton::Left, (10, 10), ms(base, 0), true));
+        assert_eq!(
+            machine.on_event(up(PointerButton::Left, (10, 10), ms(base, 40), true)),
+            vec![GestureEffect::Emit("left")]
+        );
+        // Second press after the double-click window: another single left.
+        assert!(machine
+            .on_event(down(PointerButton::Left, (10, 10), ms(base, 800), true))
+            .is_empty());
+        assert_eq!(
+            machine.on_event(up(PointerButton::Left, (10, 10), ms(base, 840), true)),
+            vec![GestureEffect::Emit("left")]
+        );
+    }
+
+    #[test]
+    fn double_click_requires_pressing_and_releasing_near_the_first_click() {
+        let base = Instant::now();
+        let mut machine = GestureMachine::new(Duration::from_millis(500), DRAG_THRESHOLD_PX);
+        machine.on_event(down(PointerButton::Left, (10, 10), ms(base, 0), true));
+        machine.on_event(up(PointerButton::Left, (10, 10), ms(base, 40), true));
+        // Press far away within the double-click time: a separate click.
+        machine.on_event(down(PointerButton::Left, (200, 200), ms(base, 200), true));
+        assert_eq!(
+            machine.on_event(up(PointerButton::Left, (200, 200), ms(base, 220), true)),
+            vec![GestureEffect::Emit("left")]
+        );
+        // Press near but released outside the slop: a separate click too.
+        machine.on_event(down(PointerButton::Left, (200, 200), ms(base, 260), true));
+        assert_eq!(
+            machine.on_event(up(PointerButton::Left, (210, 200), ms(base, 280), true)),
+            vec![GestureEffect::Emit("left")]
+        );
+    }
+
+    #[test]
+    fn left_drag_past_threshold_starts_window_drag_and_no_click() {
+        let base = Instant::now();
+        let mut machine = GestureMachine::new(Duration::from_millis(500), DRAG_THRESHOLD_PX);
+        machine.on_event(down(PointerButton::Left, (100, 100), ms(base, 0), true));
+        // Small jitter stays a click candidate.
+        assert!(machine
+            .on_event(PointerEvent::Move { pos: (103, 102) })
+            .is_empty());
+        assert_eq!(
+            machine.on_event(PointerEvent::Move { pos: (106, 100) }),
+            vec![GestureEffect::StartDrag]
+        );
+        // Releasing after the drag does not produce a click (nor a single).
+        assert!(machine
+            .on_event(up(PointerButton::Left, (140, 100), ms(base, 900), true))
+            .is_empty());
+    }
+
+    #[test]
+    fn left_press_outside_the_host_is_ignored() {
+        let base = Instant::now();
+        let mut machine = GestureMachine::new(Duration::from_millis(500), DRAG_THRESHOLD_PX);
+        machine.on_event(down(PointerButton::Left, (10, 10), ms(base, 0), false));
+        // Moving and releasing over the host later does not start a click/drag.
+        assert!(machine
+            .on_event(PointerEvent::Move { pos: (50, 50) })
+            .is_empty());
+        assert!(machine
+            .on_event(up(PointerButton::Left, (10, 10), ms(base, 40), true))
+            .is_empty());
+    }
+
+    #[test]
+    fn other_buttons_fire_on_release_without_drag() {
+        let base = Instant::now();
+        let mut machine = GestureMachine::new(Duration::from_millis(500), DRAG_THRESHOLD_PX);
+        // Right click fires on release.
+        assert!(machine
+            .on_event(down(PointerButton::Right, (10, 10), ms(base, 0), true))
+            .is_empty());
+        assert_eq!(
+            machine.on_event(up(PointerButton::Right, (40, 10), ms(base, 30), true)),
+            vec![GestureEffect::Emit("right")]
+        );
+        // Middle / Back / Forward use their gesture ids.
+        machine.on_event(down(PointerButton::Middle, (10, 10), ms(base, 100), true));
+        assert_eq!(
+            machine.on_event(up(PointerButton::Middle, (10, 10), ms(base, 120), true)),
+            vec![GestureEffect::Emit("middle")]
+        );
+        machine.on_event(down(PointerButton::Back, (10, 10), ms(base, 200), true));
+        assert_eq!(
+            machine.on_event(up(PointerButton::Back, (10, 10), ms(base, 220), true)),
+            vec![GestureEffect::Emit("back")]
+        );
+        machine.on_event(down(PointerButton::Forward, (10, 10), ms(base, 300), true));
+        assert_eq!(
+            machine.on_event(up(PointerButton::Forward, (10, 10), ms(base, 320), true)),
+            vec![GestureEffect::Emit("forward")]
+        );
+        // Press started outside the host: no gesture on release.
+        machine.on_event(down(PointerButton::Right, (10, 10), ms(base, 400), false));
+        assert!(machine
+            .on_event(up(PointerButton::Right, (10, 10), ms(base, 420), true))
+            .is_empty());
+        // Release outside the host: no gesture either.
+        machine.on_event(down(PointerButton::Right, (10, 10), ms(base, 500), true));
+        assert!(machine
+            .on_event(up(PointerButton::Right, (900, 900), ms(base, 520), false))
+            .is_empty());
+    }
+
+    #[test]
+    fn wheel_accumulates_notches_in_both_directions() {
+        let mut wheel = WheelAccumulator::default();
+        // Partial deltas carry over until a full 120-unit notch is reached.
+        assert!(wheel.push(60).is_empty());
+        assert_eq!(wheel.push(60), vec!["wheel-up"]);
+        assert!(wheel.push(30).is_empty());
+        assert_eq!(wheel.push(90), vec!["wheel-up"]);
+        // A large delta can complete several notches at once.
+        assert_eq!(wheel.push(250), vec!["wheel-up", "wheel-up"]);
+        // Negative deltas are wheel-down; reversing drops the partial other way.
+        assert!(wheel.push(100).is_empty());
+        assert!(wheel.push(-60).is_empty());
+        assert_eq!(wheel.push(-60), vec!["wheel-down"]);
+        assert!(wheel.push(-119).is_empty());
+        // Reset forgets a partial count (used when the wheel is outside the video).
+        wheel.reset();
+        assert!(wheel.push(-119).is_empty());
+        // Reversing direction also drops the partial -119 and starts over.
+        assert_eq!(wheel.push(120), vec!["wheel-up"]);
     }
 
 }

@@ -42,6 +42,8 @@ export interface ProgressToastAction {
 
 export interface ProgressToast {
   message: string;
+  /** Optional dim second line (episode code / title) for the over-video card. */
+  meta?: string;
   actions?: ProgressToastAction[];
   durationMs?: number;
 }
@@ -56,6 +58,8 @@ export interface ProgressTrackerCallbacks {
   notify: (toast: ProgressToast) => void;
   onLibraryChanged: () => void;
   onLogEntry: (mediaItemId: number) => void;
+  /** Undo pressed on the completion toast (E5: cancels the next-episode countdown). */
+  onUndoCompletion?: () => void;
 }
 
 interface Session {
@@ -454,7 +458,7 @@ export class PlaybackTracker {
         return;
       }
       this.callbacks.onLibraryChanged();
-      this.showCompletionToast(session, params, outcome.can_undo);
+      this.showCompletionToast(session, params, outcome);
     });
   }
 
@@ -469,8 +473,12 @@ export class PlaybackTracker {
       fileId: number | null;
       durationMs: number | null;
     },
-    canUndo: boolean,
+    outcome: { can_undo: boolean; media_type: string; series_complete: boolean },
   ): void {
+    const canUndo = outcome.can_undo;
+    // "Log entry" logs the title itself, so it is offered only for a movie or
+    // when the final unwatched episode of a TV show was just completed.
+    const canLogEntry = outcome.media_type === "movie" || outcome.series_complete;
     const actions: ProgressToastAction[] = [];
     if (canUndo) {
       actions.push({
@@ -478,18 +486,36 @@ export class PlaybackTracker {
         onAction: () => this.undoCompletion(session),
       });
     }
-    actions.push({
-      label: "Log entry",
-      onAction: () => this.callbacks.onLogEntry(params.mediaItemId),
-    });
+    if (canLogEntry) {
+      actions.push({
+        label: "Log entry",
+        onAction: () => this.callbacks.onLogEntry(params.mediaItemId),
+      });
+    }
+    // Nothing meaningful to offer (already ticked regular episode): no card.
+    if (actions.length === 0) return;
+    const code =
+      params.seasonNumber > 0 && params.episodeNumber > 0
+        ? `S${String(params.seasonNumber).padStart(2, "0")}E${String(params.episodeNumber).padStart(2, "0")}`
+        : "";
+    const episodeMeta =
+      !canLogEntry && code
+        ? params.episodeTitle
+          ? `${code} · ${params.episodeTitle}`
+          : code
+        : undefined;
     this.callbacks.notify({
       message: canUndo ? "Marked as watched" : "Finished",
+      meta: episodeMeta,
       actions,
       durationMs: 8000,
     });
   }
 
   private undoCompletion(session: Session): void {
+    // Undo now only takes tracking back; it must not move or reload the player.
+    // E5: it also cancels any running next-episode countdown for this playable.
+    this.callbacks.onUndoCompletion?.();
     const restorePos = session.restorePosMs;
     this.enqueue(async () => {
       await api.undoPlaybackCompletion({

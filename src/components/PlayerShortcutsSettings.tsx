@@ -152,21 +152,18 @@ export function PlayerShortcutsSettings({ overrides, onChange }: PlayerShortcuts
   };
 
   return (
-    <div className="space-y-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5">
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex min-w-0 items-start gap-2">
-          <Keyboard
-            className="mt-0.5 h-4 w-4 shrink-0 text-[hsl(var(--muted-foreground))]"
-            strokeWidth={1.5}
-          />
-          <div className="space-y-0.5">
-            <div className="text-sm font-medium">Player Shortcuts</div>
-            <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Keys for the built-in player window. Click a key, then press the new key or
-              combination. Esc cancels while recording, Backspace resets that action. Changes
-              save automatically and reach an open player window right away.
-            </p>
-          </div>
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+            <Keyboard className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+            Player Shortcuts
+          </h2>
+          <p className="text-xs text-[hsl(var(--muted-foreground))]">
+            Keys for the built-in player window. Click a key, then press the new key or
+            combination. Esc cancels while recording, Backspace resets that action. Changes
+            save automatically and reach an open player window right away.
+          </p>
         </div>
         <Button
           type="button"
@@ -181,7 +178,7 @@ export function PlayerShortcutsSettings({ overrides, onChange }: PlayerShortcuts
         </Button>
       </div>
 
-      <ul className="divide-y divide-[hsl(var(--border))] rounded-lg border border-[hsl(var(--border))]">
+      <ul className="divide-y divide-[hsl(var(--border))] rounded-xl border border-[hsl(var(--border))]">
         {PLAYER_ACTIONS.map((action) => {
           const effective = keymap[action.id];
           const isCapturing = capturing === action.id;
@@ -280,6 +277,6 @@ export function PlayerShortcutsSettings({ overrides, onChange }: PlayerShortcuts
           </span>
         </div>
       )}
-    </div>
+    </section>
   );
 }

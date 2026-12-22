@@ -12,6 +12,7 @@ import {
   FileVideo,
   FolderOpen,
   Loader2,
+  Maximize,
   Maximize2,
   Minus,
   Minimize2,
@@ -26,7 +27,14 @@ import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "@/lib/api";
-import type { AppSettings, SubtitleOption } from "@/types";
+import type {
+  AppSettings,
+  MediaDetail,
+  SubtitleOption,
+  TmdbTvEpisode,
+  TmdbTvSeason,
+  WatchedEpisode,
+} from "@/types";
 import {
   SUBTITLE_STYLE_DEFAULTS,
   applySubtitleStyleToSettings,
@@ -51,7 +59,7 @@ import {
   screenshotFolderName,
   trackSignature,
 } from "@/lib/player/prefs";
-import { PlaybackTracker } from "@/lib/player/progress";
+import { PlaybackTracker, isCompletion } from "@/lib/player/progress";
 import {
   PLAYER_ACTIONS,
   actionForEvent,
@@ -60,6 +68,21 @@ import {
   type PlayerActionId,
   type ShortcutOverrides,
 } from "@/lib/player/shortcuts";
+import {
+  isPlayerMouseGesture,
+  resolveMouseKeymap,
+  type MouseKeymap,
+  type PlayerMouseActionId,
+} from "@/lib/player/mouse";
+import {
+  buildPlaylistRows,
+  playlistRowTarget,
+  resolveAdjacentTarget,
+  seasonNumbers,
+  type EpisodeTarget,
+  type PlaylistFile,
+  type PlaylistRow,
+} from "@/lib/player/playlist";
 import { hasOpenPicker } from "@/lib/ui/pickers";
 import {
   audioTracks,
@@ -71,16 +94,34 @@ import {
   type SubtitleTrack,
 } from "@/lib/player/tracks";
 import { parseChapters } from "@/lib/player/chapters";
-import { Toast, useToast } from "@/components/ui/toast";
+import {
+  layoutOverlayCards,
+  type OverlayCardSpec,
+} from "@/lib/player/overlayCards";
+import { useToast } from "@/components/ui/toast";
 import ChapterMenu from "./ChapterMenu";
 import ControlBar from "./ControlBar";
+import type { ChromeFooterState } from "./PlayerChromeOverlay";
+import NextEpisodeCard, { episodeCode } from "./NextEpisodeCard";
 import PlaybackPanel from "./PlaybackPanel";
-import PlayerSidePanel from "./PlayerSidePanel";
-import ShortcutSheet from "./ShortcutSheet";
+import PlaylistPanel from "./PlaylistPanel";
+import ShortcutsPanel from "./ShortcutsPanel";
 import SubtitleMenu from "./SubtitleMenu";
 
-/** The docked side panels / full-stage panels (D3, D5) share one open slot. */
-type PlayerPanel = "subtitles" | "playback" | "chapters" | "shortcuts" | null;
+/** Every player panel is its own docked panel and shares one open slot (D3, D5, E3, E4). */
+type PlayerPanel =
+  | "subtitles"
+  | "playback"
+  | "chapters"
+  | "playlist"
+  | "shortcuts"
+  | null;
+
+/** Keyboard actions plus the mouse-only action catalog (E1). */
+type RunnerAction = PlayerActionId | PlayerMouseActionId;
+
+/** Default seconds before auto-advancing to the next episode (E5). */
+const NEXT_EPISODE_COUNTDOWN_SECONDS = 10;
 
 const VIDEO_EXTENSIONS = ["mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "wmv", "flv"];
 const SUBTITLE_EXTENSIONS = ["srt", "ass", "ssa", "vtt", "sub"];
@@ -90,6 +131,31 @@ const SEEK_HOLD_MS = 450;
 const NOTICE_MS = 2500;
 /** How long an OSD toast (volume / speed / delay / seek jump) stays on screen. */
 const OSD_MS = 1800;
+/** mpv `osd-overlay` id and ASS coordinate space for OSD toasts over the video. */
+const OSD_OVERLAY_ID = 1;
+const OSD_OVERLAY_RES_X = 1280;
+const OSD_OVERLAY_RES_Y = 720;
+/**
+ * Second `osd-overlay` id for the bottom-right overlay cards (completion
+ * toast + next-episode countdown, Round 4). Drawn in the stage's physical
+ * pixel space via `layoutOverlayCards`, with hit regions reported to Rust.
+ */
+const CARDS_OVERLAY_ID = 2;
+
+/** Escapes text for an ASS event line (mirrors mpv's `escape-ass`). */
+function escapeAssText(text: string): string {
+  return text.replace(/\r?\n/g, "\\N").replace(/\{/g, "\\{");
+}
+
+/**
+ * Compact top-left OSD toast over the video (D3), matching the earlier pill
+ * style: small white text on a subtle dark box. mpv draws the box
+ * (`--osd-border-style=opaque-box`), `\bord` is its padding and `\3c`/`\3a`
+ * its fill. Coordinates use the 1280×720 overlay space.
+ */
+function osdOverlayEvent(text: string): string {
+  return `{\\an7\\pos(16,14)\\fs13\\bord6\\shad0\\1c&HFFFFFF&\\3c&H1F1E1E&\\3a&H28&}${escapeAssText(text)}`;
+}
 /** Mini player (D4): how long the hover bar stays up after pointer activity. */
 const MINI_BAR_HIDE_MS = 2500;
 /** Debounce for saving the volume preference (speed / fullscreen save at once). */
@@ -185,6 +251,10 @@ const iconButton =
  */
 export default function PlayerWindow() {
   const stageRef = useRef<HTMLDivElement | null>(null);
+  /** Stage size in physical pixels (the mpv host size), reported by `reportRect`. */
+  const [stagePx, setStagePx] = useState<[number, number] | null>(null);
+  /** Overlay button id -> action map for clicks reported by Rust. */
+  const overlayActionsRef = useRef<Map<string, () => void>>(new Map());
   const [status, setStatus] = useState<"attaching" | "ready" | "error">("attaching");
   const [attachError, setAttachError] = useState<string | null>(null);
   const [attachAttempt, setAttachAttempt] = useState(0);
@@ -194,25 +264,30 @@ export default function PlayerWindow() {
   const [uiError, setUiError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [chromeHidden, setChromeHidden] = useState(false);
+  // Round 5: fullscreen hover zone under the pointer (top strip = header,
+  // bottom strip = footer, elsewhere = none). The matching bar is shown in a
+  // transparent overlay window above the video host; the stage never moves.
+  const [chromeZone, setChromeZone] = useState<"header" | "footer" | null>(null);
+  const [chromeReadyTick, setChromeReadyTick] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  // Subtitles / playback (audio, speed, seek) / chapters are docked side
-  // panels; shortcuts is the full-stage cheat-sheet. Only one panel is open
-  // at a time (D3); subtitles and playback share one tabbed shell (D5).
+  // Subtitles, playback (audio, speed, seek, screenshots), playlist, chapters
+  // and shortcuts are each their own docked panel (D5, E3, E4). Only one
+  // panel is open at a time (D3).
   const [panel, setPanel] = useState<PlayerPanel>(null);
   const subMenuOpen = panel === "subtitles";
   const playbackOpen = panel === "playback";
+  const playlistOpen = panel === "playlist";
+  const shortcutsOpen = panel === "shortcuts";
   const chaptersOpen = panel === "chapters";
-  const sheetOpen = panel === "shortcuts";
-  const sidePanelOpen = subMenuOpen || playbackOpen || chaptersOpen;
+  const sidePanelOpen =
+    subMenuOpen || playbackOpen || playlistOpen || shortcutsOpen || chaptersOpen;
   const togglePanel = useCallback((next: Exclude<PlayerPanel, null>) => {
     setPanel((current) => (current === next ? null : next));
   }, []);
-  // OSD toast (D3): short message shown in the header strip (layout B has no
-  // DOM over the video). `id` re-keys the pill so a repeated value animates.
-  const [osd, setOsd] = useState<{ text: string; id: number } | null>(null);
+  // OSD toast (D3): drawn by mpv's `osd-overlay` on top of the native video,
+  // so it never takes layout space from the stage. The timer removes it.
   const osdTimerRef = useRef<number | null>(null);
-  const osdIdRef = useRef(0);
   const [notice, setNotice] = useState<string | null>(null);
   // Mini player (D4): a small always-on-top mode of this same window (same
   // mpv session, so playback never hiccups). The header and footer give way
@@ -220,6 +295,9 @@ export default function PlayerWindow() {
   const [mini, setMini] = useState(false);
   const miniRef = useRef(false);
   miniRef.current = mini;
+  const isFullscreenRef = useRef(false);
+  isFullscreenRef.current = isFullscreen;
+  const toggleFullscreenRef = useRef<() => Promise<void>>(async () => {});
   const [miniBarHidden, setMiniBarHidden] = useState(false);
   const miniBarHideTimerRef = useRef<number | null>(null);
   const miniCanHideRef = useRef(false);
@@ -294,8 +372,39 @@ export default function PlayerWindow() {
   const keymap = useMemo(() => resolveKeymap(shortcutOverrides), [shortcutOverrides]);
   const keymapRef = useRef(keymap);
   keymapRef.current = keymap;
-  /** Runs a matched shortcut action; assigned after the playback handlers exist. */
-  const runShortcutRef = useRef<(action: PlayerActionId) => void>(() => {});
+  /** Mouse & wheel mapping (E1) from settings; defaults come from mouse.ts. */
+  const [mouseKeymap, setMouseKeymap] = useState<MouseKeymap>(() => resolveMouseKeymap());
+  const mouseKeymapRef = useRef(mouseKeymap);
+  mouseKeymapRef.current = mouseKeymap;
+  /** Runs a matched key / mouse action; assigned after the playback handlers exist. */
+  const runShortcutRef = useRef<(action: RunnerAction) => void>(() => {});
+  /** Dispatching a mouse gesture from the Rust watcher (E1). */
+  const runMouseGestureRef = useRef<(gesture: string) => void>(() => {});
+  // E4: playlist data for the tracked TV episode being played.
+  const [playlistDetail, setPlaylistDetail] = useState<MediaDetail | null>(null);
+  const [playlistWatched, setPlaylistWatched] = useState<WatchedEpisode[]>([]);
+  const [playlistSeasons, setPlaylistSeasons] = useState<TmdbTvSeason[]>([]);
+  const [playlistSeason, setPlaylistSeason] = useState<number | null>(null);
+  const [episodeCache, setEpisodeCache] = useState<{
+    tmdbId: number;
+    seasons: Record<number, TmdbTvEpisode[]>;
+  }>({ tmdbId: 0, seasons: {} });
+  const episodeCacheRef = useRef(episodeCache);
+  episodeCacheRef.current = episodeCache;
+  /** Bumped when the library changes so playlist data refreshes. */
+  const [libraryTick, setLibraryTick] = useState(0);
+  // E5: end-of-episode countdown. `key` identifies the playable it belongs to.
+  const [countdown, setCountdown] = useState<{
+    key: string;
+    target: EpisodeTarget;
+    remaining: number;
+  } | null>(null);
+  const countdownRef = useRef(countdown);
+  countdownRef.current = countdown;
+  /** Playable key whose auto-advance was cancelled (Cancel / Esc / Undo). */
+  const advanceSuppressedRef = useRef<string | null>(null);
+  /** Stable hook the tracker's Undo action calls to stop the countdown. */
+  const cancelAutoAdvanceRef = useRef<() => void>(() => {});
   const appWindow = useMemo(() => getCurrentWindow(), []);
 
   /**
@@ -306,17 +415,19 @@ export default function PlayerWindow() {
   const refreshSubtitleStyle = useCallback(async () => {
     try {
       const settings = await api.getSettings();
-      // Shortcuts are edited in the main window only, so they can always be
-      // refreshed from the latest settings (D1).
+      // Shortcuts and mouse bindings are edited in the main window only, so
+      // they can always be refreshed from the latest settings (D1, E1).
       setShortcutOverrides(settings.player_shortcuts ?? {});
+      setMouseKeymap(resolveMouseKeymap(settings.player_mouse_buttons));
       if (styleSaveTimerRef.current !== null) {
         // A style change from this panel is still waiting to be saved: keep
-        // its style fields, but carry the newer shortcut overrides along so
-        // the pending save does not write stale shortcuts back.
+        // its style fields, but carry the newer shortcut / mouse overrides
+        // along so the pending save does not write stale bindings back.
         if (subSettingsRef.current) {
           subSettingsRef.current = {
             ...subSettingsRef.current,
             player_shortcuts: settings.player_shortcuts ?? {},
+            player_mouse_buttons: settings.player_mouse_buttons ?? {},
           };
         }
         return;
@@ -342,6 +453,30 @@ export default function PlayerWindow() {
   const showChrome = !chromeHidden;
   /** True while the mini player's hover bar takes up the bottom 36 px. */
   const miniBarShown = !mini || !miniBarHidden;
+  // Rust keeps the display title of the current source (caller-supplied for
+  // streams, derived from the path otherwise) and it survives EOF / errors.
+  const title =
+    snap?.title?.trim() || (currentPath ? fileName(currentPath) : "Watchflow Player");
+  const titleRef = useRef("");
+  titleRef.current = title;
+  // Round 5: in fullscreen the header / footer cannot be DOM over the native
+  // video host (Layout B), so they live in two transparent overlay windows
+  // shown one at a time from the hover zones. A docked panel falls back to the
+  // normal docked layout with DOM chrome.
+  const fullscreenOverlay =
+    isFullscreen &&
+    !mini &&
+    status === "ready" &&
+    !errorMessage &&
+    hasFile &&
+    !!snap &&
+    panel === null;
+  const fullscreenOverlayRef = useRef(false);
+  fullscreenOverlayRef.current = fullscreenOverlay;
+  // Completion toast + next-episode countdown are drawn by mpv over the video
+  // at the bottom-right (Round 4), exactly like OSD toasts: they never use a
+  // DOM strip and never shift the stage. The mini player keeps its DOM
+  // countdown in the hover bar because the video host does not cover it.
   const subtitleTracksList = useMemo(() => subtitleTracks(snap?.trackList), [snap?.trackList]);
   const subtitleTracksRef = useRef<SubtitleTrack[]>(subtitleTracksList);
   subtitleTracksRef.current = subtitleTracksList;
@@ -349,13 +484,14 @@ export default function PlayerWindow() {
   const audioTracksRef = useRef<AudioTrack[]>(audioTracksList);
   audioTracksRef.current = audioTracksList;
   const chaptersList = useMemo(() => parseChapters(snap?.chapterList), [snap?.chapterList]);
+  const chaptersListRef = useRef(chaptersList);
+  chaptersListRef.current = chaptersList;
   // Layout B: DOM panels cannot draw over the native host, so the host is
   // parked off-screen whenever the stage shows DOM content instead (empty
-  // state, error panel, shortcut cheat-sheet) or does not exist yet. The
-  // subtitle / audio / chapter panels are docked side panels: the stage
-  // shrinks beside them so the video stays visible while they are open.
-  const hideHost =
-    status !== "ready" || !!errorMessage || !hasFile || (sheetOpen && !mini);
+  // state, error panel) or does not exist yet. Every player panel (subtitles,
+  // playback, playlist, shortcuts, chapters) is docked: the stage shrinks
+  // beside it so the video stays visible and keeps playing while it is open.
+  const hideHost = status !== "ready" || !!errorMessage || !hasFile;
   const hideHostRef = useRef(hideHost);
   hideHostRef.current = hideHost;
 
@@ -365,7 +501,14 @@ export default function PlayerWindow() {
       return;
     }
     const rect = readStageRect(stageRef.current);
-    if (rect) playerApi.setVideoRect(...rect).catch(() => {});
+    if (rect) {
+      playerApi.setVideoRect(...rect).catch(() => {});
+      // Stage physical size drives the bottom-right overlay card layout and
+      // its hit regions (Round 4).
+      setStagePx((prev) =>
+        prev && prev[0] === rect[2] && prev[1] === rect[3] ? prev : [rect[2], rect[3]],
+      );
+    }
   }, []);
 
   // ----- Screenshot timestamp seek (D8) -------------------------------------
@@ -434,8 +577,7 @@ export default function PlayerWindow() {
   // Keep the video rectangle in sync with the stage. The stage element only
   // exists while a file is loaded and there is no error panel, so it is
   // observed whenever it is (re)mounted.
-  const stageVisible =
-    status === "ready" && !errorMessage && hasFile && (mini || !sheetOpen);
+  const stageVisible = status === "ready" && !errorMessage && hasFile;
   useEffect(() => {
     if (status !== "ready") return;
     reportRect();
@@ -610,7 +752,9 @@ export default function PlayerWindow() {
     [],
   );
 
-  // Close any open panel when the stage it covers is needed again.
+  // Close any open panel when the stage it covers is needed again. The
+  // playlist tab also closes when the loaded file stops being a tracked TV
+  // episode (E4).
   useEffect(() => {
     if (panel !== null && (status !== "ready" || !!errorMessage || !hasFile || isEnded)) {
       setPanel(null);
@@ -657,8 +801,9 @@ export default function PlayerWindow() {
     !dragging &&
     !dragOver &&
     panel === null &&
-    !osd &&
-    !toast;
+    !toast &&
+    !countdown &&
+    !fullscreenOverlay;
 
   // Mini player (D4): the hover bar may hide itself only while playback is
   // actually running and nothing needs it (panel, toast, source change).
@@ -673,7 +818,8 @@ export default function PlayerWindow() {
     !snap.error &&
     !loadingFile &&
     panel === null &&
-    !toast;
+    !toast &&
+    !countdown;
   miniCanHideRef.current = miniCanHide;
 
   const clearHideTimer = useCallback(() => {
@@ -816,20 +962,66 @@ export default function PlayerWindow() {
 
   // Layout B: once the chrome hides, the host covers the webview and React sees
   // no mouse events over the video — Rust reports cursor movement instead.
+  // Round 5: the same payload carries the pointer position relative to the
+  // player window (physical px) for the fullscreen header / footer hover zones.
   useEffect(() => {
     let disposed = false;
-    let unlisten: UnlistenFn | undefined;
-    listen("player://pointer-active", () => wake())
-      .then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
-      })
-      .catch(() => {});
+    const cleanups: UnlistenFn[] = [];
+    const track = (promise: Promise<UnlistenFn>) => {
+      promise
+        .then((fn) => {
+          if (disposed) fn();
+          else cleanups.push(fn);
+        })
+        .catch(() => {});
+    };
+    track(
+      listen<{ x?: number; y?: number; width?: number; height?: number }>(
+        "player://pointer-active",
+        (event) => {
+          wake();
+          if (!fullscreenOverlayRef.current) return;
+          const p = event.payload;
+          if (
+            !p ||
+            typeof p.y !== "number" ||
+            typeof p.width !== "number" ||
+            typeof p.height !== "number" ||
+            p.width <= 0 ||
+            p.height <= 0
+          ) {
+            return;
+          }
+          const dpr = window.devicePixelRatio || 1;
+          const zone: "header" | "footer" | null =
+            p.y < 48 * dpr ? "header" : p.y > p.height - 72 * dpr ? "footer" : null;
+          setChromeZone((prev) => (prev === zone ? prev : zone));
+        },
+      ),
+    );
+    track(
+      listen("player://pointer-left", () => {
+        setChromeZone(null);
+      }),
+    );
+    // A chrome overlay webview that just loaded asks for the current state.
+    track(
+      listen<{ role?: string }>("player://chrome-ready", () => {
+        setChromeReadyTick((t) => t + 1);
+      }),
+    );
     return () => {
       disposed = true;
-      unlisten?.();
+      cleanups.forEach((fn) => fn());
     };
   }, [wake]);
+
+  // Round 5: create the hidden fullscreen chrome windows once the player is
+  // ready so entering fullscreen can show them without a blank flash.
+  useEffect(() => {
+    if (status !== "ready") return;
+    void playerApi.prepareChrome().catch(() => {});
+  }, [status]);
 
   // ----- Playback actions ---------------------------------------------------
   const runCommand = useCallback(async (command: unknown[]) => {
@@ -965,6 +1157,8 @@ export default function PlayerWindow() {
       setUiError(null);
       setCurrentPath(path);
       setPanel(null);
+      // E5: any manual load stops a running countdown.
+      setCountdown(null);
       setPendingSeek(null);
       subsAddedForRef.current = null;
       subsGenRef.current += 1;
@@ -1093,27 +1287,63 @@ export default function PlayerWindow() {
     },
     [wake],
   );
-  /** Shows an OSD toast in the header strip (D3) and keeps the chrome awake for it. */
+  /**
+   * Shows an OSD toast over the video (D3) via mpv's `osd-overlay`. It never
+   * wakes or moves the chrome or the stage, and removes itself after OSD_MS.
+   */
   const showOsd = useCallback(
     (text: string) => {
-      osdIdRef.current += 1;
-      setOsd({ text, id: osdIdRef.current });
       if (osdTimerRef.current !== null) window.clearTimeout(osdTimerRef.current);
+      void runCommandQuiet(
+        playerCommands.osdOverlay(
+          OSD_OVERLAY_ID,
+          osdOverlayEvent(text),
+          OSD_OVERLAY_RES_X,
+          OSD_OVERLAY_RES_Y,
+        ),
+      );
       osdTimerRef.current = window.setTimeout(() => {
         osdTimerRef.current = null;
-        setOsd(null);
+        void runCommandQuiet(
+          playerCommands.clearOsdOverlay(
+            OSD_OVERLAY_ID,
+            OSD_OVERLAY_RES_X,
+            OSD_OVERLAY_RES_Y,
+          ),
+        );
       }, OSD_MS);
-      wake();
     },
-    [wake],
+    [runCommandQuiet],
   );
   useEffect(
     () => () => {
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
-      if (osdTimerRef.current !== null) window.clearTimeout(osdTimerRef.current);
+      if (osdTimerRef.current !== null) {
+        window.clearTimeout(osdTimerRef.current);
+        void playerApi
+          .command(
+            playerCommands.clearOsdOverlay(
+              OSD_OVERLAY_ID,
+              OSD_OVERLAY_RES_X,
+              OSD_OVERLAY_RES_Y,
+            ),
+          )
+          .catch(() => {});
+      }
       if (miniBarHideTimerRef.current !== null) {
         window.clearTimeout(miniBarHideTimerRef.current);
       }
+      // Clear the bottom-right overlay cards (id 2) and their hit regions.
+      void playerApi.setOverlayRegions([]).catch(() => {});
+      void playerApi
+        .command(
+          playerCommands.clearOsdOverlay(
+            CARDS_OVERLAY_ID,
+            OSD_OVERLAY_RES_X,
+            OSD_OVERLAY_RES_Y,
+          ),
+        )
+        .catch(() => {});
     },
     [],
   );
@@ -1143,7 +1373,9 @@ export default function PlayerWindow() {
     (choice: SubtitleChoice, tracks: SubtitleTrack[]) => {
       setSnap((prev) => (prev ? { ...prev, sid: choice === "no" ? null : choice } : prev));
       void runCommandQuiet(playerCommands.selectSubtitle(choice));
-      showNotice(subtitleChoiceLabel(tracks, choice));
+      const label = subtitleChoiceLabel(tracks, choice);
+      showNotice(label);
+      showOsd(`Subtitles: ${label}`);
       const current = snapRef.current;
       if (!current) return;
       const value =
@@ -1154,7 +1386,7 @@ export default function PlayerWindow() {
           .catch(() => {});
       }
     },
-    [runCommandQuiet, showNotice],
+    [runCommandQuiet, showNotice, showOsd],
   );
 
   // The menu is a side panel (the video stays visible), so choosing a track
@@ -1458,12 +1690,13 @@ export default function PlayerWindow() {
     };
   }, [handleDroppedPaths, setDragSource]);
 
-  // Keyboard (D1/D3): shortcuts come from the keymap in `shortcuts.ts` with
-  // the user's overrides from settings; `C` cycles subtitles and `V` opens the
-  // audio menu by default; F1 or `?` (Shift+Slash) toggles the cheat-sheet;
-  // Esc closes whichever panel is open (sub-menu views handle Esc themselves
-  // in the capture phase). Ignored while typing in a field, while a picker
-  // popover is open, and for non-repeatable actions on key repeat.
+  // Keyboard (D1/D3/E3/E5): shortcuts come from the keymap in `shortcuts.ts`
+  // with the user's overrides from settings; `C` cycles subtitles and `V`
+  // opens the Playback panel by default; F1 or `?` (Shift+Slash) toggles the
+  // Shortcuts panel; N / Shift+N jump between episodes on disk; Esc closes the
+  // countdown and whichever panel is open (sub-menu views handle Esc
+  // themselves in the capture phase). Ignored while typing in a field, while
+  // a picker popover is open, and for non-repeatable actions on key repeat.
   useEffect(() => {
     if (status !== "ready") return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1471,9 +1704,22 @@ export default function PlayerWindow() {
       if (isTypingTarget(event.target)) return;
       if (event.key === "Escape") {
         if (hasOpenPicker()) return;
+        if (countdownRef.current) {
+          // E5: Esc cancels the next-episode countdown (and suppresses it for
+          // this playable) before closing an open panel or leaving fullscreen.
+          event.preventDefault();
+          cancelAutoAdvanceRef.current();
+          return;
+        }
         if (panel !== null) {
           event.preventDefault();
           setPanel(null);
+          return;
+        }
+        if (isFullscreenRef.current) {
+          // Round 5: Esc leaves fullscreen when nothing else wants it.
+          event.preventDefault();
+          void toggleFullscreenRef.current();
         }
         return;
       }
@@ -1516,7 +1762,15 @@ export default function PlayerWindow() {
       seekTo: (ms) => performSeek(ms, false),
       reload: () => reloadCurrent(true),
       restart: () => stopAtZero(),
-      notify: (t) => showToast(t),
+      notify: (t) =>
+        showToast({
+          ...t,
+          meta:
+            t.meta ??
+            (t.actions?.some((action) => action.label === "Log entry")
+              ? titleRef.current || undefined
+              : undefined),
+        }),
       onLibraryChanged: () => {
         void emit("player://library-changed").catch(() => {});
       },
@@ -1524,6 +1778,7 @@ export default function PlayerWindow() {
         void emit("player://log-entry", { mediaItemId }).catch(() => {});
         void api.focusMainWindow().catch(() => {});
       },
+      onUndoCompletion: () => cancelAutoAdvanceRef.current(),
     });
   }
 
@@ -1550,13 +1805,18 @@ export default function PlayerWindow() {
       // mpv went idle after the end of the file: replay it from the start
       // (keeping the title, which may be a caller-supplied name for a stream,
       // and the playback context so the replay is tracked as a rewatch).
-      if (currentPath) void loadPath(currentPath, snap.title, snap.playback);
+      if (currentPath) {
+        showOsd("Play");
+        void loadPath(currentPath, snap.title, snap.playback);
+      }
       return;
     }
     const nextPaused = !snap.paused;
     setSnap((prev) => (prev ? { ...prev, paused: nextPaused } : prev));
     void runCommand(playerCommands.setPaused(nextPaused));
-  }, [snap, currentPath, loadPath, runCommand]);
+    // E2: action feedback for every entry point (button, key, mouse).
+    showOsd(nextPaused ? "Pause" : "Play");
+  }, [snap, currentPath, loadPath, runCommand, showOsd]);
 
   const handleSeek = useCallback(
     (ms: number) => performSeek(ms, true),
@@ -1572,7 +1832,7 @@ export default function PlayerWindow() {
       const hold = seekHoldRef.current;
       const base = hold && Date.now() < hold.until ? hold.posMs : current.positionMs;
       performSeek(base + seconds * 1000, true);
-      // Whole-minute jumps (the Playback tab's ±1 min buttons) read "+1 min";
+      // Whole-minute jumps (the Playback panel's ±1 min buttons) read "+1 min";
       // everything else stays in seconds.
       const abs = Math.abs(seconds);
       const magnitude = abs >= 60 && abs % 60 === 0 ? `${abs / 60} min` : `${abs} s`;
@@ -1689,12 +1949,14 @@ export default function PlayerWindow() {
       const next = !(await appWindow.isFullscreen());
       await appWindow.setFullscreen(next);
       setIsFullscreen(next);
+      // Round 5: the OSD reflects what just happened (entering vs leaving).
+      showOsd(next ? "Fullscreen" : "Windowed");
       // Remembered across sessions (D4) — only explicit toggles are saved.
       savePrefs({ fullscreen: next }, true);
     } catch (err) {
       setUiError(String(err));
     }
-  }, [appWindow, savePrefs, setMiniMode]);
+  }, [appWindow, savePrefs, setMiniMode, showOsd]);
 
   /**
    * Saves the bookmark before closing, but never lets a stalled progress write
@@ -1762,6 +2024,562 @@ export default function PlayerWindow() {
     }
   }, [currentPath, snap?.path]);
 
+  // ----- Playlist (E4) & next/previous targets (E5) --------------------------
+  const playbackCtx = snap?.playback ?? null;
+  const playlistMediaId = playbackCtx?.mediaItemId ?? null;
+  const playlistCurrentSeason = playbackCtx?.season ?? null;
+  const playlistCurrentEpisode = playbackCtx?.episode ?? null;
+  /** Identifies the tracked playable (null for untracked files and movies). */
+  const currentPlaybackKey =
+    playlistMediaId != null &&
+    playlistCurrentSeason != null &&
+    playlistCurrentEpisode != null &&
+    playlistCurrentEpisode > 0
+      ? `${playlistMediaId}:${playlistCurrentSeason}:${playlistCurrentEpisode}`
+      : null;
+  const playlistDetailForCurrent = useMemo(
+    () =>
+      playlistDetail && playlistMediaId != null && playlistDetail.item.id === playlistMediaId
+        ? playlistDetail
+        : null,
+    [playlistDetail, playlistMediaId],
+  );
+  const playlistTmdbId = playlistDetailForCurrent?.item.tmdb_id ?? null;
+  const playlistIsTv = playlistDetailForCurrent?.item.media_type === "tv";
+  /** The Playlist panel exists only for tracked TV episodes. */
+  const hasPlaylist = currentPlaybackKey !== null && playlistIsTv;
+  const hasPlaylistRef = useRef(hasPlaylist);
+  hasPlaylistRef.current = hasPlaylist;
+  const playlistFiles = useMemo<PlaylistFile[]>(
+    () =>
+      (playlistDetailForCurrent?.files ?? []).map((file) => ({
+        id: file.id,
+        file_path: file.file_path,
+        season: file.season,
+        episode: file.episode,
+        episode_title: file.episode_title,
+        duration_secs: file.duration_secs,
+        watched: file.watched,
+      })),
+    [playlistDetailForCurrent],
+  );
+  const playlistSeasonValue = playlistSeason ?? playlistCurrentSeason ?? 1;
+
+  // Load the show's detail, watched ticks and TMDB seasons once per playable
+  // and refresh them whenever the library changes.
+  useEffect(() => {
+    if (status !== "ready") return;
+    if (
+      playlistMediaId == null ||
+      playlistCurrentSeason == null ||
+      playlistCurrentEpisode == null ||
+      playlistCurrentEpisode <= 0
+    ) {
+      setPlaylistDetail(null);
+      setPlaylistWatched([]);
+      setPlaylistSeasons([]);
+      return;
+    }
+    let cancelled = false;
+    let unlisten: UnlistenFn | undefined;
+    const load = async () => {
+      try {
+        const [detail, watched] = await Promise.all([
+          api.getMediaDetail(playlistMediaId),
+          api.getWatchedEpisodes(playlistMediaId),
+        ]);
+        if (cancelled) return;
+        setPlaylistDetail(detail);
+        setPlaylistWatched(Array.isArray(watched) ? watched : []);
+        const tmdbId = detail.item.tmdb_id;
+        if (tmdbId != null && detail.item.media_type === "tv") {
+          try {
+            const seasons = await api.getTmdbTvSeasons(tmdbId);
+            if (!cancelled) setPlaylistSeasons(seasons);
+          } catch {
+            if (!cancelled) setPlaylistSeasons([]);
+          }
+        } else {
+          setPlaylistSeasons([]);
+        }
+      } catch {
+        // Keep whatever we already have; the playlist falls back to local files.
+      }
+    };
+    void load();
+    listen("player://library-changed", () => {
+      if (cancelled) return;
+      setLibraryTick((tick) => tick + 1);
+      void load();
+    })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [status, playlistMediaId, playlistCurrentSeason, playlistCurrentEpisode]);
+
+  // The season select starts on the playing episode's season.
+  useEffect(() => {
+    setPlaylistSeason(playlistCurrentSeason);
+  }, [playlistMediaId, playlistCurrentSeason]);
+
+  // Fetch TMDB episodes for the playing season and the selected season.
+  useEffect(() => {
+    if (status !== "ready" || playlistTmdbId == null || !playlistIsTv) return;
+    const wanted: number[] = [];
+    if (playlistCurrentSeason != null) wanted.push(playlistCurrentSeason);
+    if (playlistSeasonValue != null && !wanted.includes(playlistSeasonValue)) {
+      wanted.push(playlistSeasonValue);
+    }
+    if (wanted.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      for (const season of wanted) {
+        let episodes: TmdbTvEpisode[] = [];
+        try {
+          episodes = await api.getTmdbTvSeasonEpisodes(playlistTmdbId, season);
+        } catch {
+          // TMDB unavailable: an empty list makes buildPlaylistRows use local files.
+        }
+        if (cancelled) return;
+        setEpisodeCache((prev) => {
+          const base =
+            prev.tmdbId === playlistTmdbId ? prev : { tmdbId: playlistTmdbId, seasons: {} };
+          return { tmdbId: playlistTmdbId, seasons: { ...base.seasons, [season]: episodes } };
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [status, playlistTmdbId, playlistIsTv, playlistCurrentSeason, playlistSeasonValue, libraryTick]);
+
+  const cachedEpisodes =
+    playlistTmdbId != null && episodeCache.tmdbId === playlistTmdbId ? episodeCache.seasons : {};
+  const currentSeasonEpisodes =
+    playlistCurrentSeason != null ? (cachedEpisodes[playlistCurrentSeason] ?? null) : null;
+  const selectedSeasonEpisodes = cachedEpisodes[playlistSeasonValue] ?? null;
+  const playlistLoading =
+    hasPlaylist &&
+    playlistTmdbId != null &&
+    selectedSeasonEpisodes === undefined;
+
+  const currentSeasonRows = useMemo(
+    () =>
+      buildPlaylistRows(
+        currentSeasonEpisodes,
+        playlistFiles,
+        playlistWatched,
+        playlistCurrentSeason != null && playlistCurrentEpisode != null
+          ? { season: playlistCurrentSeason, episode: playlistCurrentEpisode }
+          : null,
+        playlistCurrentSeason,
+      ),
+    [
+      currentSeasonEpisodes,
+      playlistFiles,
+      playlistWatched,
+      playlistCurrentSeason,
+      playlistCurrentEpisode,
+    ],
+  );
+  const playlistRows = useMemo(
+    () =>
+      buildPlaylistRows(
+        selectedSeasonEpisodes,
+        playlistFiles,
+        playlistWatched,
+        playlistCurrentSeason != null && playlistCurrentEpisode != null
+          ? { season: playlistCurrentSeason, episode: playlistCurrentEpisode }
+          : null,
+        playlistSeasonValue,
+      ),
+    [
+      selectedSeasonEpisodes,
+      playlistFiles,
+      playlistWatched,
+      playlistCurrentSeason,
+      playlistCurrentEpisode,
+      playlistSeasonValue,
+    ],
+  );
+  const playlistSeasonList = useMemo(
+    () => seasonNumbers(playlistSeasons, playlistFiles, playlistCurrentSeason),
+    [playlistSeasons, playlistFiles, playlistCurrentSeason],
+  );
+  const nextEpisodeTarget = useMemo(
+    () =>
+      hasPlaylist
+        ? resolveAdjacentTarget(
+            { season: playlistCurrentSeason, episode: playlistCurrentEpisode },
+            currentSeasonRows,
+            playlistFiles,
+            "next",
+          )
+        : null,
+    [
+      hasPlaylist,
+      playlistCurrentSeason,
+      playlistCurrentEpisode,
+      currentSeasonRows,
+      playlistFiles,
+    ],
+  );
+  const prevEpisodeTarget = useMemo(
+    () =>
+      hasPlaylist
+        ? resolveAdjacentTarget(
+            { season: playlistCurrentSeason, episode: playlistCurrentEpisode },
+            currentSeasonRows,
+            playlistFiles,
+            "prev",
+          )
+        : null,
+    [
+      hasPlaylist,
+      playlistCurrentSeason,
+      playlistCurrentEpisode,
+      currentSeasonRows,
+      playlistFiles,
+    ],
+  );
+
+  // Close the Playlist panel if the loaded file stops being a tracked TV episode.
+  useEffect(() => {
+    if (panel === "playlist" && !hasPlaylist) setPanel(null);
+  }, [panel, hasPlaylist]);
+
+  /** Loads an episode target into the same window (E4/E5). Returns false if it has no file. */
+  const loadEpisodeTarget = useCallback(
+    (target: EpisodeTarget, osdText?: string): boolean => {
+      const ctx = snapRef.current?.playback;
+      const item = playlistDetailForCurrent?.item ?? null;
+      if (!target.filePath || !ctx || ctx.mediaItemId == null || !item) return false;
+      const nextCtx: PlaybackContext = {
+        mediaItemId: ctx.mediaItemId,
+        season: target.season,
+        episode: target.episode,
+        fileId: target.fileId ?? null,
+        episodeTitle: target.episodeTitle ?? target.name,
+        runtime: target.runtime,
+        filePath: null,
+      };
+      if (osdText) showOsd(osdText);
+      void trackerRef.current?.flush();
+      void loadPath(target.filePath, item.title, nextCtx, false);
+      return true;
+    },
+    [playlistDetailForCurrent, loadPath, showOsd],
+  );
+
+  const handleSelectPlaylistRow = useCallback(
+    (row: PlaylistRow) => {
+      if (row.current || !row.downloaded) return;
+      loadEpisodeTarget(
+        playlistRowTarget(row),
+        `Episode · ${episodeCode(row.season, row.episode)}`,
+      );
+    },
+    [loadEpisodeTarget],
+  );
+
+  const handleFindEpisodeDownload = useCallback(
+    (season: number, episode: number) => {
+      const mediaItemId = snapRef.current?.playback?.mediaItemId ?? playlistMediaId;
+      if (mediaItemId == null) return;
+      void emit("player://open-episode-download", {
+        mediaItemId,
+        season,
+        episode,
+      }).catch(() => {});
+    },
+    [playlistMediaId],
+  );
+
+  const handleNextEpisode = useCallback(() => {
+    if (!nextEpisodeTarget || !nextEpisodeTarget.filePath) {
+      showOsd("No next episode on disk");
+      return;
+    }
+    loadEpisodeTarget(
+      nextEpisodeTarget,
+      `Next episode · ${episodeCode(nextEpisodeTarget.season, nextEpisodeTarget.episode)}`,
+    );
+  }, [nextEpisodeTarget, loadEpisodeTarget, showOsd]);
+
+  const handlePrevEpisode = useCallback(() => {
+    if (!prevEpisodeTarget || !prevEpisodeTarget.filePath) {
+      showOsd("No previous episode on disk");
+      return;
+    }
+    loadEpisodeTarget(
+      prevEpisodeTarget,
+      `Previous episode · ${episodeCode(prevEpisodeTarget.season, prevEpisodeTarget.episode)}`,
+    );
+  }, [prevEpisodeTarget, loadEpisodeTarget, showOsd]);
+
+  /** Cancels a running countdown and suppresses auto-advance for this playable. */
+  cancelAutoAdvanceRef.current = () => {
+    if (currentPlaybackKey) advanceSuppressedRef.current = currentPlaybackKey;
+    setCountdown(null);
+  };
+
+  // E5: start the countdown once the episode reaches its completion tail or EOF.
+  useEffect(() => {
+    if (status !== "ready" || !snap || !hasPlaylist || !nextEpisodeTarget || !currentPlaybackKey) {
+      return;
+    }
+    const eof = !!snap.eofReached && !snap.loaded && !snap.error;
+    if (!snap.loaded && !eof) return;
+    if (advanceSuppressedRef.current === currentPlaybackKey) return;
+    if (countdownRef.current?.key === currentPlaybackKey) return;
+    const inTail = isCompletion(snap.positionMs, snap.durationMs, eof);
+    if (!eof && !inTail) return;
+    setCountdown({
+      key: currentPlaybackKey,
+      target: nextEpisodeTarget,
+      remaining: NEXT_EPISODE_COUNTDOWN_SECONDS,
+    });
+  }, [status, snap, hasPlaylist, nextEpisodeTarget, currentPlaybackKey]);
+
+  // Tick the countdown once per second while it is showing.
+  const countdownKey = countdown?.key ?? null;
+  useEffect(() => {
+    if (countdownKey === null) return;
+    const id = window.setInterval(() => {
+      setCountdown((prev) =>
+        prev ? { ...prev, remaining: Math.max(0, prev.remaining - 1) } : prev,
+      );
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [countdownKey]);
+
+  // Advance when the countdown reaches zero (or suppress when the file is missing).
+  useEffect(() => {
+    if (!countdown || countdown.remaining > 0) return;
+    const { target, key } = countdown;
+    setCountdown(null);
+    if (!target.filePath) {
+      advanceSuppressedRef.current = key;
+      return;
+    }
+    loadEpisodeTarget(target, `Next episode · ${episodeCode(target.season, target.episode)}`);
+  }, [countdown, loadEpisodeTarget]);
+
+  // Play now / Find download / Cancel handlers for the countdown card.
+  const handlePlayNextNow = useCallback(() => {
+    const cd = countdownRef.current;
+    if (!cd) return;
+    setCountdown(null);
+    if (!cd.target.filePath) {
+      advanceSuppressedRef.current = cd.key;
+      handleFindEpisodeDownload(cd.target.season, cd.target.episode);
+      return;
+    }
+    loadEpisodeTarget(
+      cd.target,
+      `Next episode · ${episodeCode(cd.target.season, cd.target.episode)}`,
+    );
+  }, [handleFindEpisodeDownload, loadEpisodeTarget]);
+
+  const handleCancelCountdown = useCallback(() => {
+    cancelAutoAdvanceRef.current();
+  }, []);
+
+  // ----- Bottom-right overlay cards (Round 4/5) ------------------------------
+  // The completion toast and next-episode countdown are drawn over the video
+  // by mpv (`osd-overlay` id 2) side by side at the bottom-right, bottom
+  // aligned. Buttons are hit regions handled by the Rust pointer watcher,
+  // which emits `player://overlay-action` with the region id.
+  const overlayCards = useMemo<OverlayCardSpec[]>(() => {
+    const cards: OverlayCardSpec[] = [];
+    if (toast) {
+      const options = typeof toast === "string" ? { message: toast } : toast;
+      const buttons: OverlayCardSpec["buttons"] = [];
+      if (options.actionLabel && options.onAction) {
+        buttons.push({
+          id: "toast:action:legacy",
+          label: options.actionLabel,
+          onPress: options.onAction,
+          kind: "primary",
+        });
+      }
+      options.actions?.forEach((action, index) => {
+        buttons.push({
+          id: `toast:action:${index}`,
+          label: action.label,
+          onPress: () => action.onAction(),
+          kind: buttons.length === 0 ? "primary" : "secondary",
+        });
+      });
+      cards.push({
+        id: "toast",
+        icon: "✓",
+        title: options.message,
+        meta: options.meta,
+        tone: "toast",
+        buttons,
+      });
+    }
+    if (countdown) {
+      const missing = !countdown.target.filePath;
+      const code = episodeCode(countdown.target.season, countdown.target.episode);
+      cards.push({
+        id: "countdown",
+        title: missing
+          ? "Not downloaded"
+          : `Next episode in ${Math.max(0, countdown.remaining)} s`,
+        meta: countdown.target.name ? `${code} · ${countdown.target.name}` : code,
+        tone: "plain",
+        buttons: missing
+          ? [
+              {
+                id: "countdown:find",
+                label: "Find download",
+                kind: "primary",
+                onPress: () =>
+                  handleFindEpisodeDownload(
+                    countdown.target.season,
+                    countdown.target.episode,
+                  ),
+              },
+              {
+                id: "countdown:cancel",
+                label: "Cancel",
+                kind: "ghost",
+                onPress: handleCancelCountdown,
+              },
+            ]
+          : [
+              {
+                id: "countdown:play",
+                label: "Play now",
+                kind: "primary",
+                onPress: handlePlayNextNow,
+              },
+              {
+                id: "countdown:cancel",
+                label: "Cancel",
+                kind: "ghost",
+                onPress: handleCancelCountdown,
+              },
+            ],
+      });
+    }
+    return cards;
+  }, [
+    toast,
+    countdown,
+    handleFindEpisodeDownload,
+    handlePlayNextNow,
+    handleCancelCountdown,
+  ]);
+
+  const overlayActionMap = useMemo(() => {
+    const map = new Map<string, () => void>();
+    for (const card of overlayCards) {
+      for (const button of card.buttons) map.set(button.id, button.onPress);
+    }
+    return map;
+  }, [overlayCards]);
+  overlayActionsRef.current = overlayActionMap;
+
+  const cardsVisible =
+    status === "ready" &&
+    !mini &&
+    !errorMessage &&
+    hasFile &&
+    stageVisible &&
+    stagePx !== null &&
+    overlayCards.length > 0;
+
+  useEffect(() => {
+    if (!stagePx) return;
+    const clear = () => {
+      void playerApi.setOverlayRegions([]).catch(() => {});
+      void playerApi
+        .command(
+          playerCommands.clearOsdOverlay(
+            CARDS_OVERLAY_ID,
+            OSD_OVERLAY_RES_X,
+            OSD_OVERLAY_RES_Y,
+          ),
+        )
+        .catch(() => {});
+    };
+    if (!cardsVisible) {
+      clear();
+      return;
+    }
+    const [width, height] = stagePx;
+    const layout = layoutOverlayCards(
+      overlayCards,
+      width,
+      height,
+      window.devicePixelRatio || 1,
+    );
+    void playerApi.setOverlayRegions(layout.regions).catch(() => {});
+    if (layout.data) {
+      void runCommandQuiet(
+        playerCommands.osdOverlay(CARDS_OVERLAY_ID, layout.data, width, height),
+      );
+    } else {
+      void runCommandQuiet(
+        playerCommands.clearOsdOverlay(CARDS_OVERLAY_ID, width, height),
+      );
+    }
+  }, [cardsVisible, stagePx, overlayCards, runCommandQuiet]);
+
+  // Mouse & wheel gestures over the native video area (E1) arrive from the
+  // Rust pointer watcher; they run the same action runner as the keyboard.
+  useEffect(() => {
+    if (status !== "ready") return;
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    listen<{ gesture?: string }>("player://mouse-action", (event) => {
+      if (disposed) return;
+      const gesture = event.payload?.gesture;
+      if (isPlayerMouseGesture(gesture)) runMouseGestureRef.current(gesture);
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [status]);
+
+  // Bottom-right overlay card buttons (Round 4): Rust hit-tests clicks over
+  // the video and sends the region id; the current toast actions run here.
+  useEffect(() => {
+    if (status !== "ready") return;
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    listen<{ id?: string }>("player://overlay-action", (event) => {
+      if (disposed) return;
+      const id = event.payload?.id;
+      if (!id) return;
+      overlayActionsRef.current.get(id)?.();
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [status]);
+
   // ----- Values for the control bar -----------------------------------------
   const durationMs = snap?.durationMs ?? 0;
   const hold = seekHoldRef.current;
@@ -1775,13 +2593,9 @@ export default function PlayerWindow() {
         ? "Buffering…"
         : null;
 
-  // Rust keeps the display title of the current source (caller-supplied for
-  // streams, derived from the path otherwise) and it survives EOF / errors.
-  const title =
-    snap?.title?.trim() || (currentPath ? fileName(currentPath) : "Watchflow Player");
   // D8: screenshots save into a "<Title> Screenshots" subfolder of the chosen
   // folder (or of the video's folder). Mirror that name and base here so the
-  // Playback tab shows the real destination.
+  // Playback panel shows the real destination.
   const screenshotFolder = screenshotFolderName(title);
   const localVideoPath =
     (snap?.path && !isHttpUrl(snap.path) ? snap.path : null) ??
@@ -1804,6 +2618,205 @@ export default function PlayerWindow() {
       showNotice(errorText(err));
     }
   }, [titleMediaItemId, showNotice]);
+  // ----- Fullscreen chrome overlay (Round 5) --------------------------------
+  const chromeFooterState = useMemo<ChromeFooterState | null>(() => {
+    if (!snap) return null;
+    return {
+      snap,
+      positionMs,
+      durationMs,
+      bufferedMs,
+      chapters: chaptersList,
+      busyLabel,
+      notice: dragOver ? "Drop subtitle file to add it" : notice,
+      loadingFile,
+      subtitlesOpen: subMenuOpen,
+      playbackOpen,
+      playlistOpen,
+      chaptersOpen,
+      shortcutsOpen,
+      showPlaylist: hasPlaylist,
+      showStop: showStartOver,
+    };
+  }, [
+    snap,
+    positionMs,
+    durationMs,
+    bufferedMs,
+    chaptersList,
+    busyLabel,
+    dragOver,
+    notice,
+    loadingFile,
+    subMenuOpen,
+    playbackOpen,
+    playlistOpen,
+    chaptersOpen,
+    shortcutsOpen,
+    hasPlaylist,
+    showStartOver,
+  ]);
+
+  // Push the current header / footer state to the overlay webviews.
+  useEffect(() => {
+    if (!fullscreenOverlay) return;
+    void emit("player://chrome-header", {
+      title,
+      canOpenTitle: titleMediaItemId != null,
+    }).catch(() => {});
+  }, [fullscreenOverlay, title, titleMediaItemId, chromeReadyTick]);
+
+  useEffect(() => {
+    if (!fullscreenOverlay || !chromeFooterState) return;
+    void emit("player://chrome-footer", chromeFooterState).catch(() => {});
+  }, [fullscreenOverlay, chromeFooterState, chromeReadyTick]);
+
+  // Actions sent back by the overlay windows.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    listen<{ name?: string; value?: unknown }>("player://chrome-action", (event) => {
+      const { name, value } = event.payload ?? {};
+      switch (name) {
+        case "toggle-play":
+          handleTogglePlay();
+          break;
+        case "seek":
+          if (typeof value === "number") handleSeek(value);
+          break;
+        case "seek-by":
+          if (typeof value === "number") handleSeekBy(value);
+          break;
+        case "volume":
+          if (typeof value === "number") handleVolumeChange(value);
+          break;
+        case "toggle-mute":
+          handleToggleMute();
+          break;
+        case "open-file":
+          void handleOpenFile();
+          break;
+        case "toggle-subtitles":
+          togglePanel("subtitles");
+          break;
+        case "toggle-playback":
+          togglePanel("playback");
+          break;
+        case "toggle-playlist":
+          togglePanel("playlist");
+          break;
+        case "toggle-shortcuts":
+          togglePanel("shortcuts");
+          break;
+        case "toggle-chapters":
+          togglePanel("chapters");
+          break;
+        case "stop":
+          void trackerRef.current?.startOver();
+          break;
+        case "toggle-fullscreen":
+          void toggleFullscreenRef.current();
+          break;
+        case "mini":
+          void setMiniMode(true);
+          break;
+        case "close":
+          void handleClose();
+          break;
+        case "open-title":
+          void handleOpenTitlePage();
+          break;
+        case "dragging":
+          setDragging(value === true);
+          break;
+        default:
+          break;
+      }
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [
+    handleTogglePlay,
+    handleSeek,
+    handleSeekBy,
+    handleVolumeChange,
+    handleToggleMute,
+    handleOpenFile,
+    togglePanel,
+    setMiniMode,
+    handleClose,
+    handleOpenTitlePage,
+  ]);
+
+  // Leaving fullscreen / opening a panel / entering mini hides the bars.
+  useEffect(() => {
+    if (!fullscreenOverlay) setChromeZone(null);
+  }, [fullscreenOverlay]);
+
+  // NOTE: the bars are hidden only by the Rust pointer payloads (pointer-left
+  // or moving into the middle of the screen). Do not hide them on window
+  // blur: showing a transparent overlay window can transiently change focus
+  // and would make the bar flash in and out while the pointer rests on it.
+
+  // Show only the bar of the active zone (header or footer, never both) in the
+  // two owned transparent windows positioned over the player's top / bottom.
+  useEffect(() => {
+    if (!fullscreenOverlay) return;
+    let disposed = false;
+    const apply = async () => {
+      if (disposed || !chromeZone) {
+        void playerApi.setChrome(null, null).catch(() => {});
+        return;
+      }
+      try {
+        const [pos, size, scale] = await Promise.all([
+          appWindow.outerPosition(),
+          appWindow.innerSize(),
+          appWindow.scaleFactor(),
+        ]);
+        if (disposed) return;
+        const width = Math.max(1, Math.round(size.width));
+        const height = Math.max(1, Math.round(size.height));
+        const headerHeight = Math.round(48 * scale);
+        const footerHeight = Math.round(72 * scale);
+        const header =
+          chromeZone === "header"
+            ? { x: pos.x, y: pos.y, width, height: headerHeight }
+            : null;
+        const footer =
+          chromeZone === "footer"
+            ? { x: pos.x, y: pos.y + height - footerHeight, width, height: footerHeight }
+            : null;
+        await playerApi.setChrome(header, footer).catch(() => {});
+      } catch {
+        // Ignore: the next pointer event retries.
+      }
+    };
+    void apply();
+    const unlisten = appWindow.onResized(() => void apply());
+    return () => {
+      disposed = true;
+      void unlisten.then((fn) => fn()).catch(() => {});
+      void playerApi.setChrome(null, null).catch(() => {});
+    };
+  }, [appWindow, fullscreenOverlay, chromeZone]);
+
+  // Shortcuts panel: jump to Settings → Controls in the main window to remap keys.
+  const handleOpenShortcutsSettings = useCallback(async () => {
+    try {
+      await emit("player://open-settings", { section: "controls" });
+      await api.focusMainWindow();
+    } catch (err) {
+      showNotice(errorText(err));
+    }
+  }, [showNotice]);
 
   /**
    * Press-and-drag on any non-interactive part of the window moves the player
@@ -1830,10 +2843,14 @@ export default function PlayerWindow() {
     [appWindow],
   );
 
-  // D1: dispatch for shortcuts matched by the keyboard listener above. Kept in
-  // a ref so the listener can stay mounted while handlers change each render.
-  runShortcutRef.current = (action: PlayerActionId) => {
+  // D1/E1: dispatch for actions matched by the keyboard or mouse listener
+  // above. Kept in a ref so the listeners can stay mounted while handlers
+  // change each render.
+  toggleFullscreenRef.current = toggleFullscreen;
+  runShortcutRef.current = (action: RunnerAction) => {
     switch (action) {
+      case "nothing":
+        break;
       case "play-pause":
         handleTogglePlay();
         break;
@@ -1867,12 +2884,34 @@ export default function PlayerWindow() {
         cycleSubtitles();
         break;
       }
-      case "toggle-audio-menu": {
+      case "toggle-audio-menu":
+      case "playback-panel": {
         const current = snapRef.current;
         if (!current || current.error || !current.loaded) break;
         // Panels are unavailable in the mini player (D4).
         if (miniRef.current) break;
         togglePanel("playback");
+        break;
+      }
+      case "subtitles-panel": {
+        const current = snapRef.current;
+        if (!current || current.error || !current.loaded) break;
+        if (miniRef.current) break;
+        togglePanel("subtitles");
+        break;
+      }
+      case "chapters-panel": {
+        const current = snapRef.current;
+        if (!current || current.error || !current.loaded) break;
+        if (miniRef.current || chaptersListRef.current.length === 0) break;
+        togglePanel("chapters");
+        break;
+      }
+      case "playlist-panel": {
+        const current = snapRef.current;
+        if (!current || current.error) break;
+        if (miniRef.current || !hasPlaylistRef.current) break;
+        togglePanel("playlist");
         break;
       }
       case "show-shortcuts": {
@@ -1882,10 +2921,30 @@ export default function PlayerWindow() {
         togglePanel("shortcuts");
         break;
       }
+      case "next-episode":
+        handleNextEpisode();
+        break;
+      case "prev-episode":
+        handlePrevEpisode();
+        break;
       case "stop":
         void trackerRef.current?.startOver();
         break;
     }
+  };
+
+  // E1: mouse & wheel gestures detected over the native video host. Guards
+  // match the keyboard listener: no picker open, a loaded (or ended) file.
+  runMouseGestureRef.current = (gesture) => {
+    if (!isPlayerMouseGesture(gesture)) return;
+    if (hasOpenPicker()) return;
+    const current = snapRef.current;
+    if (!current || current.error) return;
+    const ended = !!current.eofReached && !current.loaded;
+    if (!current.loaded && !ended) return;
+    const action = mouseKeymapRef.current[gesture];
+    if (action === "nothing") return;
+    runShortcutRef.current(action);
   };
 
   return (
@@ -1897,13 +2956,14 @@ export default function PlayerWindow() {
         handleRootPointerDown(event);
       }}
     >
-      {/* Header — hidden together with the footer only while the chrome auto-hides in fullscreen */}
-      {status === "ready" && showChrome && !mini && (
+      {/* Header — hidden together with the footer only while the chrome auto-hides in fullscreen.
+          Round 5: in fullscreen the overlay window renders it over the video instead. */}
+      {status === "ready" && showChrome && !mini && !fullscreenOverlay && (
         <header
           data-tauri-drag-region
           className="absolute inset-x-0 top-0 z-10 flex h-12 items-center justify-between gap-3 border-b border-white/5 bg-[#0b0b0c] pl-4 pr-1.5"
         >
-          <div data-tauri-drag-region className="flex min-w-0 items-center gap-2.5">
+          <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2.5">
             <img
               src="/icon.svg"
               alt=""
@@ -1911,56 +2971,30 @@ export default function PlayerWindow() {
               data-tauri-drag-region
               className="h-6 w-6 shrink-0"
             />
-            {titleMediaItemId != null ? (
-              <button
-                type="button"
-                onClick={() => void handleOpenTitlePage()}
-                title="Open title page"
-                className="min-w-0 cursor-pointer truncate rounded text-left text-[13px] font-medium tracking-tight text-zinc-200 transition-colors hover:text-white hover:underline hover:underline-offset-2 focus-visible:outline-none"
-              >
-                {title}
-              </button>
-            ) : (
-              <span
-                data-tauri-drag-region
-                className="truncate text-[13px] font-medium tracking-tight text-zinc-200"
-              >
-                {title}
-              </span>
-            )}
-          </div>
-          {/* OSD toast (D3): lives in the header strip because the native
-              video host covers the stage in layout B. */}
-          <div
-            data-tauri-drag-region
-            className="pointer-events-none flex min-w-0 flex-1 items-center justify-center px-2"
-          >
-            {osd && (
-              <span
-                key={osd.id}
-                role="status"
-                className="max-w-full truncate rounded-full border border-white/10 bg-white/[0.08] px-3 py-1 text-xs font-medium tabular-nums text-zinc-100 shadow-lg"
-              >
-                {osd.text}
-              </span>
-            )}
+            <div
+              data-tauri-drag-region
+              className="relative flex min-w-0 flex-1 items-center"
+            >
+              {titleMediaItemId != null ? (
+                <button
+                  type="button"
+                  onClick={() => void handleOpenTitlePage()}
+                  title="Open title page"
+                  className="min-w-0 cursor-pointer truncate rounded text-left text-[13px] font-medium tracking-tight text-zinc-200 transition-colors hover:text-white hover:underline hover:underline-offset-2 focus-visible:outline-none"
+                >
+                  {title}
+                </button>
+              ) : (
+                <span
+                  data-tauri-drag-region
+                  className="truncate text-[13px] font-medium tracking-tight text-zinc-200"
+                >
+                  {title}
+                </span>
+              )}
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={handleOpenFile}
-              disabled={loadingFile}
-              title="Open file"
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded px-2.5 text-[13px] font-medium text-zinc-100 transition-colors hover:bg-white/10 focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
-            >
-              {loadingFile ? (
-                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
-              ) : (
-                <FolderOpen className="h-4 w-4" strokeWidth={1.75} />
-              )}
-              Open file
-            </button>
-            <div className="mx-1 h-5 w-px bg-white/10" />
             <button
               type="button"
               onClick={() => void setMiniMode(true)}
@@ -1982,6 +3016,16 @@ export default function PlayerWindow() {
               </button>
             ) : (
               <>
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  aria-label="Enter fullscreen"
+                  title="Fullscreen"
+                  className={iconButton}
+                >
+                  <Maximize className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+                <div className="mx-1 h-5 w-px bg-white/10" />
                 <button
                   type="button"
                   onClick={() => appWindow.minimize().catch(() => {})}
@@ -2009,7 +3053,7 @@ export default function PlayerWindow() {
                   onClick={handleClose}
                   aria-label="Close player"
                   title="Close player"
-                  className="inline-flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-300 transition-colors hover:bg-red-500/90 hover:text-white focus-visible:outline-none"
+                  className="inline-flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-400 transition-colors hover:bg-red-500/90 hover:text-white focus-visible:outline-none"
                 >
                   <X className="h-4 w-4" strokeWidth={1.75} />
                 </button>
@@ -2021,7 +3065,9 @@ export default function PlayerWindow() {
 
       {/* Stage marker only: the native mpv video host sits exactly on this
           rectangle, layered above the webview. Collapses to the full window
-          when the chrome is hidden or fullscreen is active. */}
+          when the chrome is hidden or fullscreen is active. OSD toasts and the
+          bottom-right overlay cards (completion toast / countdown) are drawn
+          by mpv over the video, so nothing here shifts the stage. */}
       {stageVisible && (
         <div
           ref={stageRef}
@@ -2030,10 +3076,12 @@ export default function PlayerWindow() {
               ? miniBarShown
                 ? "pointer-events-none absolute inset-x-0 bottom-9 top-0"
                 : "pointer-events-none absolute inset-0"
-              : sidePanelOpen && showChrome
-                ? "pointer-events-none absolute bottom-[4.5rem] left-0 right-[22rem] top-12"
+              : fullscreenOverlay
+                ? "pointer-events-none absolute inset-0"
                 : showChrome
-                  ? "pointer-events-none absolute inset-x-0 bottom-[4.5rem] top-12"
+                  ? `pointer-events-none absolute bottom-[4.5rem] left-0 ${
+                      sidePanelOpen ? "right-[22rem]" : "right-0"
+                    } top-12`
                   : "pointer-events-none absolute inset-0"
           }
         />
@@ -2047,12 +3095,28 @@ export default function PlayerWindow() {
           data-tauri-drag-region
           className="absolute inset-x-0 bottom-0 z-10 flex h-9 items-center gap-1 border-t border-white/10 bg-[#0b0b0c] pl-3 pr-1"
         >
-          <span
-            data-tauri-drag-region
-            className="min-w-0 flex-1 truncate text-[11px] font-medium text-zinc-300"
-          >
-            {osd ? osd.text : title}
-          </span>
+          {countdown ? (
+            <NextEpisodeCard
+              mini
+              remaining={countdown.remaining}
+              target={countdown.target}
+              onPlayNow={handlePlayNextNow}
+              onFindDownload={() =>
+                handleFindEpisodeDownload(
+                  countdown.target.season,
+                  countdown.target.episode,
+                )
+              }
+              onCancel={handleCancelCountdown}
+            />
+          ) : (
+            <span
+              data-tauri-drag-region
+              className="min-w-0 flex-1 truncate text-[11px] font-medium text-zinc-300"
+            >
+              {title}
+            </span>
+          )}
           <button
             type="button"
             onClick={handleTogglePlay}
@@ -2087,57 +3151,74 @@ export default function PlayerWindow() {
         </div>
       )}
 
-      {/* Docked side panel (D5): Subtitles | Playback (audio, speed, seek).
-          It sits to the right of the stage so the video stays visible and
-          shrinks beside it while open; switching tabs keeps it open. */}
-      {status === "ready" &&
-        !errorMessage &&
-        hasFile &&
-        snap &&
-        (subMenuOpen || playbackOpen) && (
-          <PlayerSidePanel
-            tab={subMenuOpen ? "subtitles" : "playback"}
-            onTabChange={(next) => setPanel(next)}
-            onClose={() => setPanel(null)}
-          >
-            {subMenuOpen ? (
-              <SubtitleMenu
-                tracks={subtitleTracksList}
-                selectedSid={snap.sid}
-                onSelect={handleSelectSubtitle}
-                onAddFile={() => void handlePickSubtitleFile()}
-                onSearch={handleSearchSubtitles}
-                onDownload={handleDownloadSubtitle}
-                searchDisabledReason={searchDisabledReason}
-                delayMs={subDelayMs}
-                onDelayChange={handleDelayChange}
-                onDelayReset={handleDelayReset}
-                style={subtitleStyle}
-                onStyleChange={handleStyleChange}
-                onStyleReset={handleStyleReset}
-                languageSetting={subLanguageSetting}
-              />
-            ) : (
-              <PlaybackPanel
-                tracks={audioTracksList}
-                selectedAid={snap.aid}
-                onSelectAudio={handleSelectAudio}
-                speed={snap.speed}
-                onSpeedChange={handleSpeedChange}
-                onSeekBy={handleSeekBy}
-                onFrameStep={handleFrameStep}
-                screenshotDir={screenshotDir}
-                screenshotFolderName={screenshotFolder}
-                screenshotFolderPath={screenshotFolderPath}
-                screenshotBusy={screenshotBusy}
-                onTakeScreenshot={() => void handleTakeScreenshot()}
-                onChooseScreenshotDir={() => void handleChooseScreenshotDir()}
-                onResetScreenshotDir={() => void handleResetScreenshotDir()}
-                disabled={!snap.loaded || !!snap.error}
-              />
-            )}
-          </PlayerSidePanel>
-        )}
+      {/* Subtitles panel (C2/C4/D5): its own docked panel; the video stays
+          visible and shrinks beside it while open. */}
+      {status === "ready" && !errorMessage && hasFile && snap && subMenuOpen && (
+        <SubtitleMenu
+          tracks={subtitleTracksList}
+          selectedSid={snap.sid}
+          onSelect={handleSelectSubtitle}
+          onAddFile={() => void handlePickSubtitleFile()}
+          onSearch={handleSearchSubtitles}
+          onDownload={handleDownloadSubtitle}
+          searchDisabledReason={searchDisabledReason}
+          delayMs={subDelayMs}
+          onDelayChange={handleDelayChange}
+          onDelayReset={handleDelayReset}
+          style={subtitleStyle}
+          onStyleChange={handleStyleChange}
+          onStyleReset={handleStyleReset}
+          languageSetting={subLanguageSetting}
+          onClose={() => setPanel(null)}
+        />
+      )}
+
+      {/* Playback panel (D5/D6): audio, speed, seek, frame step, screenshots. */}
+      {status === "ready" && !errorMessage && hasFile && snap && playbackOpen && (
+        <PlaybackPanel
+          tracks={audioTracksList}
+          selectedAid={snap.aid}
+          onSelectAudio={handleSelectAudio}
+          speed={snap.speed}
+          onSpeedChange={handleSpeedChange}
+          onSeekBy={handleSeekBy}
+          onFrameStep={handleFrameStep}
+          screenshotDir={screenshotDir}
+          screenshotFolderName={screenshotFolder}
+          screenshotFolderPath={screenshotFolderPath}
+          screenshotBusy={screenshotBusy}
+          onTakeScreenshot={() => void handleTakeScreenshot()}
+          onChooseScreenshotDir={() => void handleChooseScreenshotDir()}
+          onResetScreenshotDir={() => void handleResetScreenshotDir()}
+          disabled={!snap.loaded || !!snap.error}
+          onClose={() => setPanel(null)}
+        />
+      )}
+
+      {/* Playlist panel (E4): its own docked panel; tracked TV episodes only. */}
+      {status === "ready" && !errorMessage && hasFile && snap && playlistOpen && (
+        <PlaylistPanel
+          seasons={playlistSeasonList}
+          season={playlistSeasonValue}
+          onSeasonChange={setPlaylistSeason}
+          rows={playlistRows}
+          loading={playlistLoading}
+          onSelect={handleSelectPlaylistRow}
+          onFindDownload={(row) => handleFindEpisodeDownload(row.season, row.episode)}
+          onClose={() => setPanel(null)}
+        />
+      )}
+
+      {/* Shortcuts panel (D3/E3): its own docked panel. Links to Settings →
+          Controls for remapping. */}
+      {status === "ready" && !errorMessage && hasFile && snap && shortcutsOpen && (
+        <ShortcutsPanel
+          keymap={keymap}
+          mouseKeymap={mouseKeymap}
+          onOpenSettings={() => void handleOpenShortcutsSettings()}
+          onClose={() => setPanel(null)}
+        />
+      )}
 
       {/* Chapter list (D3): docked right; jumping keeps it open for skipping around. */}
       {status === "ready" && !errorMessage && hasFile && snap && chaptersOpen && (
@@ -2147,12 +3228,6 @@ export default function PlayerWindow() {
           onSelect={handleSelectChapter}
           onClose={() => setPanel(null)}
         />
-      )}
-
-      {/* Shortcut cheat-sheet (D3): full-stage DOM panel, so the native host
-          is parked while it is open (see hideHost). */}
-      {status === "ready" && !errorMessage && hasFile && snap && sheetOpen && (
-        <ShortcutSheet keymap={keymap} onClose={() => setPanel(null)} />
       )}
 
       {status === "attaching" && (
@@ -2238,7 +3313,13 @@ export default function PlayerWindow() {
         </div>
       )}
 
-      {status === "ready" && !errorMessage && hasFile && showChrome && snap && !mini && (
+      {status === "ready" &&
+        !errorMessage &&
+        hasFile &&
+        showChrome &&
+        snap &&
+        !mini &&
+        !fullscreenOverlay && (
         <ControlBar
           snap={snap}
           positionMs={positionMs}
@@ -2251,29 +3332,25 @@ export default function PlayerWindow() {
           notice={dragOver ? "Drop subtitle file to add it" : notice}
           subtitlesOpen={subMenuOpen}
           playbackOpen={playbackOpen}
+          playlistOpen={playlistOpen}
+          shortcutsOpen={shortcutsOpen}
           chaptersOpen={chaptersOpen}
+          showPlaylist={hasPlaylist}
+          loadingFile={loadingFile}
+          onOpenFile={() => void handleOpenFile()}
+          onToggleSubtitles={() => togglePanel("subtitles")}
           onTogglePlayback={() => togglePanel("playback")}
+          onTogglePlaylist={() => togglePanel("playlist")}
+          onToggleShortcuts={() => togglePanel("shortcuts")}
           onToggleChapters={() => togglePanel("chapters")}
           showStop={showStartOver}
           onStop={() => void trackerRef.current?.startOver()}
-          isFullscreen={isFullscreen}
           onSeek={handleSeek}
           onTogglePlay={handleTogglePlay}
           onSeekBy={handleSeekBy}
-          onToggleSubtitles={() => togglePanel("subtitles")}
           onVolumeChange={handleVolumeChange}
           onToggleMute={handleToggleMute}
-          onToggleFullscreen={toggleFullscreen}
         />
-      )}
-
-      {/* Completion toast (Undo / Log entry): floats over the bottom-right of
-          the control bar. It stays inside the 64 px footer, below the stage,
-          because the native video host sits above the webview. */}
-      {status === "ready" && showChrome && toast && !mini && (
-        <div className="pointer-events-none absolute bottom-1.5 right-3 z-30">
-          <Toast message={toast} inline />
-        </div>
       )}
     </div>
   );

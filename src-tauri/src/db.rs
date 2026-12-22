@@ -2208,6 +2208,12 @@ impl Database {
         let player_shortcuts: std::collections::BTreeMap<String, String> = read_setting("player_shortcuts")?
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
+        // Built-in player mouse & wheel bindings (E1); a missing/corrupt value
+        // is filled with the defaults by sanitize_player_mouse_buttons below.
+        let player_mouse_buttons: std::collections::BTreeMap<String, String> =
+            read_setting("player_mouse_buttons")?
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or_default();
 
         if let Some(ref shared) = shared_keys {
             if !shared.gemini_api_key.trim().is_empty() {
@@ -2267,9 +2273,11 @@ impl Database {
             auto_notify_up_next,
             stremio_addons,
             player_shortcuts,
+            player_mouse_buttons,
         };
         settings.sanitize_subtitle_style();
         settings.sanitize_player_shortcuts();
+        settings.sanitize_player_mouse_buttons();
         Ok(settings)
     }
 
@@ -2279,6 +2287,7 @@ impl Database {
         let mut sanitized = settings.clone();
         sanitized.sanitize_subtitle_style();
         sanitized.sanitize_player_shortcuts();
+        sanitized.sanitize_player_mouse_buttons();
         let settings = &sanitized;
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
@@ -2493,6 +2502,14 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('player_shortcuts', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![shortcuts_json],
+        )
+        .map_err(|e| e.to_string())?;
+        let mouse_json = serde_json::to_string(&settings.player_mouse_buttons)
+            .unwrap_or_else(|_| "{}".to_string());
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('player_mouse_buttons', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![mouse_json],
         )
         .map_err(|e| e.to_string())?;
         conn.execute(
@@ -4645,9 +4662,33 @@ impl Database {
                 }
             }
         }
+        // TV: did this newly ticked episode finish the show? Total = TMDB
+        // episode count when known, else the indexed file count (same rule as
+        // `recompute_media_watch_status`). Rewatching an already ticked
+        // episode never counts as finishing the series.
+        let series_complete = if media_type == "tv" && newly_watched {
+            let (total_eps_meta, file_count, watched_count): (Option<i32>, i64, i64) = conn
+                .query_row(
+                    "SELECT (SELECT total_episodes FROM media_items WHERE id = ?1),
+                            (SELECT COUNT(*) FROM media_files WHERE media_item_id = ?1),
+                            (SELECT COUNT(*) FROM watched_episodes WHERE media_item_id = ?1)",
+                    params![media_item_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .map_err(|e| e.to_string())?;
+            let total = total_eps_meta
+                .filter(|&n| n > 0)
+                .map(|n| n as i64)
+                .unwrap_or(file_count);
+            total > 0 && watched_count >= total
+        } else {
+            false
+        };
         Ok(PlaybackCompletionOutcome {
             newly_watched,
             can_undo: newly_watched,
+            media_type,
+            series_complete,
         })
     }
 
@@ -8555,6 +8596,86 @@ mod tests {
                 )
                 .unwrap();
             assert!(db.get_settings().unwrap().player_shortcuts.is_empty());
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+        }
+    }
+
+    #[test]
+    fn player_mouse_settings_round_trip_and_sanitize() {
+        let path = temp_db_path("player-mouse-settings.db");
+        {
+            let db = Database::init(path.clone()).unwrap();
+            let defaults = db.get_settings().unwrap();
+            // E1: the mapping is always stored complete, with the defaults.
+            assert_eq!(defaults.player_mouse_buttons.len(), 8);
+            assert_eq!(
+                defaults.player_mouse_buttons.get("left").map(String::as_str),
+                Some("play-pause")
+            );
+            assert_eq!(
+                defaults.player_mouse_buttons.get("double").map(String::as_str),
+                Some("toggle-fullscreen")
+            );
+            assert_eq!(
+                defaults.player_mouse_buttons.get("right").map(String::as_str),
+                Some("playback-panel")
+            );
+            assert_eq!(
+                defaults.player_mouse_buttons.get("wheel-up").map(String::as_str),
+                Some("volume-up")
+            );
+            assert_eq!(
+                defaults.player_mouse_buttons.get("wheel-down").map(String::as_str),
+                Some("volume-down")
+            );
+
+            let mut settings = defaults.clone();
+            settings.player_mouse_buttons.insert("left".into(), "volume-up".into());
+            settings.player_mouse_buttons.insert("back".into(), "next-episode".into());
+            settings.player_mouse_buttons.insert("side".into(), "stop".into());
+            settings.player_mouse_buttons.insert("wheel-down".into(), "not-an-action".into());
+            settings.player_mouse_buttons.remove("forward");
+            db.save_settings(&settings).unwrap();
+
+            let saved = db.get_settings().unwrap();
+            assert_eq!(saved.player_mouse_buttons.len(), 8);
+            assert_eq!(
+                saved.player_mouse_buttons.get("left").map(String::as_str),
+                Some("volume-up")
+            );
+            assert_eq!(
+                saved.player_mouse_buttons.get("back").map(String::as_str),
+                Some("next-episode")
+            );
+            // Unknown gesture dropped; invalid action and missing gesture fall
+            // back to their defaults.
+            assert!(!saved.player_mouse_buttons.contains_key("side"));
+            assert_eq!(
+                saved.player_mouse_buttons.get("wheel-down").map(String::as_str),
+                Some("volume-down")
+            );
+            assert_eq!(
+                saved.player_mouse_buttons.get("forward").map(String::as_str),
+                Some("nothing")
+            );
+
+            // A corrupt stored value still reads as the full default mapping.
+            db.conn
+                .lock()
+                .unwrap()
+                .execute(
+                    "UPDATE settings SET value = 'not json' WHERE key = 'player_mouse_buttons'",
+                    [],
+                )
+                .unwrap();
+            let recovered = db.get_settings().unwrap();
+            assert_eq!(recovered.player_mouse_buttons.len(), 8);
+            assert_eq!(
+                recovered.player_mouse_buttons.get("left").map(String::as_str),
+                Some("play-pause")
+            );
         }
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));

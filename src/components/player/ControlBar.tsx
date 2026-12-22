@@ -1,10 +1,11 @@
 import { useState } from "react";
 import {
+  BookMarked,
   Captions,
+  FolderOpen,
+  Keyboard,
   ListVideo,
   Loader2,
-  Maximize2,
-  Minimize2,
   Pause,
   Play,
   RotateCcw,
@@ -33,26 +34,36 @@ interface ControlBarProps {
   busyLabel: string | null;
   /** Short-lived footer notice (e.g. "Subtitles: English") replacing "Finished" while shown. */
   notice: string | null;
-  /** True while the subtitle tab of the side panel is open. */
+  /** Opens the native file picker (footer button, after the ±10 s seeks). */
+  onOpenFile: () => void;
+  /** True while the file picker is resolving a chosen path. */
+  loadingFile: boolean;
+  /** True while the Subtitles docked panel is open. */
   subtitlesOpen: boolean;
-  /** True while the playback tab (audio, speed, seek, screenshots) of the side panel is open. */
+  /** True while the Playback docked panel (audio, speed, seek, screenshots) is open. */
   playbackOpen: boolean;
-  /** True while the chapter list is open. */
+  /** True while the Playlist docked panel is open. */
+  playlistOpen: boolean;
+  /** Shows the Playlist button (tracked TV episodes only, E4). */
+  showPlaylist: boolean;
+  /** True while the Chapters docked panel is open. */
   chaptersOpen: boolean;
+  /** True while the Shortcuts panel is open. */
+  shortcutsOpen: boolean;
   onTogglePlayback: () => void;
+  onTogglePlaylist: () => void;
   onToggleChapters: () => void;
+  onToggleShortcuts: () => void;
   /** Shows the stop/start-over button (a source with a backtracked media item is loaded). */
   showStop: boolean;
   /** Clears the bookmark and plays from the beginning. */
   onStop: () => void;
-  isFullscreen: boolean;
   onSeek: (ms: number) => void;
   onTogglePlay: () => void;
   onSeekBy: (seconds: number) => void;
   onToggleSubtitles: () => void;
   onVolumeChange: (volume: number) => void;
   onToggleMute: () => void;
-  onToggleFullscreen: () => void;
 }
 
 const iconButton =
@@ -72,6 +83,8 @@ export function formatTime(ms: number): string {
 /**
  * Bottom control bar (A6). Layout B: this bar lives *below* the native video
  * host, never over it, so every control is plain DOM in the reserved 64 px.
+ * E6: fullscreen moved to the header, Open file moved here (after the ±10 s
+ * seeks), Playlist (TV) added and Chapters uses the BookMarked icon.
  */
 export default function ControlBar({
   snap,
@@ -83,21 +96,26 @@ export default function ControlBar({
   onDraggingChange,
   busyLabel,
   notice,
+  onOpenFile,
+  loadingFile,
   subtitlesOpen,
   playbackOpen,
+  playlistOpen,
+  showPlaylist,
   chaptersOpen,
+  shortcutsOpen,
   onTogglePlayback,
+  onTogglePlaylist,
   onToggleChapters,
+  onToggleShortcuts,
   showStop,
   onStop,
-  isFullscreen,
   onSeek,
   onTogglePlay,
   onSeekBy,
   onToggleSubtitles,
   onVolumeChange,
   onToggleMute,
-  onToggleFullscreen,
 }: ControlBarProps) {
   const [hoverMs, setHoverMs] = useState<number | null>(null);
 
@@ -187,6 +205,21 @@ export default function ControlBar({
           <span className="pointer-events-none absolute text-[8px] font-bold leading-none">10</span>
         </button>
 
+        <button
+          type="button"
+          onClick={onOpenFile}
+          disabled={loadingFile}
+          aria-label="Open file"
+          title="Open file"
+          className={iconButton}
+        >
+          {loadingFile ? (
+            <Loader2 className="h-[18px] w-[18px] animate-spin" strokeWidth={1.75} />
+          ) : (
+            <FolderOpen className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          )}
+        </button>
+
         <div
           className="ml-2 flex shrink-0 items-baseline gap-1 text-[12px] tabular-nums text-zinc-300"
           title="Position / duration"
@@ -218,9 +251,31 @@ export default function ControlBar({
 
         <div className="min-w-2 flex-1" />
 
-        <div className="flex shrink-0 items-center gap-1">
-          {/* D7: buttons mirror the side-panel tabs in order and icon
-              (Subtitles then Playback), so each button matches its tab. */}
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={onToggleMute}
+            disabled={controlsDisabled}
+            aria-label={snap.muted ? "Unmute" : "Mute"}
+            title={snap.muted ? "Unmute" : "Mute"}
+            className={iconButton}
+          >
+            <VolumeIcon className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={volume}
+            disabled={controlsDisabled}
+            aria-label="Volume"
+            title={`Volume ${volume}%`}
+            onChange={(event) => onVolumeChange(Number(event.target.value))}
+            className="h-1 w-16 cursor-pointer accent-zinc-100 disabled:cursor-default disabled:opacity-35"
+          />
+
+          {/* D7: buttons mirror the side-panel tabs in order and icon. */}
           <button
             type="button"
             onClick={onToggleSubtitles}
@@ -256,6 +311,20 @@ export default function ControlBar({
           >
             <SlidersHorizontal className="h-[18px] w-[18px]" strokeWidth={1.75} />
           </button>
+          {showPlaylist && (
+            <button
+              type="button"
+              onClick={onTogglePlaylist}
+              disabled={controlsDisabled}
+              aria-label="Playlist"
+              aria-haspopup="dialog"
+              aria-expanded={playlistOpen}
+              title="Playlist - episodes"
+              className={`${iconButton} ${playlistOpen ? "bg-white/10 text-white" : ""}`}
+            >
+              <ListVideo className="h-[18px] w-[18px]" strokeWidth={1.75} />
+            </button>
+          )}
           {chapters.length > 0 && (
             <button
               type="button"
@@ -267,46 +336,21 @@ export default function ControlBar({
               title="Chapters"
               className={`${iconButton} ${chaptersOpen ? "bg-white/10 text-white" : ""}`}
             >
-              <ListVideo className="h-[18px] w-[18px]" strokeWidth={1.75} />
+              <BookMarked className="h-[18px] w-[18px]" strokeWidth={1.75} />
             </button>
           )}
           <button
             type="button"
-            onClick={onToggleMute}
-            disabled={controlsDisabled}
-            aria-label={snap.muted ? "Unmute" : "Mute"}
-            title={snap.muted ? "Unmute" : "Mute"}
-            className={iconButton}
+            onClick={onToggleShortcuts}
+            aria-label="Shortcuts"
+            aria-haspopup="dialog"
+            aria-expanded={shortcutsOpen}
+            title="Shortcuts (F1 or ?)"
+            className={`${iconButton} ${shortcutsOpen ? "bg-white/10 text-white" : ""}`}
           >
-            <VolumeIcon className="h-[18px] w-[18px]" strokeWidth={1.75} />
+            <Keyboard className="h-[18px] w-[18px]" strokeWidth={1.75} />
           </button>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={1}
-            value={volume}
-            disabled={controlsDisabled}
-            aria-label="Volume"
-            title={`Volume ${volume}%`}
-            onChange={(event) => onVolumeChange(Number(event.target.value))}
-            className="h-1 w-20 cursor-pointer accent-zinc-100 disabled:cursor-default disabled:opacity-35"
-          />
         </div>
-
-        <button
-          type="button"
-          onClick={onToggleFullscreen}
-          aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-          title={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-          className={`${iconButton} ml-1`}
-        >
-          {isFullscreen ? (
-            <Minimize2 className="h-[18px] w-[18px]" strokeWidth={1.75} />
-          ) : (
-            <Maximize2 className="h-[18px] w-[18px]" strokeWidth={1.75} />
-          )}
-        </button>
       </div>
     </footer>
   );

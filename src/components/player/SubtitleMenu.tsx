@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Captions,
   Check,
   ChevronRight,
   Download,
@@ -16,6 +17,7 @@ import { SubtitleStyleControls } from "@/components/SubtitleStyleControls";
 import { hasOpenPicker } from "@/lib/ui/pickers";
 import type { SubtitleStyle } from "@/lib/subtitles/style";
 import type { SubtitleOption } from "@/types";
+import PlayerDockedPanel from "./PlayerDockedPanel";
 
 interface SubtitleMenuProps {
   tracks: SubtitleTrack[];
@@ -44,6 +46,7 @@ interface SubtitleMenuProps {
   onStyleReset: () => void;
   /** Configured "Primary,Secondary" subtitle languages for the preview. */
   languageSetting: string;
+  onClose: () => void;
 }
 
 const DELAY_LIMIT_MS = 60_000;
@@ -70,9 +73,9 @@ function errorText(err: unknown): string {
 }
 
 /**
- * Subtitle tab (C2 + C3 + C4, D5). Rendered inside `PlayerSidePanel`, which
- * owns the docked wrapper, the tabs and the close button, so the video stays
- * visible while tracks, delay or files are changed.
+ * Subtitles docked panel (C2 + C3 + C4, D5): its own `PlayerDockedPanel`
+ * beside the stage, so the video stays visible while tracks, delay, files or
+ * style are changed. The header switches to a Back row in sub-views.
  *
  * Views: the track list (select / Off, delay, add a file, find online),
  * the SubDL search view and the style view. Search state lives here so
@@ -93,6 +96,7 @@ export default function SubtitleMenu({
   onStyleChange,
   onStyleReset,
   languageSetting,
+  onClose,
 }: SubtitleMenuProps) {
   const offSelected = selectedSid == null;
 
@@ -173,30 +177,44 @@ export default function SubtitleMenu({
     [downloadingId, onDownload],
   );
 
-  return (
-    <>
-      {view !== "tracks" && (
-        <div className="mb-3 flex min-w-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setView("tracks")}
-            aria-label="Back to subtitle tracks"
-            title="Back (Esc)"
-            className="-ml-1.5 inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none"
-          >
-            <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
-          </button>
-          <h2 className="flex items-center gap-2 text-[13px] font-medium text-zinc-100">
-            {view === "search" ? (
-              <Search className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
-            ) : (
-              <Palette className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
-            )}
-            {view === "search" ? "Find subtitles" : "Subtitle style"}
-          </h2>
-        </div>
-      )}
+  const panelTitle =
+    view === "search" ? "Find subtitles" : view === "style" ? "Subtitle style" : "Subtitles";
+  const header =
+    view === "tracks" ? (
+      <h2 className="flex min-w-0 items-center gap-2 px-1.5 text-[13px] font-medium text-zinc-100">
+        <Captions className="h-4 w-4 shrink-0 text-zinc-400" strokeWidth={1.75} />
+        <span className="truncate">Subtitles</span>
+      </h2>
+    ) : (
+      <div className="flex min-w-0 items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setView("tracks")}
+          aria-label="Back to subtitle tracks"
+          title="Back (Esc)"
+          className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none"
+        >
+          <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
+        </button>
+        <h2 className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-zinc-100">
+          {view === "search" ? (
+            <Search className="h-4 w-4 shrink-0 text-zinc-400" strokeWidth={1.75} />
+          ) : (
+            <Palette className="h-4 w-4 shrink-0 text-zinc-400" strokeWidth={1.75} />
+          )}
+          <span className="truncate">{panelTitle}</span>
+        </h2>
+      </div>
+    );
 
+  return (
+    <PlayerDockedPanel
+      onClose={onClose}
+      closeLabel="Close subtitles panel"
+      bodyRole="dialog"
+      bodyLabel={panelTitle}
+      header={header}
+    >
       {view === "tracks" && (
           <>
             <div className="mb-3 grid grid-cols-2 gap-2">
@@ -503,6 +521,6 @@ export default function SubtitleMenu({
             </p>
           </>
         )}
-    </>
+    </PlayerDockedPanel>
   );
 }

@@ -118,7 +118,7 @@ function FontPicker({ value, fonts, fontsLoading, fontsFailed, onChange }: FontP
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-8 w-full cursor-pointer items-center gap-2 rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-xs text-zinc-100 transition-colors hover:border-white/20 hover:bg-white/[0.07] focus-visible:outline-none"
+        className="inline-flex h-8 w-full cursor-pointer items-center gap-2 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 text-xs text-zinc-100 transition-colors hover:bg-[hsl(var(--accent))] focus-visible:outline-none"
       >
         <span
           className="min-w-0 flex-1 truncate text-left"
@@ -163,7 +163,7 @@ function FontPicker({ value, fonts, fontsLoading, fontsFailed, onChange }: FontP
                   choose(trimmedQuery);
                 }
               }}
-              className="h-8 w-full rounded-md border border-white/10 bg-black/40 pl-7 pr-2 text-xs text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-white/30"
+              className="h-8 w-full rounded-md border border-[hsl(var(--border))] bg-black/40 pl-7 pr-2 text-xs text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-white/20"
             />
           </div>
 
@@ -355,7 +355,7 @@ export function SubtitleStyleControls({
                   "inline-flex h-6 cursor-pointer items-center rounded-full border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none",
                   active
                     ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                    : "border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:text-white",
+                    : "border-[hsl(var(--border))] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.06] hover:text-white",
                 )}
               >
                 {lang.label}
@@ -379,7 +379,7 @@ export function SubtitleStyleControls({
           background box opacity, outline and colours are all visible. */}
       <div
         className={cn(
-          "flex w-full justify-center overflow-hidden rounded-lg border border-white/10 bg-[radial-gradient(120%_100%_at_15%_10%,#55657d_0%,#2a3442_48%,#10141b_100%)] px-3",
+          "flex w-full justify-center overflow-hidden rounded-lg bg-[radial-gradient(120%_100%_at_15%_10%,#55657d_0%,#2a3442_48%,#10141b_100%)] px-3",
           compact ? "h-24 py-2.5" : "h-28 py-3",
         )}
       >
@@ -569,7 +569,7 @@ export function SubtitleStyleControls({
       </div>
 
       {/* ASS/SSA override */}
-      <div className="space-y-1.5 border-t border-white/10 pt-3">
+      <div className="space-y-1.5 border-t border-[hsl(var(--border))] pt-3">
         <span className="block text-xs font-medium">ASS/SSA override</span>
         <Select
           size="sm"

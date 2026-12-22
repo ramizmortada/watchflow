@@ -11,6 +11,17 @@ import {
   normalizeBinding,
   resolveKeymap,
 } from "../src/lib/player/shortcuts.ts";
+import {
+  PLAYER_MOUSE_ACTIONS,
+  PLAYER_MOUSE_ACTION_GROUPS,
+  PLAYER_MOUSE_DEFAULTS,
+  PLAYER_MOUSE_GESTURES,
+  isPlayerMouseAction,
+  isPlayerMouseGesture,
+  mouseActionById,
+  mouseActionLabel,
+  resolveMouseKeymap,
+} from "../src/lib/player/mouse.ts";
 
 let passed = 0;
 function eq(actual, expected, label) {
@@ -24,7 +35,7 @@ function eq(actual, expected, label) {
 }
 
 // Defaults: one binding per action, unique, all valid, ids match the Rust list.
-eq(PLAYER_ACTIONS.length, 13, "action count");
+eq(PLAYER_ACTIONS.length, 15, "action count");
 eq(
   PLAYER_ACTIONS.map((a) => a.id),
   [
@@ -40,6 +51,8 @@ eq(
     "cycle-subtitles",
     "toggle-audio-menu",
     "show-shortcuts",
+    "next-episode",
+    "prev-episode",
     "stop",
   ],
   "action ids",
@@ -56,7 +69,9 @@ eq(defaults["toggle-mute"], "KeyM", "default mute");
 eq(defaults["toggle-fullscreen"], "KeyF", "default fullscreen");
 eq(defaults["cycle-subtitles"], "KeyC", "default subtitles");
 eq(defaults["toggle-audio-menu"], "KeyV", "default audio menu");
-eq(defaults["show-shortcuts"], "F1", "default cheat-sheet (D3)");
+eq(defaults["show-shortcuts"], "F1", "default shortcuts panel (D3/E3)");
+eq(defaults["next-episode"], "KeyN", "default next episode (E5)");
+eq(defaults["prev-episode"], "Shift+KeyN", "default previous episode (E5)");
 eq(defaults["stop"], "Home", "default stop");
 eq(new Set(Object.values(defaults)).size, PLAYER_ACTIONS.length, "defaults unique");
 
@@ -72,7 +87,9 @@ eq(actionForEvent({ code: "KeyM" }, defaults), "toggle-mute", "M → mute");
 eq(actionForEvent({ code: "KeyF" }, defaults), "toggle-fullscreen", "F → fullscreen");
 eq(actionForEvent({ code: "KeyC" }, defaults), "cycle-subtitles", "C → subtitles");
 eq(actionForEvent({ code: "KeyV" }, defaults), "toggle-audio-menu", "V → audio menu");
-eq(actionForEvent({ code: "F1" }, defaults), "show-shortcuts", "F1 → cheat-sheet");
+eq(actionForEvent({ code: "F1" }, defaults), "show-shortcuts", "F1 → shortcuts panel");
+eq(actionForEvent({ code: "KeyN" }, defaults), "next-episode", "N → next episode");
+eq(actionForEvent({ code: "KeyN", shiftKey: true }, defaults), "prev-episode", "Shift+N → prev episode");
 eq(actionForEvent({ code: "Home" }, defaults), "stop", "Home → stop");
 // `?` is Shift+Slash on a US layout; it is not a keymap binding by default and
 // is handled as an alias in the player window (so it never collides with F1).
@@ -163,5 +180,85 @@ eq(isTypingTarget({ tagName: "BUTTON" }), false, "typing: button is not typing")
 eq(isTypingTarget({ tagName: "DIV" }), false, "typing: div");
 eq(isTypingTarget(null), false, "typing: null");
 eq(isTypingTarget(undefined), false, "typing: undefined");
+
+// E1: mouse & wheel catalog, defaults and resolver (kept in sync with
+// PLAYER_MOUSE_DEFAULTS / PLAYER_MOUSE_ACTIONS in src-tauri/src/models.rs).
+eq(
+  PLAYER_MOUSE_GESTURES.map((g) => g.id),
+  ["left", "double", "right", "middle", "back", "forward", "wheel-up", "wheel-down"],
+  "mouse gesture ids",
+);
+eq(PLAYER_MOUSE_GESTURES.length, 8, "mouse gesture count");
+eq(
+  PLAYER_MOUSE_ACTIONS.map((a) => a.id),
+  [
+    "play-pause",
+    "toggle-fullscreen",
+    "volume-up",
+    "volume-down",
+    "toggle-mute",
+    "cycle-subtitles",
+    "stop",
+    "subtitles-panel",
+    "playback-panel",
+    "chapters-panel",
+    "playlist-panel",
+    "show-shortcuts",
+    "next-episode",
+    "prev-episode",
+    "seek-back-5",
+    "seek-forward-5",
+    "seek-back-10",
+    "seek-forward-10",
+    "nothing",
+  ],
+  "mouse action ids",
+);
+eq(PLAYER_MOUSE_ACTIONS.length, 19, "mouse action count");
+eq(
+  PLAYER_MOUSE_GESTURES.map((g) => [g.id, g.defaultAction]),
+  [
+    ["left", "play-pause"],
+    ["double", "toggle-fullscreen"],
+    ["right", "playback-panel"],
+    ["middle", "nothing"],
+    ["back", "nothing"],
+    ["forward", "nothing"],
+    ["wheel-up", "volume-up"],
+    ["wheel-down", "volume-down"],
+  ],
+  "mouse gesture defaults",
+);
+for (const gesture of PLAYER_MOUSE_GESTURES) {
+  eq(PLAYER_MOUSE_DEFAULTS[gesture.id], gesture.defaultAction, `default map ${gesture.id}`);
+  eq(isPlayerMouseAction(gesture.defaultAction), true, `default action valid ${gesture.id}`);
+  eq(isPlayerMouseAction(PLAYER_MOUSE_ACTIONS.find((a) => a.id === gesture.defaultAction)?.id), true, `action listed ${gesture.id}`);
+}
+eq(new Set(PLAYER_MOUSE_GESTURES.map((g) => g.id)).size, 8, "gesture ids unique");
+eq(new Set(PLAYER_MOUSE_ACTIONS.map((a) => a.id)).size, 19, "action ids unique");
+for (const action of PLAYER_MOUSE_ACTIONS) {
+  eq(PLAYER_MOUSE_ACTION_GROUPS.includes(action.group), true, `action group known ${action.id}`);
+  eq(mouseActionById(action.id).id, action.id, `action lookup ${action.id}`);
+}
+eq(isPlayerMouseGesture("left"), true, "gesture lookup");
+eq(isPlayerMouseGesture("wheel-up"), true, "gesture lookup wheel");
+eq(isPlayerMouseGesture("side"), false, "unknown gesture rejected");
+eq(isPlayerMouseAction("playlist-panel"), true, "mouse action lookup");
+eq(isPlayerMouseAction("toggle-audio-menu"), false, "keyboard-only action rejected for mouse");
+eq(isPlayerMouseAction(""), false, "empty mouse action rejected");
+eq(mouseActionLabel("play-pause"), "Play / Pause", "mouse action label");
+eq(mouseActionById("nothing").id, "nothing", "nothing action exists");
+eq(mouseActionById("not-real").id, "nothing", "unknown action falls back to nothing");
+
+const mouseDefaults = resolveMouseKeymap();
+eq(mouseDefaults, PLAYER_MOUSE_DEFAULTS, "default mouse keymap");
+const mouseRemap = resolveMouseKeymap({ left: "volume-up", "wheel-up": "next-episode" });
+eq(mouseRemap.left, "volume-up", "mouse override left");
+eq(mouseRemap["wheel-up"], "next-episode", "mouse override wheel-up");
+eq(mouseRemap.double, "toggle-fullscreen", "untouched mouse default stays");
+eq(resolveMouseKeymap({ left: "not-an-action" }).left, "play-pause", "invalid mouse action ignored");
+eq(resolveMouseKeymap({ side: "stop" }).left, "play-pause", "unknown mouse gesture ignored");
+eq(resolveMouseKeymap(null), PLAYER_MOUSE_DEFAULTS, "null mouse overrides use defaults");
+eq(resolveMouseKeymap({ left: "nothing" }).left, "nothing", "nothing is a valid binding");
 
 console.log(`player shortcuts check: ${passed} assertions passed`);

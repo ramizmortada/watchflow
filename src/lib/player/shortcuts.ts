@@ -23,6 +23,8 @@ export type PlayerActionId =
   | "cycle-subtitles"
   | "toggle-audio-menu"
   | "show-shortcuts"
+  | "next-episode"
+  | "prev-episode"
   | "stop";
 
 export interface PlayerAction {
@@ -116,9 +118,23 @@ export const PLAYER_ACTIONS: readonly PlayerAction[] = [
   },
   {
     id: "show-shortcuts",
-    label: "Shortcut cheat-sheet",
-    hint: "Show every player shortcut and its current key. F1 or ? by default.",
+    label: "Shortcuts panel",
+    hint: "Open or close the shortcuts panel (keys, mouse and wheel). F1 or ? by default.",
     defaultBinding: "F1",
+    repeatable: false,
+  },
+  {
+    id: "next-episode",
+    label: "Next episode",
+    hint: "TV episodes only; uses the next episode on disk.",
+    defaultBinding: "KeyN",
+    repeatable: false,
+  },
+  {
+    id: "prev-episode",
+    label: "Previous episode",
+    hint: "TV episodes only; uses the previous episode on disk.",
+    defaultBinding: "Shift+KeyN",
     repeatable: false,
   },
   {

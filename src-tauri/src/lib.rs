@@ -1263,6 +1263,13 @@ async fn player_set_video_rect(
     player::set_video_rect(&app, x, y, width, height)
 }
 
+/// Clickable / blocking rectangles of the bottom-right overlay cards drawn
+/// over the video, in physical pixels relative to the video host's top-left.
+#[tauri::command]
+fn player_set_overlay_regions(regions: Vec<player::OverlayRegion>) {
+    player::set_overlay_regions(regions);
+}
+
 /// Loads a local video file or an http(s) stream URL into the attached mpv,
 /// replacing the current one. `title` is shown in the player header (derived
 /// from the path / URL when omitted). `meta` is the library context used by
@@ -1377,6 +1384,147 @@ fn clear_mini_restore() {
     }
 }
 
+/// Round 5: two owned transparent top-level windows that draw the player's
+/// header and footer above the native video host in fullscreen (Layout B puts
+/// the mpv host above the player webview, so DOM chrome cannot overlap it).
+const CHROME_HEADER_LABEL: &str = "player-chrome-header";
+const CHROME_FOOTER_LABEL: &str = "player-chrome-footer";
+
+/// Position / size of a chrome overlay window in physical pixels, relative to
+/// the player window's top-left.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ChromeRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// Registers the live chrome overlay HWNDs with the player pointer watcher so
+/// hovering the bars counts as over the player window (never as the video).
+fn sync_chrome_hwnds(app: &tauri::AppHandle) {
+    let mut hwnds = Vec::new();
+    #[cfg(windows)]
+    for label in [CHROME_HEADER_LABEL, CHROME_FOOTER_LABEL] {
+        if let Some(window) = app.get_webview_window(label) {
+            if let Ok(hwnd) = window.hwnd() {
+                if !hwnd.0.is_null() {
+                    hwnds.push(hwnd.0 as isize);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+    player::set_chrome_hwnds(hwnds);
+}
+
+/// Gets (or lazily builds) one of the transparent chrome overlay windows,
+/// owned by the player window.
+async fn chrome_window(
+    app: &tauri::AppHandle,
+    label: &str,
+    player: &tauri::WebviewWindow,
+) -> Result<tauri::WebviewWindow, String> {
+    if let Some(existing) = app.get_webview_window(label) {
+        return Ok(existing);
+    }
+    tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
+        .title("Watchflow Player")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focusable(false)
+        .always_on_top(true)
+        .visible(false)
+        .parent(player)
+        .map_err(|e| format!("Failed to attach the player chrome window: {}", e))?
+        .build()
+        .map_err(|e| format!("Failed to create the player chrome window: {}", e))
+}
+
+/// Destroys the chrome overlay windows (player closed or switched to mini).
+fn destroy_player_chrome(app: &tauri::AppHandle) {
+    for label in [CHROME_HEADER_LABEL, CHROME_FOOTER_LABEL] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.destroy();
+        }
+    }
+    player::set_chrome_hwnds(Vec::new());
+}
+
+/// Creates the hidden chrome overlay windows ahead of time so their webviews
+/// are loaded before fullscreen needs them (avoids a flash when entering it).
+#[tauri::command]
+async fn player_chrome_prepare(app: tauri::AppHandle) -> Result<(), String> {
+    let player = app
+        .get_webview_window(PLAYER_WINDOW_LABEL)
+        .ok_or_else(|| "The player window is not open.".to_string())?;
+    chrome_window(&app, CHROME_HEADER_LABEL, &player).await?;
+    chrome_window(&app, CHROME_FOOTER_LABEL, &player).await?;
+    sync_chrome_hwnds(&app);
+    Ok(())
+}
+
+/// Shows / repositions the fullscreen chrome bars. `None` hides that bar.
+#[tauri::command]
+async fn player_chrome_set(
+    app: tauri::AppHandle,
+    header: Option<ChromeRect>,
+    footer: Option<ChromeRect>,
+) -> Result<(), String> {
+    let player = app
+        .get_webview_window(PLAYER_WINDOW_LABEL)
+        .ok_or_else(|| "The player window is not open.".to_string())?;
+    // Create any missing chrome window first and register its HWND *before*
+    // showing it, so the pointer watcher never sees a visible bar that it does
+    // not yet recognise as part of the player (that would emit pointer-left
+    // and start a hide/show flicker).
+    if header.is_some() {
+        chrome_window(&app, CHROME_HEADER_LABEL, &player).await?;
+    }
+    if footer.is_some() {
+        chrome_window(&app, CHROME_FOOTER_LABEL, &player).await?;
+    }
+    sync_chrome_hwnds(&app);
+    for (label, rect) in [(CHROME_HEADER_LABEL, header), (CHROME_FOOTER_LABEL, footer)] {
+        let Some(window) = app.get_webview_window(label) else {
+            continue;
+        };
+        match rect {
+            Some(rect) => {
+                let width = rect.width.max(1.0).round() as u32;
+                let height = rect.height.max(1.0).round() as u32;
+                window
+                    .set_size(tauri::Size::Physical(tauri::PhysicalSize::new(width, height)))
+                    .map_err(|e| e.to_string())?;
+                window
+                    .set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+                        rect.x.round() as i32,
+                        rect.y.round() as i32,
+                    )))
+                    .map_err(|e| e.to_string())?;
+                if !window.is_visible().unwrap_or(false) {
+                    window.show().map_err(|e| e.to_string())?;
+                }
+            }
+            None => {
+                let _ = window.hide();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Destroys the chrome overlay windows (leaving fullscreen, closing, mini).
+#[tauri::command]
+async fn player_chrome_destroy(app: tauri::AppHandle) -> Result<(), String> {
+    destroy_player_chrome(&app);
+    Ok(())
+}
+
 /// True when a remembered mini-player position still overlaps a connected
 /// monitor by enough to grab it again (D7), e.g. after a monitor was unplugged.
 fn mini_position_visible(window: &tauri::WebviewWindow, x: i32, y: i32) -> bool {
@@ -1416,6 +1564,8 @@ fn player_set_mini(
         .ok_or_else(|| "The player window is not open.".to_string())?;
     let mut guard = MINI_RESTORE.lock().map_err(|e| e.to_string())?;
     if mini {
+        // Round 5: no fullscreen chrome bars in the mini player.
+        destroy_player_chrome(&app);
         let entering = guard.is_none();
         if entering {
             *guard = Some(MiniRestore {
@@ -1554,12 +1704,14 @@ async fn player_close_window(
             }
         }
         clear_mini_restore();
+        destroy_player_chrome(&app);
         player::shutdown_session();
         window
             .destroy()
             .map_err(|e| format!("Failed to close the player window: {}", e))?;
     } else {
         clear_mini_restore();
+        destroy_player_chrome(&app);
         player::shutdown_session();
     }
     Ok(())
@@ -5858,6 +6010,7 @@ pub fn run() {
             }
             if let tauri::WindowEvent::Destroyed = event {
                 // Closing the main window closes the player too.
+                destroy_player_chrome(window.app_handle());
                 if let Some(player_window) = window.app_handle().get_webview_window(PLAYER_WINDOW_LABEL) {
                     let _ = player_window.close();
                 }
@@ -5873,6 +6026,7 @@ pub fn run() {
             player_shutdown,
             player_attach,
             player_set_video_rect,
+            player_set_overlay_regions,
             player_load,
             player_subtitles_for,
             player_subtitle_delay_get,
@@ -5891,6 +6045,9 @@ pub fn run() {
             player_open_external,
             player_open_window,
             player_close_window,
+            player_chrome_prepare,
+            player_chrome_set,
+            player_chrome_destroy,
             focus_main_window,
             get_settings,
             save_settings,

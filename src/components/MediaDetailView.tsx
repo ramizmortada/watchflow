@@ -504,10 +504,22 @@ function FileThumbnail({
   );
 }
 
+/** E4: a missing episode whose download options the player asked to open. */
+export interface EpisodeDownloadTarget {
+  mediaItemId: number;
+  season: number;
+  episode: number;
+  /** Changes on every request so the same episode can be requested again. */
+  nonce: number;
+}
+
 interface MediaDetailViewProps {
   mediaId?: number | null;
   discoverTarget?: DiscoverDetailTarget | null;
   targetLogId?: number | null;
+  /** E4: player playlist / next-episode "Find download" bridge. */
+  downloadTarget?: EpisodeDownloadTarget | null;
+  onDownloadTargetConsumed?: () => void;
   onBack: () => void;
   onFilterByDirector: (director: string) => void;
   onFilterByGenre: (genre: string) => void;
@@ -555,6 +567,8 @@ export function MediaDetailView({
   mediaId,
   discoverTarget,
   targetLogId = null,
+  downloadTarget = null,
+  onDownloadTargetConsumed,
   onBack,
   onFilterByDirector,
   onFilterByGenre,
@@ -994,6 +1008,24 @@ export function MediaDetailView({
 
   const item = data?.item ?? null;
   const files = data?.files ?? [];
+
+  // E4: the built-in player asked to open an episode's download options.
+  // Wait until the requested title's detail has loaded (so the reset effect
+  // above has run and the season/episode filters exist), then jump once per
+  // request (nonce) and tell the main window the target was consumed.
+  const handledDownloadNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!downloadTarget) return;
+    if (downloadTarget.mediaItemId !== effectiveMediaId) return;
+    if (isLoading) return;
+    if (handledDownloadNonceRef.current === downloadTarget.nonce) return;
+    handledDownloadNonceRef.current = downloadTarget.nonce;
+    handleJumpToEpisodeDownload(downloadTarget.season, downloadTarget.episode);
+    onDownloadTargetConsumed?.();
+    // handleJumpToEpisodeDownload is redefined each render; the request fields
+    // and load state are what matter here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [downloadTarget, effectiveMediaId, isLoading]);
 
   const isInLibrary = Boolean(item);
   const mediaType = (item?.media_type ?? discoverTarget?.mediaType ?? "movie") as

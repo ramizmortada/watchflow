@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  BarChart3,
   BookOpen,
   Calendar,
   CheckCheck,
@@ -143,23 +142,16 @@ export function StatsView({
 
   return (
     <div className="space-y-6 pb-16">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-[hsl(var(--foreground))]">
-            <BarChart3 className="h-5 w-5 text-emerald-400" />
-            Stats
-          </h1>
-          <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            Overview of your tracked titles, watch time, ratings, and viewing activity.
-          </p>
-        </div>
-
-        <div className="w-44">
+      {/* F2: standard sticky full-bleed toolbar row — the page name lives in
+          the header pill. The timeframe control stays left-aligned at a stable
+          width so switching options never shifts the row. */}
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
+        <div className="w-44 shrink-0">
           <Select
             size="sm"
             value={timeframe}
             onChange={(e) => setTimeframe(e.target.value)}
+            className="w-full"
           >
             <option value="all">All Time</option>
             <option value="this_year">This Year</option>

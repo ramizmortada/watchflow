@@ -120,18 +120,45 @@ export function ListsView({
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[hsl(var(--foreground))]">
-            Lists
-          </h1>
-          <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            Curate custom Titles &amp; Artists lists, with optional rankings and tier groupings.
-          </p>
+      {/* F2: standard sticky full-bleed toolbar row (filters + actions) — the
+          page name lives in the header pill. Wraps cleanly on narrow widths. */}
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
+        <div className="relative min-w-[220px] flex-1 max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter lists..."
+            className="pl-8"
+          />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 p-1">
+          {(
+            [
+              { id: "all", label: "All" },
+              { id: "media", label: "Titles" },
+              { id: "person", label: "Artists" },
+              { id: "ranked", label: "Ranked" },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFilter(f.id)}
+              className={cn(
+                "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
+                filter === f.id
+                  ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                  : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+              )}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {onOpenImportIntoList && (
             <Button variant="outline" size="sm" onClick={onOpenImportIntoList}>
               <Upload className="h-3.5 w-3.5" />
@@ -187,44 +214,6 @@ export function ListsView({
               </div>
             )}
           </div>
-        </div>
-      </div>
-
-      {/* Filter bar */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-[220px] flex-1 max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter lists..."
-            className="pl-8"
-          />
-        </div>
-
-        <div className="flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 p-1">
-          {(
-            [
-              { id: "all", label: "All" },
-              { id: "media", label: "Titles" },
-              { id: "person", label: "Artists" },
-              { id: "ranked", label: "Ranked" },
-            ] as const
-          ).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setFilter(f.id)}
-              className={cn(
-                "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                filter === f.id
-                  ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                  : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-              )}
-            >
-              {f.label}
-            </button>
-          ))}
         </div>
       </div>
 

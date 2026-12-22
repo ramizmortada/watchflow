@@ -59,6 +59,17 @@ export interface TrackPrefs {
   subTrack: string | null;
 }
 
+/**
+ * Screen rectangle (physical pixels) of a fullscreen chrome overlay window
+ * (`player-chrome-header` / `player-chrome-footer`), Round 5.
+ */
+export interface ChromeRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 /** State mirrored from mpv (see `PlayerSnapshot` in `src-tauri/src/player.rs`). */
 export interface PlayerSnapshot {
   paused: boolean;
@@ -101,6 +112,19 @@ export const playerApi = {
   /** Closes the built-in player window and stops mpv. */
   closeWindow: () => invoke<void>("player_close_window"),
   /**
+   * Creates the hidden transparent fullscreen chrome overlay windows ahead of
+   * time so their webviews are loaded before fullscreen needs them.
+   */
+  prepareChrome: () => invoke<void>("player_chrome_prepare"),
+  /**
+   * Shows / positions the fullscreen chrome bars (header and footer); pass
+   * `null` for a bar to hide it.
+   */
+  setChrome: (header: ChromeRect | null, footer: ChromeRect | null) =>
+    invoke<void>("player_chrome_set", { header, footer }),
+  /** Destroys the fullscreen chrome overlay windows. */
+  destroyChrome: () => invoke<void>("player_chrome_destroy"),
+  /**
    * Creates the native video host inside the player window and starts mpv on it.
    * `rect` is `[x, y, width, height]` in physical pixels relative to the player
    * client area; omitted = fill the window.
@@ -110,6 +134,13 @@ export const playerApi = {
   /** Reports the video rectangle in physical pixels relative to the player client area. */
   setVideoRect: (x: number, y: number, width: number, height: number) =>
     invoke<void>("player_set_video_rect", { x, y, width, height }),
+  /**
+   * Reports clickable / blocking rectangles of the bottom-right overlay cards
+   * drawn over the video (physical pixels relative to the video host).
+   */
+  setOverlayRegions: (
+    regions: Array<{ id: string; x: number; y: number; width: number; height: number }>,
+  ) => invoke<void>("player_set_overlay_regions", { regions }),
   /**
    * Loads a local video file or an http(s) stream URL into the attached mpv,
    * replacing the current one. `title` is shown in the player header and
@@ -224,6 +255,15 @@ export const playerCommands = {
   selectAudio: (id: number) => ["set_property", "aid", id],
   /** Subtitle delay in **seconds** (positive = subtitles shown later). */
   setSubDelay: (seconds: number) => ["set_property", "sub-delay", seconds],
+  /**
+   * Draws an ASS-events overlay on top of the video (D3). Positional arguments
+   * are required by mpv's JSON IPC: id, format, data, res_x, res_y.
+   */
+  osdOverlay: (id: number, data: string, resX: number, resY: number) =>
+    ["osd-overlay", id, "ass-events", data, resX, resY],
+  /** Removes the overlay with this id (`format: none`). */
+  clearOsdOverlay: (id: number, resX: number, resY: number) =>
+    ["osd-overlay", id, "none", "", resX, resY],
   /**
    * Loads a subtitle file into the running mpv. `select` switches to it now;
    * `auto` only adds it to the track list.

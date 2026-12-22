@@ -1,4 +1,12 @@
-﻿import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+﻿import {
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
@@ -10,7 +18,7 @@ import {
   BarChart3,
   Bell,
   Bookmark,
-  BookOpen,
+  CalendarDays,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -128,6 +136,7 @@ import {
 const MediaDetailView = lazy(() =>
   import("@/components/MediaDetailView").then((m) => ({ default: m.MediaDetailView })),
 );
+import type { EpisodeDownloadTarget } from "@/components/MediaDetailView";
 const SettingsView = lazy(() =>
   import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })),
 );
@@ -174,6 +183,7 @@ const EntriesView = lazy(() =>
 import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { cn } from "@/lib/utils";
 import PlayerWindow from "@/components/player/PlayerWindow";
+import PlayerChromeOverlay from "@/components/player/PlayerChromeOverlay";
 import {
   TMDB_COUNTRY_OPTIONS,
   TMDB_LANGUAGE_OPTIONS,
@@ -352,6 +362,15 @@ function loadLastPage(fallbackTab: NavTab): NavEntry {
   }
 }
 
+/** Mood pages: shared by the sidebar list and the header page pill. */
+const MOOD_PAGES = [
+  { id: "light", label: "Light", hint: "Effortless / Playful", Icon: Sun, color: "text-amber-300" },
+  { id: "heavy", label: "Heavy", hint: "Emotional / Reflective", Icon: CloudRain, color: "text-blue-400" },
+  { id: "intense", label: "Intense", hint: "Visceral / Adrenaline", Icon: Flame, color: "text-rose-400" },
+  { id: "curious", label: "Curious", hint: "Mental / Investigative", Icon: Compass, color: "text-teal-400" },
+  { id: "uncategorized", label: "Uncategorized", hint: "Needs mood sorting", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
+] as const;
+
 export function App() {
   const queryClient = useQueryClient();
   const initialFilters = useMemo(() => loadSavedFilters(), []);
@@ -401,7 +420,8 @@ export function App() {
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
-  const [settingsSection, setSettingsSection] = useState<"torrents" | "yts" | null>(null);
+  type SettingsFocusSection = "torrents" | "yts" | "controls";
+  const [settingsSection, setSettingsSection] = useState<SettingsFocusSection | null>(null);
   const [selectedListId, setSelectedListId] = useState<number | null>(null);
   const { data: customListsForHeader = [] } = useQuery({
     queryKey: ["custom-lists"],
@@ -1323,6 +1343,14 @@ export function App() {
   // composer in this window when the completion toast asks for "Log entry",
   // and open a title's page when the player header title is clicked (D7).
   const openTitleRef = useRef<(id: number) => void>(() => {});
+  // E3: the player's Shortcuts panel asks the main window to open
+  // Settings → Controls so bindings can be edited there.
+  const openSettingsRef = useRef<(section?: SettingsFocusSection) => void>(() => {});
+  // E4: a player playlist / countdown "Find download" request for a missing
+  // episode; MediaDetailView jumps to that episode's download options once.
+  const [detailDownloadTarget, setDetailDownloadTarget] =
+    useState<EpisodeDownloadTarget | null>(null);
+  const downloadNonceRef = useRef(0);
   useEffect(() => {
     const unlistenChanged = listen("player://library-changed", () => {
       queryClient.invalidateQueries();
@@ -1358,10 +1386,42 @@ export function App() {
           .catch(() => {});
       },
     );
+    // E4: the player's playlist / countdown "Find download" opens this title's
+    // download options pre-filtered to that season and episode.
+    const unlistenEpisodeDownload = listen<{
+      mediaItemId?: number;
+      season?: number;
+      episode?: number;
+    }>("player://open-episode-download", (event) => {
+      const { mediaItemId, season, episode } = event.payload ?? {};
+      if (mediaItemId == null || season == null || episode == null) return;
+      void api.focusMainWindow().catch(() => {});
+      openTitleRef.current(mediaItemId);
+      downloadNonceRef.current += 1;
+      setDetailDownloadTarget({
+        mediaItemId,
+        season,
+        episode,
+        nonce: downloadNonceRef.current,
+      });
+    });
+    const unlistenOpenSettings = listen<{ section?: string }>(
+      "player://open-settings",
+      (event) => {
+        const section = event.payload?.section;
+        if (section === "torrents" || section === "yts" || section === "controls") {
+          openSettingsRef.current(section);
+        } else {
+          openSettingsRef.current();
+        }
+      },
+    );
     return () => {
       unlistenChanged.then((fn) => fn());
       unlistenLog.then((fn) => fn());
       unlistenOpenTitle.then((fn) => fn());
+      unlistenOpenSettings.then((fn) => fn());
+      unlistenEpisodeDownload.then((fn) => fn());
     };
   }, [queryClient]);
 
@@ -2021,6 +2081,13 @@ export function App() {
     });
   }
 
+  // E3: opens Settings at a specific section when the built-in player asks.
+  function openSettingsFromPlayer(section?: SettingsFocusSection) {
+    setSettingsSection(section ?? null);
+    switchTab("settings");
+  }
+  openSettingsRef.current = openSettingsFromPlayer;
+
   // Support Alt+Left / Alt+Right and selection shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2646,7 +2713,7 @@ export function App() {
                     : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                 )}
               >
-                <BookOpen className="h-4 w-4 shrink-0 text-emerald-400" strokeWidth={1.5} />
+                <CalendarDays className="h-4 w-4 shrink-0 text-emerald-400" strokeWidth={1.5} />
                 <span>Diary</span>
               </button>
 
@@ -2771,15 +2838,7 @@ export function App() {
                   )}
                 </button>
                 {moodsOpen &&
-                  (
-                    [
-                      { id: "light", label: "Light", hint: "Effortless / Playful", Icon: Sun, color: "text-amber-300" },
-                      { id: "heavy", label: "Heavy", hint: "Emotional / Reflective", Icon: CloudRain, color: "text-blue-400" },
-                      { id: "intense", label: "Intense", hint: "Visceral / Adrenaline", Icon: Flame, color: "text-rose-400" },
-                      { id: "curious", label: "Curious", hint: "Mental / Investigative", Icon: Compass, color: "text-teal-400" },
-                      { id: "uncategorized", label: "Uncategorized", hint: "Needs mood sorting", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
-                    ] as const
-                  ).map(({ id, label, hint, Icon, color }) => {
+                  MOOD_PAGES.map(({ id, label, hint, Icon, color }) => {
                     const active = tab === "library" && mood === id && selectedId === null;
                     return (
                       <Tooltip key={id} content={hint} side="right" className="w-full">
@@ -2858,6 +2917,157 @@ export function App() {
                 </Button>
               </Tooltip>
             </div>
+            {/* F1: current page name pill — same style as the title / person / list
+                pills below; those replace it whenever one of them is active. */}
+            {selectedId === null &&
+              !discoverDetailTarget &&
+              directorTarget === null &&
+              !(tab === "lists" && selectedListId !== null && activeListSummary) && (() => {
+                const muted = "text-[hsl(var(--muted-foreground))]";
+                const mutedIcon = "h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]";
+                // Library filter pages (status, priority, tier) name the filter
+                // in the pill instead of "Movies / Shows / Library", regardless
+                // of mediaTypeFilter.
+                const libraryPages: Record<string, { label: string; icon: ReactNode }> = {
+                  planned: {
+                    label: "Planned",
+                    icon: <Bookmark className="h-3.5 w-3.5 shrink-0 text-amber-400" strokeWidth={1.5} />,
+                  },
+                  in_progress: {
+                    label: "Active",
+                    icon: <Play className="h-3.5 w-3.5 shrink-0 text-sky-400" strokeWidth={1.5} />,
+                  },
+                  completed: {
+                    label: "Completed",
+                    icon: <CheckCheck className="h-3.5 w-3.5 shrink-0 text-[#4cc38a]" strokeWidth={1.5} />,
+                  },
+                  revisit: {
+                    label: "To Revisit",
+                    icon: <RotateCcw className="h-3.5 w-3.5 shrink-0 text-teal-400" strokeWidth={1.5} />,
+                  },
+                  on_hold: {
+                    label: "On Hold",
+                    icon: <PauseCircle className="h-3.5 w-3.5 shrink-0 text-violet-400" strokeWidth={1.5} />,
+                  },
+                  dropped: {
+                    label: "Dropped",
+                    icon: <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400/80" strokeWidth={1.5} />,
+                  },
+                  untracked: {
+                    label: "Untracked",
+                    icon: <CircleDashed className={mutedIcon} strokeWidth={1.5} />,
+                  },
+                  prio_up_next: {
+                    label: "Up Next",
+                    icon: (
+                      <PlannedPriorityIcon
+                        priority="up_next"
+                        className="h-3.5 w-3.5 shrink-0 text-amber-400"
+                      />
+                    ),
+                  },
+                  prio_high: {
+                    label: "High Priority",
+                    icon: (
+                      <PlannedPriorityIcon
+                        priority="high"
+                        className="h-3.5 w-3.5 shrink-0 text-amber-400"
+                      />
+                    ),
+                  },
+                  prio_normal: {
+                    label: "Someday",
+                    icon: (
+                      <PlannedPriorityIcon
+                        priority="normal"
+                        className="h-3.5 w-3.5 shrink-0 text-amber-400"
+                      />
+                    ),
+                  },
+                  tier_unrated: {
+                    label: "Unrated",
+                    icon: <CircleDashed className={mutedIcon} strokeWidth={1.5} />,
+                  },
+                };
+                for (const tierKey of TIERS) {
+                  libraryPages[`tier_${tierKey}`] = {
+                    label: TIER_CONFIG[tierKey].label,
+                    icon: <TierIcon tier={tierKey} className="h-3.5 w-3.5 shrink-0" />,
+                  };
+                }
+                const libraryPage =
+                  tab === "library" && watchStatus !== "all"
+                    ? libraryPages[watchStatus]
+                    : undefined;
+                // Mood pages name the mood in the pill (same style as the
+                // filter pages above); mood takes precedence over a stale
+                // watchStatus filter that is not applied while a mood is active.
+                const moodPage =
+                  tab === "library" && mood !== "all"
+                    ? (() => {
+                        const def = MOOD_PAGES.find((m) => m.id === mood);
+                        return def
+                          ? {
+                              label: def.label,
+                              icon: (
+                                <def.Icon
+                                  className={cn("h-3.5 w-3.5 shrink-0", def.color)}
+                                  strokeWidth={1.5}
+                                />
+                              ),
+                            }
+                          : undefined;
+                      })()
+                    : undefined;
+                const page: { label: string; icon: ReactNode } =
+                  moodPage ??
+                  libraryPage ??
+                  (tab === "home"
+                    ? { label: "Home", icon: <HomeIcon className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
+                    : tab === "discover"
+                      ? { label: "Discover", icon: <Compass className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
+                      : tab === "wishlist"
+                        ? { label: "Notifying", icon: <Bell className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
+                        : tab === "downloads"
+                          ? { label: "Downloads", icon: <Download className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
+                          : tab === "settings"
+                            ? { label: "Settings", icon: <Settings className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
+                            : tab === "directors"
+                              ? { label: "Directors", icon: <User className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
+                              : tab === "diary"
+                                ? {
+                                    label: "Diary",
+                                    icon: <CalendarDays className="h-3.5 w-3.5 shrink-0 text-emerald-400" />,
+                                  }
+                                : tab === "entries"
+                                  ? {
+                                      label: "Entries",
+                                      icon: <LayoutList className="h-3.5 w-3.5 shrink-0 text-sky-400" />,
+                                    }
+                                  : tab === "lists"
+                                    ? {
+                                        label: "Lists",
+                                        icon: <ListPlus className="h-3.5 w-3.5 shrink-0 text-amber-400" />,
+                                      }
+                                    : tab === "stats"
+                                      ? {
+                                          label: "Stats",
+                                          icon: <BarChart3 className="h-3.5 w-3.5 shrink-0 text-violet-400" />,
+                                        }
+                                      : mediaTypeFilter === "movie"
+                                        ? { label: "Movies", icon: <Film className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
+                                        : mediaTypeFilter === "tv"
+                                          ? { label: "Shows", icon: <Tv className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
+                                          : { label: "Library", icon: <Library className={cn("h-3.5 w-3.5 shrink-0", muted)} /> });
+                return (
+                  <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
+                    {page.icon}
+                    <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                      {page.label}
+                    </span>
+                  </div>
+                );
+              })()}
             {selectedId === null &&
               !discoverDetailTarget &&
               directorTarget === null &&
@@ -3236,6 +3446,8 @@ export function App() {
               mediaId={selectedId}
               discoverTarget={discoverDetailTarget}
               targetLogId={targetLogId}
+              downloadTarget={detailDownloadTarget}
+              onDownloadTargetConsumed={() => setDetailDownloadTarget(null)}
               onBack={goBack}
               onFilterByDirector={openDirectorPage}
               onFilterByGenre={openGenreFilter}
@@ -4816,11 +5028,15 @@ export function App() {
 
 /**
  * Routes on the Tauri window label: the dedicated `player` window renders the
- * player shell, every other window renders the main app.
+ * player shell, the two transparent fullscreen chrome overlay windows render
+ * only their bar (Round 5), and every other window renders the main app.
  */
 function WindowRouter() {
-  const isPlayerWindow = getCurrentWindow().label === "player";
-  return isPlayerWindow ? <PlayerWindow /> : <App />;
+  const label = getCurrentWindow().label;
+  if (label === "player") return <PlayerWindow />;
+  if (label === "player-chrome-header") return <PlayerChromeOverlay role="header" />;
+  if (label === "player-chrome-footer") return <PlayerChromeOverlay role="footer" />;
+  return <App />;
 }
 
 export default WindowRouter;

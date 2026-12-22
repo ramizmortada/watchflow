@@ -15,6 +15,7 @@ import {
   FolderPlus,
   Globe,
   Heart,
+  Keyboard,
   KeyRound,
   Loader2,
   Mail,
@@ -41,6 +42,8 @@ import { SettingsDataTab } from "@/components/SettingsDataTab";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { SubtitleStyleControls } from "@/components/SubtitleStyleControls";
 import { PlayerShortcutsSettings } from "@/components/PlayerShortcutsSettings";
+import { PlayerMouseSettings } from "@/components/PlayerMouseSettings";
+import { resolveMouseKeymap } from "@/lib/player/mouse";
 import {
   SUBTITLE_STYLE_DEFAULTS,
   type SubtitleStyle,
@@ -51,7 +54,7 @@ interface SettingsViewProps {
   scanTarget: "movie" | "tv" | "all" | null;
   onStartScan: (mediaType?: "movie" | "tv") => Promise<ScanResult | null>;
   onRematchUnmatched: () => Promise<ScanResult | null>;
-  focusSection?: "torrents" | "yts" | null;
+  focusSection?: "torrents" | "yts" | "controls" | null;
   onFocusedSection?: () => void;
   onProfileChanged?: (action: () => Promise<unknown>) => Promise<void>;
   onOpenAddProfile?: () => void;
@@ -174,6 +177,9 @@ export function SettingsView({
   // Built-in player keyboard shortcut overrides (D1/D2): action id → binding.
   // Edited by the remap card below, saved with the rest of Settings.
   const [playerShortcuts, setPlayerShortcuts] = useState<Record<string, string>>({});
+  const [playerMouseButtons, setPlayerMouseButtons] = useState<Record<string, string>>(() => ({
+    ...resolveMouseKeymap(),
+  }));
   const [appVersion, setAppVersion] = useState<string>("0.1.0");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
@@ -189,7 +195,12 @@ export function SettingsView({
 
   useEffect(() => {
     if (!focusSection) return;
-    const id = focusSection === "torrents" ? "settings-torrents" : "settings-yts";
+    const id =
+      focusSection === "torrents"
+        ? "settings-torrents"
+        : focusSection === "yts"
+          ? "settings-yts"
+          : "settings-controls";
     setActiveSection(id);
     requestAnimationFrame(() => {
       document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -224,6 +235,7 @@ export function SettingsView({
       setTorznabApiKey(settings.torznab_api_key || "");
       setStremioAddons(settings.stremio_addons || []);
       setPlayerShortcuts(settings.player_shortcuts ?? {});
+      setPlayerMouseButtons({ ...resolveMouseKeymap(settings.player_mouse_buttons) });
       setYtsBaseUrl(settings.yts_base_url || "https://yts.pw");
       setEztvBaseUrl(settings.eztv_base_url || "https://eztvx.to");
       setAkwamBaseUrl(settings.akwam_base_url || "https://akwam.ss");
@@ -317,6 +329,7 @@ export function SettingsView({
         auto_notify_up_next: Boolean(settings.auto_notify_up_next),
         stremio_addons: settings.stremio_addons || [],
         player_shortcuts: settings.player_shortcuts ?? {},
+        player_mouse_buttons: resolveMouseKeymap(settings.player_mouse_buttons),
       });
     }
   }, [settings]);
@@ -371,6 +384,7 @@ export function SettingsView({
       auto_notify_up_next: autoNotifyUpNext,
       stremio_addons: stremioAddons,
       player_shortcuts: playerShortcuts,
+      player_mouse_buttons: playerMouseButtons,
     }),
     [
       tmdbKey,
@@ -405,6 +419,7 @@ export function SettingsView({
       autoNotifyUpNext,
       stremioAddons,
       playerShortcuts,
+      playerMouseButtons,
     ],
   );
 
@@ -549,7 +564,8 @@ export function SettingsView({
     { id: "settings-folders", label: "Folders & Scan", icon: FolderPlus },
     { id: "settings-playback", label: "Library & Playback", icon: PlaySquare },
     { id: "settings-subtitles", label: "Subtitles", icon: Subtitles },
-    { id: "settings-ai", label: "AI Companion", icon: MessageSquare },
+    { id: "settings-controls", label: "Controls", icon: Keyboard },
+    { id: "settings-api", label: "API Configuration", icon: KeyRound },
     { id: "settings-torrents", label: "Downloads", icon: Download },
     { id: "settings-yts", label: "Search Providers", icon: Globe },
     { id: "settings-data", label: "Import & Export", icon: Upload },
@@ -955,56 +971,9 @@ export function SettingsView({
           <div className="space-y-1">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Library &amp; Playback</h2>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              TMDB metadata matching, folder icons, and default video player.
+              Folder icons and default video player.
             </p>
           </div>
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <label className="flex items-center gap-2 text-sm font-medium">
-              <KeyRound className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
-              Custom TMDB API Key
-            </label>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => openUrl("https://www.themoviedb.org/settings/api")}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[hsl(var(--primary))] hover:underline cursor-pointer"
-              >
-                Get a free TMDB API key
-                <ExternalLink className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={useCustomTmdbKey}
-                aria-label="Use custom TMDB API key"
-                onClick={() => setUseCustomTmdbKey((v) => !v)}
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                  useCustomTmdbKey ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                    useCustomTmdbKey ? "translate-x-4" : "translate-x-0.5"
-                  }`}
-                />
-              </button>
-            </div>
-          </div>
-          <Input
-            type="password"
-            value={tmdbKey}
-            disabled={!useCustomTmdbKey}
-            onChange={(e) => setTmdbKey(e.target.value)}
-            placeholder="Paste your TMDB API key..."
-            className={!useCustomTmdbKey ? "opacity-50" : undefined}
-          />
-          <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            {useCustomTmdbKey
-              ? "Using your custom TMDB API key directly. Toggle off anytime to use Watchflow's built-in proxy without erasing your key."
-              : "Using Watchflow's built-in cached TMDB proxy. Enable the switch above to use your saved custom key instead."}
-          </p>
-        </div>
 
         <div className="space-y-2">
           <label className="flex items-center gap-2 text-sm font-medium">
@@ -1077,11 +1046,6 @@ export function SettingsView({
               : "Leave empty to open videos with your system default player, or pick an installed player above."}
           </p>
         </div>
-
-        <PlayerShortcutsSettings
-          overrides={playerShortcuts}
-          onChange={setPlayerShortcuts}
-        />
 
         <div
           role="switch"
@@ -1418,37 +1382,107 @@ export function SettingsView({
           />
         </div>
 
-                {/* AI Companion */}
-        <div id="settings-ai" className="scroll-mt-6 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1">
-              <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
-                <MessageSquare className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-                AI Companion
-              </h2>
-              <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Optional Gemini API key for mood-based recommendations from your library.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => openUrl("https://aistudio.google.com/apikey")}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[hsl(var(--primary))] hover:underline cursor-pointer"
-            >
-              Get a free Gemini API key
-              <ExternalLink className="h-3 w-3" />
-            </button>
+        {/* Controls — built-in player keyboard & mouse (E1/E3). Each block carries
+            its own Settings-style heading; no outer card or extra title. */}
+        <div id="settings-controls" className="scroll-mt-6 space-y-10">
+          <PlayerShortcutsSettings
+            overrides={playerShortcuts}
+            onChange={setPlayerShortcuts}
+          />
+          <PlayerMouseSettings
+            overrides={playerMouseButtons}
+            onChange={setPlayerMouseButtons}
+          />
+        </div>
+
+        {/* API Configuration — TMDB metadata key + optional Gemini key in one
+            section (Round 4): previously TMDB lived under Library & Playback
+            and Gemini under a separate "AI Companion" section. */}
+        <div id="settings-api" className="scroll-mt-6 space-y-5">
+          <div className="space-y-1">
+            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              <KeyRound className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+              API Configuration
+            </h2>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              API keys for TMDB metadata matching and the optional AI Companion mood recommendations.
+            </p>
           </div>
-          <div className="space-y-2">
-            <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-              Gemini API Key
-            </label>
+
+          {/* TMDB API key */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <KeyRound className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+                Custom TMDB API Key
+              </label>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => openUrl("https://www.themoviedb.org/settings/api")}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[hsl(var(--primary))] hover:underline cursor-pointer"
+                >
+                  Get a free TMDB API key
+                  <ExternalLink className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={useCustomTmdbKey}
+                  aria-label="Use custom TMDB API key"
+                  onClick={() => setUseCustomTmdbKey((v) => !v)}
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    useCustomTmdbKey ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      useCustomTmdbKey ? "translate-x-4" : "translate-x-0.5"
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+            <Input
+              type="password"
+              value={tmdbKey}
+              disabled={!useCustomTmdbKey}
+              onChange={(e) => setTmdbKey(e.target.value)}
+              placeholder="Paste your TMDB API key..."
+              className={!useCustomTmdbKey ? "opacity-50" : undefined}
+            />
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              {useCustomTmdbKey
+                ? "Using your custom TMDB API key directly. Toggle off anytime to use Watchflow's built-in proxy without erasing your key."
+                : "Using Watchflow's built-in cached TMDB proxy. Enable the switch above to use your saved custom key instead."}
+            </p>
+          </div>
+
+          {/* Gemini API key (AI Companion) */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <MessageSquare className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+                Gemini API Key
+              </label>
+              <button
+                type="button"
+                onClick={() => openUrl("https://aistudio.google.com/apikey")}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[hsl(var(--primary))] hover:underline cursor-pointer"
+              >
+                Get a free Gemini API key
+                <ExternalLink className="h-3 w-3" />
+              </button>
+            </div>
             <Input
               type="password"
               value={geminiKey}
               onChange={(e) => setGeminiKey(e.target.value)}
               placeholder="Paste your Gemini API key..."
             />
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Optional. Enables AI Companion mood-based recommendations from your library.
+            </p>
           </div>
         </div>
 
@@ -1742,7 +1776,7 @@ export function SettingsView({
             )}
           </div>
 
-          <div className="mt-5 space-y-3 border-t border-[hsl(var(--border)/0.5)] pt-4">
+          <div className="mt-5 space-y-3 border-t border-[hsl(var(--border))] pt-4">
             <div>
               <h3 className="text-sm font-medium text-[hsl(var(--foreground))]">
                 Stremio Addons (Optional)
@@ -1795,7 +1829,7 @@ export function SettingsView({
                 {stremioAddons.map((addon) => (
                   <div
                     key={addon.manifest_url}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-[hsl(var(--border)/0.6)] bg-[hsl(var(--card)/0.5)] px-3 py-2"
+                    className="flex items-center justify-between gap-3 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card)/0.5)] px-3 py-2"
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-medium text-[hsl(var(--foreground))]">

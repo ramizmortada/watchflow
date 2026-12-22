@@ -16,7 +16,46 @@ pub const PLAYER_SHORTCUT_ACTIONS: &[&str] = &[
     "cycle-subtitles",
     "toggle-audio-menu",
     "show-shortcuts",
+    "next-episode",
+    "prev-episode",
     "stop",
+];
+
+/// Actions a mouse / wheel gesture can be bound to (E1). Kept in sync with
+/// `PLAYER_MOUSE_ACTIONS` in `src/lib/player/mouse.ts`.
+pub const PLAYER_MOUSE_ACTIONS: &[&str] = &[
+    "nothing",
+    "play-pause",
+    "toggle-fullscreen",
+    "volume-up",
+    "volume-down",
+    "toggle-mute",
+    "cycle-subtitles",
+    "stop",
+    "subtitles-panel",
+    "playback-panel",
+    "chapters-panel",
+    "playlist-panel",
+    "show-shortcuts",
+    "next-episode",
+    "prev-episode",
+    "seek-back-5",
+    "seek-forward-5",
+    "seek-back-10",
+    "seek-forward-10",
+];
+
+/// Every gesture and its default action (E1). Kept in sync with
+/// `PLAYER_MOUSE_GESTURES` / `PLAYER_MOUSE_DEFAULTS` in `src/lib/player/mouse.ts`.
+pub const PLAYER_MOUSE_DEFAULTS: &[(&str, &str)] = &[
+    ("left", "play-pause"),
+    ("double", "toggle-fullscreen"),
+    ("right", "playback-panel"),
+    ("middle", "nothing"),
+    ("back", "nothing"),
+    ("forward", "nothing"),
+    ("wheel-up", "volume-up"),
+    ("wheel-down", "volume-down"),
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,6 +180,11 @@ pub struct AppSettings {
     /// missing actions keep their defaults from `shortcuts.ts`.
     #[serde(default)]
     pub player_shortcuts: BTreeMap<String, String>,
+    /// Built-in player mouse & wheel bindings (E1): gesture id → action id.
+    /// Always stored as the full mapping (all 8 gestures); missing or invalid
+    /// entries fall back to the defaults from `mouse.ts`.
+    #[serde(default)]
+    pub player_mouse_buttons: BTreeMap<String, String>,
 }
 
 fn default_notification_quality() -> String {
@@ -233,6 +277,23 @@ impl AppSettings {
             clean.insert(action.clone(), binding);
         }
         self.player_shortcuts = clean;
+    }
+
+    /// Normalises the mouse & wheel mapping (E1): unknown gestures are
+    /// dropped, unknown / blank actions fall back to that gesture's default,
+    /// and every gesture is present in the result (full mapping).
+    pub fn sanitize_player_mouse_buttons(&mut self) {
+        let mut clean: BTreeMap<String, String> = BTreeMap::new();
+        for (gesture, default_action) in PLAYER_MOUSE_DEFAULTS {
+            let action = self
+                .player_mouse_buttons
+                .get(*gesture)
+                .map(|raw| raw.trim())
+                .filter(|raw| PLAYER_MOUSE_ACTIONS.contains(raw))
+                .unwrap_or(default_action);
+            clean.insert((*gesture).to_string(), (*action).to_string());
+        }
+        self.player_mouse_buttons = clean;
     }
 
     pub fn effective_tmdb_api_key(&self) -> &str {
@@ -715,10 +776,15 @@ pub struct SaveEntryResult {
 
 /// Result of the player completing a playable. `newly_watched` is true only
 /// when the tick/watch flag was added by this call; only then can it be undone.
+/// `media_type` is `"movie"` or `"tv"`; `series_complete` is true when this
+/// newly ticked TV episode finished the last unwatched episode of the show
+/// (so the completion toast can offer "Log entry" for the title itself).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaybackCompletionOutcome {
     pub newly_watched: bool,
     pub can_undo: bool,
+    pub media_type: String,
+    pub series_complete: bool,
 }
 
 /// A resumable paused bookmark on a title (newest activity wins), used by

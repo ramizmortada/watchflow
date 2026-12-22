@@ -11,11 +11,13 @@ import {
   RotateCw,
   StepBack,
   StepForward,
+  SlidersHorizontal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AudioTrack } from "@/lib/player/tracks";
 import { PLAYER_SPEEDS, formatSpeed } from "@/lib/player/prefs";
 import { Tooltip } from "@/components/ui/tooltip";
+import PlayerDockedPanel from "./PlayerDockedPanel";
 
 interface PlaybackPanelProps {
   tracks: AudioTrack[];
@@ -41,6 +43,7 @@ interface PlaybackPanelProps {
   onChooseScreenshotDir: () => void;
   onResetScreenshotDir: () => void;
   disabled: boolean;
+  onClose: () => void;
 }
 
 const seekButton =
@@ -56,8 +59,8 @@ function SectionLabel({ children, aside }: { children: ReactNode; aside?: ReactN
 }
 
 /**
- * Playback tab of the docked side panel: audio tracks, playback speed and
- * seek shortcuts (5 seconds, 1 minute, one frame). Choosing anything here
+ * Playback docked panel: audio tracks, playback speed, seek shortcuts
+ * (5 seconds, 1 minute, one frame) and screenshots. Choosing anything here
  * keeps the panel open, so tracks and positions can be compared while the
  * video stays visible.
  */
@@ -77,9 +80,21 @@ export default function PlaybackPanel({
   onChooseScreenshotDir,
   onResetScreenshotDir,
   disabled,
+  onClose,
 }: PlaybackPanelProps) {
   return (
-    <>
+    <PlayerDockedPanel
+      onClose={onClose}
+      closeLabel="Close playback panel"
+      bodyRole="dialog"
+      bodyLabel="Playback"
+      header={
+        <h2 className="flex min-w-0 items-center gap-2 px-1.5 text-[13px] font-medium text-zinc-100">
+          <SlidersHorizontal className="h-4 w-4 shrink-0 text-zinc-400" strokeWidth={1.75} />
+          <span className="truncate">Playback</span>
+        </h2>
+      }
+    >
       <SectionLabel>
         <span className="inline-flex items-center gap-2">
           <AudioLines className="h-4 w-4 text-zinc-500" strokeWidth={1.75} />
@@ -318,6 +333,6 @@ export default function PlaybackPanel({
       <p className="mt-auto pt-4 text-[11px] text-zinc-500">
         Press V to toggle this panel · Esc to close
       </p>
-    </>
+    </PlayerDockedPanel>
   );
 }

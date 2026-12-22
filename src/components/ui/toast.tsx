@@ -9,6 +9,8 @@ export interface ToastAction {
 
 export interface ToastOptions {
   message: string;
+  /** Optional dim second line shown by the player's over-video card. */
+  meta?: string;
   actionLabel?: string;
   onAction?: () => void;
   /** Extra buttons shown after the legacy single action (e.g. Undo + Log entry). */
