@@ -49,6 +49,7 @@ import { api, localImageUrl } from "@/lib/api";
 import { openInPlayer } from "@/lib/playback";
 import type { DiscoverDetailTarget, MediaItem, StreamBufferStatus, StreamSession, TorrentItem, TmdbSearchCandidate } from "@/types";
 import { Button } from "@/components/ui/button";
+import { CardBadge } from "@/components/ui/card-badge";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -2113,14 +2114,12 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
                             (item.runtime != null && item.runtime > 0)) && (
                             <div className="flex flex-col items-end gap-1">
                               {item.resolution && (
-                                <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
-                                  {item.resolution}
-                                </span>
+                                <CardBadge>{item.resolution}</CardBadge>
                               )}
                               {item.runtime != null && item.runtime > 0 && (
-                                <span className="inline-flex h-5 items-center rounded bg-black/80 px-1.5 font-mono text-[10px] font-medium leading-none text-zinc-100 tabular-nums">
+                                <CardBadge>
                                   {formatDuration(item.runtime)}
-                                </span>
+                                </CardBadge>
                               )}
                             </div>
                           )}

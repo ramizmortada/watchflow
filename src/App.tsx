@@ -1743,7 +1743,7 @@ export function App() {
           : status === "completed"
             ? "Completed"
             : status === "revisit"
-              ? "Revisit"
+              ? "To Revisit"
               : status === "on_hold"
                 ? "On Hold"
                 : status === "dropped"
@@ -2499,7 +2499,7 @@ export function App() {
                     { id: "planned", label: "Planned", Icon: Bookmark, color: "text-amber-400" },
                     { id: "in_progress", label: "Active", Icon: Play, color: "text-sky-400" },
                     { id: "completed", label: "Completed", Icon: CheckCheck, color: "text-[#4cc38a]" },
-                    { id: "revisit", label: "Revisit", Icon: RotateCcw, color: "text-teal-400" },
+                    { id: "revisit", label: "To Revisit", Icon: RotateCcw, color: "text-teal-400" },
                     { id: "on_hold", label: "On Hold", Icon: PauseCircle, color: "text-violet-400" },
                     { id: "dropped", label: "Dropped", Icon: XCircle, color: "text-rose-400/80" },
                     { id: "untracked", label: "Untracked", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
@@ -3466,6 +3466,7 @@ export function App() {
               ) : (
                 <>
                   <HomeShelf
+                    compact={aiOpen}
                     onQuickPlay={handleQuickPlay}
                     onOpenDetail={openDetail}
                   />
@@ -4500,7 +4501,7 @@ export function App() {
                 <option value="placeholder">Set Status</option>
                 <option value="in_progress">Active</option>
                 <option value="completed">Watched / Completed</option>
-                <option value="revisit">Revisit</option>
+                <option value="revisit">To Revisit</option>
                 <option value="on_hold">On Hold</option>
                 <option value="dropped">Dropped</option>
                 <option value="none">Clear Status</option>

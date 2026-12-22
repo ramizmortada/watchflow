@@ -28,6 +28,7 @@ import type {
   WantToDownloadItem,
 } from "@/types";
 import { Button } from "@/components/ui/button";
+import { CardBadge } from "@/components/ui/card-badge";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import {
   StorageStateBadge,
@@ -352,19 +353,19 @@ export function MediaCard({
             <div className="flex min-w-0 items-center gap-1">
               {media.mediaType === "tv" &&
                 (media.totalEpisodes ?? 0) > 0 && (
-                  <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-200">
+                  <CardBadge className="shrink-0">
                     {media.watchedEpisodes ?? 0}/{media.totalEpisodes}
-                  </span>
+                  </CardBadge>
                 )}
               {media.mediaType === "tv" && media.nextEpisodeLabel && (
-                <span className="truncate rounded bg-[hsl(var(--primary))] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[hsl(var(--primary-foreground))]">
-                  {media.nextEpisodeLabel}
-                </span>
+                <CardBadge tone="primary" className="min-w-0">
+                  <span className="truncate">{media.nextEpisodeLabel}</span>
+                </CardBadge>
               )}
               {media.runtime != null && media.runtime > 0 && (
-                <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100">
+                <CardBadge className="shrink-0">
                   {formatDuration(media.runtime)}
-                </span>
+                </CardBadge>
               )}
             </div>
             <StorageStateBadge

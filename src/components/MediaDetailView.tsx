@@ -4,7 +4,6 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   Bell,
   BellRing,
-  BookOpen,
   Check,
   CheckCircle2,
   CircleDashed,
@@ -19,6 +18,7 @@ import {
   HardDrive,
   Image as ImageIcon,
   Layers,
+  LayoutList,
   ListPlus,
   Loader2,
   Pause,
@@ -65,8 +65,10 @@ import { EntryComposerDialog } from "@/components/EntryComposerDialog";
 import { AddToListDialog } from "@/components/AddToListDialog";
 import { MediaLogsSection } from "@/components/MediaLogsSection";
 import { FileContextMenu } from "@/components/FileContextMenu";
+import { PlayableCard } from "@/components/PlayableCard";
 import { MediaDetailSkeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
+import { CardBadge, CardProgressBar } from "@/components/ui/card-badge";
 import { Button } from "@/components/ui/button";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
@@ -246,7 +248,6 @@ function FileThumbnail({
   fallbackUrl,
   onPlay,
   playLabel,
-  progressPct,
 }: {
   fileId: number;
   filePath: string;
@@ -254,8 +255,6 @@ function FileThumbnail({
   onPlay: () => void;
   /** Tooltip: Resume · time left / Play again / Play (defaults to Play Video). */
   playLabel?: string | null;
-  /** Progress bar percent (0-100) shown along the bottom when paused. */
-  progressPct?: number | null;
 }) {
   const { data: thumbPath } = useQuery({
     queryKey: ["file-thumb", fileId],
@@ -264,22 +263,20 @@ function FileThumbnail({
   });
 
   const src = localImageUrl(thumbPath ?? null) ?? fallbackUrl;
-  const barPct =
-    progressPct == null ? 0 : Math.max(0, Math.min(100, progressPct));
 
   return (
-    <Tooltip content={playLabel ?? "Play Video"} side="top" className="w-full">
+    <Tooltip content={playLabel ?? "Play Video"} side="top" className="flex w-full">
       <button
         type="button"
         onClick={onPlay}
-        className="group/thumb relative aspect-video w-full overflow-hidden bg-zinc-900 flex items-center justify-center cursor-pointer"
+        className="group/thumb relative block aspect-video w-full overflow-hidden bg-zinc-900 cursor-pointer"
       >
         {src ? (
           <img
             src={src}
             alt=""
             loading="lazy"
-            className="h-full w-full object-cover"
+            className="absolute inset-0 h-full w-full object-cover"
           />
         ) : (
           <Film className="h-6 w-6 text-[hsl(var(--muted-foreground))] opacity-40" strokeWidth={1.5} />
@@ -289,14 +286,6 @@ function FileThumbnail({
             <Play className="h-4 w-4 fill-current ml-0.5" />
           </div>
         </div>
-        {barPct > 0 && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-black/60">
-            <div
-              className="h-full bg-[hsl(var(--primary))]"
-              style={{ width: `${barPct}%` }}
-            />
-          </div>
-        )}
       </button>
     </Tooltip>
   );
@@ -1853,27 +1842,30 @@ export function MediaDetailView({
 
   const hasEpisodesTab = mediaType === "tv" || (isInLibrary && files.length > 0);
   const hasSubtitlesTab = Boolean(activeSubFilePath);
-  const hasLogsTab = Boolean(item);
+  // Entries and Lists tabs only appear when the title actually has content
+  // (Entries stays visible when navigating straight to a specific entry).
+  const hasLogsTab =
+    Boolean(item) && (mediaEntries.length > 0 || targetLogId != null);
+  const hasListsTab = Boolean(item) && includedLists.length > 0;
+  const fallbackTab: "episodes" | "active" | "downloads" = hasEpisodesTab
+    ? "episodes"
+    : inProgressTorrents.length > 0
+      ? "active"
+      : "downloads";
   const resolvedSectionTab: "episodes" | "active" | "downloads" | "subtitles" | "logs" | "lists" =
     activeSectionTab === "episodes" && !hasEpisodesTab
       ? inProgressTorrents.length > 0
         ? "active"
         : "downloads"
       : activeSectionTab === "active" && inProgressTorrents.length === 0
-        ? hasEpisodesTab
-          ? "episodes"
-          : "downloads"
+        ? fallbackTab
         : activeSectionTab === "subtitles" && !hasSubtitlesTab
-          ? hasEpisodesTab
-            ? "episodes"
-            : inProgressTorrents.length > 0
-              ? "active"
-              : "downloads"
+          ? fallbackTab
           : activeSectionTab === "logs" && !hasLogsTab
-            ? hasEpisodesTab
-              ? "episodes"
-              : "downloads"
-            : activeSectionTab;
+            ? fallbackTab
+            : activeSectionTab === "lists" && !hasListsTab
+              ? fallbackTab
+              : activeSectionTab;
 
   return (
     <div className="pb-12">
@@ -2430,19 +2422,19 @@ export function MediaDetailView({
               ? [
                   {
                     id: "logs" as const,
-                    label: "Logs & Reviews",
-                    Icon: BookOpen,
+                    label: "Entries",
+                    Icon: LayoutList,
                     count: mediaEntries.length > 0 ? mediaEntries.length : undefined,
                   },
                 ]
               : []),
-            ...(hasLogsTab
+            ...(hasListsTab
               ? [
                   {
                     id: "lists" as const,
                     label: "Lists",
                     Icon: ListPlus,
-                    count: includedLists.length > 0 ? includedLists.length : undefined,
+                    count: includedLists.length,
                   },
                 ]
               : []),
@@ -2455,9 +2447,6 @@ export function MediaDetailView({
         <div className="space-y-4">
           {mediaType === "tv" && nextEpisode && (() => {
             const ep = nextEpisode;
-            const epCode = `S${String(ep.season_number).padStart(2, "0")}E${String(
-              ep.episode_number,
-            ).padStart(2, "0")}`;
             const tmdbEp =
               currentSeason === ep.season_number
                 ? tmdbEpisodes.find((e) => e.episode_number === ep.episode_number)
@@ -2481,72 +2470,31 @@ export function MediaDetailView({
                 handleJumpToEpisodeDownload(ep.season_number, ep.episode_number);
               }
             };
+            const markWatched = () => {
+              void handleToggleShowEpisode(
+                ep.season_number,
+                ep.episode_number,
+                epName,
+                runtimeMins,
+              ).catch((err) => {
+                showToast(err instanceof Error ? err.message : String(err));
+              });
+            };
             return (
-              <div className="flex flex-col gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 sm:flex-row sm:items-center">
-                <button
-                  type="button"
-                  onClick={playOrFind}
-                  className="group/next relative aspect-video w-full shrink-0 cursor-pointer overflow-hidden rounded-lg bg-zinc-900 sm:w-60"
-                >
-                  {still ? (
-                    <img
-                      src={still}
-                      alt=""
-                      loading="lazy"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-[hsl(var(--muted-foreground))]">
-                      <Tv className="h-8 w-8 opacity-40" />
-                    </div>
-                  )}
-                  <span className="pointer-events-none absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-zinc-100 backdrop-blur-sm">
-                    Next Episode
-                  </span>
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 transition-opacity duration-150 group-hover/next:bg-black/45 group-hover/next:opacity-100">
-                    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]">
-                      {onDisk ? (
-                        <Play className="ml-0.5 h-4 w-4 fill-current" />
-                      ) : (
-                        <Download className="h-4 w-4" />
-                      )}
-                    </span>
-                  </div>
-                </button>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                    <span className="font-mono text-xs tabular-nums text-[hsl(var(--muted-foreground))]">
-                      {epCode}
-                    </span>
-                    <p className="min-w-0 truncate text-sm font-medium">
-                      {epName ?? "Next Episode"}
-                    </p>
-                  </div>
-                  <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                    {[
-                      runtimeMins ? formatDuration(runtimeMins) : null,
-                      onDisk ? "On disk" : "Not on disk",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="gap-1.5"
-                    onClick={playOrFind}
-                  >
-                    {onDisk ? (
-                      <Play className="h-3.5 w-3.5 fill-current" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5" />
-                    )}
-                    {onDisk ? `Play ${epCode}` : `Download ${epCode}`}
-                  </Button>
-                </div>
-              </div>
+              <PlayableCard
+                variant="detail"
+                mediaType="tv"
+                title={item?.title ?? title ?? ""}
+                seasonNumber={ep.season_number}
+                episodeNumber={ep.episode_number}
+                episodeTitle={epName}
+                stillUrl={still}
+                onDisk={onDisk}
+                runtimeLabel={runtimeMins ? formatDuration(runtimeMins) : null}
+                highlightLabel="Next Episode"
+                onPlay={playOrFind}
+                onMarkWatched={markWatched}
+              />
             );
           })()}
 
@@ -2687,15 +2635,11 @@ export function MediaDetailView({
                                   ? "Play again"
                                   : "Play"
                             }
-                            progressPct={
-                              epBookmark
-                                ? bookmarkProgressPct(epBookmark)
-                                : null
-                            }
                           />
                           <Tooltip
                             content={epWatched ? "Mark Unwatched" : "Mark Watched"}
                             side="top"
+                            className="absolute left-2 top-2 z-10"
                           >
                             <button
                               type="button"
@@ -2709,51 +2653,43 @@ export function MediaDetailView({
                                 );
                               }}
                               className={cn(
-                                "absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-sm transition-colors cursor-pointer",
+                                "flex h-6 w-6 items-center justify-center rounded transition-colors cursor-pointer",
                                 epWatched
-                                  ? "border-emerald-400/50 bg-emerald-500/25 text-emerald-300"
-                                  : "border-white/15 bg-black/60 text-zinc-300 hover:bg-black/80 hover:text-white",
+                                  ? "bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
+                                  : "bg-black/80 text-zinc-200 hover:bg-black/95 hover:text-white",
                               )}
                             >
                               <Eye className="h-3.5 w-3.5" />
                             </button>
                           </Tooltip>
-                          <Badge
-                            variant="outline"
-                            className="pointer-events-none absolute right-2 top-2 z-10 border-white/15 bg-black/70 text-white backdrop-blur-sm"
-                          >
+                          <CardBadge className="pointer-events-none absolute right-2 top-2 z-10">
                             {epCode}
-                          </Badge>
+                          </CardBadge>
                           {(file.resolution || file.has_subtitles) && (
                             <div className="pointer-events-none absolute bottom-2 left-2 z-10 flex items-center gap-1">
                               {file.resolution && (
-                                <Badge
-                                  variant="outline"
-                                  className="border-white/15 bg-black/70 px-1.5 py-0 text-[10px] text-white backdrop-blur-sm"
-                                >
-                                  {file.resolution}
-                                </Badge>
+                                <CardBadge>{file.resolution}</CardBadge>
                               )}
                               {file.has_subtitles && (
-                                <Badge
-                                  variant="success"
-                                  className="bg-black/70 px-1.5 py-0 text-[10px] backdrop-blur-sm"
-                                >
-                                  SRT
-                                </Badge>
+                                <CardBadge tone="success">SRT</CardBadge>
                               )}
                             </div>
                           )}
                           {durationText && (
-                            <Badge
-                              variant="outline"
-                              className="pointer-events-none absolute bottom-2 right-2 z-10 gap-1 border-white/15 bg-black/70 px-1.5 py-0 font-mono text-[10px] text-white backdrop-blur-sm tabular-nums"
-                            >
-                              <Clock className="h-2.5 w-2.5" />
+                            <CardBadge className="pointer-events-none absolute bottom-2 right-2 z-10">
                               {durationText}
-                            </Badge>
+                            </CardBadge>
                           )}
                         </div>
+                        <CardProgressBar
+                          percent={
+                            epBookmark
+                              ? bookmarkProgressPct(epBookmark)
+                              : epWatched
+                                ? 100
+                                : 0
+                          }
+                        />
 
                         <div className="flex min-w-0 flex-1 items-center justify-between gap-2 p-3">
                           <div className="min-w-0 flex-1">
@@ -2835,6 +2771,7 @@ export function MediaDetailView({
                         <Tooltip
                           content={epWatched ? "Mark Unwatched" : "Mark Watched"}
                           side="top"
+                          className="absolute left-2 top-2 z-10"
                         >
                           <button
                             type="button"
@@ -2848,31 +2785,25 @@ export function MediaDetailView({
                               );
                             }}
                             className={cn(
-                              "absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-sm transition-colors cursor-pointer",
+                              "flex h-6 w-6 items-center justify-center rounded transition-colors cursor-pointer",
                               epWatched
-                                ? "border-emerald-400/50 bg-emerald-500/25 text-emerald-300"
-                                : "border-white/15 bg-black/60 text-zinc-300 hover:bg-black/80 hover:text-white",
+                                ? "bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
+                                : "bg-black/80 text-zinc-200 hover:bg-black/95 hover:text-white",
                             )}
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </button>
                         </Tooltip>
-                        <Badge
-                          variant="outline"
-                          className="pointer-events-none absolute right-2 top-2 z-10 border-white/15 bg-black/70 text-white backdrop-blur-sm"
-                        >
+                        <CardBadge className="pointer-events-none absolute right-2 top-2 z-10">
                           {epCode}
-                        </Badge>
+                        </CardBadge>
                         {epDuration && (
-                          <Badge
-                            variant="outline"
-                            className="pointer-events-none absolute bottom-2 right-2 z-10 gap-1 border-white/15 bg-black/70 px-1.5 py-0 font-mono text-[10px] text-white backdrop-blur-sm tabular-nums"
-                          >
-                            <Clock className="h-2.5 w-2.5" />
+                          <CardBadge className="pointer-events-none absolute bottom-2 right-2 z-10">
                             {epDuration}
-                          </Badge>
+                          </CardBadge>
                         )}
                       </div>
+                      <CardProgressBar percent={epWatched ? 100 : 0} />
 
                       <div className="flex min-w-0 flex-1 items-center justify-between gap-2 p-3">
                         <div className="min-w-0 flex-1">
@@ -2954,15 +2885,11 @@ export function MediaDetailView({
                               ? "Play again"
                               : "Play"
                         }
-                        progressPct={
-                          fileBookmark
-                            ? bookmarkProgressPct(fileBookmark)
-                            : null
-                        }
                       />
                       <Tooltip
                         content={file.watched ? "Mark Unwatched" : "Mark Watched"}
                         side="top"
+                        className="absolute left-2 top-2 z-10"
                       >
                         <button
                           type="button"
@@ -2971,54 +2898,46 @@ export function MediaDetailView({
                             handleToggleEpisode(file.id, file.watched);
                           }}
                           className={cn(
-                            "absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-sm transition-colors cursor-pointer",
+                            "flex h-6 w-6 items-center justify-center rounded transition-colors cursor-pointer",
                             file.watched
-                              ? "border-emerald-400/50 bg-emerald-500/25 text-emerald-300"
-                              : "border-white/15 bg-black/60 text-zinc-300 hover:bg-black/80 hover:text-white",
+                              ? "bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
+                              : "bg-black/80 text-zinc-200 hover:bg-black/95 hover:text-white",
                           )}
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
                       </Tooltip>
                       {file.season !== null && file.episode !== null && (
-                        <Badge
-                          variant="outline"
-                          className="pointer-events-none absolute right-2 top-2 z-10 border-white/15 bg-black/70 text-white backdrop-blur-sm"
-                        >
+                        <CardBadge className="pointer-events-none absolute right-2 top-2 z-10">
                           S{String(file.season).padStart(2, "0")}E
                           {String(file.episode).padStart(2, "0")}
-                        </Badge>
+                        </CardBadge>
                       )}
                       {(file.resolution || file.has_subtitles) && (
                         <div className="pointer-events-none absolute bottom-2 left-2 z-10 flex items-center gap-1">
                           {file.resolution && (
-                            <Badge
-                              variant="outline"
-                              className="border-white/15 bg-black/70 px-1.5 py-0 text-[10px] text-white backdrop-blur-sm"
-                            >
-                              {file.resolution}
-                            </Badge>
+                            <CardBadge>{file.resolution}</CardBadge>
                           )}
                           {file.has_subtitles && (
-                            <Badge
-                              variant="success"
-                              className="bg-black/70 px-1.5 py-0 text-[10px] backdrop-blur-sm"
-                            >
-                              SRT
-                            </Badge>
+                            <CardBadge tone="success">SRT</CardBadge>
                           )}
                         </div>
                       )}
                       {durationText && (
-                        <Badge
-                          variant="outline"
-                          className="pointer-events-none absolute bottom-2 right-2 z-10 gap-1 border-white/15 bg-black/70 px-1.5 py-0 font-mono text-[10px] text-white backdrop-blur-sm tabular-nums"
-                        >
-                          <Clock className="h-2.5 w-2.5" />
+                        <CardBadge className="pointer-events-none absolute bottom-2 right-2 z-10">
                           {durationText}
-                        </Badge>
+                        </CardBadge>
                       )}
                     </div>
+                    <CardProgressBar
+                      percent={
+                        fileBookmark
+                          ? bookmarkProgressPct(fileBookmark)
+                          : file.watched
+                            ? 100
+                            : 0
+                      }
+                    />
 
                     <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 p-3">
                       <p className="truncate text-sm font-medium" title={cardTitle}>

@@ -131,7 +131,7 @@ export function getStatusLabel(
   status: TrackStatus | string | undefined | null,
   mediaType: MediaType | string = "movie",
 ): string {
-  if (status === "revisit") return "Revisit";
+  if (status === "revisit") return "To Revisit";
   const meta = getStatusMeta(status, mediaType);
   if (meta) return meta.label;
   if (!status || status === "none") return "Untracked";

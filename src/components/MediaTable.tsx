@@ -329,7 +329,7 @@ export function MediaTable({
             const isRevisit = ts === "completed" && Boolean(item.want_to_watch);
             const statusMeta = isRevisit ? REVISIT_META : TRACK_STATUS_META[ts];
             const statusLabel = isRevisit
-              ? "Revisit"
+              ? "To Revisit"
               : getStatusLabel(ts, item.media_type);
             const StatusIcon = statusMeta.Icon;
             const playTarget = libraryPlayTarget(item);

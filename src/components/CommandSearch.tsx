@@ -347,7 +347,7 @@ export function CommandSearch({
             <option value="completed">
               {target.mediaType === "tv" ? "Completed" : "Watched"}
             </option>
-            <option value="revisit">Revisit</option>
+            <option value="revisit">To Revisit</option>
             <option value="on_hold">On Hold</option>
             <option value="dropped">Dropped</option>
             {target.libraryId != null && <option value="none">Clear Status</option>}
