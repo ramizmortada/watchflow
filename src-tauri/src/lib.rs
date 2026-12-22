@@ -268,11 +268,25 @@ fn get_settings(state: State<AppState>) -> Result<AppSettings, String> {
 }
 
 #[tauri::command]
-fn save_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
+fn save_settings(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    settings: AppSettings,
+) -> Result<(), String> {
     state.db.save_settings(&settings)?;
     let (dl, ul) = settings.active_speed_limits();
     state.builtin_torrent.set_speed_limits(dl, ul);
+    // C5: subtitle style changes apply live to an open player window.
+    player::apply_subtitle_style(&settings);
+    // Let the player window pick up changes made in the main window's Settings.
+    let _ = app.emit("settings-changed", ());
     Ok(())
+}
+
+/// Installed font family names for the subtitle font picker (C5).
+#[tauri::command]
+fn list_system_fonts() -> Result<Vec<String>, String> {
+    player::list_system_fonts()
 }
 
 #[tauri::command]
@@ -1176,7 +1190,7 @@ fn attach_player_window(
     #[cfg(not(windows))]
     let (parent_hwnd, x, y, width, height) = (0isize, 0i32, 0i32, 0i32, 0i32);
     let (bundled, dev, installed) = player_mpv_paths();
-    player::attach_session(
+    let snapshot = player::attach_session(
         app,
         parent_hwnd,
         x,
@@ -1187,7 +1201,19 @@ fn attach_player_window(
         Some(&dev),
         &installed,
         PLAYER_VOLUME,
-    )
+    )?;
+    apply_player_subtitle_style(app);
+    Ok(snapshot)
+}
+
+/// Pushes the saved subtitle style (C5) to the attached built-in player.
+/// No-op when no session is attached; safe to call on every attach and load.
+fn apply_player_subtitle_style(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(settings) = state.db.get_settings() {
+            player::apply_subtitle_style(&settings);
+        }
+    }
 }
 
 /// Creates the video host window inside the player window and starts mpv
@@ -1236,6 +1262,9 @@ async fn player_load(
             attach_player_window(&app, &window, None)?;
         }
     }
+    // Re-apply the subtitle style before each load so a session created
+    // outside `attach_player_window` (e.g. idle session) also gets it.
+    apply_player_subtitle_style(&app);
     player::load_file(&path, title.as_deref(), meta)
 }
 
@@ -4383,6 +4412,154 @@ fn spawn_player_with_optional_sub(
     Ok(())
 }
 
+/// Resolves the subtitle files for one playable. Shared by the external-player
+/// launch (`launch_stream_player`) and the built-in player's
+/// `player_subtitles_for` command so both pick the same file:
+/// 1. the preferred-language subtitle already next to the video;
+/// 2. otherwise, when auto-download is on, the best SubDL match saved next to the video;
+/// 3. then every other subtitle file already cached next to the video.
+/// The preferred / freshly downloaded file comes first.
+async fn resolve_playable_subtitles(
+    db: &db::Database,
+    settings: &models::AppSettings,
+    stream_url: Option<&str>,
+    file_path: Option<&str>,
+    meta: Option<&models::PlaybackMeta>,
+) -> Vec<String> {
+    let Some(fp) = file_path.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    let mut preferred = subtitles::find_preferred_subtitle_on_disk(fp, &settings.subtitle_language);
+
+    if preferred.is_none()
+        && settings.auto_download_subtitles
+        && !settings.subdl_api_key.trim().is_empty()
+    {
+        // Prefer the library context (built-in player), then the torrent's cached
+        // match (external stream flow), then whatever the filename parses to.
+        let mut tmdb_id: Option<i64> = None;
+        let mut media_type: Option<String> = None;
+        if let Some(m) = meta {
+            if let Some(media_id) = m.media_item_id {
+                if let Ok(detail) = db.get_media_detail(media_id) {
+                    tmdb_id = detail.item.tmdb_id;
+                    media_type = Some(detail.item.media_type);
+                }
+            }
+        }
+        if tmdb_id.is_none() || media_type.is_none() {
+            let hash_from_url = stream_url
+                .and_then(|url| url.rsplit('/').next())
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty());
+            let cached_match =
+                hash_from_url.and_then(|h| db.get_torrent_match(&h).ok().flatten());
+            if let Some(m) = cached_match {
+                tmdb_id = tmdb_id.or(m.tmdb_id);
+                media_type = media_type.or(Some(m.media_type));
+            }
+        }
+        let media_type = media_type.unwrap_or_else(|| "movie".to_string());
+        let parsed = parser::parse_media_path(
+            std::path::Path::new(fp),
+            std::path::Path::new(""),
+            if media_type == "tv" { "tv" } else { "movie" },
+        );
+        let season = meta
+            .and_then(|m| m.season)
+            .filter(|s| *s > 0)
+            .or(parsed.season);
+        let episode = meta
+            .and_then(|m| m.episode)
+            .filter(|e| *e > 0)
+            .or(parsed.episode);
+        let imdb_id = if let Some(tid) = tmdb_id {
+            tmdb::get_imdb_id(settings.effective_tmdb_api_key(), tid, &media_type).await
+        } else {
+            None
+        };
+        let downloaded = subtitles::auto_download_for_file(
+            &settings.subdl_api_key,
+            &settings.subtitle_language,
+            &settings.subtitle_download_mode,
+            tmdb_id,
+            imdb_id.as_deref(),
+            &media_type,
+            fp,
+            season,
+            episode,
+        )
+        .await;
+        preferred = downloaded.into_iter().next();
+    }
+
+    let cached = subtitles::subtitle_files_for_video(fp, &settings.subtitle_language);
+    subtitles::rank_subtitle_files(preferred.as_deref(), &cached)
+}
+
+/// Subtitle files for the playable loaded in the built-in player: the
+/// preferred-language file first (SubDL auto-downloaded when auto-download is
+/// on and nothing matches on disk), then every other subtitle file cached next
+/// to the video. `path` is the loaded source (local file path or localhost
+/// stream URL) and `meta` the library context from the snapshot; for streams
+/// `meta.file_path` is the torrent's video file. Returns absolute paths, best
+/// match first.
+#[tauri::command]
+async fn player_subtitles_for(
+    state: State<'_, AppState>,
+    path: Option<String>,
+    meta: Option<models::PlaybackMeta>,
+) -> Result<Vec<String>, String> {
+    let settings = state.db.get_settings()?;
+    let path = path
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty());
+    let is_stream = path.as_deref().map(player::is_stream_url).unwrap_or(false);
+    let file_path = if is_stream {
+        meta.as_ref().and_then(|m| m.file_path.clone())
+    } else {
+        path.clone()
+    };
+    Ok(resolve_playable_subtitles(
+        &state.db,
+        &settings,
+        if is_stream { path.as_deref() } else { None },
+        file_path.as_deref(),
+        meta.as_ref(),
+    )
+    .await)
+}
+
+/// Saved subtitle delay (milliseconds, ±60 s) for the playable loaded in the
+/// built-in player (C4). 0 when nothing is stored. Keyed like the player's
+/// subtitle lookup: local video path, or stream hash for streams without one.
+#[tauri::command]
+fn player_subtitle_delay_get(
+    state: State<'_, AppState>,
+    path: Option<String>,
+    meta: Option<models::PlaybackMeta>,
+) -> Result<i64, String> {
+    match player::playable_file_key(path.as_deref(), meta.as_ref()) {
+        Some(key) => state.db.get_subtitle_delay_ms(&key),
+        None => Ok(0),
+    }
+}
+
+/// Saves the subtitle delay (milliseconds) of the playable loaded in the
+/// built-in player (C4); clamped to ±60 s, 0 resets it.
+#[tauri::command]
+fn player_subtitle_delay_set(
+    state: State<'_, AppState>,
+    path: Option<String>,
+    meta: Option<models::PlaybackMeta>,
+    delay_ms: i64,
+) -> Result<(), String> {
+    match player::playable_file_key(path.as_deref(), meta.as_ref()) {
+        Some(key) => state.db.set_subtitle_delay_ms(&key, delay_ms),
+        None => Ok(()),
+    }
+}
+
 #[tauri::command]
 async fn launch_stream_player(
     state: State<'_, AppState>,
@@ -4391,53 +4568,16 @@ async fn launch_stream_player(
 ) -> Result<(), String> {
     let settings = state.db.get_settings()?;
     let configured = settings.player_path.trim().to_string();
-    let mut sub_path = file_path
-        .as_deref()
-        .and_then(|fp| subtitles::find_preferred_subtitle_on_disk(fp, &settings.subtitle_language));
-
-    if sub_path.is_none()
-        && settings.auto_download_subtitles
-        && !settings.subdl_api_key.trim().is_empty()
-    {
-        if let Some(ref fp) = file_path {
-            let hash_from_url = stream_url
-                .rsplit('/')
-                .next()
-                .map(|s| s.trim().to_lowercase())
-                .filter(|s| !s.is_empty());
-            let cached_match = hash_from_url
-                .as_deref()
-                .and_then(|h| state.db.get_torrent_match(h).ok().flatten());
-            let tmdb_id = cached_match.as_ref().and_then(|m| m.tmdb_id);
-            let media_type = cached_match
-                .as_ref()
-                .map(|m| m.media_type.clone())
-                .unwrap_or_else(|| "movie".to_string());
-            let parsed = parser::parse_media_path(
-                std::path::Path::new(fp),
-                std::path::Path::new(""),
-                if media_type == "tv" { "tv" } else { "movie" },
-            );
-            let imdb_id = if let Some(tid) = tmdb_id {
-                tmdb::get_imdb_id(settings.effective_tmdb_api_key(), tid, &media_type).await
-            } else {
-                None
-            };
-            let downloaded = subtitles::auto_download_for_file(
-                &settings.subdl_api_key,
-                &settings.subtitle_language,
-                &settings.subtitle_download_mode,
-                tmdb_id,
-                imdb_id.as_deref(),
-                &media_type,
-                fp,
-                parsed.season,
-                parsed.episode,
-            )
-            .await;
-            sub_path = downloaded.into_iter().next();
-        }
-    }
+    let sub_path = resolve_playable_subtitles(
+        &state.db,
+        &settings,
+        Some(&stream_url),
+        file_path.as_deref(),
+        None,
+    )
+    .await
+    .into_iter()
+    .next();
 
     if !configured.is_empty() && PathBuf::from(&configured).exists() {
         return spawn_player_with_optional_sub(&configured, &stream_url, sub_path.as_deref());
@@ -5116,10 +5256,14 @@ pub fn run() {
             player_ensure,
             player_get_state,
             player_command,
+            list_system_fonts,
             player_shutdown,
             player_attach,
             player_set_video_rect,
             player_load,
+            player_subtitles_for,
+            player_subtitle_delay_get,
+            player_subtitle_delay_set,
             player_is_attached,
             player_open_external,
             player_open_window,

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  Captions,
   Loader2,
   Maximize2,
   Minimize2,
@@ -7,6 +8,7 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  Square,
   Volume1,
   Volume2,
   VolumeX,
@@ -24,10 +26,19 @@ interface ControlBarProps {
   dragging: boolean;
   onDraggingChange: (dragging: boolean) => void;
   busyLabel: string | null;
+  /** Short-lived footer notice (e.g. "Subtitles: English") replacing "Finished" while shown. */
+  notice: string | null;
+  /** True while the subtitle menu is open. */
+  subtitlesOpen: boolean;
+  /** Shows the stop/start-over button (a source with a backtracked media item is loaded). */
+  showStop: boolean;
+  /** Clears the bookmark and plays from the beginning. */
+  onStop: () => void;
   isFullscreen: boolean;
   onSeek: (ms: number) => void;
   onTogglePlay: () => void;
   onSeekBy: (seconds: number) => void;
+  onToggleSubtitles: () => void;
   onVolumeChange: (volume: number) => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
@@ -59,10 +70,15 @@ export default function ControlBar({
   dragging,
   onDraggingChange,
   busyLabel,
+  notice,
+  subtitlesOpen,
+  showStop,
+  onStop,
   isFullscreen,
   onSeek,
   onTogglePlay,
   onSeekBy,
+  onToggleSubtitles,
   onVolumeChange,
   onToggleMute,
   onToggleFullscreen,
@@ -83,8 +99,8 @@ export default function ControlBar({
   const VolumeIcon = muted ? VolumeX : volume < 50 ? Volume1 : Volume2;
 
   return (
-    <footer className="absolute inset-x-0 bottom-0 z-10 flex h-16 flex-col border-t border-white/5 bg-[#0b0b0c]">
-      <div className="px-4 pt-1.5">
+    <footer className="absolute inset-x-0 bottom-0 z-10 flex h-[4.5rem] flex-col border-t border-white/5 bg-[#0b0b0c]">
+      <div className="px-4 pt-1">
         <SeekBar
           positionMs={shownMs}
           durationMs={duration}
@@ -99,7 +115,8 @@ export default function ControlBar({
         />
       </div>
 
-      <div className="flex min-h-0 flex-1 items-center gap-0.5 px-2 pb-1">
+      {/* 72 px footer = 4 px top + 20 px seek bar + 36 px buttons + 12 px below. */}
+      <div className="flex min-h-0 flex-1 items-center gap-0.5 px-2 pb-3">
         <button
           type="button"
           onClick={onTogglePlay}
@@ -114,6 +131,18 @@ export default function ControlBar({
             <Pause className="h-[18px] w-[18px] fill-current" strokeWidth={1.5} />
           )}
         </button>
+
+        {showStop && (
+          <button
+            type="button"
+            onClick={onStop}
+            aria-label="Start over"
+            title="Start over — clear the bookmark and play from the beginning"
+            className={`${iconButton} relative`}
+          >
+            <Square className="h-3.5 w-3.5 fill-current" strokeWidth={1.75} />
+          </button>
+        )}
 
         <button
           type="button"
@@ -154,13 +183,41 @@ export default function ControlBar({
             {busyLabel}
           </span>
         )}
-        {ended && !busyLabel && (
+        {notice && !busyLabel && (
+          <span className="ml-3 min-w-0 shrink truncate text-xs text-zinc-400" role="status">
+            {notice}
+          </span>
+        )}
+        {ended && !busyLabel && !notice && (
           <span className="ml-3 shrink-0 text-xs text-zinc-500">Finished</span>
         )}
 
         <div className="min-w-2 flex-1" />
 
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={onToggleSubtitles}
+            disabled={controlsDisabled}
+            aria-label="Subtitles"
+            aria-haspopup="listbox"
+            aria-expanded={subtitlesOpen}
+            aria-pressed={snap.sid != null}
+            title={
+              snap.sid != null
+                ? "Subtitles on — track menu (C cycles)"
+                : "Subtitles off — track menu (C cycles)"
+            }
+            className={`${iconButton} ${
+              subtitlesOpen
+                ? "bg-white/10 text-white"
+                : snap.sid != null
+                  ? "text-emerald-400 hover:text-emerald-300"
+                  : ""
+            }`}
+          >
+            <Captions className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </button>
           <button
             type="button"
             onClick={onToggleMute}

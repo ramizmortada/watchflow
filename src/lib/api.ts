@@ -64,6 +64,8 @@ export const api = {
   getSettings: () => invoke<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) =>
     invoke<void>("save_settings", { settings }),
+  /** Installed font family names for the subtitle font picker. */
+  listSystemFonts: () => invoke<string[]>("list_system_fonts"),
   setSpeedProfile: (profile: "low" | "medium" | "high") =>
     invoke<AppSettings>("set_speed_profile", { profile }),
   listFolders: () => invoke<WatchedFolder[]>("list_folders"),

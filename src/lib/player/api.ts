@@ -12,6 +12,25 @@ export interface PlaybackContext {
   fileId: number | null;
   episodeTitle: string | null;
   runtime: number | null;
+  /** Local video file behind a torrent stream (subtitle lookup / download). */
+  filePath: string | null;
+}
+
+/**
+ * One entry of mpv's `track-list` property (raw JSON keys as mpv reports them;
+ * optional fields are only present on some tracks).
+ */
+export interface MpvTrack {
+  id: number;
+  /** "video" | "audio" | "sub" */
+  type: string;
+  title?: string | null;
+  lang?: string | null;
+  /** True for tracks added from a file on disk (`sub-add`). */
+  external?: boolean;
+  "external-filename"?: string | null;
+  codec?: string | null;
+  selected?: boolean;
 }
 
 /** State mirrored from mpv (see `PlayerSnapshot` in `src-tauri/src/player.rs`). */
@@ -35,8 +54,12 @@ export interface PlayerSnapshot {
   title: string | null;
   /** Library context of the loaded source; survives EOF and crashes like `title`. */
   playback: PlaybackContext | null;
-  trackList: unknown[];
+  trackList: MpvTrack[];
   chapterList: unknown[];
+  /** Selected subtitle track id (`null` = subtitles off). */
+  sid: number | null;
+  /** Subtitle delay in milliseconds from mpv's `sub-delay` (positive = subtitles later). */
+  subDelayMs: number;
 }
 
 /**
@@ -70,6 +93,36 @@ export const playerApi = {
       title: title ?? null,
       meta: playback ?? null,
     }),
+  /**
+   * Subtitle files resolved for the loaded playable (best match first): the
+   * preferred-language file, then other cached subtitle files next to the video.
+   * `path` is the loaded source and `playback` the snapshot's library context.
+   */
+  subtitlesFor: (path?: string | null, playback?: PlaybackContext | null) =>
+    invoke<string[]>("player_subtitles_for", {
+      path: path ?? null,
+      meta: playback ?? null,
+    }),
+  /**
+   * Saved subtitle delay (milliseconds, ±60 s) for a playable; 0 when nothing
+   * is stored. Keyed like `subtitlesFor`: the loaded source and library context.
+   */
+  subtitleDelayGet: (path?: string | null, playback?: PlaybackContext | null) =>
+    invoke<number>("player_subtitle_delay_get", {
+      path: path ?? null,
+      meta: playback ?? null,
+    }),
+  /** Persists the subtitle delay (milliseconds) of a playable; 0 resets it. */
+  subtitleDelaySet: (
+    path: string | null | undefined,
+    playback: PlaybackContext | null | undefined,
+    delayMs: number,
+  ) =>
+    invoke<void>("player_subtitle_delay_set", {
+      path: path ?? null,
+      meta: playback ?? null,
+      delayMs: Math.round(delayMs),
+    }),
   /** True once the player window's video host and mpv are attached. */
   isAttached: () => invoke<boolean>("player_is_attached"),
   /** Opens a file in the chosen external player (or the system default); no library writes. */
@@ -90,4 +143,20 @@ export const playerCommands = {
   setVolume: (volume: number) =>
     ["set_property", "volume", Math.round(Math.min(100, Math.max(0, volume)))],
   setMuted: (muted: boolean) => ["set_property", "mute", muted],
+  /** Selects a subtitle track by id, or `"no"` to turn subtitles off. */
+  selectSubtitle: (id: number | "no") => ["set_property", "sid", id],
+  /** Subtitle delay in **seconds** (positive = subtitles shown later). */
+  setSubDelay: (seconds: number) => ["set_property", "sub-delay", seconds],
+  /**
+   * Loads a subtitle file into the running mpv. `select` switches to it now;
+   * `auto` only adds it to the track list.
+   */
+  addSubtitle: (
+    path: string,
+    flag: "select" | "auto" | "cached",
+    title?: string | null,
+  ) =>
+    title && title.trim()
+      ? ["sub-add", path, flag, title.trim()]
+      : ["sub-add", path, flag],
 };

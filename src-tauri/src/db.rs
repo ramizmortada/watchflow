@@ -463,6 +463,23 @@ CREATE TABLE IF NOT EXISTS playback_progress (
 CREATE INDEX IF NOT EXISTS idx_playback_progress_updated ON playback_progress(updated_at DESC);
 ";
 
+/// Subtitle preferences per playable (plan §1.8): the subtitle delay (C4) and
+/// room for the remembered subtitle / audio track choices. Keyed by the
+/// playable's file (`file_key`: lowercased video path or stream hash; see
+/// `playable_file_key` in `lib.rs`). Applied on every open like the rest of
+/// the schema.
+const SUBTITLE_PREFS_SQL: &str = "
+CREATE TABLE IF NOT EXISTS subtitle_prefs (
+    file_key     TEXT PRIMARY KEY,
+    delay_ms     INTEGER NOT NULL DEFAULT 0,
+    sub_track    TEXT,
+    audio_track  TEXT
+);
+";
+
+/// Largest subtitle delay accepted either way (one minute), in milliseconds.
+pub const SUBTITLE_DELAY_MAX_MS: i64 = 60_000;
+
 pub fn prune_untracked_orphans(conn: &Connection) -> Result<usize, String> {
     conn.execute(
         "DELETE FROM media_items
@@ -1360,6 +1377,8 @@ impl Database {
 
         conn.execute_batch(PLAYBACK_PROGRESS_SQL)
             .map_err(|e| e.to_string())?;
+        conn.execute_batch(SUBTITLE_PREFS_SQL)
+            .map_err(|e| e.to_string())?;
 
         let wtd_cols: Vec<String> = conn
             .prepare("PRAGMA table_info(want_to_download)")
@@ -2088,6 +2107,43 @@ impl Database {
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
 
+        // Built-in player subtitle style (C5); missing keys use the mpv defaults.
+        let read_setting = |key: &str| -> Result<Option<String>, String> {
+            conn.query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+        };
+        let subtitle_font = read_setting("subtitle_font")?.unwrap_or_default();
+        let subtitle_font_size = read_setting("subtitle_font_size")?
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(38);
+        let subtitle_color = read_setting("subtitle_color")?.unwrap_or_else(|| "#ffffff".to_string());
+        let subtitle_outline_size = read_setting("subtitle_outline_size")?
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .unwrap_or(1.65);
+        let subtitle_outline_color =
+            read_setting("subtitle_outline_color")?.unwrap_or_else(|| "#000000".to_string());
+        let subtitle_background_color =
+            read_setting("subtitle_background_color")?.unwrap_or_else(|| "#000000".to_string());
+        let subtitle_background_opacity = read_setting("subtitle_background_opacity")?
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(69);
+        let subtitle_position = read_setting("subtitle_position")?
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(100);
+        let subtitle_bold = read_setting("subtitle_bold")?
+            .map(|v| v.trim() == "true")
+            .unwrap_or(false);
+        let subtitle_italic = read_setting("subtitle_italic")?
+            .map(|v| v.trim() == "true")
+            .unwrap_or(false);
+        let subtitle_ass_override =
+            read_setting("subtitle_ass_override")?.unwrap_or_else(|| "scale".to_string());
+
         if let Some(ref shared) = shared_keys {
             if !shared.gemini_api_key.trim().is_empty() {
                 gemini_api_key = shared.gemini_api_key.clone();
@@ -2097,7 +2153,7 @@ impl Database {
             }
         }
 
-        Ok(AppSettings {
+        let mut settings = AppSettings {
             tmdb_api_key,
             use_custom_tmdb_key,
             player_path,
@@ -2129,15 +2185,32 @@ impl Database {
             subtitle_language,
             auto_download_subtitles,
             subtitle_download_mode,
+            subtitle_font,
+            subtitle_font_size,
+            subtitle_color,
+            subtitle_outline_size,
+            subtitle_outline_color,
+            subtitle_background_color,
+            subtitle_background_opacity,
+            subtitle_position,
+            subtitle_bold,
+            subtitle_italic,
+            subtitle_ass_override,
             subdl_api_key,
             notification_quality,
             show_mood_filter,
             auto_notify_up_next,
             stremio_addons,
-        })
+        };
+        settings.sanitize_subtitle_style();
+        Ok(settings)
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), String> {
+        // Normalise the subtitle style so the database only holds valid values.
+        let mut sanitized = settings.clone();
+        sanitized.sanitize_subtitle_style();
+        let settings = &sanitized;
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO settings (key, value) VALUES ('tmdb_api_key', ?1)
@@ -2257,6 +2330,36 @@ impl Database {
             params![settings.subtitle_download_mode.trim()],
         )
         .map_err(|e| e.to_string())?;
+        let subtitle_style = [
+            ("subtitle_font", settings.subtitle_font.clone()),
+            ("subtitle_font_size", settings.subtitle_font_size.to_string()),
+            ("subtitle_color", settings.subtitle_color.clone()),
+            ("subtitle_outline_size", format!("{:.2}", settings.subtitle_outline_size)),
+            ("subtitle_outline_color", settings.subtitle_outline_color.clone()),
+            ("subtitle_background_color", settings.subtitle_background_color.clone()),
+            (
+                "subtitle_background_opacity",
+                settings.subtitle_background_opacity.to_string(),
+            ),
+            ("subtitle_position", settings.subtitle_position.to_string()),
+            (
+                "subtitle_bold",
+                if settings.subtitle_bold { "true" } else { "false" }.to_string(),
+            ),
+            (
+                "subtitle_italic",
+                if settings.subtitle_italic { "true" } else { "false" }.to_string(),
+            ),
+            ("subtitle_ass_override", settings.subtitle_ass_override.clone()),
+        ];
+        for (key, value) in subtitle_style {
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         conn.execute(
             "INSERT INTO settings (key, value) VALUES ('subdl_api_key', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -4804,6 +4907,37 @@ impl Database {
             "DELETE FROM playback_progress
              WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
             params![media_item_id, season_number, episode_number],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Stored subtitle delay for one playable in milliseconds (C4). 0 when
+    /// nothing is stored. Clamped to ±`SUBTITLE_DELAY_MAX_MS`.
+    pub fn get_subtitle_delay_ms(&self, file_key: &str) -> Result<i64, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let delay: Option<i64> = conn
+            .query_row(
+                "SELECT delay_ms FROM subtitle_prefs WHERE file_key = ?1",
+                params![file_key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        Ok(delay
+            .unwrap_or(0)
+            .clamp(-SUBTITLE_DELAY_MAX_MS, SUBTITLE_DELAY_MAX_MS))
+    }
+
+    /// Saves the subtitle delay of one playable (clamped to ±60 s). A reset to
+    /// 0 keeps the row so the other per-playable preferences in it survive.
+    pub fn set_subtitle_delay_ms(&self, file_key: &str, delay_ms: i64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let delay = delay_ms.clamp(-SUBTITLE_DELAY_MAX_MS, SUBTITLE_DELAY_MAX_MS);
+        conn.execute(
+            "INSERT INTO subtitle_prefs (file_key, delay_ms) VALUES (?1, ?2)
+             ON CONFLICT(file_key) DO UPDATE SET delay_ms = excluded.delay_ms",
+            params![file_key, delay],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
@@ -7357,6 +7491,8 @@ mod tests {
         .expect("base schema");
         conn.execute_batch(PLAYBACK_PROGRESS_SQL)
             .expect("playback schema");
+        conn.execute_batch(SUBTITLE_PREFS_SQL)
+            .expect("subtitle prefs schema");
         let (manual_undo, playback_undo) = new_undo_maps();
         Database {
             conn: Mutex::new(conn),
@@ -7513,6 +7649,152 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(index, 1);
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+        }
+    }
+
+    #[test]
+    fn subtitle_prefs_schema_is_added_to_an_existing_database() {
+        let unique = format!(
+            "watchflow-subtitle-prefs-schema-{}-{}.db",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        );
+        let path = std::env::temp_dir().join(&unique);
+        {
+            // Existing database from before C4.
+            let db = Database::init(path.clone()).unwrap();
+            db.conn
+                .lock()
+                .unwrap()
+                .execute_batch("DROP TABLE subtitle_prefs")
+                .unwrap();
+        }
+        {
+            // Reopening adds the table again without touching existing data.
+            let db = Database::init(path.clone()).unwrap();
+            db.set_subtitle_delay_ms("c:\\videos\\movie.mkv", 750)
+                .unwrap();
+            assert_eq!(db.get_subtitle_delay_ms("c:\\videos\\movie.mkv").unwrap(), 750);
+            let conn = db.conn.lock().unwrap();
+            let cols: Vec<String> = conn
+                .prepare("PRAGMA table_info(subtitle_prefs)")
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(1))
+                .unwrap()
+                .flatten()
+                .collect();
+            assert_eq!(cols, vec!["file_key", "delay_ms", "sub_track", "audio_track"]);
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+        }
+    }
+
+    #[test]
+    fn subtitle_delay_round_trips_is_per_playable_and_clamps() {
+        let db = memory_db();
+        // Nothing stored: no delay.
+        assert_eq!(db.get_subtitle_delay_ms("c:\\videos\\a.mkv").unwrap(), 0);
+
+        db.set_subtitle_delay_ms("c:\\videos\\a.mkv", 1_500).unwrap();
+        db.set_subtitle_delay_ms("c:\\videos\\b.mkv", -200).unwrap();
+        assert_eq!(db.get_subtitle_delay_ms("c:\\videos\\a.mkv").unwrap(), 1_500);
+        assert_eq!(db.get_subtitle_delay_ms("c:\\videos\\b.mkv").unwrap(), -200);
+
+        // Upsert replaces the value; reset keeps the row at 0.
+        db.set_subtitle_delay_ms("c:\\videos\\a.mkv", 900).unwrap();
+        assert_eq!(db.get_subtitle_delay_ms("c:\\videos\\a.mkv").unwrap(), 900);
+        db.set_subtitle_delay_ms("c:\\videos\\a.mkv", 0).unwrap();
+        assert_eq!(db.get_subtitle_delay_ms("c:\\videos\\a.mkv").unwrap(), 0);
+        let rows: i64 = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM subtitle_prefs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 2);
+
+        // Values beyond ±60 s are clamped on save and on read.
+        db.set_subtitle_delay_ms("c:\\videos\\a.mkv", 10_000_000).unwrap();
+        assert_eq!(db.get_subtitle_delay_ms("c:\\videos\\a.mkv").unwrap(), SUBTITLE_DELAY_MAX_MS);
+        db.set_subtitle_delay_ms("c:\\videos\\b.mkv", -10_000_000).unwrap();
+        assert_eq!(db.get_subtitle_delay_ms("c:\\videos\\b.mkv").unwrap(), -SUBTITLE_DELAY_MAX_MS);
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE subtitle_prefs SET delay_ms = 999999 WHERE file_key = 'c:\\videos\\a.mkv'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(db.get_subtitle_delay_ms("c:\\videos\\a.mkv").unwrap(), SUBTITLE_DELAY_MAX_MS);
+    }
+
+    #[test]
+    fn subtitle_style_settings_round_trip_and_sanitize() {
+        let path = temp_db_path("subtitle-style-settings.db");
+        {
+            let db = Database::init(path.clone()).unwrap();
+            let defaults = db.get_settings().unwrap();
+            assert_eq!(defaults.subtitle_font, "");
+            assert_eq!(defaults.subtitle_font_size, 38);
+            assert_eq!(defaults.subtitle_color, "#ffffff");
+            assert_eq!(defaults.subtitle_outline_size, 1.65);
+            assert_eq!(defaults.subtitle_outline_color, "#000000");
+            assert_eq!(defaults.subtitle_background_color, "#000000");
+            assert_eq!(defaults.subtitle_background_opacity, 69);
+            assert_eq!(defaults.subtitle_position, 100);
+            assert!(!defaults.subtitle_bold);
+            assert!(!defaults.subtitle_italic);
+            assert_eq!(defaults.subtitle_ass_override, "scale");
+
+            let mut settings = defaults.clone();
+            settings.subtitle_font = "  Cairo  ".into();
+            settings.subtitle_font_size = 58;
+            settings.subtitle_color = "#F0a".into();
+            settings.subtitle_outline_size = 3.5;
+            settings.subtitle_outline_color = "#112233".into();
+            settings.subtitle_background_color = "#445566".into();
+            settings.subtitle_background_opacity = 40;
+            settings.subtitle_position = 80;
+            settings.subtitle_bold = true;
+            settings.subtitle_italic = true;
+            settings.subtitle_ass_override = "force".into();
+            db.save_settings(&settings).unwrap();
+
+            let saved = db.get_settings().unwrap();
+            assert_eq!(saved.subtitle_font, "Cairo");
+            assert_eq!(saved.subtitle_font_size, 58);
+            assert_eq!(saved.subtitle_color, "#ff00aa");
+            assert_eq!(saved.subtitle_outline_size, 3.5);
+            assert_eq!(saved.subtitle_outline_color, "#112233");
+            assert_eq!(saved.subtitle_background_color, "#445566");
+            assert_eq!(saved.subtitle_background_opacity, 40);
+            assert_eq!(saved.subtitle_position, 80);
+            assert!(saved.subtitle_bold);
+            assert!(saved.subtitle_italic);
+            assert_eq!(saved.subtitle_ass_override, "force");
+
+            // Out-of-range values are clamped on save and again on read.
+            settings.subtitle_font = "A".repeat(300);
+            settings.subtitle_font_size = 9999;
+            settings.subtitle_color = "nope".into();
+            settings.subtitle_outline_size = f64::NAN;
+            settings.subtitle_background_opacity = 500;
+            settings.subtitle_position = 500;
+            settings.subtitle_ass_override = "weird".into();
+            db.save_settings(&settings).unwrap();
+            let clamped = db.get_settings().unwrap();
+            assert_eq!(clamped.subtitle_font.len(), 100);
+            assert_eq!(clamped.subtitle_font_size, 120);
+            assert_eq!(clamped.subtitle_color, "#ffffff");
+            assert_eq!(clamped.subtitle_outline_size, 1.65);
+            assert_eq!(clamped.subtitle_background_opacity, 100);
+            assert_eq!(clamped.subtitle_position, 100);
+            assert_eq!(clamped.subtitle_ass_override, "scale");
         }
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));

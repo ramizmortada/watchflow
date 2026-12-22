@@ -79,7 +79,10 @@ export function libraryPlayLabel(item: MediaItem): string {
 }
 
 /** Builds the Rust-shaped playback context; `null` when the source is untracked. */
-function toPlaybackContext(meta?: PlaybackMeta): PlaybackContext | null {
+function toPlaybackContext(
+  meta: PlaybackMeta | undefined,
+  source: PlaybackSource,
+): PlaybackContext | null {
   if (meta?.mediaItemId == null) return null;
   return {
     mediaItemId: meta.mediaItemId,
@@ -88,6 +91,7 @@ function toPlaybackContext(meta?: PlaybackMeta): PlaybackContext | null {
     fileId: meta.fileId ?? null,
     episodeTitle: meta.episodeTitle ?? null,
     runtime: meta.runtime ?? null,
+    filePath: source.kind === "stream" ? (source.filePath ?? null) : null,
   };
 }
 
@@ -134,7 +138,7 @@ async function runOpenInPlayer(
   const title = meta?.title?.trim() || null;
   await playerApi.openWindow(title ?? undefined);
   await waitForPlayerAttachment();
-  await playerApi.load(target, title, toPlaybackContext(meta));
+  await playerApi.load(target, title, toPlaybackContext(meta, source));
 }
 
 /**

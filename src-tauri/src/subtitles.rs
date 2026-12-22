@@ -446,6 +446,66 @@ pub fn find_preferred_subtitle_on_disk(
     None
 }
 
+/// Normalized key used to compare subtitle paths (Windows paths are
+/// case-insensitive and may mix `/` and `\`).
+fn subtitle_path_key(path: &str) -> String {
+    path.trim().replace('/', "\\").to_lowercase()
+}
+
+/// Orders the subtitle files for one playable: `preferred` first, then the
+/// cached files in their given order, dropping empty entries and duplicates.
+pub fn rank_subtitle_files(preferred: Option<&str>, cached: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for candidate in preferred
+        .into_iter()
+        .chain(cached.iter().map(String::as_str))
+    {
+        let trimmed = candidate.trim();
+        if trimmed.is_empty() || !seen.insert(subtitle_path_key(trimmed)) {
+            continue;
+        }
+        out.push(trimmed.to_string());
+    }
+    out
+}
+
+/// Every subtitle file next to the video, in preference order: languages from
+/// the setting (`"English, Arabic"` → en files, then ar files; srt before ass
+/// before vtt), then any other cached subtitle file for the video (generic
+/// `{stem}.srt` and languages not in the preference list).
+pub fn subtitle_files_for_video(video_file_path: &str, subtitle_language: &str) -> Vec<String> {
+    let video_path = resolve_video_file_path(video_file_path);
+    let Some(parent) = video_path.parent() else {
+        return Vec::new();
+    };
+    let Some(stem) = video_path.file_stem().and_then(|s| s.to_str()) else {
+        return Vec::new();
+    };
+
+    let mut ordered: Vec<String> = Vec::new();
+    for lang in subtitle_language
+        .split(',')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        let code = lang_code(lang);
+        for ext in ["srt", "ass", "vtt"] {
+            let candidate = parent.join(format!("{}.{}.{}", stem, code, ext));
+            if candidate.exists() {
+                ordered.push(candidate.to_string_lossy().to_string());
+            }
+        }
+    }
+
+    let mut others: Vec<String> = list_downloaded_subtitles(video_file_path)
+        .into_values()
+        .collect();
+    others.sort();
+    ordered.extend(others);
+    rank_subtitle_files(None, &ordered)
+}
+
 pub async fn auto_download_for_file(
     subdl_api_key: &str,
     subtitle_language: &str,
@@ -532,4 +592,124 @@ pub async fn auto_download_for_file(
     }
 
     saved_paths
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "watchflow_subtitles_test_{}_{}",
+            std::process::id(),
+            name
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn rank_subtitle_files_puts_preferred_first_and_dedupes() {
+        let cached = vec![
+            "c:/videos/show.en.srt".to_string(),
+            "C:\\Videos\\Show.ar.srt".to_string(),
+            "  ".to_string(),
+            "C:\\Videos\\Show.en.srt".to_string(),
+        ];
+        let ranked = rank_subtitle_files(Some("C:\\Videos\\Show.en.srt"), &cached);
+        assert_eq!(
+            ranked,
+            vec![
+                "C:\\Videos\\Show.en.srt".to_string(),
+                "C:\\Videos\\Show.ar.srt".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn rank_subtitle_files_without_preferred_keeps_cached_order() {
+        let cached = vec![
+            "C:\\Videos\\Show.ass".to_string(),
+            "C:\\Videos\\Show.srt".to_string(),
+        ];
+        assert_eq!(
+            rank_subtitle_files(None, &cached),
+            vec![
+                "C:\\Videos\\Show.ass".to_string(),
+                "C:\\Videos\\Show.srt".to_string(),
+            ]
+        );
+        assert!(rank_subtitle_files(None, &[]).is_empty());
+    }
+
+    #[test]
+    fn subtitle_files_for_video_orders_languages_then_others() {
+        let dir = temp_dir("order");
+        for name in [
+            "Show.S01E01.mkv",
+            "Show.S01E01.en.srt",
+            "Show.S01E01.en.ass",
+            "Show.S01E01.ar.srt",
+            "Show.S01E01.fr.srt",
+            "Show.S01E01.srt",
+        ] {
+            std::fs::write(dir.join(name), b"x").expect("write fixture");
+        }
+        let video = dir.join("Show.S01E01.mkv").to_string_lossy().to_string();
+        let ranked = subtitle_files_for_video(&video, "English, Arabic");
+        let names: Vec<String> = ranked
+            .iter()
+            .map(|p| {
+                Path::new(p)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "Show.S01E01.en.srt",
+                "Show.S01E01.en.ass",
+                "Show.S01E01.ar.srt",
+                "Show.S01E01.fr.srt",
+                "Show.S01E01.srt",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preferred_disk_subtitle_keeps_existing_behaviour() {
+        let dir = temp_dir("preferred");
+        for name in [
+            "Film.mkv",
+            "Film.srt", // generic, not a language match
+            "Film.ar.srt",
+        ] {
+            std::fs::write(dir.join(name), b"x").expect("write fixture");
+        }
+        let video = dir.join("Film.mkv").to_string_lossy().to_string();
+
+        // Arabic is the second preference: picked when English is absent.
+        let preferred = find_preferred_subtitle_on_disk(&video, "English, Arabic")
+            .expect("arabic subtitle picked");
+        assert!(preferred.ends_with("Film.ar.srt"));
+
+        // A generic `Film.srt` never counts as the preferred-language file
+        // (it used to leave the auto-download step running).
+        assert_eq!(find_preferred_subtitle_on_disk(&video, "English"), None);
+
+        // The cached list still exposes the generic file, after preferred languages.
+        let ranked = subtitle_files_for_video(&video, "English, Arabic");
+        assert_eq!(
+            ranked.last().map(|p| p.ends_with("Film.srt")),
+            Some(true),
+            "generic file comes last: {ranked:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

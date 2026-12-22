@@ -38,6 +38,21 @@ export interface AppSettings {
   subtitle_language: string;
   auto_download_subtitles: boolean;
   subtitle_download_mode: "both" | "fallback";
+  /** Built-in player subtitle style (C5). Colours are `#rrggbb`. */
+  subtitle_font: string;
+  subtitle_font_size: number;
+  subtitle_color: string;
+  subtitle_outline_size: number;
+  subtitle_outline_color: string;
+  subtitle_background_color: string;
+  /** Background box opacity, 0–100 %. */
+  subtitle_background_opacity: number;
+  /** mpv `sub-pos`: 0 = top, 100 = bottom. */
+  subtitle_position: number;
+  subtitle_bold: boolean;
+  subtitle_italic: boolean;
+  /** mpv `sub-ass-override` for ASS/SSA tracks. */
+  subtitle_ass_override: "no" | "scale" | "force" | "strip";
   subdl_api_key: string;
   notification_quality: "any" | "720p+" | "1080p+" | "1080p" | "2160p" | "720p";
   show_mood_filter?: boolean;

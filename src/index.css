@@ -58,4 +58,95 @@
   .scroll-gutter-stable {
     scrollbar-gutter: stable;
   }
+
+  /* Subtitle style sliders: own track (no native border) with filled part. */
+  .wf-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 18px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .wf-slider:focus-visible {
+    outline: none;
+  }
+  .wf-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border: 0;
+    border-radius: 9999px;
+    background: linear-gradient(
+      to right,
+      hsl(var(--primary)) 0%,
+      hsl(var(--primary)) var(--wf-fill, 0%),
+      hsl(0 0% 93% / 0.14) var(--wf-fill, 0%),
+      hsl(0 0% 93% / 0.14) 100%
+    );
+  }
+  .wf-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border: 0;
+    border-radius: 9999px;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+    transition: transform 120ms ease;
+  }
+  .wf-slider:hover::-webkit-slider-thumb {
+    transform: scale(1.08);
+  }
+  .wf-slider:active::-webkit-slider-thumb {
+    transform: scale(1.15);
+  }
+  .wf-slider:focus-visible::-webkit-slider-thumb {
+    box-shadow:
+      0 0 0 3px hsl(var(--primary) / 0.35),
+      0 1px 3px rgba(0, 0, 0, 0.55);
+  }
+
+}
+
+/* react-colorful inside the picker popover — same look as bento's picker:
+   a rounded block with the saturation square on top of a slim hue bar.
+   Unlayered with !important because react-colorful injects its own default
+   styles (200px square, 8px radii, 24px hue) into <head> at runtime; unlayered
+   author CSS beats Tailwind's @layer base rules whatever the specificity.
+
+   Radii follow the concentric formula: inner radius = outer radius − padding.
+   Popover: 16px outer, 12px padding → 4px for the canvas (the padding also
+   clears the 20px pointers at the canvas edges). The saturation square and the
+   hue bar are flush (no gap, no black strip), sharing the 4px corners. */
+.wf-colorful.react-colorful {
+  width: 100% !important;
+  height: 160px !important;
+  border-radius: 4px !important;
+  /* No overflow: hidden — pointers are centred on their position, so clipping
+     would cut them in half at the corners and ends of the canvas/hue bar. */
+  overflow: visible;
+}
+.wf-colorful .react-colorful__saturation {
+  border-bottom: 0 !important;
+  border-radius: 4px 4px 0 0 !important;
+}
+.wf-colorful .react-colorful__hue {
+  height: 18px !important;
+  margin-top: 0 !important;
+  border-radius: 0 0 4px 4px !important;
+}
+.wf-colorful .react-colorful__pointer {
+  width: 20px !important;
+  height: 20px !important;
+  border: 2px solid #ffffff !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5) !important;
+}
+.wf-colorful .react-colorful__interactive:focus-visible {
+  outline: none;
+}
+.wf-colorful .react-colorful__interactive:focus-visible .react-colorful__pointer {
+  box-shadow:
+    0 0 0 2px #1a1a1d,
+    0 0 0 4px hsl(var(--primary) / 0.8) !important;
 }

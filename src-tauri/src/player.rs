@@ -220,6 +220,13 @@ pub struct PlayerSnapshot {
     pub playback: Option<crate::models::PlaybackMeta>,
     pub track_list: Vec<Value>,
     pub chapter_list: Vec<Value>,
+    /// Selected subtitle track id from mpv's `sid` property (`None` = subtitles
+    /// off, or no file loaded).
+    pub sid: Option<i64>,
+    /// Subtitle delay from mpv's `sub-delay` (milliseconds; positive = subtitles
+    /// shown later). Reset to 0 on every load; the saved per-playable delay is
+    /// applied again by the player UI (C4).
+    pub sub_delay_ms: f64,
 }
 
 impl Default for PlayerSnapshot {
@@ -241,6 +248,8 @@ impl Default for PlayerSnapshot {
             playback: None,
             track_list: Vec::new(),
             chapter_list: Vec::new(),
+            sid: None,
+            sub_delay_ms: 0.0,
         }
     }
 }
@@ -261,6 +270,8 @@ impl PlayerSnapshot {
         self.playback = None;
         self.track_list.clear();
         self.chapter_list.clear();
+        self.sid = None;
+        self.sub_delay_ms = 0.0;
     }
 }
 
@@ -284,6 +295,49 @@ pub fn resolve_load_target(source: &str) -> Result<String, String> {
         return Err(format!("File not found: {}", source));
     }
     Ok(source.to_string())
+}
+
+/// Stable key for per-playable subtitle preferences (`subtitle_prefs.file_key`,
+/// C4): the lowercased video file path. A torrent stream uses the local video
+/// file carried in `meta.file_path`; a stream without a local file falls back
+/// to the stream URL's last path segment (the torrent hash), the same way
+/// subtitle lookup identifies streams. `None` when there is no usable source.
+pub fn playable_file_key(
+    path: Option<&str>,
+    meta: Option<&crate::models::PlaybackMeta>,
+) -> Option<String> {
+    let path = path.map(str::trim).filter(|p| !p.is_empty())?;
+    if is_stream_url(path) {
+        if let Some(file_path) = meta
+            .and_then(|m| m.file_path.as_deref())
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            return Some(normalize_file_key(file_path));
+        }
+        let without_query = path.split(['?', '#']).next().unwrap_or(path);
+        let rest = without_query
+            .split_once("://")
+            .map(|(_, tail)| tail)
+            .unwrap_or(without_query);
+        // A URL with no path at all (just a host) has no stable segment.
+        let (_, url_path) = rest.split_once('/')?;
+        let segment = url_path
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        return Some(segment.to_lowercase());
+    }
+    Some(normalize_file_key(path))
+}
+
+fn normalize_file_key(path: &str) -> String {
+    path.trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
 }
 
 /// Header title for a source: the caller's title when it has one, otherwise the
@@ -322,6 +376,8 @@ pub fn apply_event(snapshot: &mut PlayerSnapshot, event: &str, message: &Value) 
             snapshot.eof_reached = false;
             snapshot.buffering = false;
             snapshot.cache_time_ms = None;
+            // mpv resets `sub-delay` for every new file.
+            snapshot.sub_delay_ms = 0.0;
         }
         "file-loaded" => {
             snapshot.loaded = true;
@@ -415,6 +471,16 @@ pub fn apply_property(snapshot: &mut PlayerSnapshot, name: &str, data: &Value) {
         "chapter-list" => {
             if let Some(v) = data.as_array() {
                 snapshot.chapter_list = v.clone();
+            }
+        }
+        "sid" => {
+            // mpv reports `false` (or nil) when no subtitle track is selected.
+            snapshot.sid = data.as_i64();
+        }
+        "sub-delay" => {
+            // Seconds in mpv (can be negative); milliseconds in the snapshot.
+            if let Some(v) = data.as_f64() {
+                snapshot.sub_delay_ms = v * 1000.0;
             }
         }
         _ => {}
@@ -685,7 +751,7 @@ impl Drop for MpvProcess {
     }
 }
 
-const OBSERVED_PROPERTIES: [&str; 12] = [
+const OBSERVED_PROPERTIES: [&str; 14] = [
     "pause",
     "volume",
     "mute",
@@ -698,6 +764,8 @@ const OBSERVED_PROPERTIES: [&str; 12] = [
     "path",
     "track-list",
     "chapter-list",
+    "sid",
+    "sub-delay",
 ];
 
 /// Arguments for an idle, windowless mpv used to verify IPC outside the player window.
@@ -717,6 +785,175 @@ pub fn build_idle_args(pipe_name: &str) -> Vec<String> {
 // ---------------------------------------------------------------------------
 // A5: native host child window that mpv renders into
 // ---------------------------------------------------------------------------
+
+/// C3: OLE drop target registered on the video host window. mpv creates its
+/// own child HWND (in its own process) inside the host, so the webview's drop
+/// target never sees drops over the video; `DoDragDrop` resolves the window
+/// under the cursor to its nearest registered ancestor, which is the host.
+/// The target forwards the dropped paths to the player UI.
+#[cfg(windows)]
+mod drop_target {
+    use std::cell::Cell;
+    use windows::core::implement;
+    use windows::Win32::Foundation::POINTL;
+    use windows::Win32::System::Com::{
+        IDataObject, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL,
+    };
+    use windows::Win32::System::Ole::{
+        IDropTarget, IDropTarget_Impl, ReleaseStgMedium, CF_HDROP, DROPEFFECT, DROPEFFECT_COPY,
+        DROPEFFECT_NONE,
+    };
+    use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+
+    #[implement(IDropTarget)]
+    pub struct WatchflowDropTarget {
+        app: tauri::AppHandle,
+        /// Effect reported for the current drag (COPY when it carries files).
+        effect: Cell<DROPEFFECT>,
+        /// True between DragEnter and DragLeave/Drop while the drag carries files.
+        accepted: Cell<bool>,
+    }
+
+    impl WatchflowDropTarget {
+        pub fn new(app: tauri::AppHandle) -> Self {
+            Self {
+                app,
+                effect: Cell::new(DROPEFFECT_NONE),
+                accepted: Cell::new(false),
+            }
+        }
+    }
+
+    /// Pulls the CF_HDROP medium out of a drag-and-drop data object.
+    unsafe fn hdrop_medium(data_obj: &IDataObject) -> Option<STGMEDIUM> {
+        unsafe {
+            let format = FORMATETC {
+                cfFormat: CF_HDROP.0,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL.0 as u32,
+            };
+            data_obj.GetData(&format).ok()
+        }
+    }
+
+    unsafe fn carries_files(data_obj: &IDataObject) -> bool {
+        unsafe {
+            match hdrop_medium(data_obj) {
+                Some(mut medium) => {
+                    ReleaseStgMedium(&mut medium);
+                    true
+                }
+                None => false,
+            }
+        }
+    }
+
+    /// Every file-system path carried by the data object (empty when it has none).
+    unsafe fn drop_paths(data_obj: &IDataObject) -> Vec<String> {
+        unsafe {
+            let Some(mut medium) = hdrop_medium(data_obj) else {
+                return Vec::new();
+            };
+            let mut paths = Vec::new();
+            let hdrop = HDROP(medium.u.hGlobal.0);
+            let count = DragQueryFileW(hdrop, u32::MAX, None);
+            for index in 0..count {
+                let len = DragQueryFileW(hdrop, index, None) as usize;
+                if len == 0 {
+                    continue;
+                }
+                let mut buffer = vec![0u16; len + 1];
+                let copied = DragQueryFileW(hdrop, index, Some(&mut buffer)) as usize;
+                if copied > 0 {
+                    paths.push(String::from_utf16_lossy(&buffer[..copied]));
+                }
+            }
+            ReleaseStgMedium(&mut medium);
+            paths
+        }
+    }
+
+    fn emit_drag(app: &tauri::AppHandle, active: bool) {
+        use tauri::Emitter;
+        let _ = app.emit_to(
+            "player",
+            "player://files-drag",
+            serde_json::json!({ "active": active }),
+        );
+    }
+
+    #[allow(non_snake_case)]
+    impl IDropTarget_Impl for WatchflowDropTarget_Impl {
+        fn DragEnter(
+            &self,
+            pdataobj: Option<&IDataObject>,
+            _grfkeystate: MODIFIERKEYS_FLAGS,
+            _pt: &POINTL,
+            pdweffect: *mut DROPEFFECT,
+        ) -> windows::core::Result<()> {
+            let accepted = pdataobj
+                .map(|obj| unsafe { carries_files(obj) })
+                .unwrap_or(false);
+            let effect = if accepted {
+                DROPEFFECT_COPY
+            } else {
+                DROPEFFECT_NONE
+            };
+            self.accepted.set(accepted);
+            self.effect.set(effect);
+            unsafe { *pdweffect = effect };
+            if accepted {
+                emit_drag(&self.app, true);
+            }
+            Ok(())
+        }
+
+        fn DragOver(
+            &self,
+            _grfkeystate: MODIFIERKEYS_FLAGS,
+            _pt: &POINTL,
+            pdweffect: *mut DROPEFFECT,
+        ) -> windows::core::Result<()> {
+            unsafe { *pdweffect = self.effect.get() };
+            Ok(())
+        }
+
+        fn DragLeave(&self) -> windows::core::Result<()> {
+            if self.accepted.replace(false) {
+                emit_drag(&self.app, false);
+            }
+            Ok(())
+        }
+
+        fn Drop(
+            &self,
+            pdataobj: Option<&IDataObject>,
+            _grfkeystate: MODIFIERKEYS_FLAGS,
+            _pt: &POINTL,
+            pdweffect: *mut DROPEFFECT,
+        ) -> windows::core::Result<()> {
+            if self.accepted.replace(false) {
+                emit_drag(&self.app, false);
+            }
+            let paths = pdataobj
+                .map(|obj| unsafe { drop_paths(obj) })
+                .unwrap_or_default();
+            if paths.is_empty() {
+                self.effect.set(DROPEFFECT_NONE);
+                unsafe { *pdweffect = DROPEFFECT_NONE };
+                return Ok(());
+            }
+            self.effect.set(DROPEFFECT_COPY);
+            unsafe { *pdweffect = DROPEFFECT_COPY };
+            use tauri::Emitter;
+            let _ = self.app.emit_to("player", "player://files-dropped", paths);
+            Ok(())
+        }
+    }
+}
 
 /// A native child window created inside the player window. mpv attaches to it
 /// via `--wid=<hwnd>` so the video is a real HWND region the React shell can
@@ -820,6 +1057,12 @@ impl HostWindow {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
 
+            // The OLE drop target is registered on the host itself
+            // (`register_drop_target`): OLE resolves the window under the
+            // cursor to its nearest registered ancestor, so drops over mpv's
+            // child window arrive there. (No extra overlay window: a
+            // WS_EX_LAYERED child window cannot even be created on Windows 11
+            // — CreateWindowExW fails with ERROR_INVALID_HANDLE.)
             Ok(Self {
                 hwnd,
                 owner_thread: GetCurrentThreadId(),
@@ -829,6 +1072,16 @@ impl HostWindow {
 
     pub fn raw(&self) -> isize {
         self.hwnd.0 as isize
+    }
+
+    /// Registers the OLE drop target on the host window (mpv's child window
+    /// inherits it through OLE's ancestor lookup). Must be called on the UI
+    /// thread (the thread that created the window, with OLE initialized).
+    pub fn register_drop_target(&self, app: tauri::AppHandle) -> Result<(), String> {
+        use windows::Win32::System::Ole::{IDropTarget, RegisterDragDrop};
+        let target: IDropTarget = drop_target::WatchflowDropTarget::new(app).into();
+        unsafe { RegisterDragDrop(self.hwnd, &target) }
+            .map_err(|e| format!("Failed to register the drop target: {}", e))
     }
 
     /// Moves/resizes the host window. Coordinates are physical pixels relative
@@ -847,7 +1100,8 @@ impl HostWindow {
                 height.max(1),
                 SWP_NOACTIVATE,
             )
-            .map_err(|e| format!("Failed to position the video host window: {}", e))
+            .map_err(|e| format!("Failed to position the video host window: {}", e))?;
+            Ok(())
         }
     }
 
@@ -856,10 +1110,12 @@ impl HostWindow {
     /// marshalled to the owner thread and `DefWindowProc` destroys the window.
     fn destroy(&mut self) {
         use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::System::Ole::RevokeDragDrop;
         use windows::Win32::System::Threading::GetCurrentThreadId;
         use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, SendMessageW, WM_CLOSE};
         unsafe {
             if GetCurrentThreadId() == self.owner_thread {
+                let _ = RevokeDragDrop(self.hwnd);
                 let _ = DestroyWindow(self.hwnd);
             } else {
                 SendMessageW(self.hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -881,6 +1137,9 @@ impl HostWindow {
     }
     pub fn raw(&self) -> isize {
         0
+    }
+    pub fn register_drop_target(&self, _app: tauri::AppHandle) -> Result<(), String> {
+        Ok(())
     }
     pub fn set_rect(&self, _x: i32, _y: i32, _width: i32, _height: i32) -> Result<(), String> {
         Err("The built-in player is currently Windows-only.".to_string())
@@ -974,17 +1233,76 @@ fn cursor_over_window(_window_hwnd: isize) -> Option<(i32, i32)> {
     None
 }
 
+/// True while the left mouse button is held down.
+#[cfg(windows)]
+fn left_button_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 }
+}
+
+/// True when `point` (screen coordinates) is over the video host rectangle.
+/// The parked host is 1×1 px off-screen, so it never matches.
+#[cfg(windows)]
+fn point_over_host(host_hwnd: isize, point: (i32, i32)) -> bool {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    if host_hwnd == 0 {
+        return false;
+    }
+    unsafe {
+        let mut rect = RECT::default();
+        if GetWindowRect(HWND(host_hwnd as *mut core::ffi::c_void), &mut rect).is_err() {
+            return false;
+        }
+        if rect.right - rect.left <= 1 || rect.bottom - rect.top <= 1 {
+            return false;
+        }
+        point.0 >= rect.left
+            && point.0 < rect.right
+            && point.1 >= rect.top
+            && point.1 < rect.bottom
+    }
+}
+
+/// Hands a press over the native video area to Windows' own window-move loop
+/// (`WM_NCLBUTTONDOWN` + `HTCAPTION`), the standard way to drag a window from
+/// its client area. The webview never sees these presses because the host is
+/// layered above it, so the pointer watcher starts the drag instead.
+#[cfg(windows)]
+fn start_window_drag(window_hwnd: isize) {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, HTCAPTION, WM_NCLBUTTONDOWN};
+    unsafe {
+        let _ = ReleaseCapture();
+        SendMessageW(
+            HWND(window_hwnd as *mut core::ffi::c_void),
+            WM_NCLBUTTONDOWN,
+            WPARAM(HTCAPTION as usize),
+            LPARAM(0),
+        );
+    }
+}
+
 /// A6: layout B puts the native video host above the webview, so once the
 /// chrome hides the webview receives no mouse events over the video. This
 /// thread watches the cursor and emits `player://pointer-active` whenever it
 /// moves over the player window, so the UI can bring the controls back.
-fn spawn_pointer_watcher(app: &tauri::AppHandle, window_hwnd: isize, stop: Arc<AtomicBool>) {
+/// It also lets a press on the video area drag the player window (the webview
+/// handler covers the header, footer and empty/error panels).
+fn spawn_pointer_watcher(
+    app: &tauri::AppHandle,
+    window_hwnd: isize,
+    host_hwnd: isize,
+    stop: Arc<AtomicBool>,
+) {
     use tauri::Emitter;
     let app = app.clone();
     let spawned = std::thread::Builder::new()
         .name("player-pointer".to_string())
         .spawn(move || {
             let mut last: Option<(i32, i32)> = None;
+            let mut button_was_down = false;
             while !stop.load(Ordering::SeqCst) {
                 match cursor_over_window(window_hwnd) {
                     Some(pos) => {
@@ -992,8 +1310,21 @@ fn spawn_pointer_watcher(app: &tauri::AppHandle, window_hwnd: isize, stop: Arc<A
                             last = Some(pos);
                             let _ = app.emit_to("player", "player://pointer-active", ());
                         }
+                        #[cfg(windows)]
+                        {
+                            let down = left_button_down();
+                            if down && !button_was_down && point_over_host(host_hwnd, pos) {
+                                start_window_drag(window_hwnd);
+                            }
+                            button_was_down = down;
+                        }
+                        #[cfg(not(windows))]
+                        let _ = host_hwnd;
                     }
-                    None => last = None,
+                    None => {
+                        last = None;
+                        button_was_down = false;
+                    }
                 }
                 thread::sleep(Duration::from_millis(50));
             }
@@ -1084,8 +1415,15 @@ pub fn attach_session(
     let (mpv_path, _source) =
         resolve_mpv(bundled_dir, dev_binary, installed).ok_or_else(no_mpv_error)?;
 
-    // Creating the host window inside the player window needs the UI thread.
-    let host = on_main_thread(app, move || HostWindow::create(parent_hwnd, x, y, width, height))??;
+    // Creating the host window inside the player window needs the UI thread;
+    // the drop target is registered there too (OLE is initialized on it).
+    let drop_app = app.clone();
+    let host = on_main_thread(app, move || {
+        let host = HostWindow::create(parent_hwnd, x, y, width, height)?;
+        // Drag-and-drop is optional: a registration failure must not stop playback.
+        let _ = host.register_drop_target(drop_app);
+        Ok::<HostWindow, String>(host)
+    })??;
     let wid = host.raw() as u64;
 
     let started = (|| -> Result<(MpvProcess, PlayerSnapshot), String> {
@@ -1112,7 +1450,7 @@ pub fn attach_session(
     };
 
     let pointer_stop = Arc::new(AtomicBool::new(false));
-    spawn_pointer_watcher(app, parent_hwnd, Arc::clone(&pointer_stop));
+    spawn_pointer_watcher(app, parent_hwnd, host.raw(), Arc::clone(&pointer_stop));
     *session_slot().lock().map_err(|e| e.to_string())? = Some(PlayerSession {
         process,
         host: Some(host),
@@ -1194,6 +1532,7 @@ pub fn crashed_snapshot(mut snapshot: PlayerSnapshot) -> PlayerSnapshot {
     snapshot.cache_time_ms = None;
     snapshot.eof_reached = false;
     snapshot.path = None;
+    snapshot.sid = None;
     snapshot.error = Some(CRASH_ERROR.to_string());
     snapshot
 }
@@ -1214,6 +1553,99 @@ pub fn current_snapshot() -> PlayerSnapshot {
             None => PlayerSnapshot::default(),
         },
         Err(_) => PlayerSnapshot::default(),
+    }
+}
+
+/// mpv commands applying the global subtitle style (C5). Colours are sent as
+/// `#AARRGGBB` (mpv's colour format). Values are sanitised first, so anything
+/// out of range from the UI or an old database is clamped.
+pub fn subtitle_style_commands(settings: &crate::models::AppSettings) -> Vec<Value> {
+    let mut style = settings.clone();
+    style.sanitize_subtitle_style();
+    let hex = |color: &str| color.trim_start_matches('#').to_ascii_uppercase();
+    let foreground = format!("#FF{}", hex(&style.subtitle_color));
+    let outline = format!("#FF{}", hex(&style.subtitle_outline_color));
+    let alpha =
+        ((style.subtitle_background_opacity as f64 / 100.0 * 255.0).round() as u32).min(255);
+    let background = format!("#{:02X}{}", alpha, hex(&style.subtitle_background_color));
+    let font = if style.subtitle_font.is_empty() {
+        "sans-serif"
+    } else {
+        style.subtitle_font.as_str()
+    };
+    vec![
+        json!(["set_property", "sub-font", font]),
+        json!(["set_property", "sub-font-size", style.subtitle_font_size]),
+        json!(["set_property", "sub-color", foreground]),
+        json!(["set_property", "sub-border-size", style.subtitle_outline_size]),
+        json!(["set_property", "sub-border-color", outline]),
+        json!(["set_property", "sub-back-color", background]),
+        json!(["set_property", "sub-pos", style.subtitle_position]),
+        json!(["set_property", "sub-bold", style.subtitle_bold]),
+        json!(["set_property", "sub-italic", style.subtitle_italic]),
+        json!(["set_property", "sub-ass-override", style.subtitle_ass_override]),
+    ]
+}
+
+/// Sorts font family names case-insensitively and drops duplicates / blanks.
+fn normalize_font_list(fonts: Vec<String>) -> Vec<String> {
+    let mut names: Vec<String> = fonts
+        .into_iter()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names
+}
+
+/// Installed font families as DirectWrite reports them (the same names mpv's
+/// `sub-font` accepts on Windows). Empty list on other platforms / on failure.
+#[cfg(windows)]
+pub fn list_system_fonts() -> Result<Vec<String>, String> {
+    use windows::Win32::Graphics::DirectWrite::{
+        DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
+    };
+    let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
+        .map_err(|e| format!("Could not start DirectWrite: {e}"))?;
+    let mut collection: Option<IDWriteFontCollection> = None;
+    unsafe { factory.GetSystemFontCollection(&mut collection, false) }
+        .map_err(|e| format!("Could not list installed fonts: {e}"))?;
+    let collection = collection.ok_or_else(|| "Could not list installed fonts.".to_string())?;
+    let count = unsafe { collection.GetFontFamilyCount() };
+    let mut names = Vec::with_capacity(count as usize);
+    for index in 0..count {
+        let Ok(family) = (unsafe { collection.GetFontFamily(index) }) else {
+            continue;
+        };
+        let Ok(strings) = (unsafe { family.GetFamilyNames() }) else {
+            continue;
+        };
+        let Ok(len) = (unsafe { strings.GetStringLength(0) }) else {
+            continue;
+        };
+        let mut buffer = vec![0u16; len as usize + 1];
+        if unsafe { strings.GetString(0, &mut buffer) }.is_err() {
+            continue;
+        }
+        names.push(String::from_utf16_lossy(&buffer[..len as usize]));
+    }
+    Ok(normalize_font_list(names))
+}
+
+#[cfg(not(windows))]
+pub fn list_system_fonts() -> Result<Vec<String>, String> {
+    Ok(Vec::new())
+}
+
+/// Pushes the subtitle style to the running built-in player; no-op when no
+/// session is attached (the style is applied again on the next attach / load).
+pub fn apply_subtitle_style(settings: &crate::models::AppSettings) {
+    if !is_attached() {
+        return;
+    }
+    for command in subtitle_style_commands(settings) {
+        let _ = send_session_command(command);
     }
 }
 
@@ -1418,6 +1850,46 @@ mod tests {
     }
 
     #[test]
+    fn apply_property_tracks_selected_subtitle() {
+        let mut snapshot = PlayerSnapshot::default();
+        assert_eq!(snapshot.sid, None);
+        apply_property(&mut snapshot, "sid", &json!(2));
+        assert_eq!(snapshot.sid, Some(2));
+        // mpv reports `false` when subtitles are turned off.
+        apply_property(&mut snapshot, "sid", &json!(false));
+        assert_eq!(snapshot.sid, None);
+        apply_property(&mut snapshot, "sid", &json!(1));
+        assert_eq!(snapshot.sid, Some(1));
+        apply_property(&mut snapshot, "sid", &Value::Null);
+        assert_eq!(snapshot.sid, None);
+        snapshot.reset_for_load();
+        assert_eq!(snapshot.sid, None);
+    }
+
+    #[test]
+    fn apply_property_sub_delay_in_milliseconds() {
+        let mut snapshot = PlayerSnapshot::default();
+        assert_eq!(snapshot.sub_delay_ms, 0.0);
+        // mpv reports seconds; the snapshot keeps milliseconds.
+        apply_property(&mut snapshot, "sub-delay", &json!(1.25));
+        assert_eq!(snapshot.sub_delay_ms, 1250.0);
+        apply_property(&mut snapshot, "sub-delay", &json!(-0.5));
+        assert_eq!(snapshot.sub_delay_ms, -500.0);
+        apply_property(&mut snapshot, "sub-delay", &json!(0.0));
+        assert_eq!(snapshot.sub_delay_ms, 0.0);
+        // Non-numeric values are ignored.
+        apply_property(&mut snapshot, "sub-delay", &json!("bogus"));
+        assert_eq!(snapshot.sub_delay_ms, 0.0);
+        // A new file starts with no delay (mpv resets the property too).
+        apply_property(&mut snapshot, "sub-delay", &json!(2.0));
+        apply_event(&mut snapshot, "start-file", &json!({ "event": "start-file" }));
+        assert_eq!(snapshot.sub_delay_ms, 0.0);
+        apply_property(&mut snapshot, "sub-delay", &json!(3.0));
+        snapshot.reset_for_load();
+        assert_eq!(snapshot.sub_delay_ms, 0.0);
+    }
+
+    #[test]
     fn apply_event_tracks_loading_errors_and_eof() {
         let mut snapshot = PlayerSnapshot::default();
         apply_event(&mut snapshot, "start-file", &json!({ "event": "start-file" }));
@@ -1549,6 +2021,153 @@ mod tests {
     }
 
     #[test]
+    fn playable_file_key_is_stable_across_path_spellings_and_stream_kinds() {
+        use crate::models::PlaybackMeta;
+        // Local files: lowercased path, either slash, no trailing slash.
+        assert_eq!(
+            playable_file_key(Some(" C:\\Videos\\Shows\\S01E02.MKV "), None),
+            Some("c:\\videos\\shows\\s01e02.mkv".to_string())
+        );
+        assert_eq!(
+            playable_file_key(Some("C:/Videos/Shows/S01E02.mkv"), None),
+            Some("c:\\videos\\shows\\s01e02.mkv".to_string())
+        );
+        // No source at all.
+        assert_eq!(playable_file_key(None, None), None);
+        assert_eq!(playable_file_key(Some("   "), None), None);
+
+        // Torrent stream with the local video file: keyed by that file, so a
+        // changed stream port / URL never loses the preference.
+        let with_file = PlaybackMeta {
+            file_path: Some("D:\\Torrents\\Dune.2021.1080p.mkv".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            playable_file_key(Some("http://127.0.0.1:51234/stream/abc123"), Some(&with_file)),
+            Some("d:\\torrents\\dune.2021.1080p.mkv".to_string())
+        );
+        // Same key for a local playback of that file.
+        assert_eq!(
+            playable_file_key(Some("d:\\torrents\\Dune.2021.1080p.mkv"), None),
+            Some("d:\\torrents\\dune.2021.1080p.mkv".to_string())
+        );
+
+        // Stream without a local file: the URL's last segment (the torrent
+        // hash), query/fragment stripped, lowercased.
+        assert_eq!(
+            playable_file_key(Some("http://127.0.0.1:51234/stream/ABC123?x=1"), None),
+            Some("abc123".to_string())
+        );
+        let no_file = PlaybackMeta::default();
+        assert_eq!(
+            playable_file_key(Some("https://example.com/stream/FF00/"), Some(&no_file)),
+            Some("ff00".to_string())
+        );
+        assert_eq!(playable_file_key(Some("https://example.com/"), None), None);
+    }
+
+    #[test]
+    fn subtitle_style_commands_apply_every_style_property() {
+        use crate::models::AppSettings;
+        let mut settings: AppSettings = serde_json::from_value(json!({
+            "tmdb_api_key": "",
+            "player_path": ""
+        }))
+        .expect("default settings");
+        // Defaults mirror mpv's own defaults.
+        let commands = subtitle_style_commands(&settings);
+        assert_eq!(commands.len(), 10);
+        assert_eq!(commands[0], json!(["set_property", "sub-font", "sans-serif"]));
+        assert_eq!(commands[1], json!(["set_property", "sub-font-size", 38]));
+        assert_eq!(commands[2], json!(["set_property", "sub-color", "#FFFFFFFF"]));
+        assert_eq!(commands[3], json!(["set_property", "sub-border-size", 1.65]));
+        assert_eq!(commands[4], json!(["set_property", "sub-border-color", "#FF000000"]));
+        // 69 % of 255 rounds to 176 (0xB0), a black box.
+        assert_eq!(commands[5], json!(["set_property", "sub-back-color", "#B0000000"]));
+        assert_eq!(commands[6], json!(["set_property", "sub-pos", 100]));
+        assert_eq!(commands[7], json!(["set_property", "sub-bold", false]));
+        assert_eq!(commands[8], json!(["set_property", "sub-italic", false]));
+        assert_eq!(commands[9], json!(["set_property", "sub-ass-override", "scale"]));
+
+        settings.subtitle_font = "Cairo".into();
+        settings.subtitle_font_size = 64;
+        settings.subtitle_color = "#F0a".into();
+        settings.subtitle_outline_size = 3.0;
+        settings.subtitle_outline_color = "#123456".into();
+        settings.subtitle_background_color = "#102030".into();
+        settings.subtitle_background_opacity = 50;
+        settings.subtitle_position = 85;
+        settings.subtitle_bold = true;
+        settings.subtitle_italic = true;
+        settings.subtitle_ass_override = "force".into();
+        let commands = subtitle_style_commands(&settings);
+        assert_eq!(commands[0], json!(["set_property", "sub-font", "Cairo"]));
+        assert_eq!(commands[1], json!(["set_property", "sub-font-size", 64]));
+        assert_eq!(commands[2], json!(["set_property", "sub-color", "#FFFF00AA"]));
+        assert_eq!(commands[3], json!(["set_property", "sub-border-size", 3.0]));
+        assert_eq!(commands[4], json!(["set_property", "sub-border-color", "#FF123456"]));
+        // 50 % of 255 = 128 (0x80).
+        assert_eq!(commands[5], json!(["set_property", "sub-back-color", "#80102030"]));
+        assert_eq!(commands[6], json!(["set_property", "sub-pos", 85]));
+        assert_eq!(commands[7], json!(["set_property", "sub-bold", true]));
+        assert_eq!(commands[8], json!(["set_property", "sub-italic", true]));
+        assert_eq!(commands[9], json!(["set_property", "sub-ass-override", "force"]));
+    }
+
+    #[test]
+    fn subtitle_style_commands_clamp_bad_values() {
+        use crate::models::AppSettings;
+        let settings: AppSettings = serde_json::from_value(json!({
+            "tmdb_api_key": "",
+            "player_path": "",
+            "subtitle_font_size": 9999,
+            "subtitle_color": "not-a-color",
+            "subtitle_outline_size": 500.0,
+            "subtitle_outline_color": "",
+            "subtitle_background_color": "#GGGGGG",
+            "subtitle_background_opacity": 250,
+            "subtitle_position": 999,
+            "subtitle_font": "Bad\nFont",
+            "subtitle_ass_override": "bogus"
+        }))
+        .expect("settings");
+        let commands = subtitle_style_commands(&settings);
+        assert_eq!(commands[0], json!(["set_property", "sub-font", "BadFont"]));
+        assert_eq!(commands[1], json!(["set_property", "sub-font-size", 120]));
+        assert_eq!(commands[2], json!(["set_property", "sub-color", "#FFFFFFFF"]));
+        assert_eq!(commands[3], json!(["set_property", "sub-border-size", 12.0]));
+        assert_eq!(commands[4], json!(["set_property", "sub-border-color", "#FF000000"]));
+        assert_eq!(commands[5], json!(["set_property", "sub-back-color", "#FF000000"]));
+        assert_eq!(commands[6], json!(["set_property", "sub-pos", 100]));
+        assert_eq!(commands[9], json!(["set_property", "sub-ass-override", "scale"]));
+    }
+
+    #[test]
+    fn font_list_is_sorted_and_deduplicated() {
+        let fonts = normalize_font_list(vec![
+            "Segoe UI".into(),
+            "arial".into(),
+            "Arial".into(),
+            "  Cairo  ".into(),
+            "".into(),
+        ]);
+        assert_eq!(fonts, vec!["arial", "Cairo", "Segoe UI"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn directwrite_lists_installed_fonts() {
+        let fonts = list_system_fonts().expect("font list");
+        assert!(!fonts.is_empty(), "Windows should have at least one font");
+        // Sorted case-insensitively, no duplicates.
+        let mut lowered: Vec<String> = fonts.iter().map(|f| f.to_lowercase()).collect();
+        lowered.sort();
+        let before = lowered.len();
+        lowered.dedup();
+        assert_eq!(lowered.len(), before);
+    }
+
+    #[test]
     fn crashed_snapshot_reports_an_error_and_clears_the_file_state() {
         let snapshot = PlayerSnapshot {
             loaded: true,
@@ -1585,4 +2204,5 @@ mod tests {
         assert_eq!(crashed.position_ms, 5_000.0);
         assert_eq!(crashed.duration_ms, Some(6_000.0));
     }
+
 }

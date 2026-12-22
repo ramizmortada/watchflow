@@ -11,10 +11,10 @@ if not exist "node_modules" (
     )
 )
 
-echo Starting FrameVault...
+echo Starting Watchflow...
 call npm run tauri dev
 if errorlevel 1 (
     echo.
-    echo FrameVault exited with an error.
+    echo Watchflow exited with an error.
     pause
 )

@@ -49,9 +49,9 @@ export interface ProgressToast {
 export interface ProgressTrackerCallbacks {
   /** Move the loaded video to `ms` (resume); does not change the pause state. */
   seekTo: (ms: number) => void;
-  /** Reload the current source from the beginning (Start over after EOF). */
+  /** Reload the current source and park it paused at 0 (Stop after EOF). */
   reload: () => void;
-  /** Seek to the beginning and play (Start over while still loaded). */
+  /** Seek to the beginning and pause (Stop while still loaded). */
   restart: () => void;
   notify: (toast: ProgressToast) => void;
   onLibraryChanged: () => void;
@@ -253,7 +253,7 @@ export class PlaybackTracker {
     return this.queue;
   }
 
-  /** Clears the bookmark and restarts from 0 without touching ticks or status. */
+  /** Clears the bookmark and stops at 0 (paused) without touching ticks or status. */
   async startOver(): Promise<void> {
     const session = this.session;
     if (!session) return;

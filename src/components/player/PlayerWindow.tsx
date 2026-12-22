@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   Copy,
   ExternalLink,
@@ -7,14 +14,22 @@ import {
   Loader2,
   Minus,
   Minimize2,
-  RotateCcw,
   Square,
   X,
 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "@/lib/api";
+import type { AppSettings, SubtitleOption } from "@/types";
+import {
+  SUBTITLE_STYLE_DEFAULTS,
+  applySubtitleStyleToSettings,
+  subtitleStyleCommands,
+  subtitleStyleFromSettings,
+  type SubtitleStyle,
+} from "@/lib/subtitles/style";
 import {
   playerApi,
   playerCommands,
@@ -22,18 +37,63 @@ import {
   type PlayerSnapshot,
 } from "@/lib/player/api";
 import { PlaybackTracker } from "@/lib/player/progress";
+import {
+  nextSubtitleSid,
+  subtitleChoiceLabel,
+  subtitleTracks,
+  type SubtitleChoice,
+  type SubtitleTrack,
+} from "@/lib/player/tracks";
 import { Toast, useToast } from "@/components/ui/toast";
 import ControlBar from "./ControlBar";
+import SubtitleMenu from "./SubtitleMenu";
 
 const VIDEO_EXTENSIONS = ["mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "wmv", "flv"];
+const SUBTITLE_EXTENSIONS = ["srt", "ass", "ssa", "vtt", "sub"];
 const CHROME_HIDE_DELAY_MS = 3000;
 const SEEK_HOLD_MS = 450;
+/** How long a footer notice ("Subtitles: English") stays on screen. */
+const NOTICE_MS = 2500;
 /** Parks the native video host off-screen (clipped by the window) while a DOM panel covers the stage. */
 const HIDDEN_RECT: [number, number, number, number] = [-10, -10, 1, 1];
+/** Largest subtitle delay accepted either way (matches `SUBTITLE_DELAY_MAX_MS` in Rust). */
+const SUBTITLE_DELAY_LIMIT_MS = 60_000;
+
+/** "+1.0 s" / "−0.5 s" / "0.0 s" for notices and the delay control. */
+function formatDelay(ms: number): string {
+  if (ms === 0) return "0.0 s";
+  return `${ms > 0 ? "+" : "−"}${Math.abs(ms / 1000).toFixed(1)} s`;
+}
 
 function fileName(path: string): string {
   const parts = path.split(/[\\/]/);
   return parts[parts.length - 1] || path;
+}
+
+function dirName(path: string): string | undefined {
+  const index = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  return index > 0 ? path.slice(0, index) : undefined;
+}
+
+function isSubtitleFile(path: string): boolean {
+  const dot = path.lastIndexOf(".");
+  if (dot < 0) return false;
+  return SUBTITLE_EXTENSIONS.includes(path.slice(dot + 1).toLowerCase());
+}
+
+function isHttpUrl(path: string): boolean {
+  return /^https?:\/\//i.test(path);
+}
+
+/** Normalizes a file path for "same file" checks (Windows is case-insensitive, either slash). */
+function normalizePath(path: string): string {
+  return path.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+}
+
+function errorText(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err instanceof Error) return err.message;
+  return String(err);
 }
 
 function readStageRect(stage: HTMLDivElement | null): [number, number, number, number] | null {
@@ -77,6 +137,15 @@ export default function PlayerWindow() {
   const [chromeHidden, setChromeHidden] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
+  const [subMenuOpen, setSubMenuOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  // A file drag can be over the webview (header/footer/panels) or over the
+  // native video area (the host's OLE drop target, reported by Rust); track
+  // both so neither channel's leave event hides the hint while the other
+  // still holds the drag.
+  const [dragSources, setDragSources] = useState({ webview: false, catcher: false });
+  const dragOver = dragSources.webview || dragSources.catcher;
+  const noticeTimerRef = useRef<number | null>(null);
   const seekHoldRef = useRef<{ until: number; posMs: number } | null>(null);
   const { toast, showToast } = useToast(8000);
   const snapRef = useRef<PlayerSnapshot | null>(null);
@@ -85,7 +154,45 @@ export default function PlayerWindow() {
   currentPathRef.current = currentPath;
   const closingRef = useRef(false);
   const trackerRef = useRef<PlaybackTracker | null>(null);
+  /** Path of the file whose subtitles were already added to the current mpv session. */
+  const subsAddedForRef = useRef<string | null>(null);
+  /** Bumped on every unload so an in-flight subtitle lookup cannot add to a newer load. */
+  const subsGenRef = useRef(0);
+  /** Subtitle delay of the loaded file in milliseconds (C4); mirrored on the native side via `sub-delay`. */
+  const [subDelayMs, setSubDelayMs] = useState(0);
+  const subDelayRef = useRef(0);
+  subDelayRef.current = subDelayMs;
+  /** Path whose saved delay was already restored into mpv. */
+  const delayRestoredForRef = useRef<string | null>(null);
+  /** Bumped on every unload so a stale delay lookup cannot apply to a newer load. */
+  const delayGenRef = useRef(0);
+  /** Global subtitle style (C5), editable from the subtitle panel too. */
+  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle | null>(null);
+  const subtitleStyleRef = useRef<SubtitleStyle | null>(null);
+  subtitleStyleRef.current = subtitleStyle;
+  /** Latest full AppSettings with the style fields kept up to date. */
+  const subSettingsRef = useRef<AppSettings | null>(null);
+  const [subLanguageSetting, setSubLanguageSetting] = useState("Arabic,English");
+  /** Pending debounced save of a style change made in the player panel. */
+  const styleSaveTimerRef = useRef<number | null>(null);
   const appWindow = useMemo(() => getCurrentWindow(), []);
+
+  /**
+   * Loads the global settings that carry the subtitle style. Skipped while a
+   * style change from this panel is still waiting to be saved, so an incoming
+   * "settings-changed" event cannot undo the user's newest adjustments.
+   */
+  const refreshSubtitleStyle = useCallback(async () => {
+    try {
+      const settings = await api.getSettings();
+      if (styleSaveTimerRef.current !== null) return;
+      subSettingsRef.current = settings;
+      setSubLanguageSetting(settings.subtitle_language || "Arabic,English");
+      setSubtitleStyle(subtitleStyleFromSettings(settings));
+    } catch {
+      // Keep whatever style we already have (the panel shows a loading note).
+    }
+  }, []);
 
   // ----- Derived state -----------------------------------------------------
   const hasFile = !!(currentPath || snap?.path);
@@ -98,9 +205,14 @@ export default function PlayerWindow() {
     snap.playback?.mediaItemId != null &&
     (snap.loaded || isEnded);
   const showChrome = !chromeHidden;
+  const subtitleTracksList = useMemo(() => subtitleTracks(snap?.trackList), [snap?.trackList]);
+  const subtitleTracksRef = useRef<SubtitleTrack[]>(subtitleTracksList);
+  subtitleTracksRef.current = subtitleTracksList;
   // Layout B: DOM panels cannot draw over the native host, so the host is
   // parked off-screen whenever the stage shows DOM content instead (empty
-  // state, error panel) or does not exist yet.
+  // state, error panel) or does not exist yet. The subtitle menu is a side
+  // panel: the stage shrinks beside it so the video stays visible while
+  // subtitles are changed.
   const hideHost = status !== "ready" || !!errorMessage || !hasFile;
   const hideHostRef = useRef(hideHost);
   hideHostRef.current = hideHost;
@@ -159,7 +271,7 @@ export default function PlayerWindow() {
       window.removeEventListener("resize", scheduleReport);
       document.removeEventListener("fullscreenchange", scheduleReport);
     };
-  }, [status, stageVisible, hideHost, showChrome, reportRect]);
+  }, [status, stageVisible, hideHost, showChrome, subMenuOpen, reportRect]);
 
   // ----- Poll mpv state (~5/s) ---------------------------------------------
   useEffect(() => {
@@ -191,6 +303,128 @@ export default function PlayerWindow() {
     if (snap?.path) setCurrentPath(snap.path);
   }, [snap?.path]);
 
+  // ----- Subtitles: add the resolved files once per load (C2) ---------------
+  // The preferred-language file is added with `select` (so it becomes the
+  // active subtitle); every other cached file is added with `auto` so it only
+  // shows up in the track menu. Embedded tracks are already in mpv's track-list.
+  useEffect(() => {
+    if (status !== "ready") return;
+    if (!snap?.loaded || !snap.path) {
+      // The file unloaded / ended / failed: the next load starts over.
+      if (!snap?.loaded) {
+        subsAddedForRef.current = null;
+        subsGenRef.current += 1;
+        setSubMenuOpen(false);
+      }
+      return;
+    }
+    const path = snap.path;
+    if (subsAddedForRef.current === path) return;
+    subsAddedForRef.current = path;
+    const gen = ++subsGenRef.current;
+    const playback = snap.playback;
+    void (async () => {
+      try {
+        const files = await playerApi.subtitlesFor(path, playback);
+        for (let i = 0; i < files.length; i++) {
+          const current = snapRef.current;
+          // A newer load (or nothing) took over by now: drop the stale adds.
+          if (subsGenRef.current !== gen) return;
+          if (!current || current.path !== path || !current.loaded) return;
+          const fileName = files[i].split(/[\\/]/).pop() || files[i];
+          await playerApi.command(
+            playerCommands.addSubtitle(files[i], i === 0 ? "select" : "auto", fileName),
+          );
+        }
+      } catch {
+        // Subtitles are best-effort: a failed lookup never blocks playback.
+      }
+    })();
+  }, [status, snap?.loaded, snap?.path]);
+
+  // ----- Subtitles: restore the saved delay once per load (C4) --------------
+  // mpv starts every file with no delay; the per-playable value saved by the
+  // delay controls is applied again here (the lookup is keyed like C1).
+  useEffect(() => {
+    if (status !== "ready") return;
+    if (!snap?.loaded || !snap.path) {
+      if (!snap?.loaded) {
+        delayRestoredForRef.current = null;
+        delayGenRef.current += 1;
+        setSubDelayMs(0);
+      }
+      return;
+    }
+    const path = snap.path;
+    if (delayRestoredForRef.current === path) return;
+    delayRestoredForRef.current = path;
+    const gen = ++delayGenRef.current;
+    const playback = snap.playback;
+    void (async () => {
+      try {
+        const saved = await playerApi.subtitleDelayGet(path, playback);
+        if (delayGenRef.current !== gen) return;
+        const current = snapRef.current;
+        if (!current || current.path !== path || !current.loaded) return;
+        const clamped = Math.max(
+          -SUBTITLE_DELAY_LIMIT_MS,
+          Math.min(SUBTITLE_DELAY_LIMIT_MS, Math.round(saved)),
+        );
+        if (!Number.isFinite(clamped) || clamped === 0) return;
+        setSubDelayMs(clamped);
+        await playerApi.command(playerCommands.setSubDelay(clamped / 1000));
+      } catch {
+        // Best effort: a failed lookup just keeps the delay at 0.
+      }
+    })();
+  }, [status, snap?.loaded, snap?.path]);
+
+  // ----- Subtitle style (C5) ------------------------------------------------
+  // Loaded once the player is ready, and refreshed when the main window saves
+  // settings (Rust emits "settings-changed").
+  useEffect(() => {
+    if (status !== "ready") return;
+    void refreshSubtitleStyle();
+  }, [status, refreshSubtitleStyle]);
+
+  useEffect(() => {
+    if (status !== "ready") return;
+    let disposed = false;
+    let unlisten: UnlistenFn | null = null;
+    listen("settings-changed", () => {
+      if (!disposed) void refreshSubtitleStyle();
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [status, refreshSubtitleStyle]);
+
+  // Flush a pending style save when the player window goes away.
+  useEffect(
+    () => () => {
+      if (styleSaveTimerRef.current !== null) {
+        window.clearTimeout(styleSaveTimerRef.current);
+        styleSaveTimerRef.current = null;
+        const latest = subSettingsRef.current;
+        if (latest) void api.saveSettings(latest).catch(() => {});
+      }
+    },
+    [],
+  );
+
+  // Close the subtitle menu when the stage it covers is needed again.
+  useEffect(() => {
+    if (subMenuOpen && (status !== "ready" || !!errorMessage || !hasFile || isEnded)) {
+      setSubMenuOpen(false);
+    }
+  }, [subMenuOpen, status, errorMessage, hasFile, isEnded]);
+
   // ----- Window state (fullscreen / maximized) ------------------------------
   useEffect(() => {
     let disposed = false;
@@ -215,7 +449,10 @@ export default function PlayerWindow() {
   // ----- Auto-hiding chrome -------------------------------------------------
   const hideTimerRef = useRef<number | null>(null);
   const canAutoHideRef = useRef(false);
+  // The chrome only auto-hides in fullscreen. In a windowed player (normal or
+  // maximized) the header and footer stay visible for the whole session.
   const canAutoHide =
+    isFullscreen &&
     status === "ready" &&
     !errorMessage &&
     !!snap &&
@@ -225,6 +462,8 @@ export default function PlayerWindow() {
     !snap.buffering &&
     !loadingFile &&
     !dragging &&
+    !dragOver &&
+    !subMenuOpen &&
     !toast;
 
   const clearHideTimer = useCallback(() => {
@@ -285,11 +524,31 @@ export default function PlayerWindow() {
     }
   }, []);
 
+  /** Sends a command whose failure should not replace the stage with the error panel. */
+  const runCommandQuiet = useCallback(async (command: unknown[]) => {
+    try {
+      await playerApi.command(command);
+    } catch {
+      // Best effort; the next state poll shows what mpv actually did.
+    }
+  }, []);
+
   const loadPath = useCallback(
-    async (path: string, title?: string | null, playback?: PlaybackContext | null) => {
+    async (
+      path: string,
+      title?: string | null,
+      playback?: PlaybackContext | null,
+      startPaused = false,
+    ) => {
       setLoadingFile(true);
       setUiError(null);
       setCurrentPath(path);
+      setSubMenuOpen(false);
+      subsAddedForRef.current = null;
+      subsGenRef.current += 1;
+      delayRestoredForRef.current = null;
+      delayGenRef.current += 1;
+      setSubDelayMs(0);
       seekHoldRef.current = null;
       // Match the Rust-side reset so the UI switches files in one step.
       setSnap((prev) =>
@@ -313,6 +572,12 @@ export default function PlayerWindow() {
       try {
         // Without a title Rust derives one from the file name / URL segment.
         await playerApi.load(path, title, playback ?? null);
+        if (startPaused) {
+          // Stop after a finished file: park at the beginning instead of
+          // auto-playing the freshly loaded source.
+          await playerApi.command(playerCommands.setPaused(true));
+          setSnap((prev) => (prev ? { ...prev, paused: true, positionMs: 0 } : prev));
+        }
       } catch (err) {
         setUiError(String(err));
       } finally {
@@ -322,12 +587,15 @@ export default function PlayerWindow() {
     [],
   );
 
-  const reloadCurrent = useCallback(() => {
-    const current = snapRef.current;
-    const path = current?.path ?? currentPathRef.current;
-    if (!path) return;
-    void loadPath(path, current?.title ?? null, current?.playback ?? null);
-  }, [loadPath]);
+  const reloadCurrent = useCallback(
+    (startPaused = false) => {
+      const current = snapRef.current;
+      const path = current?.path ?? currentPathRef.current;
+      if (!path) return;
+      void loadPath(path, current?.title ?? null, current?.playback ?? null, startPaused);
+    },
+    [loadPath],
+  );
 
   /** User or resume seek; `userSeek` tells the tracker to save immediately. */
   const performSeek = useCallback(
@@ -344,21 +612,356 @@ export default function PlayerWindow() {
     [runCommand],
   );
 
-  /** Start over while the file is still loaded: back to 0 and play. */
-  const restartFromZero = useCallback(() => {
+  /** Stop while the file is still loaded: back to 0 and pause (does not auto-play). */
+  const stopAtZero = useCallback(() => {
     seekHoldRef.current = null;
     setSnap((prev) =>
-      prev ? { ...prev, positionMs: 0, paused: false, eofReached: false } : prev,
+      prev ? { ...prev, positionMs: 0, paused: true, eofReached: false } : prev,
     );
+    void runCommand(playerCommands.setPaused(true));
     void runCommand(playerCommands.seekTo(0));
-    void runCommand(playerCommands.setPaused(false));
   }, [runCommand]);
+
+  // ----- Subtitles (C2) -----------------------------------------------------
+  /** Shows a short notice in the footer strip and keeps the chrome awake for it. */
+  const showNotice = useCallback(
+    (text: string) => {
+      setNotice(text);
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = window.setTimeout(() => {
+        noticeTimerRef.current = null;
+        setNotice(null);
+      }, NOTICE_MS);
+      wake();
+    },
+    [wake],
+  );
+  useEffect(
+    () => () => {
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    },
+    [],
+  );
+
+  /** Switches the active subtitle (or turns them off) and reflects it immediately. */
+  const applySubtitleChoice = useCallback(
+    (choice: SubtitleChoice, tracks: SubtitleTrack[]) => {
+      setSnap((prev) => (prev ? { ...prev, sid: choice === "no" ? null : choice } : prev));
+      void runCommandQuiet(playerCommands.selectSubtitle(choice));
+      showNotice(subtitleChoiceLabel(tracks, choice));
+    },
+    [runCommandQuiet, showNotice],
+  );
+
+  // The menu is a side panel (the video stays visible), so choosing a track
+  // keeps it open — try several tracks and close with Esc / CC / X when done.
+  const handleSelectSubtitle = useCallback(
+    (choice: SubtitleChoice) => {
+      applySubtitleChoice(choice, subtitleTracksRef.current);
+    },
+    [applySubtitleChoice],
+  );
+
+  /** `C`: cycles embedded + external subtitle tracks, then Off. */
+  const cycleSubtitles = useCallback(() => {
+    const tracks = subtitleTracksRef.current;
+    const current = snapRef.current?.sid ?? null;
+    if (tracks.length === 0) {
+      showNotice("No subtitles");
+      return;
+    }
+    applySubtitleChoice(nextSubtitleSid(tracks, current), tracks);
+  }, [applySubtitleChoice, showNotice]);
+
+  // ----- Subtitles: delay (C4) ----------------------------------------------
+  /** Sets the subtitle delay (milliseconds, clamped to ±60 s), applies it in mpv and saves it. */
+  const applySubDelay = useCallback(
+    (next: number) => {
+      const current = snapRef.current;
+      if (!current || !current.loaded || current.error) return;
+      const clamped = Math.max(
+        -SUBTITLE_DELAY_LIMIT_MS,
+        Math.min(SUBTITLE_DELAY_LIMIT_MS, Math.round(next)),
+      );
+      if (clamped === subDelayRef.current) return;
+      // A manual change wins over a still-pending restore lookup.
+      delayGenRef.current += 1;
+      subDelayRef.current = clamped;
+      setSubDelayMs(clamped);
+      // mpv takes seconds; failures are harmless (the next poll shows mpv's value).
+      void runCommandQuiet(playerCommands.setSubDelay(clamped / 1000));
+      showNotice(`Subtitle delay: ${formatDelay(clamped)}`);
+      // Saved per playable (local video path, or the torrent's file / stream hash).
+      void playerApi.subtitleDelaySet(current.path, current.playback, clamped).catch(() => {});
+    },
+    [runCommandQuiet, showNotice],
+  );
+
+  /** Shifts the subtitle delay by `deltaMs` (the buttons send ±100 / ±1000). */
+  const handleDelayChange = useCallback(
+    (deltaMs: number) => applySubDelay(subDelayRef.current + deltaMs),
+    [applySubDelay],
+  );
+
+  const handleDelayReset = useCallback(() => applySubDelay(0), [applySubDelay]);
+
+  // ----- Subtitles: style (C5) ----------------------------------------------
+  // Changes made in the side panel apply to mpv immediately and are saved
+  // globally (the same settings the Settings page edits), debounced while a
+  // slider or the colour picker is being dragged.
+  const handleStyleChange = useCallback(
+    (patch: Partial<SubtitleStyle>) => {
+      const currentStyle = subtitleStyleRef.current;
+      if (!currentStyle) return;
+      const nextStyle: SubtitleStyle = { ...currentStyle, ...patch };
+      subtitleStyleRef.current = nextStyle;
+      setSubtitleStyle(nextStyle);
+      for (const command of subtitleStyleCommands(nextStyle)) {
+        void runCommandQuiet(command);
+      }
+      const base = subSettingsRef.current;
+      if (!base) return;
+      const nextSettings = applySubtitleStyleToSettings(base, nextStyle);
+      subSettingsRef.current = nextSettings;
+      if (styleSaveTimerRef.current !== null) {
+        window.clearTimeout(styleSaveTimerRef.current);
+      }
+      styleSaveTimerRef.current = window.setTimeout(() => {
+        styleSaveTimerRef.current = null;
+        const latest = subSettingsRef.current;
+        if (latest) void api.saveSettings(latest).catch(() => {});
+      }, 350);
+    },
+    [runCommandQuiet],
+  );
+
+  const handleStyleReset = useCallback(
+    () => handleStyleChange(SUBTITLE_STYLE_DEFAULTS),
+    [handleStyleChange],
+  );
+
+  // ----- Subtitles: add / find (C3) -----------------------------------------
+  /** Local video file used for SubDL search + download (streams carry the torrent's file in playback.filePath). */
+  const playableSearchPath = useMemo(() => {
+    const playbackFile = snap?.playback?.filePath ?? null;
+    if (playbackFile) return playbackFile;
+    const local = snap?.path ?? currentPath;
+    if (local && !isHttpUrl(local)) return local;
+    return null;
+  }, [snap?.playback?.filePath, snap?.path, currentPath]);
+  const searchDisabledReason = playableSearchPath
+    ? null
+    : "Subtitle search is not available for this stream.";
+
+  /**
+   * `sub-add`s a subtitle file into the running mpv (`select` switches to it
+   * now). A file that is already loaded as an external track is not added
+   * again — it is simply selected (when `select`) and reported as success.
+   */
+  const addSubtitleFile = useCallback(async (filePath: string, select: boolean): Promise<boolean> => {
+    const current = snapRef.current;
+    if (!current || !current.loaded || current.error) return false;
+    const wanted = normalizePath(filePath);
+    const existing = current.trackList.find(
+      (track) =>
+        track.type === "sub" &&
+        track.external === true &&
+        typeof track["external-filename"] === "string" &&
+        normalizePath(track["external-filename"]) === wanted,
+    );
+    try {
+      if (existing) {
+        if (select) {
+          setSnap((prev) => (prev ? { ...prev, sid: existing.id } : prev));
+          await playerApi.command(playerCommands.selectSubtitle(existing.id));
+        }
+        return true;
+      }
+      await playerApi.command(
+        playerCommands.addSubtitle(filePath, select ? "select" : "auto", fileName(filePath)),
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const handlePickSubtitleFile = useCallback(async () => {
+    const local = playableSearchPath;
+    try {
+      const selected = await openDialog({
+        multiple: false,
+        directory: false,
+        title: "Add subtitle file",
+        defaultPath: local ? dirName(local) : undefined,
+        filters: [{ name: "Subtitles", extensions: SUBTITLE_EXTENSIONS }],
+      });
+      if (typeof selected !== "string") return;
+      const added = await addSubtitleFile(selected, true);
+      showNotice(added ? `Subtitles: ${fileName(selected)}` : "Could not add the subtitle file");
+    } catch (err) {
+      showToast(errorText(err));
+    }
+  }, [addSubtitleFile, playableSearchPath, showNotice, showToast]);
+
+  const handleSearchSubtitles = useCallback(
+    async (forceRefresh: boolean): Promise<SubtitleOption[]> => {
+      if (!playableSearchPath) throw new Error("Subtitle search is not available for this stream.");
+      const playback = snapRef.current?.playback ?? null;
+      return api.searchSubtitles({
+        mediaId: playback?.mediaItemId ?? null,
+        filePath: playableSearchPath,
+        season: playback?.season || null,
+        episode: playback?.episode || null,
+        forceRefresh,
+      });
+    },
+    [playableSearchPath],
+  );
+
+  const handleDownloadSubtitle = useCallback(
+    async (option: SubtitleOption): Promise<void> => {
+      if (!playableSearchPath) throw new Error("Subtitle search is not available for this stream.");
+      const playback = snapRef.current?.playback ?? null;
+      const saved = await api.downloadSubtitle({
+        mediaId: playback?.mediaItemId ?? null,
+        filePath: playableSearchPath,
+        downloadUrl: option.download_url,
+        language: option.language,
+        season: playback?.season || null,
+        episode: playback?.episode || null,
+      });
+      const added = await addSubtitleFile(saved, true);
+      showNotice(added ? `Subtitles: ${fileName(saved)}` : "Could not add the subtitle file");
+      void emit("player://library-changed").catch(() => {});
+    },
+    [addSubtitleFile, playableSearchPath, showNotice],
+  );
+
+  // ----- File drops (C3) ------------------------------------------------------
+  const setDragSource = useCallback(
+    (source: "webview" | "catcher", active: boolean) => {
+      setDragSources((prev) => (prev[source] === active ? prev : { ...prev, [source]: active }));
+      if (active) wake();
+    },
+    [wake],
+  );
+
+  /** Handles files dropped anywhere on the player: subtitle files are added (first selected). */
+  const handleDroppedPaths = useCallback(
+    (paths: string[]) => {
+      setDragSources({ webview: false, catcher: false });
+      const subs = paths.filter(isSubtitleFile);
+      if (subs.length === 0) {
+        showNotice("Drop a subtitle file (.srt, .ass, .vtt)");
+        return;
+      }
+      const current = snapRef.current;
+      if (!current || !current.loaded || current.error) {
+        showNotice("Open a video before adding subtitles");
+        return;
+      }
+      // A file dropped twice in one gesture is one file.
+      const seen = new Set<string>();
+      const unique = subs.filter((path) => {
+        const key = normalizePath(path);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      void (async () => {
+        let added = 0;
+        for (let i = 0; i < unique.length; i++) {
+          if (await addSubtitleFile(unique[i], i === 0)) added += 1;
+        }
+        if (added > 0) showNotice(`Subtitles: ${fileName(unique[0])}`);
+        else showNotice("Could not add the subtitle file");
+      })();
+    },
+    [addSubtitleFile, showNotice],
+  );
+
+  // The video area is the native host, whose drop target reports through
+  // player://files-dropped / player://files-drag; the header, footer and
+  // panels are the webview itself (onDragDropEvent). Both forward here.
+  useEffect(() => {
+    let disposed = false;
+    const unlisteners: UnlistenFn[] = [];
+    const track = (promise: Promise<UnlistenFn>) => {
+      promise
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisteners.push(fn);
+        })
+        .catch(() => {});
+    };
+    track(
+      listen<string[]>("player://files-dropped", (event) => {
+        setDragSource("catcher", false);
+        handleDroppedPaths(Array.isArray(event.payload) ? event.payload : []);
+      }),
+    );
+    track(
+      listen<{ active: boolean }>("player://files-drag", (event) => {
+        setDragSource("catcher", !!event.payload?.active);
+      }),
+    );
+    track(
+      getCurrentWebview().onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === "enter" || payload.type === "over") {
+          setDragSource("webview", true);
+        } else if (payload.type === "leave") {
+          setDragSource("webview", false);
+        } else if (payload.type === "drop") {
+          setDragSource("webview", false);
+          handleDroppedPaths(payload.paths ?? []);
+        }
+      }),
+    );
+    return () => {
+      disposed = true;
+      for (const fn of unlisteners) fn();
+    };
+  }, [handleDroppedPaths, setDragSource]);
+
+  // Keyboard: C cycles subtitles, Esc closes the subtitle menu. Ignored while
+  // typing in a field and when a modifier is held (so shortcuts / menus keep working).
+  useEffect(() => {
+    if (status !== "ready") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) {
+          return;
+        }
+      }
+      if (event.key === "Escape") {
+        if (subMenuOpen) {
+          event.preventDefault();
+          setSubMenuOpen(false);
+        }
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      // Physical key, so the shortcut also works on non-Latin keyboard layouts.
+      if (event.code !== "KeyC" || event.repeat) return;
+      const current = snapRef.current;
+      if (!current || current.error || !current.loaded) return;
+      event.preventDefault();
+      cycleSubtitles();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [status, subMenuOpen, cycleSubtitles]);
 
   if (!trackerRef.current) {
     trackerRef.current = new PlaybackTracker({
       seekTo: (ms) => performSeek(ms, false),
-      reload: () => reloadCurrent(),
-      restart: () => restartFromZero(),
+      reload: () => reloadCurrent(true),
+      restart: () => stopAtZero(),
       notify: (t) => showToast(t),
       onLibraryChanged: () => {
         void emit("player://library-changed").catch(() => {});
@@ -525,13 +1128,41 @@ export default function PlayerWindow() {
   const title =
     snap?.title?.trim() || (currentPath ? fileName(currentPath) : "Watchflow Player");
 
+  /**
+   * Press-and-drag on any non-interactive part of the window moves the player
+   * (header, footer, empty/error panels, side-panel background). Buttons,
+   * fields, sliders, menus and the docked side panel keep their own pointer
+   * behaviour. Dragging from the native video area is handled in Rust by the
+   * player pointer watcher (WM_NCLBUTTONDOWN + HTCAPTION).
+   */
+  const handleRootPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (
+        target.closest(
+          "button, input, select, textarea, a, [role='slider'], [role='dialog'], [role='listbox'], [role='tab'], [data-no-drag], [data-picker-bounds]",
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      appWindow.startDragging().catch(() => {});
+    },
+    [appWindow],
+  );
+
   return (
     <div
       className="relative h-screen w-screen select-none overflow-hidden bg-[#0b0b0c] text-zinc-100"
       onPointerMove={wake}
-      onPointerDown={wake}
+      onPointerDown={(event) => {
+        wake();
+        handleRootPointerDown(event);
+      }}
     >
-      {/* Header — hidden together with the footer when the chrome auto-hides or in fullscreen */}
+      {/* Header — hidden together with the footer only while the chrome auto-hides in fullscreen */}
       {status === "ready" && showChrome && (
         <header
           data-tauri-drag-region
@@ -539,11 +1170,11 @@ export default function PlayerWindow() {
         >
           <div data-tauri-drag-region className="flex min-w-0 items-center gap-2.5">
             <img
-              src="/full-logo.svg"
+              src="/icon.svg"
               alt=""
               draggable={false}
               data-tauri-drag-region
-              className="h-4 w-auto shrink-0"
+              className="h-6 w-6 shrink-0"
             />
             <span
               data-tauri-drag-region
@@ -553,17 +1184,6 @@ export default function PlayerWindow() {
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {showStartOver && (
-              <button
-                type="button"
-                onClick={() => void trackerRef.current?.startOver()}
-                title="Clear the bookmark and play from the beginning"
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded px-2.5 text-[13px] font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-              >
-                <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
-                Start over
-              </button>
-            )}
             <button
               type="button"
               onClick={handleOpenFile}
@@ -635,10 +1255,34 @@ export default function PlayerWindow() {
         <div
           ref={stageRef}
           className={
-            showChrome
-              ? "pointer-events-none absolute inset-x-0 bottom-16 top-12"
-              : "pointer-events-none absolute inset-0"
+            subMenuOpen && showChrome
+              ? "pointer-events-none absolute bottom-[4.5rem] left-0 right-[22rem] top-12"
+              : showChrome
+                ? "pointer-events-none absolute inset-x-0 bottom-[4.5rem] top-12"
+                : "pointer-events-none absolute inset-0"
           }
+        />
+      )}
+
+      {/* Subtitle menu (tracks + delay + add/find): docked to the right of the
+          stage so the video stays visible and shrinks beside it while open. */}
+      {status === "ready" && !errorMessage && hasFile && snap && subMenuOpen && (
+        <SubtitleMenu
+          tracks={subtitleTracksList}
+          selectedSid={snap.sid}
+          onSelect={handleSelectSubtitle}
+          onClose={() => setSubMenuOpen(false)}
+          onAddFile={() => void handlePickSubtitleFile()}
+          onSearch={handleSearchSubtitles}
+          onDownload={handleDownloadSubtitle}
+          searchDisabledReason={searchDisabledReason}
+          delayMs={subDelayMs}
+          onDelayChange={handleDelayChange}
+          onDelayReset={handleDelayReset}
+          style={subtitleStyle}
+          onStyleChange={handleStyleChange}
+          onStyleReset={handleStyleReset}
+          languageSetting={subLanguageSetting}
         />
       )}
 
@@ -734,10 +1378,15 @@ export default function PlayerWindow() {
           dragging={dragging}
           onDraggingChange={setDragging}
           busyLabel={busyLabel}
+          notice={dragOver ? "Drop subtitle file to add it" : notice}
+          subtitlesOpen={subMenuOpen}
+          showStop={showStartOver}
+          onStop={() => void trackerRef.current?.startOver()}
           isFullscreen={isFullscreen}
           onSeek={handleSeek}
           onTogglePlay={handleTogglePlay}
           onSeekBy={handleSeekBy}
+          onToggleSubtitles={() => setSubMenuOpen((open) => !open)}
           onVolumeChange={handleVolumeChange}
           onToggleMute={handleToggleMute}
           onToggleFullscreen={toggleFullscreen}

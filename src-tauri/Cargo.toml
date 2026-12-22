@@ -42,7 +42,10 @@ tauri-plugin-single-instance = "2.5.5"
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.58", features = ["Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Com"] }
+windows = { version = "0.58", features = ["implement", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Win32_Graphics_DirectWrite", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Com", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_System_Com_StructuredStorage"] }
+# `#[windows::core::implement]` expands to `::windows_core::…` paths, so the
+# core crate must be a direct dependency (same version as `windows`).
+windows-core = "0.58"
 
 
 # Skip debug symbols for third-party dependencies in dev builds to save disk space and speed up linking

@@ -39,6 +39,11 @@ import { Toast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import { SettingsDataTab } from "@/components/SettingsDataTab";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import { SubtitleStyleControls } from "@/components/SubtitleStyleControls";
+import {
+  SUBTITLE_STYLE_DEFAULTS,
+  type SubtitleStyle,
+} from "@/lib/subtitles/style";
 import type { ProfileInfo, ScanResult } from "@/types";
 
 interface SettingsViewProps {
@@ -153,6 +158,8 @@ export function SettingsView({
   const [autoDownloadSubtitles, setAutoDownloadSubtitles] = useState(false);
   const [subtitleDownloadMode, setSubtitleDownloadMode] = useState<"both" | "fallback">("both");
   const [subdlApiKey, setSubdlApiKey] = useState("");
+  // Subtitle style (C5) — global, applied live to the built-in player.
+  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(SUBTITLE_STYLE_DEFAULTS);
   const [notificationQuality, setNotificationQuality] = useState<
     "any" | "720p+" | "1080p+" | "1080p" | "2160p" | "720p"
   >("any");
@@ -219,6 +226,27 @@ export function SettingsView({
       setAutoDownloadSubtitles(Boolean(settings.auto_download_subtitles));
       setSubtitleDownloadMode(settings.subtitle_download_mode === "fallback" ? "fallback" : "both");
       setSubdlApiKey(settings.subdl_api_key || "");
+      const nextStyle: SubtitleStyle = {
+        font: (settings.subtitle_font ?? "").trim(),
+        fontSize: Math.round(Math.max(12, Math.min(120, settings.subtitle_font_size ?? 38))),
+        color: (settings.subtitle_color || "#ffffff").toLowerCase(),
+        outlineSize: Math.max(0, Math.min(12, settings.subtitle_outline_size ?? 1.65)),
+        outlineColor: (settings.subtitle_outline_color || "#000000").toLowerCase(),
+        backgroundColor: (settings.subtitle_background_color || "#000000").toLowerCase(),
+        backgroundOpacity: Math.round(
+          Math.max(0, Math.min(100, settings.subtitle_background_opacity ?? 69)),
+        ),
+        position: Math.round(Math.max(0, Math.min(100, settings.subtitle_position ?? 100))),
+        bold: Boolean(settings.subtitle_bold),
+        italic: Boolean(settings.subtitle_italic),
+        assOverride:
+          settings.subtitle_ass_override === "no" ||
+          settings.subtitle_ass_override === "force" ||
+          settings.subtitle_ass_override === "strip"
+            ? settings.subtitle_ass_override
+            : "scale",
+      };
+      setSubtitleStyle(nextStyle);
       const nq =
         settings.notification_quality === "720p+" ||
         settings.notification_quality === "1080p+" ||
@@ -267,6 +295,17 @@ export function SettingsView({
         auto_download_subtitles: Boolean(settings.auto_download_subtitles),
         subtitle_download_mode:
           settings.subtitle_download_mode === "fallback" ? "fallback" : "both",
+        subtitle_font: nextStyle.font,
+        subtitle_font_size: nextStyle.fontSize,
+        subtitle_color: nextStyle.color,
+        subtitle_outline_size: nextStyle.outlineSize,
+        subtitle_outline_color: nextStyle.outlineColor,
+        subtitle_background_color: nextStyle.backgroundColor,
+        subtitle_background_opacity: nextStyle.backgroundOpacity,
+        subtitle_position: nextStyle.position,
+        subtitle_bold: nextStyle.bold,
+        subtitle_italic: nextStyle.italic,
+        subtitle_ass_override: nextStyle.assOverride,
         subdl_api_key: settings.subdl_api_key || "",
         notification_quality: nq,
         show_mood_filter: Boolean(settings.show_mood_filter),
@@ -309,6 +348,17 @@ export function SettingsView({
       subtitle_language: subtitleLanguage,
       auto_download_subtitles: autoDownloadSubtitles,
       subtitle_download_mode: subtitleDownloadMode,
+      subtitle_font: subtitleStyle.font,
+      subtitle_font_size: subtitleStyle.fontSize,
+      subtitle_color: subtitleStyle.color,
+      subtitle_outline_size: subtitleStyle.outlineSize,
+      subtitle_outline_color: subtitleStyle.outlineColor,
+      subtitle_background_color: subtitleStyle.backgroundColor,
+      subtitle_background_opacity: subtitleStyle.backgroundOpacity,
+      subtitle_position: subtitleStyle.position,
+      subtitle_bold: subtitleStyle.bold,
+      subtitle_italic: subtitleStyle.italic,
+      subtitle_ass_override: subtitleStyle.assOverride,
       subdl_api_key: subdlApiKey,
       notification_quality: notificationQuality,
       show_mood_filter: showMoodFilter,
@@ -341,6 +391,7 @@ export function SettingsView({
       subtitleLanguage,
       autoDownloadSubtitles,
       subtitleDownloadMode,
+      subtitleStyle,
       subdlApiKey,
       notificationQuality,
       showMoodFilter,
@@ -1335,7 +1386,26 @@ export function SettingsView({
           </div>
         </div>
 
-        {/* AI Companion */}
+        {/* Subtitle style — built-in player (C5) */}
+        <div id="settings-subtitle-style" className="scroll-mt-6 space-y-4">
+          <div className="space-y-1">
+            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              <Subtitles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+              Subtitle Style — Built-in Player
+            </h2>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Applied live to the built-in player, and editable from the player's subtitle panel too. Plain-text subtitles (SRT, VTT) always follow these controls; ASS/SSA tracks follow them according to the override mode below. The preview uses your configured subtitle languages.
+            </p>
+          </div>
+          <SubtitleStyleControls
+            value={subtitleStyle}
+            onChange={(patch) => setSubtitleStyle((prev) => ({ ...prev, ...patch }))}
+            onReset={() => setSubtitleStyle(SUBTITLE_STYLE_DEFAULTS)}
+            languageSetting={subtitleLanguage}
+          />
+        </div>
+
+                {/* AI Companion */}
         <div id="settings-ai" className="scroll-mt-6 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1">

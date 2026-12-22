@@ -73,6 +73,40 @@ pub struct AppSettings {
     pub auto_download_subtitles: bool,
     #[serde(default = "default_subtitle_download_mode")]
     pub subtitle_download_mode: String, // "both" | "fallback"
+    /// Built-in player subtitle style (C5): font family name (`""` = mpv's
+    /// default, `sans-serif`).
+    #[serde(default)]
+    pub subtitle_font: String,
+    /// mpv's `sub-font-size` (default 38).
+    #[serde(default = "default_subtitle_font_size")]
+    pub subtitle_font_size: u32,
+    /// Subtitle text colour as `#rrggbb`.
+    #[serde(default = "default_subtitle_color")]
+    pub subtitle_color: String,
+    /// mpv's `sub-border-size` (outline width; 0 = no outline).
+    #[serde(default = "default_subtitle_outline_size")]
+    pub subtitle_outline_size: f64,
+    /// Outline colour as `#rrggbb`.
+    #[serde(default = "default_subtitle_outline_color")]
+    pub subtitle_outline_color: String,
+    /// Background box colour as `#rrggbb`.
+    #[serde(default = "default_subtitle_background_color")]
+    pub subtitle_background_color: String,
+    /// Background box opacity, 0–100 % (0 = transparent, no box).
+    #[serde(default = "default_subtitle_background_opacity")]
+    pub subtitle_background_opacity: u32,
+    /// mpv's `sub-pos` (0 = top, 100 = bottom).
+    #[serde(default = "default_subtitle_position")]
+    pub subtitle_position: u32,
+    /// mpv's `sub-bold` (font weight: regular or bold).
+    #[serde(default)]
+    pub subtitle_bold: bool,
+    /// mpv's `sub-italic`.
+    #[serde(default)]
+    pub subtitle_italic: bool,
+    /// mpv's `sub-ass-override`: "no" | "scale" | "force" | "strip".
+    #[serde(default = "default_subtitle_ass_override")]
+    pub subtitle_ass_override: String,
     #[serde(default)]
     pub subdl_api_key: String,
     #[serde(default = "default_notification_quality")]
@@ -118,6 +152,39 @@ fn default_speed_medium_kbps() -> u32 {
 }
 
 impl AppSettings {
+    /// Clamps / normalises the subtitle style fields (C5) so bad values from
+    /// the UI or an old database can never reach mpv.
+    pub fn sanitize_subtitle_style(&mut self) {
+        // Font family: trim, drop control characters, cap the length (an empty
+        // string means the default `sans-serif`).
+        self.subtitle_font = self
+            .subtitle_font
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(100)
+            .collect::<String>()
+            .trim()
+            .to_string();
+        self.subtitle_font_size = self.subtitle_font_size.clamp(12, 120);
+        self.subtitle_outline_size = if self.subtitle_outline_size.is_finite() {
+            self.subtitle_outline_size.clamp(0.0, 12.0)
+        } else {
+            default_subtitle_outline_size()
+        };
+        self.subtitle_color = normalize_hex_color(&self.subtitle_color, "#ffffff");
+        self.subtitle_outline_color = normalize_hex_color(&self.subtitle_outline_color, "#000000");
+        self.subtitle_background_color =
+            normalize_hex_color(&self.subtitle_background_color, "#000000");
+        self.subtitle_background_opacity = self.subtitle_background_opacity.min(100);
+        self.subtitle_position = self.subtitle_position.min(100);
+        self.subtitle_ass_override = match self.subtitle_ass_override.trim().to_ascii_lowercase().as_str() {
+            "no" => "no".to_string(),
+            "force" => "force".to_string(),
+            "strip" => "strip".to_string(),
+            _ => "scale".to_string(),
+        };
+    }
+
     pub fn effective_tmdb_api_key(&self) -> &str {
         if self.use_custom_tmdb_key {
             self.tmdb_api_key.trim()
@@ -161,6 +228,54 @@ fn default_subtitle_language() -> String {
 
 fn default_subtitle_download_mode() -> String {
     "both".to_string()
+}
+
+fn default_subtitle_font_size() -> u32 {
+    38
+}
+
+fn default_subtitle_color() -> String {
+    "#ffffff".to_string()
+}
+
+fn default_subtitle_outline_size() -> f64 {
+    1.65
+}
+
+fn default_subtitle_outline_color() -> String {
+    "#000000".to_string()
+}
+
+fn default_subtitle_background_color() -> String {
+    "#000000".to_string()
+}
+
+/// Matches mpv's default `sub-back-color` (#AF000000): 69 % black.
+fn default_subtitle_background_opacity() -> u32 {
+    69
+}
+
+fn default_subtitle_position() -> u32 {
+    100
+}
+
+fn default_subtitle_ass_override() -> String {
+    "scale".to_string()
+}
+
+/// Normalises a `#rgb` / `#rrggbb` colour to lowercase `#rrggbb`; anything
+/// else falls back to `fallback` (already in that format).
+fn normalize_hex_color(value: &str, fallback: &str) -> String {
+    let trimmed = value.trim().trim_start_matches('#');
+    let expanded = match trimmed.len() {
+        3 => trimmed.chars().flat_map(|c| [c, c]).collect::<String>(),
+        6 => trimmed.to_string(),
+        _ => return fallback.to_string(),
+    };
+    if !expanded.chars().all(|c| c.is_ascii_hexdigit()) {
+        return fallback.to_string();
+    }
+    format!("#{}", expanded.to_ascii_lowercase())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -431,6 +546,9 @@ pub struct PlaybackMeta {
     pub file_id: Option<i64>,
     pub episode_title: Option<String>,
     pub runtime: Option<i32>,
+    /// Local video file behind the playable when it differs from the loaded
+    /// source (torrent streams): used for subtitle lookup and downloads.
+    pub file_path: Option<String>,
 }
 
 /// What the player needs before starting a playable: the stored row (if any)
