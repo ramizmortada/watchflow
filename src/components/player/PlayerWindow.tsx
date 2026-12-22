@@ -95,6 +95,7 @@ import {
 } from "@/lib/player/tracks";
 import { parseChapters } from "@/lib/player/chapters";
 import {
+  layoutOsdToast,
   layoutOverlayCards,
   type OverlayCardSpec,
 } from "@/lib/player/overlayCards";
@@ -131,10 +132,20 @@ const SEEK_HOLD_MS = 450;
 const NOTICE_MS = 2500;
 /** How long an OSD toast (volume / speed / delay / seek jump) stays on screen. */
 const OSD_MS = 1800;
-/** mpv `osd-overlay` id and ASS coordinate space for OSD toasts over the video. */
+/**
+ * mpv `osd-overlay` id for OSD toasts over the video. Coordinates use the
+ * stage's physical pixel space (the current mpv surface size), so the toast
+ * keeps the same CSS size at any window size / DPI.
+ */
 const OSD_OVERLAY_ID = 1;
-const OSD_OVERLAY_RES_X = 1280;
-const OSD_OVERLAY_RES_Y = 720;
+/**
+ * Fullscreen hover zones (CSS px): the top strip shows the header overlay bar,
+ * the bottom strip the footer overlay bar. The OSD toast and the bottom-right
+ * cards reserve these strips while fullscreen chrome is active, so a bar
+ * appearing on hover never covers them (and they never have to move).
+ */
+const FULLSCREEN_HEADER_ZONE = 48;
+const FULLSCREEN_FOOTER_ZONE = 72;
 /**
  * Second `osd-overlay` id for the bottom-right overlay cards (completion
  * toast + next-episode countdown, Round 4). Drawn in the stage's physical
@@ -142,20 +153,6 @@ const OSD_OVERLAY_RES_Y = 720;
  */
 const CARDS_OVERLAY_ID = 2;
 
-/** Escapes text for an ASS event line (mirrors mpv's `escape-ass`). */
-function escapeAssText(text: string): string {
-  return text.replace(/\r?\n/g, "\\N").replace(/\{/g, "\\{");
-}
-
-/**
- * Compact top-left OSD toast over the video (D3), matching the earlier pill
- * style: small white text on a subtle dark box. mpv draws the box
- * (`--osd-border-style=opaque-box`), `\bord` is its padding and `\3c`/`\3a`
- * its fill. Coordinates use the 1280×720 overlay space.
- */
-function osdOverlayEvent(text: string): string {
-  return `{\\an7\\pos(16,14)\\fs13\\bord6\\shad0\\1c&HFFFFFF&\\3c&H1F1E1E&\\3a&H28&}${escapeAssText(text)}`;
-}
 /** Mini player (D4): how long the hover bar stays up after pointer activity. */
 const MINI_BAR_HIDE_MS = 2500;
 /** Debounce for saving the volume preference (speed / fullscreen save at once). */
@@ -231,6 +228,18 @@ function readStageRect(stage: HTMLDivElement | null): [number, number, number, n
     Math.round(rect.width * dpr),
     Math.round(rect.height * dpr),
   ];
+}
+
+/**
+ * Physical pixel size of the mpv overlay surface (the stage / video host),
+ * read at call time so OSD toasts and cleared overlays always use the
+ * current size. Falls back to the window size when the stage is not mounted.
+ */
+function osdSurface(stage: HTMLDivElement | null): [number, number] {
+  const rect = readStageRect(stage);
+  if (rect && rect[2] > 0 && rect[3] > 0) return [rect[2], rect[3]];
+  const dpr = window.devicePixelRatio || 1;
+  return [Math.round(window.innerWidth * dpr), Math.round(window.innerHeight * dpr)];
 }
 
 const primaryButton =
@@ -994,7 +1003,11 @@ export default function PlayerWindow() {
           }
           const dpr = window.devicePixelRatio || 1;
           const zone: "header" | "footer" | null =
-            p.y < 48 * dpr ? "header" : p.y > p.height - 72 * dpr ? "footer" : null;
+            p.y < FULLSCREEN_HEADER_ZONE * dpr
+              ? "header"
+              : p.y > p.height - FULLSCREEN_FOOTER_ZONE * dpr
+                ? "footer"
+                : null;
           setChromeZone((prev) => (prev === zone ? prev : zone));
         },
       ),
@@ -1290,26 +1303,27 @@ export default function PlayerWindow() {
   /**
    * Shows an OSD toast over the video (D3) via mpv's `osd-overlay`. It never
    * wakes or moves the chrome or the stage, and removes itself after OSD_MS.
+   * While fullscreen chrome is active the toast sits below the header hover
+   * zone so the header bar cannot cover it.
    */
   const showOsd = useCallback(
-    (text: string) => {
+    (text: string, overlayChrome?: boolean) => {
       if (osdTimerRef.current !== null) window.clearTimeout(osdTimerRef.current);
+      const [width, height] = osdSurface(stageRef.current);
+      const scale = window.devicePixelRatio || 1;
+      const topInset =
+        (overlayChrome ?? fullscreenOverlayRef.current) ? FULLSCREEN_HEADER_ZONE : 0;
+      // Old rounded pill look: `rounded-full` white/10 border, white/8 fill,
+      // 12 px zinc-100 text, drawn as vector shapes in the overlay space.
+      const data = layoutOsdToast(text, width, scale, topInset);
       void runCommandQuiet(
-        playerCommands.osdOverlay(
-          OSD_OVERLAY_ID,
-          osdOverlayEvent(text),
-          OSD_OVERLAY_RES_X,
-          OSD_OVERLAY_RES_Y,
-        ),
+        playerCommands.osdOverlay(OSD_OVERLAY_ID, data, width, height),
       );
       osdTimerRef.current = window.setTimeout(() => {
         osdTimerRef.current = null;
+        const [clearW, clearH] = osdSurface(stageRef.current);
         void runCommandQuiet(
-          playerCommands.clearOsdOverlay(
-            OSD_OVERLAY_ID,
-            OSD_OVERLAY_RES_X,
-            OSD_OVERLAY_RES_Y,
-          ),
+          playerCommands.clearOsdOverlay(OSD_OVERLAY_ID, clearW, clearH),
         );
       }, OSD_MS);
     },
@@ -1318,16 +1332,11 @@ export default function PlayerWindow() {
   useEffect(
     () => () => {
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+      const [surfaceW, surfaceH] = osdSurface(stageRef.current);
       if (osdTimerRef.current !== null) {
         window.clearTimeout(osdTimerRef.current);
         void playerApi
-          .command(
-            playerCommands.clearOsdOverlay(
-              OSD_OVERLAY_ID,
-              OSD_OVERLAY_RES_X,
-              OSD_OVERLAY_RES_Y,
-            ),
-          )
+          .command(playerCommands.clearOsdOverlay(OSD_OVERLAY_ID, surfaceW, surfaceH))
           .catch(() => {});
       }
       if (miniBarHideTimerRef.current !== null) {
@@ -1336,13 +1345,7 @@ export default function PlayerWindow() {
       // Clear the bottom-right overlay cards (id 2) and their hit regions.
       void playerApi.setOverlayRegions([]).catch(() => {});
       void playerApi
-        .command(
-          playerCommands.clearOsdOverlay(
-            CARDS_OVERLAY_ID,
-            OSD_OVERLAY_RES_X,
-            OSD_OVERLAY_RES_Y,
-          ),
-        )
+        .command(playerCommands.clearOsdOverlay(CARDS_OVERLAY_ID, surfaceW, surfaceH))
         .catch(() => {});
     },
     [],
@@ -1950,13 +1953,15 @@ export default function PlayerWindow() {
       await appWindow.setFullscreen(next);
       setIsFullscreen(next);
       // Round 5: the OSD reflects what just happened (entering vs leaving).
-      showOsd(next ? "Fullscreen" : "Windowed");
+      // Entering fullscreen uses the fullscreen-chrome safe offset when no
+      // panel is open (docked panels keep the DOM header in the layout).
+      showOsd(next ? "Fullscreen" : "Windowed", next && panel === null);
       // Remembered across sessions (D4) — only explicit toggles are saved.
       savePrefs({ fullscreen: next }, true);
     } catch (err) {
       setUiError(String(err));
     }
-  }, [appWindow, savePrefs, setMiniMode, showOsd]);
+  }, [appWindow, panel, savePrefs, setMiniMode, showOsd]);
 
   /**
    * Saves the bookmark before closing, but never lets a stalled progress write
@@ -2500,28 +2505,29 @@ export default function PlayerWindow() {
 
   useEffect(() => {
     if (!stagePx) return;
+    const [width, height] = stagePx;
     const clear = () => {
       void playerApi.setOverlayRegions([]).catch(() => {});
       void playerApi
-        .command(
-          playerCommands.clearOsdOverlay(
-            CARDS_OVERLAY_ID,
-            OSD_OVERLAY_RES_X,
-            OSD_OVERLAY_RES_Y,
-          ),
-        )
+        .command(playerCommands.clearOsdOverlay(CARDS_OVERLAY_ID, width, height))
         .catch(() => {});
     };
     if (!cardsVisible) {
       clear();
       return;
     }
-    const [width, height] = stagePx;
+    // Fullscreen overlay chrome: keep the cards above the footer hover zone
+    // (and below the header zone) so an overlay bar appearing on hover never
+    // covers them. Docked layouts already exclude the DOM chrome from the
+    // stage, so no insets are needed there.
     const layout = layoutOverlayCards(
       overlayCards,
       width,
       height,
       window.devicePixelRatio || 1,
+      fullscreenOverlay
+        ? { top: FULLSCREEN_HEADER_ZONE, bottom: FULLSCREEN_FOOTER_ZONE }
+        : undefined,
     );
     void playerApi.setOverlayRegions(layout.regions).catch(() => {});
     if (layout.data) {
@@ -2533,7 +2539,7 @@ export default function PlayerWindow() {
         playerCommands.clearOsdOverlay(CARDS_OVERLAY_ID, width, height),
       );
     }
-  }, [cardsVisible, stagePx, overlayCards, runCommandQuiet]);
+  }, [cardsVisible, stagePx, overlayCards, fullscreenOverlay, runCommandQuiet]);
 
   // Mouse & wheel gestures over the native video area (E1) arrive from the
   // Rust pointer watcher; they run the same action runner as the keyboard.
@@ -2784,8 +2790,8 @@ export default function PlayerWindow() {
         if (disposed) return;
         const width = Math.max(1, Math.round(size.width));
         const height = Math.max(1, Math.round(size.height));
-        const headerHeight = Math.round(48 * scale);
-        const footerHeight = Math.round(72 * scale);
+        const headerHeight = Math.round(FULLSCREEN_HEADER_ZONE * scale);
+        const footerHeight = Math.round(FULLSCREEN_FOOTER_ZONE * scale);
         const header =
           chromeZone === "header"
             ? { x: pos.x, y: pos.y, width, height: headerHeight }
