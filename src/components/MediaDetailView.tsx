@@ -38,7 +38,7 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import { openInPlayer } from "@/lib/playback";
+import { openInPlayer, type PlaybackMeta } from "@/lib/playback";
 import { useTitleAvailability } from "@/lib/useTitleAvailability";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import {
@@ -48,11 +48,13 @@ import {
 import type {
   DiscoverDetailTarget,
   MediaFile,
+  PlaybackProgress,
   PlannedPriority,
   StreamBufferStatus,
   StreamSession,
   SubtitleOption,
   Tier,
+  TmdbTvEpisode,
   TorrentItem,
   TorrentMetadataPreview,
   TrackStatus,
@@ -75,7 +77,7 @@ import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Select } from "@/components/ui/select";
 import { Toast, useToast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
-import { cn, formatBytes, formatDuration, isTorrentPaused } from "@/lib/utils";
+import { cn, formatBytes, formatDuration, isTorrentPaused, resumeLabel } from "@/lib/utils";
 
 type DownloadSortOption =
   | "seeds_desc"
@@ -243,11 +245,17 @@ function FileThumbnail({
   filePath,
   fallbackUrl,
   onPlay,
+  playLabel,
+  progressPct,
 }: {
   fileId: number;
   filePath: string;
   fallbackUrl: string | null;
   onPlay: () => void;
+  /** Tooltip: Resume · time left / Play again / Play (defaults to Play Video). */
+  playLabel?: string | null;
+  /** Progress bar percent (0-100) shown along the bottom when paused. */
+  progressPct?: number | null;
 }) {
   const { data: thumbPath } = useQuery({
     queryKey: ["file-thumb", fileId],
@@ -256,9 +264,11 @@ function FileThumbnail({
   });
 
   const src = localImageUrl(thumbPath ?? null) ?? fallbackUrl;
+  const barPct =
+    progressPct == null ? 0 : Math.max(0, Math.min(100, progressPct));
 
   return (
-    <Tooltip content="Play Video" side="top" className="w-full">
+    <Tooltip content={playLabel ?? "Play Video"} side="top" className="w-full">
       <button
         type="button"
         onClick={onPlay}
@@ -279,6 +289,14 @@ function FileThumbnail({
             <Play className="h-4 w-4 fill-current ml-0.5" />
           </div>
         </div>
+        {barPct > 0 && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-black/60">
+            <div
+              className="h-full bg-[hsl(var(--primary))]"
+              style={{ width: `${barPct}%` }}
+            />
+          </div>
+        )}
       </button>
     </Tooltip>
   );
@@ -477,6 +495,8 @@ export function MediaDetailView({
     session: StreamSession;
     title: string;
     key: string;
+    /** Library context for movie streams (null / undefined = untracked). */
+    playback?: PlaybackMeta | null;
   } | null>(null);
   const [streamStatus, setStreamStatus] = useState<StreamBufferStatus | null>(null);
   const [startingStreamKey, setStartingStreamKey] = useState<string | null>(null);
@@ -514,7 +534,10 @@ export function MediaDetailView({
                 url: streamSession.session.stream_url,
                 filePath: st.file_path,
               },
-              { title: streamSession.title },
+              {
+                title: streamSession.title,
+                ...(streamSession.playback ?? {}),
+              },
             );
             showToast("Stream ready — launched player");
           } catch (e) {
@@ -551,14 +574,19 @@ export function MediaDetailView({
         if (!session.hash) {
           await openInPlayer(
             { kind: "stream", url: session.stream_url, filePath: null },
-            { title: title || opt.title },
+            { title: title || opt.title, ...(streamPlaybackMeta() ?? {}) },
           );
-          showToast("Stream ready — launched player");
+          showToast("Stream ready - launched player");
           return;
         }
         streamLaunchedRef.current = null;
         setStreamStatus(null);
-        setStreamSession({ session, title: opt.title, key });
+        setStreamSession({
+          session,
+          title: opt.title,
+          key,
+          playback: streamPlaybackMeta(),
+        });
         queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
         return;
       }
@@ -575,7 +603,12 @@ export function MediaDetailView({
       });
       streamLaunchedRef.current = null;
       setStreamStatus(null);
-      setStreamSession({ session, title: opt.title, key });
+      setStreamSession({
+        session,
+        title: opt.title,
+        key,
+        playback: streamPlaybackMeta(),
+      });
       queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
     } catch (e) {
       setStreamError(e instanceof Error ? e.message : String(e));
@@ -674,7 +707,26 @@ export function MediaDetailView({
     return Array.from(set).sort((a, b) => a - b);
   }, [tmdbSeasons, files]);
 
-  const currentSeason = activeSeason ?? seasons[0] ?? 1;
+  // Show-page Next Episode (plan 1.4 / B6): a card at the top of the episode
+  // list and the season the picker opens on. Keyed under ["media-detail", id]
+  // so every existing invalidation refreshes it; the backend returns null
+  // unless the show is Active, unpaused, and has a next unticked episode.
+  const { data: nextEpisode = null } = useQuery({
+    queryKey: ["media-detail", effectiveMediaId, "next-episode"],
+    queryFn: () => api.getShowNextEpisode(effectiveMediaId as number),
+    enabled:
+      mediaType === "tv" &&
+      effectiveMediaId !== null &&
+      item?.track_status === "in_progress",
+  });
+
+  const nextEpisodeSeason =
+    mediaType === "tv" &&
+    nextEpisode &&
+    seasons.includes(nextEpisode.season_number)
+      ? nextEpisode.season_number
+      : null;
+  const currentSeason = activeSeason ?? nextEpisodeSeason ?? seasons[0] ?? 1;
 
   const { data: tmdbEpisodes = [], isLoading: loadingEpisodes } = useQuery({
     queryKey: ["tmdb-tv-season-episodes", tmdbId, currentSeason],
@@ -696,6 +748,32 @@ export function MediaDetailView({
     }
     return s;
   }, [watchedEpisodes]);
+
+  // Resumable paused bookmarks of this title: progress bars + play labels.
+  // Keyed under ["media-detail", id, ...] so existing invalidations refresh it.
+  const { data: titleBookmarks = [] } = useQuery({
+    queryKey: ["media-detail", effectiveMediaId, "bookmarks"],
+    queryFn: () => api.listTitleBookmarks(effectiveMediaId as number),
+    enabled: effectiveMediaId !== null,
+  });
+
+  const bookmarkMap = useMemo(() => {
+    const map = new Map<string, PlaybackProgress>();
+    for (const b of titleBookmarks) {
+      map.set(`${b.season_number}:${b.episode_number}`, b);
+    }
+    return map;
+  }, [titleBookmarks]);
+
+  function bookmarkProgressPct(bookmark: PlaybackProgress): number {
+    const duration = bookmark.duration_ms;
+    if (!duration || duration <= 0) return 0;
+    return (bookmark.position_ms / duration) * 100;
+  }
+
+  function bookmarkLabel(bookmark: PlaybackProgress): string {
+    return resumeLabel(bookmark.position_ms, bookmark.duration_ms);
+  }
 
   // Wishlist state
   const { data: wishlist = [] } = useQuery({
@@ -888,7 +966,12 @@ export function MediaDetailView({
       );
       streamLaunchedRef.current = null;
       setStreamStatus(null);
-      setStreamSession({ session, title: torrent.title || torrent.name, key });
+      setStreamSession({
+        session,
+        title: torrent.title || torrent.name,
+        key,
+        playback: streamPlaybackMeta(),
+      });
       queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
     } catch (e) {
       setStreamError(e instanceof Error ? e.message : String(e));
@@ -1467,13 +1550,21 @@ export function MediaDetailView({
   ) {
     const targetId = await ensureTrackedMediaId();
     if (targetId === null) return;
-    await api.toggleEpisodeWatched({
-      mediaItemId: targetId,
-      seasonNumber,
-      episodeNumber,
-      episodeTitle: episodeTitle ?? null,
-      runtime: epRuntime ?? null,
-    });
+    if (watchedEpSet.has(`${seasonNumber}:${episodeNumber}`)) {
+      await api.unmarkEpisodeWatched({
+        mediaItemId: targetId,
+        seasonNumber,
+        episodeNumber,
+      });
+    } else {
+      await api.markEpisodeWatched({
+        mediaItemId: targetId,
+        seasonNumber,
+        episodeNumber,
+        episodeTitle: episodeTitle ?? null,
+        runtime: epRuntime ?? null,
+      });
+    }
     await queryClient.invalidateQueries({ queryKey: ["watched-episodes", targetId] });
     await queryClient.invalidateQueries({ queryKey: ["media-detail", targetId] });
     await queryClient.invalidateQueries({ queryKey: ["media-list"] });
@@ -1503,10 +1594,49 @@ export function MediaDetailView({
     );
   }
 
-  async function handlePlay(path: string) {
+  function localPlaybackMeta(file: MediaFile | null, ep?: TmdbTvEpisode): PlaybackMeta {
+    if (!item) return { title: title || null };
+    if (item.media_type === "movie") {
+      return {
+        title: item.title,
+        mediaItemId: item.id,
+        season: 0,
+        episode: 0,
+        fileId: file?.id ?? null,
+        runtime: item.runtime ?? runtime ?? null,
+      };
+    }
+    const season = ep?.season_number ?? file?.season ?? currentSeason;
+    const episode = ep?.episode_number ?? file?.episode ?? null;
+    if (episode == null) return { title: item.title };
+    return {
+      title: item.title,
+      mediaItemId: item.id,
+      season,
+      episode,
+      fileId: file?.id ?? null,
+      episodeTitle: ep?.name ?? file?.episode_title ?? null,
+      runtime: ep?.runtime ?? null,
+    };
+  }
+
+  /** Movie streams are tracked by media item; TV streams stay untracked for now. */
+  function streamPlaybackMeta(): PlaybackMeta | undefined {
+    if (!item || item.media_type !== "movie") return undefined;
+    return {
+      title: item.title,
+      mediaItemId: item.id,
+      season: 0,
+      episode: 0,
+      fileId: null,
+      runtime: item.runtime ?? runtime ?? null,
+    };
+  }
+
+  async function handlePlay(path: string, meta?: PlaybackMeta) {
     setActionError(null);
     try {
-      await openInPlayer({ kind: "local", path });
+      await openInPlayer({ kind: "local", path }, meta);
       await refresh();
     } catch (err) {
       setActionError(String(err));
@@ -2018,8 +2148,46 @@ export function MediaDetailView({
                           next: TrackStatus,
                           options?: { wantToWatch?: boolean },
                         ) => {
-                          await api.setMediaStatus(item.id, next, options);
-                          await refresh();
+                          try {
+                            if (next === "completed") {
+                              // User-initiated Completed ticks the remaining
+                              // episodes of a TV show and offers Undo.
+                              const outcome = await api.completeTitleManually(
+                                item.id,
+                                options,
+                              );
+                              await refresh();
+                              if (outcome.can_undo) {
+                                const count = outcome.added_episodes.length;
+                                showToast({
+                                  message: `Marked Completed — ${count} ${
+                                    count === 1 ? "episode" : "episodes"
+                                  } ticked`,
+                                  actionLabel: "Undo",
+                                  durationMs: 8000,
+                                  onAction: async () => {
+                                    try {
+                                      await api.undoManualCompletion(item.id);
+                                      await refresh();
+                                    } catch (err) {
+                                      showToast(
+                                        err instanceof Error
+                                          ? err.message
+                                          : String(err),
+                                      );
+                                    }
+                                  },
+                                });
+                              }
+                            } else {
+                              await api.setMediaStatus(item.id, next, options);
+                              await refresh();
+                            }
+                          } catch (err) {
+                            showToast(
+                              err instanceof Error ? err.message : String(err),
+                            );
+                          }
                         }}
                       />
 
@@ -2285,6 +2453,103 @@ export function MediaDetailView({
       {/* Episodes (TV Shows — merged TMDB + Local Disk) OR Local Video Files (Library Movies) */}
       {resolvedSectionTab === "episodes" && hasEpisodesTab && (
         <div className="space-y-4">
+          {mediaType === "tv" && nextEpisode && (() => {
+            const ep = nextEpisode;
+            const epCode = `S${String(ep.season_number).padStart(2, "0")}E${String(
+              ep.episode_number,
+            ).padStart(2, "0")}`;
+            const tmdbEp =
+              currentSeason === ep.season_number
+                ? tmdbEpisodes.find((e) => e.episode_number === ep.episode_number)
+                : undefined;
+            const epName = ep.episode_title ?? tmdbEp?.name ?? null;
+            const runtimeMins = ep.runtime ?? tmdbEp?.runtime ?? null;
+            const still = ep.season_number === currentSeason ? tmdbEp?.still_url ?? backdropUrl : backdropUrl;
+            const onDisk = Boolean(ep.file_path);
+            const playOrFind = () => {
+              if (ep.file_path) {
+                void handlePlay(ep.file_path, {
+                  title: item?.title ?? title ?? null,
+                  mediaItemId: ep.media_item_id,
+                  season: ep.season_number,
+                  episode: ep.episode_number,
+                  fileId: ep.file_id,
+                  episodeTitle: epName,
+                  runtime: runtimeMins,
+                });
+              } else {
+                handleJumpToEpisodeDownload(ep.season_number, ep.episode_number);
+              }
+            };
+            return (
+              <div className="flex flex-col gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 sm:flex-row sm:items-center">
+                <button
+                  type="button"
+                  onClick={playOrFind}
+                  className="group/next relative aspect-video w-full shrink-0 cursor-pointer overflow-hidden rounded-lg bg-zinc-900 sm:w-60"
+                >
+                  {still ? (
+                    <img
+                      src={still}
+                      alt=""
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-[hsl(var(--muted-foreground))]">
+                      <Tv className="h-8 w-8 opacity-40" />
+                    </div>
+                  )}
+                  <span className="pointer-events-none absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-zinc-100 backdrop-blur-sm">
+                    Next Episode
+                  </span>
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 transition-opacity duration-150 group-hover/next:bg-black/45 group-hover/next:opacity-100">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]">
+                      {onDisk ? (
+                        <Play className="ml-0.5 h-4 w-4 fill-current" />
+                      ) : (
+                        <Download className="h-4 w-4" />
+                      )}
+                    </span>
+                  </div>
+                </button>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="font-mono text-xs tabular-nums text-[hsl(var(--muted-foreground))]">
+                      {epCode}
+                    </span>
+                    <p className="min-w-0 truncate text-sm font-medium">
+                      {epName ?? "Next Episode"}
+                    </p>
+                  </div>
+                  <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                    {[
+                      runtimeMins ? formatDuration(runtimeMins) : null,
+                      onDisk ? "On disk" : "Not on disk",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="gap-1.5"
+                    onClick={playOrFind}
+                  >
+                    {onDisk ? (
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    {onDisk ? `Play ${epCode}` : `Download ${epCode}`}
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <h2 className="text-base font-medium">
@@ -2377,6 +2642,10 @@ export function MediaDetailView({
                   const epWatched = watchedEpSet.has(
                     `${ep.season_number}:${ep.episode_number}`,
                   );
+                  const epBookmark =
+                    bookmarkMap.get(
+                      `${ep.season_number}:${ep.episode_number}`,
+                    ) ?? null;
 
                   if (file) {
                     const cardTitle = file.episode_title || ep.name || file.file_name;
@@ -2408,7 +2677,21 @@ export function MediaDetailView({
                             fileId={file.id}
                             filePath={file.file_path}
                             fallbackUrl={ep.still_url ?? backdropUrl}
-                            onPlay={() => handlePlay(file.file_path)}
+                            onPlay={() =>
+                              handlePlay(file.file_path, localPlaybackMeta(file, ep))
+                            }
+                            playLabel={
+                              epBookmark
+                                ? bookmarkLabel(epBookmark)
+                                : epWatched
+                                  ? "Play again"
+                                  : "Play"
+                            }
+                            progressPct={
+                              epBookmark
+                                ? bookmarkProgressPct(epBookmark)
+                                : null
+                            }
                           />
                           <Tooltip
                             content={epWatched ? "Mark Unwatched" : "Mark Watched"}
@@ -2629,6 +2912,16 @@ export function MediaDetailView({
                 const durationText =
                   formatFileDuration(file.duration_secs) ||
                   (mediaType === "tv" && runtime ? formatDuration(runtime) : "");
+                // Paused bookmark for this card (movie "0:0"; TV by S/E).
+                const fileBookmark = !item
+                  ? null
+                  : mediaType === "movie"
+                    ? (bookmarkMap.get("0:0") ?? null)
+                    : file.episode != null
+                      ? (bookmarkMap.get(
+                          `${file.season ?? currentSeason}:${file.episode}`,
+                        ) ?? null)
+                      : null;
                 return (
                   <div
                     key={file.id}
@@ -2651,7 +2944,21 @@ export function MediaDetailView({
                         fileId={file.id}
                         filePath={file.file_path}
                         fallbackUrl={backdropUrl}
-                        onPlay={() => handlePlay(file.file_path)}
+                        onPlay={() =>
+                          handlePlay(file.file_path, localPlaybackMeta(file))
+                        }
+                        playLabel={
+                          fileBookmark
+                            ? bookmarkLabel(fileBookmark)
+                            : file.watched
+                              ? "Play again"
+                              : "Play"
+                        }
+                        progressPct={
+                          fileBookmark
+                            ? bookmarkProgressPct(fileBookmark)
+                            : null
+                        }
                       />
                       <Tooltip
                         content={file.watched ? "Mark Unwatched" : "Mark Watched"}
@@ -2902,7 +3209,10 @@ export function MediaDetailView({
                                         url: streamSession.session.stream_url,
                                         filePath: streamStatus.file_path,
                                       },
-                                      { title: streamSession.title },
+                                      {
+                                        title: streamSession.title,
+                                        ...(streamSession.playback ?? {}),
+                                      },
                                     ).catch((e) =>
                                       setStreamError(e instanceof Error ? e.message : String(e)),
                                     );
@@ -3905,9 +4215,11 @@ export function MediaDetailView({
             currentStatus: item.track_status,
             currentTier: item.tier,
           }}
-          onSaved={() => {
+          onSaved={(outcome) => {
             refresh();
-            showToast("Entry saved to Diary");
+            // A Completed TV entry shows its own Undo toast (from the
+            // composer); otherwise confirm the save here.
+            if (!outcome?.can_undo) showToast("Entry saved to Diary");
           }}
         />
       )}
@@ -3940,7 +4252,12 @@ export function MediaDetailView({
           y={fileMenu.y}
           fileName={fileMenu.file.file_name}
           onClose={() => setFileMenu(null)}
-          onPlay={() => void handlePlay(fileMenu.file.file_path)}
+          onPlay={() =>
+            void handlePlay(
+              fileMenu.file.file_path,
+              localPlaybackMeta(fileMenu.file),
+            )
+          }
           onShowInExplorer={() =>
             void handleShowFileInExplorer(fileMenu.file.file_path)
           }

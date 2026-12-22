@@ -11,6 +11,11 @@ import {
   Tv,
 } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
+import {
+  libraryPlayLabel,
+  libraryPlayTarget,
+  type QuickPlayContext,
+} from "@/lib/playback";
 import { isItemUntracked } from "@/lib/mediaStatus";
 import { useTitleAvailability } from "@/lib/useTitleAvailability";
 import type {
@@ -58,6 +63,8 @@ export interface CardMedia {
   totalEpisodes?: number;
   nextEpisodeLabel?: string | null;
   playTarget?: string | null;
+  /** Tooltip for the play button: Resume · time left / Play again / Play SxEy / Play. */
+  playLabel?: string | null;
 }
 
 export function mediaFromLibraryItem(
@@ -91,10 +98,8 @@ export function mediaFromLibraryItem(
     watchedEpisodes: item.watched_episodes,
     totalEpisodes: item.total_episodes,
     nextEpisodeLabel: item.next_episode_label,
-    playTarget:
-      item.media_type === "tv"
-        ? item.next_episode_file_path || item.primary_file_path
-        : item.primary_file_path,
+    playTarget: libraryPlayTarget(item),
+    playLabel: libraryPlayLabel(item),
   };
 }
 
@@ -159,7 +164,7 @@ export interface MediaCardProps {
   onSelect: () => void;
   /** Shows an "Open in Library" footer button on on-disk titles (Discover, director, YTS pages). */
   onOpenLibrary?: () => void;
-  onQuickPlay?: (filePath: string) => void;
+  onQuickPlay?: (filePath: string, context?: QuickPlayContext) => void;
   onContextMenu?: (e: React.MouseEvent) => void;
   onSelectYear?: (year: number) => void;
   onSelectDirector?: (director: string) => void;
@@ -317,9 +322,10 @@ export function MediaCard({
           <div className="absolute -inset-px flex items-center justify-center bg-black/45 opacity-0 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100">
             <Tooltip
               content={
-                media.nextEpisodeLabel
+                media.playLabel ??
+                (media.nextEpisodeLabel
                   ? `Play ${media.nextEpisodeLabel}`
-                  : "Play"
+                  : "Play")
               }
               side="top"
             >
@@ -327,7 +333,10 @@ export function MediaCard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onQuickPlay(media.playTarget as string);
+                  onQuickPlay(media.playTarget as string, {
+                    libraryId: media.libraryId,
+                    mediaType: media.mediaType,
+                  });
                 }}
                 className="flex h-11 w-11 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-transform duration-150 active:scale-[0.96] cursor-pointer"
               >

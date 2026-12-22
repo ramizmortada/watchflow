@@ -18,10 +18,17 @@ import {
 import { api, localImageUrl } from "@/lib/api";
 import { getMediaTypeLabel, getStatusLabel } from "@/lib/mediaStatus";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
-import type { DatePrecision, Entry, Tier, TrackStatus } from "@/types";
+import type {
+  DatePrecision,
+  Entry,
+  Tier,
+  TrackStatus,
+  TrackStatusOutcome,
+} from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TierIcon } from "@/components/ui/tier-badge";
+import { showAppToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
 export interface EntryComposerTarget {
@@ -39,7 +46,7 @@ interface EntryComposerDialogProps {
   onOpenChange: (open: boolean) => void;
   target: EntryComposerTarget | null;
   initialEntry?: Entry | null;
-  onSaved?: () => void;
+  onSaved?: (outcome: TrackStatusOutcome) => void;
 }
 
 type DateMode = "today" | "pick" | "none";
@@ -167,9 +174,10 @@ export function EntryComposerDialog({
     setError(null);
     try {
       const { date, precision: prec } = resolvedLoggedDate();
-      await api.saveEntry({
+      const mediaItemId = activeTarget.mediaItemId;
+      const result = await api.saveEntry({
         entry_id: initialEntry?.id ?? null,
-        media_item_id: activeTarget.mediaItemId,
+        media_item_id: mediaItemId,
         status,
         logged_date: date,
         date_precision: prec,
@@ -179,14 +187,41 @@ export function EntryComposerDialog({
         is_review: mode === "review" && body.trim().length > 0,
         has_spoilers: false,
       });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["media-list"] }),
-        queryClient.invalidateQueries({ queryKey: ["media-detail", activeTarget.mediaItemId] }),
-        queryClient.invalidateQueries({ queryKey: ["media-entries", activeTarget.mediaItemId] }),
-        queryClient.invalidateQueries({ queryKey: ["diary"] }),
-        queryClient.invalidateQueries({ queryKey: ["entries"] }),
-      ]);
-      onSaved?.();
+      const invalidate = () =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["media-list"] }),
+          queryClient.invalidateQueries({ queryKey: ["media-detail", mediaItemId] }),
+          queryClient.invalidateQueries({ queryKey: ["watched-episodes", mediaItemId] }),
+          queryClient.invalidateQueries({ queryKey: ["media-entries", mediaItemId] }),
+          queryClient.invalidateQueries({ queryKey: ["filter-options"] }),
+          queryClient.invalidateQueries({ queryKey: ["diary"] }),
+          queryClient.invalidateQueries({ queryKey: ["unified-diary"] }),
+          queryClient.invalidateQueries({ queryKey: ["entries"] }),
+          queryClient.invalidateQueries({ queryKey: ["all-entries"] }),
+        ]);
+      await invalidate();
+      // A Completed entry on a TV show ticks its remaining episodes and
+      // offers Undo for 8 s (shown app-wide so it outlives this dialog).
+      if (result.outcome.can_undo) {
+        const count = result.outcome.added_episodes.length;
+        showAppToast({
+          message: `Entry saved — ${count} ${
+            count === 1 ? "episode" : "episodes"
+          } ticked`,
+          actionLabel: "Undo",
+          durationMs: 8000,
+          onAction: async () => {
+            try {
+              await api.undoManualCompletion(mediaItemId);
+              await invalidate();
+            } catch {
+              // The toast is gone either way; the next refresh shows the
+              // actual state.
+            }
+          },
+        });
+      }
+      onSaved?.(result.outcome);
       onOpenChange(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

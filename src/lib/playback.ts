@@ -1,5 +1,7 @@
 import { api } from "@/lib/api";
-import { playerApi } from "@/lib/player/api";
+import { playerApi, type PlaybackContext } from "@/lib/player/api";
+import { resumeLabel } from "@/lib/utils";
+import type { MediaItem, TrackStatus } from "@/types";
 
 /**
  * A playable source. `local` is a file on disk; `stream` is a localhost
@@ -10,13 +12,83 @@ export type PlaybackSource =
   | { kind: "local"; path: string }
   | { kind: "stream"; url: string; filePath?: string | null };
 
-/** Library context for a playback (forwarded to the built-in player; used by tracking in Phase B). */
+/** Library context for a playback (forwarded to the built-in player for tracking). */
 export interface PlaybackMeta {
   title?: string | null;
   mediaItemId?: number | null;
   season?: number | null;
   episode?: number | null;
   fileId?: number | null;
+  episodeTitle?: string | null;
+  runtime?: number | null;
+}
+
+/** Minimal library context passed by quick-play buttons (card / table / list). */
+export interface QuickPlayContext {
+  libraryId: number | null;
+  mediaType: "movie" | "tv";
+}
+
+/**
+ * Play target of a library item: the local file of its paused bookmark when
+ * there is one (so Resume plays the paused episode), else the next local
+ * episode for a show or the primary file for a movie.
+ */
+export function libraryPlayTarget(item: MediaItem): string | null {
+  const pausedTarget = item.paused?.file_path ?? null;
+  if (pausedTarget) return pausedTarget;
+  return item.media_type === "tv"
+    ? item.next_episode_file_path || item.primary_file_path
+    : item.primary_file_path;
+}
+
+/** Whether the title is finished and watched (Play button reads "Play again"). */
+function isFinishedAndWatched(item: MediaItem): boolean {
+  const status: TrackStatus =
+    item.track_status ??
+    (item.watch_status === "watched"
+      ? "completed"
+      : item.watch_status === "watching"
+        ? "in_progress"
+        : "none");
+  if (item.media_type === "movie") {
+    return (item.watched_episodes ?? 0) >= 1 || status === "completed";
+  }
+  return (
+    status === "completed" ||
+    ((item.total_episodes ?? 0) > 0 &&
+      (item.watched_episodes ?? 0) >= (item.total_episodes ?? 0))
+  );
+}
+
+/**
+ * Play-button label (plan 1.9): "Resume · 12:44 left" for a paused bookmark
+ * that can be played locally, "Play again" once finished and watched, else
+ * "Play SxEy" / "Play".
+ */
+export function libraryPlayLabel(item: MediaItem): string {
+  const paused = item.paused;
+  if (paused?.file_path) {
+    return resumeLabel(paused.position_ms, paused.duration_ms);
+  }
+  if (isFinishedAndWatched(item)) return "Play again";
+  if (item.media_type === "tv" && item.next_episode_label) {
+    return `Play ${item.next_episode_label}`;
+  }
+  return "Play";
+}
+
+/** Builds the Rust-shaped playback context; `null` when the source is untracked. */
+function toPlaybackContext(meta?: PlaybackMeta): PlaybackContext | null {
+  if (meta?.mediaItemId == null) return null;
+  return {
+    mediaItemId: meta.mediaItemId,
+    season: meta.season ?? 0,
+    episode: meta.episode ?? 0,
+    fileId: meta.fileId ?? null,
+    episodeTitle: meta.episodeTitle ?? null,
+    runtime: meta.runtime ?? null,
+  };
 }
 
 const ATTACH_TIMEOUT_MS = 15_000;
@@ -62,7 +134,7 @@ async function runOpenInPlayer(
   const title = meta?.title?.trim() || null;
   await playerApi.openWindow(title ?? undefined);
   await waitForPlayerAttachment();
-  await playerApi.load(target, title);
+  await playerApi.load(target, title, toPlaybackContext(meta));
 }
 
 /**

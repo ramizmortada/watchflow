@@ -15,6 +15,7 @@ import type {
   EntriesQuery,
   Entry,
   FilterOptions,
+  HomeShelf,
   LibraryStats,
   ListMediaInput,
   ListMembershipInfo,
@@ -23,8 +24,13 @@ import type {
   MediaItem,
   MediaQuery,
   MoodUpdateItem,
+  NextEpisodeCard,
+  PlaybackCompletionOutcome,
+  PlaybackProgress,
+  PlaybackState,
   RewatchInfo,
   SaveEntryInput,
+  SaveEntryResult,
   ScanResult,
   StreamBufferStatus,
   StreamSession,
@@ -39,6 +45,7 @@ import type {
   TorrentItem,
   TorrentMetadataPreview,
   TrackStatus,
+  TrackStatusOutcome,
   PlannedPriority,
   Tier,
   WatchedEpisode,
@@ -87,12 +94,24 @@ export const api = {
     status: TrackStatus,
     options?: { wantToWatch?: boolean; plannedPriority?: PlannedPriority | null },
   ) =>
-    invoke<void>("set_media_status", {
+    invoke<TrackStatusOutcome>("set_media_status", {
       mediaId,
       status,
       wantToWatch: options?.wantToWatch ?? null,
       plannedPriority: options?.plannedPriority ?? null,
     }),
+  /** "Mark Completed" on the title page: TV backfill + Undo support. */
+  completeTitleManually: (
+    mediaId: number,
+    options?: { wantToWatch?: boolean; plannedPriority?: PlannedPriority | null },
+  ) =>
+    invoke<TrackStatusOutcome>("complete_title_manually", {
+      mediaId,
+      wantToWatch: options?.wantToWatch ?? null,
+      plannedPriority: options?.plannedPriority ?? null,
+    }),
+  undoManualCompletion: (mediaId: number) =>
+    invoke<void>("undo_manual_completion", { mediaId }),
   toggleWantToWatch: (
     mediaId: number,
     plannedPriority?: PlannedPriority | null,
@@ -117,7 +136,8 @@ export const api = {
     invoke<void>("ignore_media_file", { fileId }),
   checkRewatchStatus: (mediaItemId: number) =>
     invoke<RewatchInfo>("check_rewatch_status", { mediaItemId }),
-  saveEntry: (input: SaveEntryInput) => invoke<number>("save_entry", { input }),
+  saveEntry: (input: SaveEntryInput) =>
+    invoke<SaveEntryResult>("save_entry", { input }),
   deleteEntry: (entryId: number) => invoke<void>("delete_entry", { entryId }),
   listEntriesForMedia: (mediaItemId: number) =>
     invoke<Entry[]>("list_entries_for_media", { mediaItemId }),
@@ -175,19 +195,29 @@ export const api = {
     invoke<void>("save_text_file", { path, content }),
   getWatchedEpisodes: (mediaItemId: number) =>
     invoke<WatchedEpisode[]>("get_watched_episodes", { mediaItemId }),
-  toggleEpisodeWatched: (params: {
+  markEpisodeWatched: (params: {
     mediaItemId: number;
     seasonNumber: number;
     episodeNumber: number;
     episodeTitle?: string | null;
     runtime?: number | null;
   }) =>
-    invoke<boolean>("toggle_episode_watched", {
+    invoke<boolean>("mark_episode_watched", {
       mediaItemId: params.mediaItemId,
       seasonNumber: params.seasonNumber,
       episodeNumber: params.episodeNumber,
       episodeTitle: params.episodeTitle ?? null,
       runtime: params.runtime ?? null,
+    }),
+  unmarkEpisodeWatched: (params: {
+    mediaItemId: number;
+    seasonNumber: number;
+    episodeNumber: number;
+  }) =>
+    invoke<void>("unmark_episode_watched", {
+      mediaItemId: params.mediaItemId,
+      seasonNumber: params.seasonNumber,
+      episodeNumber: params.episodeNumber,
     }),
   markSeasonWatched: (params: {
     mediaItemId: number;
@@ -208,6 +238,38 @@ export const api = {
         runtime: e.runtime ?? null,
       })),
       watched: params.watched,
+    }),
+  /** Player completion: ticks a playable only if not watched yet. */
+  completePlayable: (params: {
+    mediaItemId: number;
+    seasonNumber: number;
+    episodeNumber: number;
+    episodeTitle?: string | null;
+    runtime?: number | null;
+    fileId?: number | null;
+    durationMs?: number | null;
+  }) =>
+    invoke<PlaybackCompletionOutcome>("complete_playable", {
+      mediaItemId: params.mediaItemId,
+      seasonNumber: params.seasonNumber,
+      episodeNumber: params.episodeNumber,
+      episodeTitle: params.episodeTitle ?? null,
+      runtime: params.runtime ?? null,
+      fileId: params.fileId ?? null,
+      durationMs: params.durationMs ?? null,
+    }),
+  /** Undoes one playback completion; turns the row back into a bookmark. */
+  undoPlaybackCompletion: (params: {
+    mediaItemId: number;
+    seasonNumber: number;
+    episodeNumber: number;
+    positionMs: number;
+  }) =>
+    invoke<void>("undo_playback_completion", {
+      mediaItemId: params.mediaItemId,
+      seasonNumber: params.seasonNumber,
+      episodeNumber: params.episodeNumber,
+      positionMs: params.positionMs,
     }),
   trackDiscoverTitle: (params: {
     tmdbId: number;
@@ -255,6 +317,68 @@ export const api = {
     invoke<DetectedPlayer[]>("detect_video_players"),
   openInExplorer: (filePath: string) =>
     invoke<void>("open_in_explorer", { filePath }),
+  /** Brings the main window to the front (player's "Log entry" action). */
+  focusMainWindow: () => invoke<void>("focus_main_window"),
+  /** Stored resume point for one playable plus the start position (0 = start). */
+  getPlaybackState: (params: {
+    mediaItemId: number;
+    seasonNumber: number;
+    episodeNumber: number;
+    durationMs?: number | null;
+  }) =>
+    invoke<PlaybackState>("get_playback_state", {
+      mediaItemId: params.mediaItemId,
+      seasonNumber: params.seasonNumber,
+      episodeNumber: params.episodeNumber,
+      durationMs: params.durationMs ?? null,
+    }),
+  /** Saves a player heartbeat; `watchSeconds` is played time since the last save. */
+  savePlaybackProgress: (params: {
+    mediaItemId: number;
+    seasonNumber: number;
+    episodeNumber: number;
+    positionMs: number;
+    durationMs?: number | null;
+    watchSeconds: number;
+  }) =>
+    invoke<void>("save_playback_progress", {
+      mediaItemId: params.mediaItemId,
+      seasonNumber: params.seasonNumber,
+      episodeNumber: params.episodeNumber,
+      positionMs: params.positionMs,
+      durationMs: params.durationMs ?? null,
+      watchSeconds: params.watchSeconds,
+    }),
+  /** Removes only the bookmark (X on a shelf card / Start over in the player). */
+  clearPlaybackState: (params: {
+    mediaItemId: number;
+    seasonNumber: number;
+    episodeNumber: number;
+  }) =>
+    invoke<void>("clear_playback_state", {
+      mediaItemId: params.mediaItemId,
+      seasonNumber: params.seasonNumber,
+      episodeNumber: params.episodeNumber,
+    }),
+  /** X on a home-shelf card: clears only the bookmark (same as Start over). */
+  dismissBookmark: (params: {
+    mediaItemId: number;
+    seasonNumber: number;
+    episodeNumber: number;
+  }) =>
+    invoke<void>("dismiss_bookmark", {
+      mediaItemId: params.mediaItemId,
+      seasonNumber: params.seasonNumber,
+      episodeNumber: params.episodeNumber,
+    }),
+  /** Resumable paused bookmarks of one title, newest first. */
+  listTitleBookmarks: (mediaItemId: number) =>
+    invoke<PlaybackProgress[]>("list_title_bookmarks", { mediaItemId }),
+  /** Home shelf: paused cards split by title status plus Next Episode cards. */
+  listHomeShelf: () => invoke<HomeShelf>("list_home_shelf"),
+  /** Show-page Next Episode (plan 1.4): null unless Active, unpaused, with a next unticked episode. */
+  getShowNextEpisode: (mediaItemId: number) =>
+    invoke<NextEpisodeCard | null>("get_show_next_episode", { mediaItemId }),
   getFileThumbnail: (fileId: number, filePath: string) =>
     invoke<string | null>("get_file_thumbnail", { fileId, filePath }),
   searchTmdb: (query: string, mediaType: string, year?: number | null) =>

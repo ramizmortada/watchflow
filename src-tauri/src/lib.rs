@@ -505,20 +505,53 @@ fn set_watch_status(
     state.db.set_watch_status(media_id, &status)
 }
 
+/// Every explicit status change. When the target is Completed on a TV show,
+/// the show's TMDB episode list is resolved first so the DB helper can tick
+/// the remaining episodes (plan §1.2.1).
 #[tauri::command]
-fn set_media_status(
-    state: State<AppState>,
+async fn set_media_status(
+    state: State<'_, AppState>,
     media_id: i64,
     status: String,
     want_to_watch: Option<bool>,
     planned_priority: Option<String>,
-) -> Result<(), String> {
+) -> Result<models::TrackStatusOutcome, String> {
+    db::validate_track_status(&status)?;
+    let episodes = if status == "completed" {
+        resolve_show_episodes(&state, media_id).await
+    } else {
+        Vec::new()
+    };
     state.db.set_media_status(
         media_id,
         &status,
         want_to_watch,
         planned_priority.as_deref(),
+        &episodes,
     )
+}
+
+/// "Mark Completed" on the title page: user-initiated Completed with TV
+/// backfill and Undo support (plan §1.2.1).
+#[tauri::command]
+async fn complete_title_manually(
+    state: State<'_, AppState>,
+    media_id: i64,
+    want_to_watch: Option<bool>,
+    planned_priority: Option<String>,
+) -> Result<models::TrackStatusOutcome, String> {
+    let episodes = resolve_show_episodes(&state, media_id).await;
+    state.db.complete_title_manually(
+        media_id,
+        want_to_watch,
+        planned_priority.as_deref(),
+        &episodes,
+    )
+}
+
+#[tauri::command]
+fn undo_manual_completion(state: State<AppState>, media_id: i64) -> Result<(), String> {
+    state.db.undo_manual_completion(media_id)
 }
 
 #[tauri::command]
@@ -580,8 +613,35 @@ fn check_rewatch_status(
 }
 
 #[tauri::command]
-fn save_entry(state: State<AppState>, input: models::SaveEntryInput) -> Result<i64, String> {
-    state.db.save_entry(&input)
+async fn save_entry(
+    state: State<'_, AppState>,
+    input: models::SaveEntryInput,
+) -> Result<models::SaveEntryResult, String> {
+    // Resolve the show's episode list only when this entry may complete a TV
+    // title: an explicit Completed status, or a tier with no status on an
+    // Untracked title (the implicit Completed rule in save_entry).
+    let requested = input
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "none");
+    let tier = input
+        .tier
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mut episodes = Vec::new();
+    if requested == Some("completed") || (requested.is_none() && tier.is_some()) {
+        let is_completed_entry = requested == Some("completed");
+        if let Ok(detail) = state.db.get_media_detail(input.media_item_id) {
+            if detail.item.media_type == "tv"
+                && (is_completed_entry || detail.item.track_status == "none")
+            {
+                episodes = resolve_show_episodes(&state, input.media_item_id).await;
+            }
+        }
+    }
+    state.db.save_entry(&input, &episodes)
 }
 
 #[tauri::command]
@@ -689,6 +749,175 @@ fn save_text_file(path: String, content: String) -> Result<(), String> {
     std::fs::write(&path, content.as_bytes()).map_err(|e| e.to_string())
 }
 
+// --- Playback progress: resume points (plan B1 / §1.8) ---
+
+/// Resume point and start position for one playable (`duration_ms` is the
+/// duration known for the playable now, when there is one).
+#[tauri::command]
+fn get_playback_state(
+    state: State<AppState>,
+    media_item_id: i64,
+    season_number: i32,
+    episode_number: i32,
+    duration_ms: Option<i64>,
+) -> Result<models::PlaybackState, String> {
+    state
+        .db
+        .get_playback_state(media_item_id, season_number, episode_number, duration_ms)
+}
+
+/// Saves a player heartbeat; `watch_seconds` is the played time since the
+/// previous save (0 for pause/seek/close saves).
+#[tauri::command]
+fn save_playback_progress(
+    state: State<AppState>,
+    media_item_id: i64,
+    season_number: i32,
+    episode_number: i32,
+    position_ms: i64,
+    duration_ms: Option<i64>,
+    watch_seconds: i64,
+) -> Result<(), String> {
+    state.db.save_playback_progress(
+        media_item_id,
+        season_number,
+        episode_number,
+        position_ms,
+        duration_ms,
+        watch_seconds,
+    )
+}
+
+/// Clears the resume point (X on a shelf card, Start over in the player).
+#[tauri::command]
+fn clear_playback_state(
+    state: State<AppState>,
+    media_item_id: i64,
+    season_number: i32,
+    episode_number: i32,
+) -> Result<(), String> {
+    state
+        .db
+        .clear_playback_state(media_item_id, season_number, episode_number)
+}
+
+/// X on a home-shelf card (plan 1.6): clears only the bookmark. Ticks and
+/// title status are untouched.
+#[tauri::command]
+fn dismiss_bookmark(
+    state: State<AppState>,
+    media_item_id: i64,
+    season_number: i32,
+    episode_number: i32,
+) -> Result<(), String> {
+    state
+        .db
+        .dismiss_bookmark(media_item_id, season_number, episode_number)
+}
+
+/// Resumable paused bookmarks of one title, newest first (episode progress
+/// bars and play-button labels on the title page, plan 1.9).
+#[tauri::command]
+fn list_title_bookmarks(
+    state: State<AppState>,
+    media_item_id: i64,
+) -> Result<Vec<models::PlaybackProgress>, String> {
+    state.db.list_title_bookmarks(media_item_id)
+}
+
+/// Home shelf (plan 1.6): paused cards split by title status plus a Next
+/// Episode card per Active show without a paused card (plan 1.4). At most 12
+/// cards per section; a show whose TMDB episode list cannot be loaded gets no
+/// Next Episode card.
+#[tauri::command]
+async fn list_home_shelf(state: State<'_, AppState>) -> Result<models::HomeShelf, String> {
+    let db = state.db.clone();
+    let (continue_watching, continue_rewatching) =
+        tokio::task::spawn_blocking(move || db.list_home_shelf_paused())
+            .await
+            .map_err(|e| e.to_string())??;
+    let mut next_episode = Vec::new();
+    let shows = state.db.list_next_episode_shows().unwrap_or_default();
+    for show in shows {
+        if next_episode.len() >= 12 {
+            break;
+        }
+        let seeds = resolve_tmdb_episodes(&state, show.tmdb_id).await;
+        if seeds.is_empty() {
+            continue;
+        }
+        if let Ok(Some(card)) = state.db.next_episode_for_show(&show, &seeds) {
+            next_episode.push(card);
+        }
+    }
+    Ok(models::HomeShelf {
+        continue_watching,
+        next_episode,
+        continue_rewatching,
+    })
+}
+
+/// Next Episode of one show for its title page (plan 1.4 / B6): only for an
+/// Active TV show with a TMDB id and no paused bookmark; anchor = latest
+/// ticked episode, next unticked after it, gap fallback; None when everything
+/// is ticked or the TMDB episode list is unavailable. Reads only — never
+/// changes ticks, status or the planned "Up Next" priority.
+#[tauri::command]
+async fn get_show_next_episode(
+    state: State<'_, AppState>,
+    media_item_id: i64,
+) -> Result<Option<models::NextEpisodeCard>, String> {
+    let Some(show) = state.db.next_episode_show(media_item_id)? else {
+        return Ok(None);
+    };
+    let seeds = resolve_tmdb_episodes(&state, show.tmdb_id).await;
+    if seeds.is_empty() {
+        return Ok(None);
+    }
+    state.db.next_episode_for_show(&show, &seeds)
+}
+
+/// Player completion (plan R5): ticks the TV episode or movie file only when
+/// not already watched, recomputes only when newly ticked, and stamps the
+/// playable's bookmark row finished.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+fn complete_playable(
+    state: State<AppState>,
+    media_item_id: i64,
+    season_number: i32,
+    episode_number: i32,
+    episode_title: Option<String>,
+    runtime: Option<i32>,
+    file_id: Option<i64>,
+    duration_ms: Option<i64>,
+) -> Result<models::PlaybackCompletionOutcome, String> {
+    state.db.complete_playable(
+        media_item_id,
+        season_number,
+        episode_number,
+        episode_title.as_deref(),
+        runtime,
+        file_id,
+        duration_ms,
+    )
+}
+
+/// Undoes one playback completion; turns the finished progress row back into
+/// a paused bookmark at `position_ms`.
+#[tauri::command]
+fn undo_playback_completion(
+    state: State<AppState>,
+    media_item_id: i64,
+    season_number: i32,
+    episode_number: i32,
+    position_ms: i64,
+) -> Result<(), String> {
+    state
+        .db
+        .undo_playback_completion(media_item_id, season_number, episode_number, position_ms)
+}
+
 #[tauri::command]
 fn get_watched_episodes(
     state: State<AppState>,
@@ -697,8 +926,10 @@ fn get_watched_episodes(
     state.db.get_watched_episodes(media_item_id)
 }
 
+/// Ticks an episode watched; returns `true` only when it was newly ticked
+/// (ticking twice changes nothing).
 #[tauri::command]
-fn toggle_episode_watched(
+fn mark_episode_watched(
     state: State<AppState>,
     media_item_id: i64,
     season_number: i32,
@@ -706,13 +937,26 @@ fn toggle_episode_watched(
     episode_title: Option<String>,
     runtime: Option<i32>,
 ) -> Result<bool, String> {
-    state.db.toggle_episode_watched(
+    state.db.mark_episode_watched(
         media_item_id,
         season_number,
         episode_number,
         episode_title.as_deref(),
         runtime,
     )
+}
+
+/// Removes an episode's watched tick (no-op when it was not ticked).
+#[tauri::command]
+fn unmark_episode_watched(
+    state: State<AppState>,
+    media_item_id: i64,
+    season_number: i32,
+    episode_number: i32,
+) -> Result<(), String> {
+    state
+        .db
+        .unmark_episode_watched(media_item_id, season_number, episode_number)
 }
 
 #[tauri::command]
@@ -771,11 +1015,18 @@ async fn track_discover_title(
     }
 
     if let Some(st) = status {
+        db::validate_track_status(&st)?;
+        let episodes = if st == "completed" {
+            resolve_show_episodes(&state, media_id).await
+        } else {
+            Vec::new()
+        };
         state.db.set_media_status(
             media_id,
             &st,
             want_to_watch,
             planned_priority.as_deref(),
+            &episodes,
         )?;
     } else if want_to_watch == Some(true) {
         let prio_arg = planned_priority.as_deref().map(Some);
@@ -968,21 +1219,36 @@ async fn player_set_video_rect(
 
 /// Loads a local video file or an http(s) stream URL into the attached mpv,
 /// replacing the current one. `title` is shown in the player header (derived
-/// from the path / URL when omitted). When the player window is open but its
-/// mpv process is gone (crash / killed), a fresh session is attached to the
-/// same window first so the incoming load recovers playback.
+/// from the path / URL when omitted). `meta` is the library context used by
+/// the player window for resume points and completion tracking (`None` for
+/// untracked files / streams). When the player window is open but its mpv
+/// process is gone (crash / killed), a fresh session is attached to the same
+/// window first so the incoming load recovers playback.
 #[tauri::command]
 async fn player_load(
     app: tauri::AppHandle,
     path: String,
     title: Option<String>,
+    meta: Option<models::PlaybackMeta>,
 ) -> Result<(), String> {
     if !player::is_attached() {
         if let Some(window) = app.get_webview_window(PLAYER_WINDOW_LABEL) {
             attach_player_window(&app, &window, None)?;
         }
     }
-    player::load_file(&path, title.as_deref())
+    player::load_file(&path, title.as_deref(), meta)
+}
+
+/// Brings the main Watchflow window to the front (used by the player's
+/// "Log entry" button so the composer opens where the user can see it).
+#[tauri::command]
+async fn focus_main_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    Ok(())
 }
 
 /// Whether the player window is open and its video host + mpv are attached.
@@ -1080,12 +1346,17 @@ async fn player_open_window(app: tauri::AppHandle, title: Option<String>) -> Res
 }
 
 /// Closes the built-in player window and stops its mpv process.
+///
+/// Uses `destroy()` rather than `close()`: `close()` emits `tauri://close-requested`
+/// and is prevented whenever the player UI has a close listener registered, so
+/// the window would stay open waiting for a JS round-trip (and a missing
+/// `core:window:allow-destroy` permission would leave it stuck for good).
 #[tauri::command]
 async fn player_close_window(app: tauri::AppHandle) -> Result<(), String> {
     player::shutdown_session();
     if let Some(window) = app.get_webview_window(PLAYER_WINDOW_LABEL) {
         window
-            .close()
+            .destroy()
             .map_err(|e| format!("Failed to close the player window: {}", e))?;
     }
     Ok(())
@@ -2783,6 +3054,74 @@ async fn get_tmdb_tv_season_episodes(
         tmdb::fetch_tv_season_episodes(settings.effective_tmdb_api_key(), tmdb_id, season_number)
     })
     .await
+}
+
+/// Loads a TV show's episode list from TMDB (seasons via `fetch_tv_seasons`,
+/// which excludes specials/season 0, episodes ascending inside each season).
+/// Uses the same cache keys as the Episodes tab (`tmdb:tv_seasons:<id>`,
+/// `tmdb:tv_ep:<id>:<season>`, 86_400 s). Returns an empty list when the list
+/// cannot be loaded: never a partial list, so callers can treat empty as
+/// "episode list unavailable".
+async fn resolve_tmdb_episodes(state: &AppState, tmdb_id: i64) -> Vec<models::EpisodeSeed> {
+    let Ok(settings) = state.db.get_settings() else {
+        return Vec::new();
+    };
+    let api_key = settings.effective_tmdb_api_key().to_string();
+    let seasons_key = format!("tmdb:tv_seasons:{}", tmdb_id);
+    let seasons = match cached_tmdb_json(&state.db, &seasons_key, 86_400, || {
+        tmdb::fetch_tv_seasons(&api_key, tmdb_id)
+    })
+    .await
+    {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    if seasons.is_empty() {
+        return Vec::new();
+    }
+    let mut seeds = Vec::new();
+    for season in seasons {
+        let ep_key = format!("tmdb:tv_ep:{}:{}", tmdb_id, season.season_number);
+        let episodes = match cached_tmdb_json(&state.db, &ep_key, 86_400, || {
+            tmdb::fetch_tv_season_episodes(&api_key, tmdb_id, season.season_number)
+        })
+        .await
+        {
+            Ok(e) => e,
+            // Never use a partial list: if any season fails, treat the whole
+            // list as unavailable.
+            Err(_) => return Vec::new(),
+        };
+        for ep in episodes {
+            if ep.season_number <= 0 {
+                continue;
+            }
+            seeds.push(models::EpisodeSeed {
+                season_number: ep.season_number,
+                episode_number: ep.episode_number,
+                episode_title: Some(ep.name),
+                runtime: ep.runtime,
+            });
+        }
+    }
+    seeds
+}
+
+/// Loads a TV show's episode list as backfill seeds for a user-initiated
+/// Completed. Returns an empty list for movies or when the list cannot be
+/// loaded, in which case only the status and local files are set
+/// (plan §1.2.1 note).
+async fn resolve_show_episodes(state: &AppState, media_id: i64) -> Vec<models::EpisodeSeed> {
+    let Ok(detail) = state.db.get_media_detail(media_id) else {
+        return Vec::new();
+    };
+    if detail.item.media_type != "tv" {
+        return Vec::new();
+    }
+    let Some(tmdb_id) = detail.item.tmdb_id else {
+        return Vec::new();
+    };
+    resolve_tmdb_episodes(state, tmdb_id).await
 }
 
 fn subtitle_cache_path(
@@ -4785,6 +5124,7 @@ pub fn run() {
             player_open_external,
             player_open_window,
             player_close_window,
+            focus_main_window,
             get_settings,
             save_settings,
             set_speed_profile,
@@ -4806,6 +5146,8 @@ pub fn run() {
             get_filter_options,
             set_watch_status,
             set_media_status,
+            complete_title_manually,
+            undo_manual_completion,
             toggle_want_to_watch,
             set_planned_priority,
             toggle_favorite,
@@ -4823,7 +5165,17 @@ pub fn run() {
             import_watched_episodes,
             save_text_file,
             get_watched_episodes,
-            toggle_episode_watched,
+            get_playback_state,
+            save_playback_progress,
+            clear_playback_state,
+            dismiss_bookmark,
+            list_title_bookmarks,
+            list_home_shelf,
+            get_show_next_episode,
+            complete_playable,
+            undo_playback_completion,
+            mark_episode_watched,
+            unmark_episode_watched,
             mark_season_watched,
             track_discover_title,
             set_mood,

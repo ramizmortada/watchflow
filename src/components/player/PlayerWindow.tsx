@@ -7,13 +7,22 @@ import {
   Loader2,
   Minus,
   Minimize2,
+  RotateCcw,
   Square,
   X,
 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { playerApi, playerCommands, type PlayerSnapshot } from "@/lib/player/api";
+import { api } from "@/lib/api";
+import {
+  playerApi,
+  playerCommands,
+  type PlaybackContext,
+  type PlayerSnapshot,
+} from "@/lib/player/api";
+import { PlaybackTracker } from "@/lib/player/progress";
+import { Toast, useToast } from "@/components/ui/toast";
 import ControlBar from "./ControlBar";
 
 const VIDEO_EXTENSIONS = ["mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "wmv", "flv"];
@@ -69,12 +78,25 @@ export default function PlayerWindow() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const seekHoldRef = useRef<{ until: number; posMs: number } | null>(null);
+  const { toast, showToast } = useToast(8000);
+  const snapRef = useRef<PlayerSnapshot | null>(null);
+  snapRef.current = snap;
+  const currentPathRef = useRef<string | null>(null);
+  currentPathRef.current = currentPath;
+  const closingRef = useRef(false);
+  const trackerRef = useRef<PlaybackTracker | null>(null);
   const appWindow = useMemo(() => getCurrentWindow(), []);
 
   // ----- Derived state -----------------------------------------------------
   const hasFile = !!(currentPath || snap?.path);
   const errorMessage = uiError ?? snap?.error ?? null;
   const isEnded = !!snap?.eofReached && !snap?.loaded && !snap?.error;
+  const showStartOver =
+    status === "ready" &&
+    !errorMessage &&
+    !!snap &&
+    snap.playback?.mediaItemId != null &&
+    (snap.loaded || isEnded);
   const showChrome = !chromeHidden;
   // Layout B: DOM panels cannot draw over the native host, so the host is
   // parked off-screen whenever the stage shows DOM content instead (empty
@@ -146,7 +168,10 @@ export default function PlayerWindow() {
     const tick = async () => {
       try {
         const next = await playerApi.getState();
-        if (alive) setSnap(next);
+        if (alive) {
+          setSnap(next);
+          trackerRef.current?.observe(next);
+        }
       } catch {
         // The session can be gone for a moment while closing; the next tick recovers.
       }
@@ -199,7 +224,8 @@ export default function PlayerWindow() {
     !snap.error &&
     !snap.buffering &&
     !loadingFile &&
-    !dragging;
+    !dragging &&
+    !toast;
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -259,38 +285,90 @@ export default function PlayerWindow() {
     }
   }, []);
 
-  const loadPath = useCallback(async (path: string, title?: string | null) => {
-    setLoadingFile(true);
-    setUiError(null);
-    setCurrentPath(path);
+  const loadPath = useCallback(
+    async (path: string, title?: string | null, playback?: PlaybackContext | null) => {
+      setLoadingFile(true);
+      setUiError(null);
+      setCurrentPath(path);
+      seekHoldRef.current = null;
+      // Match the Rust-side reset so the UI switches files in one step.
+      setSnap((prev) =>
+        prev
+          ? {
+              ...prev,
+              loaded: false,
+              error: null,
+              paused: false,
+              positionMs: 0,
+              durationMs: null,
+              buffering: false,
+              cacheTimeMs: null,
+              path: null,
+              eofReached: false,
+              title: title?.trim() || prev.title,
+              playback: playback ?? null,
+            }
+          : prev,
+      );
+      try {
+        // Without a title Rust derives one from the file name / URL segment.
+        await playerApi.load(path, title, playback ?? null);
+      } catch (err) {
+        setUiError(String(err));
+      } finally {
+        setLoadingFile(false);
+      }
+    },
+    [],
+  );
+
+  const reloadCurrent = useCallback(() => {
+    const current = snapRef.current;
+    const path = current?.path ?? currentPathRef.current;
+    if (!path) return;
+    void loadPath(path, current?.title ?? null, current?.playback ?? null);
+  }, [loadPath]);
+
+  /** User or resume seek; `userSeek` tells the tracker to save immediately. */
+  const performSeek = useCallback(
+    (ms: number, userSeek: boolean) => {
+      const current = snapRef.current;
+      if (!current) return;
+      const max = current.durationMs ?? Number.POSITIVE_INFINITY;
+      const target = Math.max(0, Math.min(ms, max));
+      seekHoldRef.current = { until: Date.now() + SEEK_HOLD_MS, posMs: target };
+      if (userSeek) trackerRef.current?.noteSeek(target);
+      setSnap((prev) => (prev ? { ...prev, positionMs: target } : prev));
+      void runCommand(playerCommands.seekTo(target / 1000));
+    },
+    [runCommand],
+  );
+
+  /** Start over while the file is still loaded: back to 0 and play. */
+  const restartFromZero = useCallback(() => {
     seekHoldRef.current = null;
-    // Match the Rust-side reset so the UI switches files in one step.
     setSnap((prev) =>
-      prev
-        ? {
-            ...prev,
-            loaded: false,
-            error: null,
-            paused: false,
-            positionMs: 0,
-            durationMs: null,
-            buffering: false,
-            cacheTimeMs: null,
-            path: null,
-            eofReached: false,
-            title: title?.trim() || prev.title,
-          }
-        : prev,
+      prev ? { ...prev, positionMs: 0, paused: false, eofReached: false } : prev,
     );
-    try {
-      // Without a title Rust derives one from the file name / URL segment.
-      await playerApi.load(path, title);
-    } catch (err) {
-      setUiError(String(err));
-    } finally {
-      setLoadingFile(false);
-    }
-  }, []);
+    void runCommand(playerCommands.seekTo(0));
+    void runCommand(playerCommands.setPaused(false));
+  }, [runCommand]);
+
+  if (!trackerRef.current) {
+    trackerRef.current = new PlaybackTracker({
+      seekTo: (ms) => performSeek(ms, false),
+      reload: () => reloadCurrent(),
+      restart: () => restartFromZero(),
+      notify: (t) => showToast(t),
+      onLibraryChanged: () => {
+        void emit("player://library-changed").catch(() => {});
+      },
+      onLogEntry: (mediaItemId) => {
+        void emit("player://log-entry", { mediaItemId }).catch(() => {});
+        void api.focusMainWindow().catch(() => {});
+      },
+    });
+  }
 
   const handleOpenFile = useCallback(async () => {
     if (status !== "ready") return;
@@ -313,8 +391,9 @@ export default function PlayerWindow() {
     const ended = snap.eofReached && !snap.loaded;
     if (ended || (!snap.loaded && !snap.path)) {
       // mpv went idle after the end of the file: replay it from the start
-      // (keeping the title, which may be a caller-supplied name for a stream).
-      if (currentPath) void loadPath(currentPath, snap.title);
+      // (keeping the title, which may be a caller-supplied name for a stream,
+      // and the playback context so the replay is tracked as a rewatch).
+      if (currentPath) void loadPath(currentPath, snap.title, snap.playback);
       return;
     }
     const nextPaused = !snap.paused;
@@ -323,27 +402,17 @@ export default function PlayerWindow() {
   }, [snap, currentPath, loadPath, runCommand]);
 
   const handleSeek = useCallback(
-    (ms: number) => {
-      if (!snap) return;
-      const max = snap.durationMs ?? ms;
-      const target = Math.max(0, Math.min(ms, max));
-      seekHoldRef.current = { until: Date.now() + SEEK_HOLD_MS, posMs: target };
-      setSnap((prev) => (prev ? { ...prev, positionMs: target } : prev));
-      void runCommand(playerCommands.seekTo(target / 1000));
-    },
-    [snap, runCommand],
+    (ms: number) => performSeek(ms, true),
+    [performSeek],
   );
 
   const handleSeekBy = useCallback(
     (seconds: number) => {
-      if (!snap) return;
-      const max = snap.durationMs ?? Number.POSITIVE_INFINITY;
-      const target = Math.max(0, Math.min(snap.positionMs + seconds * 1000, max));
-      seekHoldRef.current = { until: Date.now() + SEEK_HOLD_MS, posMs: target };
-      setSnap((prev) => (prev ? { ...prev, positionMs: target } : prev));
-      void runCommand(playerCommands.seekBy(seconds));
+      const current = snapRef.current;
+      if (!current) return;
+      performSeek(current.positionMs + seconds * 1000, true);
     },
-    [snap, runCommand],
+    [performSeek],
   );
 
   const handleVolumeChange = useCallback(
@@ -373,13 +442,60 @@ export default function PlayerWindow() {
     }
   }, [appWindow]);
 
-  const handleClose = useCallback(async () => {
+  /**
+   * Saves the bookmark before closing, but never lets a stalled progress write
+   * keep the window open (the tracker's queue is bounded by this timeout).
+   */
+  const flushForClose = useCallback(async () => {
+    const flush = trackerRef.current?.flush() ?? Promise.resolve();
     try {
-      await playerApi.closeWindow();
+      await Promise.race([
+        flush,
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+      ]);
     } catch {
-      // The window may already be closing.
+      // Best effort; closing must still proceed.
     }
   }, []);
+
+  const closePlayerWindow = useCallback(async () => {
+    closingRef.current = true;
+    await flushForClose();
+    try {
+      // Rust shuts mpv down and force-destroys the window (no close-requested
+      // round-trip), so closing works even while a file is still opening.
+      await playerApi.closeWindow();
+    } catch {
+      // The window may already be closing; allow a retry.
+      closingRef.current = false;
+    }
+  }, [flushForClose]);
+
+  const handleClose = useCallback(async () => {
+    if (closingRef.current) return;
+    await closePlayerWindow();
+  }, [closePlayerWindow]);
+
+  // Closing from the window chrome (Alt+F4, taskbar): flush the bookmark first.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    appWindow
+      .onCloseRequested((event) => {
+        if (closingRef.current) return;
+        event.preventDefault();
+        void closePlayerWindow();
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [appWindow, closePlayerWindow]);
 
   const handleOpenExternal = useCallback(async () => {
     const path = currentPath ?? snap?.path;
@@ -437,6 +553,17 @@ export default function PlayerWindow() {
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {showStartOver && (
+              <button
+                type="button"
+                onClick={() => void trackerRef.current?.startOver()}
+                title="Clear the bookmark and play from the beginning"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded px-2.5 text-[13px] font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+              >
+                <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
+                Start over
+              </button>
+            )}
             <button
               type="button"
               onClick={handleOpenFile}
@@ -615,6 +742,15 @@ export default function PlayerWindow() {
           onToggleMute={handleToggleMute}
           onToggleFullscreen={toggleFullscreen}
         />
+      )}
+
+      {/* Completion toast (Undo / Log entry): floats over the bottom-right of
+          the control bar. It stays inside the 64 px footer, below the stage,
+          because the native video host sits above the webview. */}
+      {status === "ready" && showChrome && toast && (
+        <div className="pointer-events-none absolute bottom-1.5 right-3 z-30">
+          <Toast message={toast} inline />
+        </div>
       )}
     </div>
   );

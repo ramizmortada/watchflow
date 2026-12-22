@@ -14,6 +14,11 @@ import {
   XCircle,
 } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
+import {
+  libraryPlayLabel,
+  libraryPlayTarget,
+  type QuickPlayContext,
+} from "@/lib/playback";
 import { getStatusLabel } from "@/lib/mediaStatus";
 import { useTitleAvailability } from "@/lib/useTitleAvailability";
 import type { MediaItem, TrackStatus } from "@/types";
@@ -71,7 +76,7 @@ interface MediaTableProps {
   sortDir: SortDirection;
   onSortChange: (field: SortField, dir: SortDirection) => void;
   onSelect: (item: MediaItem) => void;
-  onQuickPlay?: (filePath: string) => void;
+  onQuickPlay?: (filePath: string, context?: QuickPlayContext) => void;
   onContextMenu?: (e: React.MouseEvent, item: MediaItem) => void;
   selectionMode?: boolean;
   selectedIds: Set<number>;
@@ -327,10 +332,7 @@ export function MediaTable({
               ? "Revisit"
               : getStatusLabel(ts, item.media_type);
             const StatusIcon = statusMeta.Icon;
-            const playTarget =
-              item.media_type === "tv"
-                ? item.next_episode_file_path || item.primary_file_path
-                : item.primary_file_path;
+            const playTarget = libraryPlayTarget(item);
 
             return (
               <tr
@@ -566,19 +568,15 @@ export function MediaTable({
                 {/* Quick Play */}
                 <td className="px-3 py-2.5 text-right">
                   {!selectionMode && playTarget && onQuickPlay && (
-                    <Tooltip
-                      content={
-                        item.next_episode_label
-                          ? `Play ${item.next_episode_label}`
-                          : "Play"
-                      }
-                      side="left"
-                    >
+                    <Tooltip content={libraryPlayLabel(item)} side="left">
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onQuickPlay(playTarget);
+                          onQuickPlay(playTarget, {
+                            libraryId: item.id,
+                            mediaType: item.media_type,
+                          });
                         }}
                         className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] opacity-0 transition-opacity duration-150 group-hover:opacity-100 cursor-pointer"
                       >

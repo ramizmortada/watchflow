@@ -1,5 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
 
+/**
+ * Library context for the loaded source (see `PlaybackMeta` in
+ * `src-tauri/src/models.rs`). Carried in the snapshot so the player window
+ * knows which playable it is tracking; `null` for untracked files / streams.
+ */
+export interface PlaybackContext {
+  mediaItemId: number | null;
+  season: number | null;
+  episode: number | null;
+  fileId: number | null;
+  episodeTitle: string | null;
+  runtime: number | null;
+}
+
 /** State mirrored from mpv (see `PlayerSnapshot` in `src-tauri/src/player.rs`). */
 export interface PlayerSnapshot {
   paused: boolean;
@@ -19,6 +33,8 @@ export interface PlayerSnapshot {
   error: string | null;
   /** Header title for the loaded source (given by the caller or derived from the path / URL). */
   title: string | null;
+  /** Library context of the loaded source; survives EOF and crashes like `title`. */
+  playback: PlaybackContext | null;
   trackList: unknown[];
   chapterList: unknown[];
 }
@@ -45,10 +61,15 @@ export const playerApi = {
     invoke<void>("player_set_video_rect", { x, y, width, height }),
   /**
    * Loads a local video file or an http(s) stream URL into the attached mpv,
-   * replacing the current one. `title` is shown in the player header.
+   * replacing the current one. `title` is shown in the player header and
+   * `playback` is the library context used for resume points and completion.
    */
-  load: (path: string, title?: string | null) =>
-    invoke<void>("player_load", { path, title: title ?? null }),
+  load: (path: string, title?: string | null, playback?: PlaybackContext | null) =>
+    invoke<void>("player_load", {
+      path,
+      title: title ?? null,
+      meta: playback ?? null,
+    }),
   /** True once the player window's video host and mpv are attached. */
   isAttached: () => invoke<boolean>("player_is_attached"),
   /** Opens a file in the chosen external player (or the system default); no library writes. */

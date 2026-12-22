@@ -56,6 +56,7 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { AddTitlesToListDialog } from "@/components/AddTitlesToListDialog";
 import { AddToListDialog } from "@/components/AddToListDialog";
 import { api, localImageUrl } from "@/lib/api";
+import type { QuickPlayContext } from "@/lib/playback";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import type {
   CustomListItemView,
@@ -77,7 +78,7 @@ interface ListDetailViewProps {
   onOpenTitle: (mediaId: number) => void;
   onOpenPerson?: (name: string) => void;
   onOpenList: (listId: number) => void;
-  onQuickPlay?: (filePath: string) => void;
+  onQuickPlay?: (filePath: string, context?: QuickPlayContext) => void;
   findDownloadForItem?: (item: CustomListItemView["media"]) => TorrentItem | undefined;
   onContextMenu?: (e: React.MouseEvent, item: CustomListItemView["media"]) => void;
   wishlistKeySet: Set<string>;

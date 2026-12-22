@@ -246,6 +246,9 @@ pub struct MediaItem {
     pub original_language: Option<String>,
     #[serde(default)]
     pub origin_country: Vec<String>,
+    /// Resumable paused bookmark of this title (newest activity), if any.
+    #[serde(default)]
+    pub paused: Option<PausedPlayable>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -400,6 +403,157 @@ pub struct WatchedEpisode {
     pub episode_title: Option<String>,
     pub runtime: Option<i32>,
     pub watched_at: String,
+}
+
+/// Resume point and watch time of one playable (movie = season 0 / episode 0).
+/// See docs/builtin-player-plan.md §1.8.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaybackProgress {
+    pub media_item_id: i64,
+    pub season_number: i32,
+    pub episode_number: i32,
+    pub position_ms: i64,
+    pub duration_ms: Option<i64>,
+    pub watch_seconds: i64,
+    pub finished_at: Option<String>,
+    pub updated_at: String,
+}
+
+/// Library context for a playback source (from `openInPlayer` meta), carried
+/// in the player snapshot so the player window knows which playable it is
+/// tracking. `None` (or no `media_item_id`) means the source is not tracked.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackMeta {
+    pub media_item_id: Option<i64>,
+    pub season: Option<i32>,
+    pub episode: Option<i32>,
+    pub file_id: Option<i64>,
+    pub episode_title: Option<String>,
+    pub runtime: Option<i32>,
+}
+
+/// What the player needs before starting a playable: the stored row (if any)
+/// and the position the session should start at (0 = start from the beginning).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaybackState {
+    pub progress: Option<PlaybackProgress>,
+    pub resume_position_ms: i64,
+}
+
+/// One episode of a show's TMDB episode list, used when a user-initiated
+/// Completed ticks the episodes that are still missing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EpisodeSeed {
+    pub season_number: i32,
+    pub episode_number: i32,
+    pub episode_title: Option<String>,
+    pub runtime: Option<i32>,
+}
+
+/// An episode that a status change ticked watched (and that Undo removes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddedEpisode {
+    pub season_number: i32,
+    pub episode_number: i32,
+}
+
+/// Result of a status change: what the title was before, what it is now and
+/// which episodes (if any) the change ticked. `can_undo` is true only when a
+/// user-initiated Completed actually added episode ticks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackStatusOutcome {
+    pub previous_status: String,
+    pub status: String,
+    pub added_episodes: Vec<AddedEpisode>,
+    pub can_undo: bool,
+}
+
+/// `save_entry` result: the saved entry id plus the title status outcome so
+/// the composer can offer Undo after a Completed entry ticked episodes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaveEntryResult {
+    pub entry_id: i64,
+    pub outcome: TrackStatusOutcome,
+}
+
+/// Result of the player completing a playable. `newly_watched` is true only
+/// when the tick/watch flag was added by this call; only then can it be undone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaybackCompletionOutcome {
+    pub newly_watched: bool,
+    pub can_undo: bool,
+}
+
+/// A resumable paused bookmark on a title (newest activity wins), used by
+/// cards and play buttons (plan 1.6 / 1.9).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PausedPlayable {
+    pub season_number: i32,
+    pub episode_number: i32,
+    pub position_ms: i64,
+    pub duration_ms: Option<i64>,
+    pub file_path: Option<String>,
+}
+
+/// A paused bookmark card on the home shelf (Continue Watching or Continue
+/// Rewatching). `season_number`/`episode_number` are 0/0 for a movie.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShelfCard {
+    pub media_item_id: i64,
+    pub media_type: String,
+    pub title: String,
+    pub year: Option<i32>,
+    pub poster_local_path: Option<String>,
+    pub backdrop_local_path: Option<String>,
+    pub season_number: i32,
+    pub episode_number: i32,
+    pub episode_title: Option<String>,
+    pub position_ms: i64,
+    pub duration_ms: Option<i64>,
+    pub updated_at: String,
+    pub file_id: Option<i64>,
+    pub file_path: Option<String>,
+}
+
+/// A Next Episode card on the home shelf: one Active show with no paused
+/// bookmark (plan 1.4 / 1.6). `file_path` is None when the episode is not local.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NextEpisodeCard {
+    pub media_item_id: i64,
+    pub media_type: String,
+    pub title: String,
+    pub year: Option<i32>,
+    pub poster_local_path: Option<String>,
+    pub backdrop_local_path: Option<String>,
+    pub season_number: i32,
+    pub episode_number: i32,
+    pub episode_title: Option<String>,
+    pub runtime: Option<i32>,
+    pub file_id: Option<i64>,
+    pub file_path: Option<String>,
+}
+
+/// Home shelf (plan 1.6): three computed sections, newest activity first,
+/// at most 12 cards per section.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HomeShelf {
+    pub continue_watching: Vec<ShelfCard>,
+    pub next_episode: Vec<NextEpisodeCard>,
+    pub continue_rewatching: Vec<ShelfCard>,
+}
+
+/// An Active show that may get a Next Episode card once its TMDB episode
+/// list has been resolved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShelfShow {
+    pub media_item_id: i64,
+    pub tmdb_id: i64,
+    pub title: String,
+    pub year: Option<i32>,
+    pub poster_local_path: Option<String>,
+    pub backdrop_local_path: Option<String>,
+    pub activity_at: String,
 }
 
 #[allow(dead_code)]

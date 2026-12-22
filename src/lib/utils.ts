@@ -13,6 +13,48 @@ export function formatDuration(minutes: number): string {
   return `${hrs}h ${mins}m`;
 }
 
+/** Remaining time as `m:ss` or `h:mm:ss` (e.g. `12:44`, `1:05`, `1:02:03`). */
+export function formatTimeLeft(remainingMs: number): string {
+  const totalSec = Math.max(0, Math.round(remainingMs / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const ss = String(s).padStart(2, "0");
+  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${ss}`;
+  return `${m}:${ss}`;
+}
+
+/** `1:05 left` when the duration is known and ahead of the position, else null. */
+export function timeLeftLabel(
+  positionMs: number,
+  durationMs: number | null | undefined,
+): string | null {
+  if (!durationMs || durationMs <= 0) return null;
+  const remaining = durationMs - positionMs;
+  if (remaining <= 0) return null;
+  return `${formatTimeLeft(remaining)} left`;
+}
+
+/** Play-button label for a paused bookmark: `Resume · 1:05 left`. */
+export function resumeLabel(
+  positionMs: number,
+  durationMs: number | null | undefined,
+): string {
+  const left = timeLeftLabel(positionMs, durationMs);
+  return left ? `Resume \u00b7 ${left}` : "Resume";
+}
+
+/** Episode tag for shelf cards and labels: `S03E05`, or `Movie` for a movie. */
+export function episodeTag(
+  mediaType: "movie" | "tv",
+  seasonNumber: number,
+  episodeNumber: number,
+): string {
+  if (mediaType === "movie") return "Movie";
+  if (episodeNumber <= 0) return "Episode";
+  return `S${String(seasonNumber).padStart(2, "0")}E${String(episodeNumber).padStart(2, "0")}`;
+}
+
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];

@@ -1,14 +1,16 @@
 use crate::models::{
-    AppSettings, AutoCategorizeResult, CustomListDetail, CustomListItemView, CustomListPersonView,
-    CustomListSummary, DiaryEntryItem, DiaryMonthOption, DiaryQuery, DiaryResponse, EntriesQuery,
-    Entry, EpisodeRefInput, FilterOptions, ImportEpisodeInput, LibraryStats, ListMembershipInfo,
-    ListPersonInput, MediaDetail, MediaFile, MediaItem, MediaQuery, MoodUpdateItem, RewatchInfo,
-    SaveEntryInput, StatCountItem, StatsActivityBucket, TorrentMatch, WantToDownloadItem,
-    WatchedEpisode, WatchedFolder,
+    AddedEpisode, AppSettings, AutoCategorizeResult, CustomListDetail, CustomListItemView,
+    CustomListPersonView, CustomListSummary, DiaryEntryItem, DiaryMonthOption, DiaryQuery,
+    DiaryResponse, EntriesQuery, Entry, EpisodeRefInput, EpisodeSeed, FilterOptions,
+    ImportEpisodeInput, LibraryStats, ListMembershipInfo, ListPersonInput, MediaDetail, MediaFile,
+    MediaItem, MediaQuery, MoodUpdateItem, NextEpisodeCard, PausedPlayable,
+    PlaybackCompletionOutcome, PlaybackProgress, PlaybackState, RewatchInfo, SaveEntryInput,
+    SaveEntryResult, ShelfCard, ShelfShow, StatCountItem, StatsActivityBucket, TorrentMatch,
+    TrackStatusOutcome, WantToDownloadItem, WatchedEpisode, WatchedFolder,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -223,6 +225,244 @@ pub fn tracker_to_legacy_status(track_status: &str, want_to_watch: bool) -> &'st
     }
 }
 
+// --- Playback progress (built-in player, plan §1.7 / §1.8) ---
+
+/// Resume is not offered below this position.
+pub const RESUME_MIN_POSITION_MS: i64 = 15_000;
+/// A saved position inside the last minute of the playable counts as finished.
+pub const RESUME_TAIL_MS: i64 = 60_000;
+/// Playables shorter than this never count as completed from playback.
+#[allow(dead_code)] // consumed by completion handling in B3/B4
+pub const COMPLETION_MIN_DURATION_MS: f64 = 60_000.0;
+/// Tail of the playable that counts as completed (last minute).
+#[allow(dead_code)] // consumed by completion handling in B3/B4
+pub const COMPLETION_TAIL_MS: f64 = 60_000.0;
+/// For playables only just over the 60 s minimum, the tail is this share of
+/// the duration instead of a full minute.
+#[allow(dead_code)] // consumed by completion handling in B3/B4
+pub const COMPLETION_TAIL_RATIO: f64 = 0.10;
+
+/// Where a new playback session should start for `row` (plan §1.7).
+///
+/// `0` when there is no row, the row is finished (`finished_at` set), the saved
+/// position is below 15 s, or the position lies inside the last 60 s of the
+/// playable. `duration_ms` is the duration known for the playable now; when it
+/// is not known, the duration saved on the row is used.
+pub fn resume_position(row: Option<&PlaybackProgress>, duration_ms: Option<i64>) -> i64 {
+    let Some(row) = row else {
+        return 0;
+    };
+    if row.finished_at.is_some() {
+        return 0;
+    }
+    if row.position_ms < RESUME_MIN_POSITION_MS {
+        return 0;
+    }
+    let duration = duration_ms
+        .filter(|d| *d > 0)
+        .or_else(|| row.duration_ms.filter(|d| *d > 0));
+    if let Some(duration) = duration {
+        if row.position_ms > duration - RESUME_TAIL_MS {
+            return 0;
+        }
+    }
+    row.position_ms
+}
+
+/// Whether a saved position of an unfinished playable is a resumable paused
+/// bookmark (same threshold as `resume_position`: >= 15 s and not inside the
+/// last 60 s of the playable). Used by the home shelf and play buttons.
+pub fn is_resumable_position(position_ms: i64, duration_ms: Option<i64>) -> bool {
+    if position_ms < RESUME_MIN_POSITION_MS {
+        return false;
+    }
+    match duration_ms.filter(|d| *d > 0) {
+        Some(duration) => position_ms <= duration - RESUME_TAIL_MS,
+        None => true,
+    }
+}
+
+/// Picks the Next Episode of a show (plan 1.4) from its episode list and
+/// watched ticks `(season_number, episode_number, watched_at)`.
+///
+/// The anchor is the ticked episode with the latest `watched_at` (ties: the
+/// later one in series order; rewatches never move it because they add no
+/// tick). Next is the first unticked episode after the anchor in series order,
+/// falling back to the first unticked episode before it (gap filling). With
+/// no ticked episode the first episode is next. `None` when the list is empty
+/// or every episode is ticked (Nothing left to suggest / Completed).
+pub fn pick_next_episode(
+    seeds: &[EpisodeSeed],
+    watched: &[(i32, i32, String)],
+) -> Option<EpisodeSeed> {
+    if seeds.is_empty() {
+        return None;
+    }
+    let mut ordered: Vec<&EpisodeSeed> = seeds.iter().collect();
+    ordered.sort_by_key(|s| (s.season_number, s.episode_number));
+    ordered.dedup_by_key(|s| (s.season_number, s.episode_number));
+    let watched_set: std::collections::HashSet<(i32, i32)> = watched
+        .iter()
+        .map(|(season, episode, _)| (*season, *episode))
+        .collect();
+    let first_unticked =
+        |after: Option<(i32, i32)>, before: bool| -> Option<EpisodeSeed> {
+            ordered
+                .iter()
+                .find(|s| {
+                    let order = (s.season_number, s.episode_number);
+                    let in_range = match after {
+                        Some(anchor) if before => order < anchor,
+                        Some(anchor) => order > anchor,
+                        None => true,
+                    };
+                    in_range && !watched_set.contains(&order)
+                })
+                .map(|s| (*s).clone())
+        };
+    if ordered
+        .iter()
+        .all(|s| watched_set.contains(&(s.season_number, s.episode_number)))
+    {
+        return None;
+    }
+    let anchor = watched
+        .iter()
+        .max_by(|a, b| a.2.cmp(&b.2).then_with(|| (a.0, a.1).cmp(&(b.0, b.1))));
+    let Some((anchor_season, anchor_episode, _)) = anchor else {
+        return first_unticked(None, false);
+    };
+    let anchor_order = (*anchor_season, *anchor_episode);
+    first_unticked(Some(anchor_order), false).or_else(|| first_unticked(Some(anchor_order), true))
+}
+
+/// Attaches the newest resumable paused bookmark to each item, plus the local
+/// file that bookmark would resume (plan 1.6 / 1.9: Play buttons, episode
+/// progress bars).
+fn attach_paused(conn: &Connection, items: &mut [MediaItem]) -> Result<(), String> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let mut newest: std::collections::HashMap<i64, (i32, i32, i64, Option<i64>)> =
+        std::collections::HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT media_item_id, season_number, episode_number, position_ms, duration_ms, finished_at
+                 FROM playback_progress
+                 ORDER BY updated_at DESC, rowid DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i32>(1)?,
+                    r.get::<_, i32>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (media_id, season, episode, position_ms, duration_ms, finished_at) =
+                row.map_err(|e| e.to_string())?;
+            if finished_at.is_some() || !is_resumable_position(position_ms, duration_ms) {
+                continue;
+            }
+            newest
+                .entry(media_id)
+                .or_insert((season, episode, position_ms, duration_ms));
+        }
+    }
+    for item in items.iter_mut() {
+        let Some(&(season, episode, position_ms, duration_ms)) = newest.get(&item.id) else {
+            continue;
+        };
+        let file_path: Option<String> = if item.media_type == "tv" {
+            conn.query_row(
+                "SELECT file_path FROM media_files
+                 WHERE media_item_id = ?1 AND season = ?2 AND episode = ?3
+                 ORDER BY id LIMIT 1",
+                params![item.id, season, episode],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+        } else {
+            item.primary_file_path.clone()
+        };
+        item.paused = Some(PausedPlayable {
+            season_number: season,
+            episode_number: episode,
+            position_ms,
+            duration_ms,
+            file_path,
+        });
+    }
+    Ok(())
+}
+
+/// Whether a playback observation counts as completed (rule R3): duration is
+/// known and at least 60 s, and either EOF was reached or the position is in
+/// the very end of the playable — its last minute (or last 10 % when the
+/// playable is only a little over 60 s long). Seeking into that tail counts.
+#[allow(dead_code)] // consumed by completion handling in B3/B4
+pub fn is_completion(position_ms: f64, duration_ms: Option<f64>, eof: bool) -> bool {
+    let Some(duration) = duration_ms.filter(|d| d.is_finite() && *d >= COMPLETION_MIN_DURATION_MS)
+    else {
+        return false;
+    };
+    if eof {
+        return true;
+    }
+    let tail = COMPLETION_TAIL_MS.min(duration * COMPLETION_TAIL_RATIO);
+    position_ms.is_finite() && position_ms >= duration - tail
+}
+
+/// Watches one playback session so completion is reported at most once (R3).
+#[allow(dead_code)] // consumed by completion handling in B3/B4
+#[derive(Debug, Default)]
+pub struct CompletionTracker {
+    completed: bool,
+}
+
+#[allow(dead_code)] // consumed by completion handling in B3/B4
+impl CompletionTracker {
+    /// Feeds a player observation; returns true only the first time this
+    /// session reaches completion.
+    pub fn observe(&mut self, position_ms: f64, duration_ms: Option<f64>, eof: bool) -> bool {
+        if self.completed || !is_completion(position_ms, duration_ms, eof) {
+            return false;
+        }
+        self.completed = true;
+        true
+    }
+
+    pub fn completed(&self) -> bool {
+        self.completed
+    }
+}
+
+/// Resume-point table (plan §1.8), applied on every open like the rest of the
+/// schema so existing databases gain it without a separate migration step.
+const PLAYBACK_PROGRESS_SQL: &str = "
+CREATE TABLE IF NOT EXISTS playback_progress (
+    media_item_id   INTEGER NOT NULL,
+    season_number   INTEGER NOT NULL DEFAULT 0,
+    episode_number  INTEGER NOT NULL DEFAULT 0,
+    position_ms     INTEGER NOT NULL DEFAULT 0,
+    duration_ms     INTEGER,
+    watch_seconds   INTEGER NOT NULL DEFAULT 0,
+    finished_at     TEXT,
+    updated_at      TEXT NOT NULL,
+    PRIMARY KEY (media_item_id, season_number, episode_number),
+    FOREIGN KEY (media_item_id) REFERENCES media_items(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_playback_progress_updated ON playback_progress(updated_at DESC);
+";
+
 pub fn prune_untracked_orphans(conn: &Connection) -> Result<usize, String> {
     conn.execute(
         "DELETE FROM media_items
@@ -287,9 +527,572 @@ pub fn is_derived_untracked(
         && tier.map(|t| t.trim().is_empty()).unwrap_or(true)
 }
 
+/// Which path asked for a status change. Only `User` paths (status menu, bulk,
+/// command search, entry sync, manual completion) backfill missing TV episodes
+/// when the target is Completed; recompute must leave ticks alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrackStatusSource {
+    User,
+    Recompute,
+}
+
+/// How `apply_track_status` should set `media_items.last_watched_at`.
+enum LastWatchedRule<'a> {
+    /// Set it to this timestamp.
+    Set(&'a str),
+    /// Clear it (Planned / Untracked).
+    Clear,
+    /// Leave the stored value alone (On Hold / Dropped).
+    Keep,
+    /// Use the given timestamp when there is one, else keep the stored value.
+    SetOrKeep(Option<&'a str>),
+}
+
+struct ApplyStatusOptions<'a> {
+    status: &'a str,
+    source: TrackStatusSource,
+    /// Explicit want-to-watch override (None = existing per-status default).
+    want_to_watch: Option<bool>,
+    /// `Some(override)` applies the status-menu priority rules (override when
+    /// the title is planned, else clear); `None` leaves the priority untouched.
+    planned_priority: Option<Option<&'a str>>,
+    /// Optional tier to apply with `COALESCE` (entry sync).
+    tier: Option<&'a str>,
+    /// TMDB episodes used for a user-initiated Completed backfill on TV.
+    episodes: &'a [EpisodeSeed],
+    last_watched: LastWatchedRule<'a>,
+}
+
+/// Everything needed to undo one user-initiated Completed exactly: title
+/// fields, per-file watched flags, bookmarks cleared by the backfill and the
+/// episode rows that call inserted.
+#[derive(Clone)]
+struct ManualItemSnapshot {
+    track_status: String,
+    watch_status: String,
+    want_to_watch: i64,
+    planned_priority: Option<String>,
+    tier: Option<String>,
+    completed_at: Option<String>,
+    last_watched_at: Option<String>,
+    last_watched_season: Option<i32>,
+    last_watched_episode: Option<i32>,
+    updated_at: Option<String>,
+}
+
+#[derive(Clone)]
+struct ManualFileSnapshot {
+    id: i64,
+    watched: i64,
+    last_watched_at: Option<String>,
+}
+
+#[derive(Clone)]
+struct ManualCompletionSnapshot {
+    item: ManualItemSnapshot,
+    files: Vec<ManualFileSnapshot>,
+    deleted_bookmarks: Vec<PlaybackProgress>,
+    added_episodes: Vec<AddedEpisode>,
+}
+
+/// What `undo_playback_completion` needs for the most recent newly-watched
+/// completion of one playable.
+enum PlaybackUndoRecord {
+    /// A newly ticked TV episode: delete the tick, clear the file flag, recompute.
+    Episode,
+    /// A movie file that was not watched before: restore its watched state.
+    File {
+        file_id: i64,
+        watched_before: i64,
+        last_watched_before: Option<String>,
+    },
+    /// A movie without an indexed file whose title status was set to Completed.
+    Title(Box<ManualCompletionSnapshot>),
+}
+
 pub struct Database {
     pub conn: Mutex<Connection>,
     pub shared_keys_path: Option<PathBuf>,
+    manual_undo: Mutex<HashMap<i64, ManualCompletionSnapshot>>,
+    playback_undo: Mutex<HashMap<(i64, i32, i32), PlaybackUndoRecord>>,
+}
+
+fn new_undo_maps() -> (
+    Mutex<HashMap<i64, ManualCompletionSnapshot>>,
+    Mutex<HashMap<(i64, i32, i32), PlaybackUndoRecord>>,
+) {
+    (Mutex::new(HashMap::new()), Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn validate_track_status(status: &str) -> Result<(), String> {
+    if matches!(
+        status,
+        "none" | "in_progress" | "planned" | "completed" | "on_hold" | "dropped"
+    ) {
+        Ok(())
+    } else {
+        Err(format!("Invalid track_status: {}", status))
+    }
+}
+
+fn capture_manual_snapshot(
+    conn: &Connection,
+    media_id: i64,
+) -> Result<ManualCompletionSnapshot, String> {
+    let item = conn
+        .query_row(
+            "SELECT track_status, watch_status, want_to_watch, planned_priority, tier,
+                    completed_at, last_watched_at, last_watched_season, last_watched_episode,
+                    updated_at
+             FROM media_items WHERE id = ?1",
+            params![media_id],
+            |r| {
+                Ok(ManualItemSnapshot {
+                    track_status: r.get(0)?,
+                    watch_status: r.get(1)?,
+                    want_to_watch: r.get(2)?,
+                    planned_priority: r.get(3)?,
+                    tier: r.get(4)?,
+                    completed_at: r.get(5)?,
+                    last_watched_at: r.get(6)?,
+                    last_watched_season: r.get(7)?,
+                    last_watched_episode: r.get(8)?,
+                    updated_at: r.get(9)?,
+                })
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT id, watched, last_watched_at FROM media_files WHERE media_item_id = ?1 ORDER BY id")
+        .map_err(|e| e.to_string())?;
+    let files = stmt
+        .query_map(params![media_id], |r| {
+            Ok(ManualFileSnapshot {
+                id: r.get(0)?,
+                watched: r.get(1)?,
+                last_watched_at: r.get(2)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(ManualCompletionSnapshot {
+        item,
+        files,
+        deleted_bookmarks: Vec::new(),
+        added_episodes: Vec::new(),
+    })
+}
+
+fn restore_manual_snapshot(
+    conn: &Connection,
+    media_id: i64,
+    snapshot: &ManualCompletionSnapshot,
+) -> Result<(), String> {
+    for ep in &snapshot.added_episodes {
+        conn.execute(
+            "DELETE FROM watched_episodes
+             WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+            params![media_id, ep.season_number, ep.episode_number],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for file in &snapshot.files {
+        conn.execute(
+            "UPDATE media_files SET watched = ?1, last_watched_at = ?2
+             WHERE id = ?3 AND media_item_id = ?4",
+            params![file.watched, file.last_watched_at, file.id, media_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let item = &snapshot.item;
+    conn.execute(
+        "UPDATE media_items
+         SET track_status = ?1,
+             watch_status = ?2,
+             want_to_watch = ?3,
+             planned_priority = ?4,
+             tier = ?5,
+             completed_at = ?6,
+             last_watched_at = ?7,
+             last_watched_season = ?8,
+             last_watched_episode = ?9,
+             updated_at = ?10,
+             sync_dirty = 1
+         WHERE id = ?11",
+        params![
+            item.track_status,
+            item.watch_status,
+            item.want_to_watch,
+            item.planned_priority,
+            item.tier,
+            item.completed_at,
+            item.last_watched_at,
+            item.last_watched_season,
+            item.last_watched_episode,
+            item.updated_at,
+            media_id
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    for bookmark in &snapshot.deleted_bookmarks {
+        conn.execute(
+            "INSERT OR REPLACE INTO playback_progress
+                 (media_item_id, season_number, episode_number, position_ms, duration_ms,
+                  watch_seconds, finished_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                bookmark.media_item_id,
+                bookmark.season_number,
+                bookmark.episode_number,
+                bookmark.position_ms,
+                bookmark.duration_ms,
+                bookmark.watch_seconds,
+                bookmark.finished_at,
+                bookmark.updated_at
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Stamps a playback_progress row as finished at position 0 (player
+/// completion). Keeps accumulated watch time and the known duration.
+fn mark_progress_finished(
+    conn: &Connection,
+    media_item_id: i64,
+    season_number: i32,
+    episode_number: i32,
+    duration_ms: Option<i64>,
+    now: &str,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO playback_progress
+             (media_item_id, season_number, episode_number, position_ms, duration_ms,
+              watch_seconds, finished_at, updated_at)
+         VALUES (?1, ?2, ?3, 0, ?4, 0, ?5, ?5)
+         ON CONFLICT(media_item_id, season_number, episode_number) DO UPDATE SET
+             position_ms = 0,
+             duration_ms = COALESCE(excluded.duration_ms, playback_progress.duration_ms),
+             finished_at = excluded.finished_at,
+             updated_at = excluded.updated_at",
+        params![
+            media_item_id,
+            season_number,
+            episode_number,
+            duration_ms.filter(|d| *d > 0),
+            now
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Turns a finished playback_progress row back into a paused bookmark when
+/// Undo is pressed in the player. Creates the row if it was removed meanwhile.
+fn restore_progress_unfinished(
+    conn: &Connection,
+    media_item_id: i64,
+    season_number: i32,
+    episode_number: i32,
+    position_ms: i64,
+    now: &str,
+) -> Result<(), String> {
+    let position = position_ms.max(0);
+    let changed = conn
+        .execute(
+            "UPDATE playback_progress
+             SET finished_at = NULL, position_ms = ?4, updated_at = ?5
+             WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+            params![
+                media_item_id,
+                season_number,
+                episode_number,
+                position,
+                now
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        conn.execute(
+            "INSERT INTO playback_progress
+                 (media_item_id, season_number, episode_number, position_ms, duration_ms,
+                  watch_seconds, finished_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, NULL, 0, NULL, ?5)",
+            params![
+                media_item_id,
+                season_number,
+                episode_number,
+                position,
+                now
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// One status-transition helper (plan §1.2.1). Every change of
+/// `track_status` — explicit status changes, entry sync, recompute and
+/// playback completion — goes through here, so the fixed side effects live in
+/// one place:
+/// - Completed by the user: TV backfills every missing episode from `episodes`
+///   (clearing only the bookmarks of the episodes just ticked); movie files
+///   become watched. Recomputed Completed never changes ticks.
+/// - Planned / Untracked: TV tick rows and `last_watched_season/episode` are
+///   cleared and files become unwatched. Bookmarks stay.
+/// - Active / On Hold / Dropped: ticks, files and bookmarks are unchanged.
+///
+/// Returns the outcome plus (for a user-initiated Completed) the snapshot
+/// needed by the undo paths.
+fn apply_track_status(
+    conn: &Connection,
+    media_id: i64,
+    opts: &ApplyStatusOptions<'_>,
+    now: &str,
+) -> Result<(TrackStatusOutcome, Option<ManualCompletionSnapshot>), String> {
+    validate_track_status(opts.status)?;
+    let status = opts.status;
+    let (
+        media_type,
+        prev_status,
+        prev_want,
+        prev_priority,
+        prev_completed,
+        prev_last_watched,
+        prev_last_season,
+        prev_last_episode,
+    ): (
+        String,
+        String,
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<i32>,
+        Option<i32>,
+    ) = conn
+        .query_row(
+            "SELECT media_type, track_status, want_to_watch, planned_priority, completed_at,
+                    last_watched_at, last_watched_season, last_watched_episode
+             FROM media_items WHERE id = ?1",
+            params![media_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+    let mut snapshot = if opts.source == TrackStatusSource::User && status == "completed" {
+        Some(capture_manual_snapshot(conn, media_id)?)
+    } else {
+        None
+    };
+
+    let prev_want_bool = prev_want != 0;
+    let next_want = match opts.want_to_watch {
+        Some(v) => v,
+        None => {
+            if status == "completed" {
+                false
+            } else if status == "planned" {
+                true
+            } else {
+                prev_want_bool
+            }
+        }
+    };
+    let is_planned = status == "planned" || next_want;
+    let next_priority: Option<String> = match opts.planned_priority {
+        Some(override_priority) => {
+            if is_planned {
+                match override_priority {
+                    Some(p @ ("up_next" | "high" | "normal")) => Some(p.to_string()),
+                    _ => prev_priority.clone(),
+                }
+            } else {
+                None
+            }
+        }
+        None => prev_priority.clone(),
+    };
+    let next_completed = next_completed_at(&prev_status, status, prev_completed.as_deref(), now);
+    let legacy_status = tracker_to_legacy_status(status, next_want);
+    let next_last_watched: Option<String> = match opts.last_watched {
+        LastWatchedRule::Set(ts) => Some(ts.to_string()),
+        LastWatchedRule::Clear => None,
+        LastWatchedRule::Keep => prev_last_watched.clone(),
+        LastWatchedRule::SetOrKeep(ts) => {
+            ts.map(|s| s.to_string()).or_else(|| prev_last_watched.clone())
+        }
+    };
+
+    conn.execute(
+        "UPDATE media_items
+         SET track_status = ?1,
+             want_to_watch = ?2,
+             planned_priority = ?3,
+             watch_status = ?4,
+             completed_at = ?5,
+             last_watched_at = ?6,
+             last_watched_season = ?7,
+             last_watched_episode = ?8,
+             updated_at = ?9,
+             sync_dirty = 1,
+             tier = COALESCE(?10, tier)
+         WHERE id = ?11",
+        params![
+            status,
+            if next_want { 1 } else { 0 },
+            next_priority,
+            legacy_status,
+            next_completed,
+            next_last_watched,
+            prev_last_season,
+            prev_last_episode,
+            now,
+            opts.tier,
+            media_id
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+
+    let mut added_episodes: Vec<AddedEpisode> = Vec::new();
+    if status == "completed" {
+        if opts.source == TrackStatusSource::User {
+            if media_type == "tv" && !opts.episodes.is_empty() {
+                let mut last_added: Option<(i32, i32)> = None;
+                let mut cleared_bookmarks: Vec<PlaybackProgress> = Vec::new();
+                for ep in opts.episodes {
+                    let exists: bool = conn
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM watched_episodes
+                             WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3)",
+                            params![media_id, ep.season_number, ep.episode_number],
+                            |r| r.get(0),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    if exists {
+                        continue;
+                    }
+                    let changed = conn
+                        .execute(
+                            "INSERT OR IGNORE INTO watched_episodes
+                                (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                            params![
+                                media_id,
+                                ep.season_number,
+                                ep.episode_number,
+                                ep.episode_title,
+                                ep.runtime,
+                                now
+                            ],
+                        )
+                        .map_err(|e| e.to_string())?;
+                    if changed == 0 {
+                        continue;
+                    }
+                    added_episodes.push(AddedEpisode {
+                        season_number: ep.season_number,
+                        episode_number: ep.episode_number,
+                    });
+                    let pair = (ep.season_number, ep.episode_number);
+                    if last_added.map(|p| pair > p).unwrap_or(true) {
+                        last_added = Some(pair);
+                    }
+                    // A playable that just got ticked loses its own bookmark;
+                    // bookmarks on already-ticked episodes were never touched.
+                    let bookmark: Option<PlaybackProgress> = conn
+                        .query_row(
+                            "SELECT media_item_id, season_number, episode_number, position_ms,
+                                    duration_ms, watch_seconds, finished_at, updated_at
+                             FROM playback_progress
+                             WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+                            params![media_id, ep.season_number, ep.episode_number],
+                            |r| {
+                                Ok(PlaybackProgress {
+                                    media_item_id: r.get(0)?,
+                                    season_number: r.get(1)?,
+                                    episode_number: r.get(2)?,
+                                    position_ms: r.get(3)?,
+                                    duration_ms: r.get(4)?,
+                                    watch_seconds: r.get(5)?,
+                                    finished_at: r.get(6)?,
+                                    updated_at: r.get(7)?,
+                                })
+                            },
+                        )
+                        .optional()
+                        .map_err(|e| e.to_string())?;
+                    if let Some(row) = bookmark {
+                        cleared_bookmarks.push(row);
+                        conn.execute(
+                            "DELETE FROM playback_progress
+                             WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+                            params![media_id, ep.season_number, ep.episode_number],
+                        )
+                        .map_err(|e| e.to_string())?;
+                    }
+                }
+                if let Some((season_number, episode_number)) = last_added {
+                    conn.execute(
+                        "UPDATE media_items SET last_watched_season = ?1, last_watched_episode = ?2 WHERE id = ?3",
+                        params![season_number, episode_number, media_id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                if let Some(snap) = snapshot.as_mut() {
+                    snap.deleted_bookmarks = cleared_bookmarks;
+                }
+            }
+            // Existing rule: marking Completed marks the title's files watched.
+            conn.execute(
+                "UPDATE media_files SET watched = 1 WHERE media_item_id = ?1",
+                params![media_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    } else if status == "none" || status == "planned" {
+        if media_type == "tv" {
+            conn.execute(
+                "DELETE FROM watched_episodes WHERE media_item_id = ?1",
+                params![media_id],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE media_items SET last_watched_season = NULL, last_watched_episode = NULL WHERE id = ?1",
+                params![media_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        conn.execute(
+            "UPDATE media_files SET watched = 0, last_watched_at = NULL WHERE media_item_id = ?1",
+            params![media_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    if let Some(snap) = snapshot.as_mut() {
+        snap.added_episodes = added_episodes.clone();
+    }
+    let outcome = TrackStatusOutcome {
+        previous_status: prev_status,
+        status: status.to_string(),
+        can_undo: !added_episodes.is_empty(),
+        added_episodes,
+    };
+    Ok((outcome, snapshot))
 }
 
 impl Database {
@@ -302,9 +1105,12 @@ impl Database {
         shared_keys_path: Option<PathBuf>,
     ) -> Result<Self, String> {
         let conn = Self::open_and_migrate(db_path)?;
+        let (manual_undo, playback_undo) = new_undo_maps();
         Ok(Self {
             conn: Mutex::new(conn),
             shared_keys_path,
+            manual_undo,
+            playback_undo,
         })
     }
 
@@ -551,6 +1357,9 @@ impl Database {
             ",
         )
         .map_err(|e| e.to_string())?;
+
+        conn.execute_batch(PLAYBACK_PROGRESS_SQL)
+            .map_err(|e| e.to_string())?;
 
         let wtd_cols: Vec<String> = conn
             .prepare("PRAGMA table_info(want_to_download)")
@@ -2292,6 +3101,7 @@ impl Database {
                     origin_country: origin_country_str
                         .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
                         .unwrap_or_default(),
+                    paused: None,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -2554,6 +3364,7 @@ impl Database {
             _ => items.sort_by(|a, b| b.added_at.cmp(&a.added_at)),
         }
 
+        attach_paused(&conn, &mut items)?;
         Ok(items)
     }
 
@@ -2740,12 +3551,14 @@ impl Database {
                         origin_country: origin_country_str
                             .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
                             .unwrap_or_default(),
+                        paused: None,
                     })
                 },
             )
             .map_err(|e| e.to_string())?;
 
         self.populate_file_stats(&conn, &mut item)?;
+        attach_paused(&conn, std::slice::from_mut(&mut item))?;
 
         let mut stmt = conn
             .prepare(
@@ -3046,44 +3859,72 @@ impl Database {
     pub fn set_file_watched(&self, file_id: i64, watched: bool) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
-        conn.execute(
-            "UPDATE media_files SET watched = ?1, last_watched_at = CASE WHEN ?1 = 1 THEN ?2 ELSE last_watched_at END WHERE id = ?3",
-            params![if watched { 1 } else { 0 }, now, file_id],
-        )
-        .map_err(|e| e.to_string())?;
 
-        let (media_item_id, season, episode, ep_title, dur_secs, media_type): (
+        let (media_item_id, season, episode, ep_title, dur_secs, media_type, prev_watched): (
             i64,
             Option<i32>,
             Option<i32>,
             Option<String>,
             Option<i64>,
             String,
+            i64,
         ) = conn
             .query_row(
-                "SELECT mf.media_item_id, mf.season, mf.episode, mf.episode_title, mf.duration_secs, mi.media_type
+                "SELECT mf.media_item_id, mf.season, mf.episode, mf.episode_title, mf.duration_secs,
+                        mi.media_type, mf.watched
                  FROM media_files mf
                  JOIN media_items mi ON mi.id = mf.media_item_id
                  WHERE mf.id = ?1",
                 params![file_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
             )
             .map_err(|e| e.to_string())?;
 
+        conn.execute(
+            "UPDATE media_files SET watched = ?1, last_watched_at = CASE WHEN ?1 = 1 THEN ?2 ELSE last_watched_at END WHERE id = ?3",
+            params![if watched { 1 } else { 0 }, now, file_id],
+        )
+        .map_err(|e| e.to_string())?;
+
+        let mut newly_watched = false;
         if media_type == "tv" {
             if let (Some(s), Some(e)) = (season, episode) {
                 if watched {
-                    let runtime_min = dur_secs.filter(|&d| d > 0).map(|d| ((d as f64) / 60.0).round() as i32);
-                    conn.execute(
-                        "INSERT INTO watched_episodes (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                         ON CONFLICT(media_item_id, season_number, episode_number) DO UPDATE SET
-                            watched_at = excluded.watched_at,
-                            episode_title = COALESCE(excluded.episode_title, watched_episodes.episode_title),
-                            runtime = COALESCE(excluded.runtime, watched_episodes.runtime)",
-                        params![media_item_id, s, e, ep_title, runtime_min, now],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    let exists: bool = conn
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM watched_episodes
+                             WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3)",
+                            params![media_item_id, s, e],
+                            |r| r.get(0),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    if !exists {
+                        let runtime_min = dur_secs.filter(|&d| d > 0).map(|d| ((d as f64) / 60.0).round() as i32);
+                        conn.execute(
+                            "INSERT INTO watched_episodes (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                            params![media_item_id, s, e, ep_title, runtime_min, now],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        // Ticking this playable clears its own bookmark.
+                        conn.execute(
+                            "DELETE FROM playback_progress
+                             WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+                            params![media_item_id, s, e],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        newly_watched = true;
+                    }
                 } else {
                     conn.execute(
                         "DELETE FROM watched_episodes WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
@@ -3092,9 +3933,27 @@ impl Database {
                     .map_err(|e| e.to_string())?;
                 }
             }
+        } else if watched && prev_watched == 0 {
+            newly_watched = true;
+            // Movie files share the movie's (0, 0) bookmark.
+            conn.execute(
+                "DELETE FROM playback_progress
+                 WHERE media_item_id = ?1 AND season_number = 0 AND episode_number = 0",
+                params![media_item_id],
+            )
+            .map_err(|e| e.to_string())?;
         }
 
-        self.recompute_media_watch_status(&conn, media_item_id, if watched { Some(&now) } else { None })
+        if watched {
+            // Recompute only when the playable was newly marked watched; a
+            // rewatch changes no tracking.
+            if newly_watched {
+                self.recompute_media_watch_status(&conn, media_item_id, Some(&now))?;
+            }
+            Ok(())
+        } else {
+            self.recompute_media_watch_status(&conn, media_item_id, None)
+        }
     }
 
     pub fn mark_file_played(&self, file_path: &str) -> Result<(), String> {
@@ -3130,18 +3989,17 @@ impl Database {
         media_item_id: i64,
         watched_at: Option<&str>,
     ) -> Result<(), String> {
-        let (media_type, prev_track_status, prev_want_to_watch, prev_completed_at, total_eps_meta): (
+        let (media_type, prev_track_status, prev_want_to_watch, total_eps_meta): (
             String,
             String,
             i64,
-            Option<String>,
             Option<i32>,
         ) = conn
             .query_row(
-                "SELECT media_type, track_status, want_to_watch, completed_at, total_episodes
+                "SELECT media_type, track_status, want_to_watch, total_episodes
                  FROM media_items WHERE id = ?1",
                 params![media_item_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .map_err(|e| e.to_string())?;
 
@@ -3191,59 +4049,26 @@ impl Database {
             ("in_progress", prev_want_to_watch != 0)
         };
 
-        let legacy_status = tracker_to_legacy_status(next_track_status, next_want_to_watch);
         let now = Utc::now().to_rfc3339();
-        let next_comp = next_completed_at(
-            &prev_track_status,
-            next_track_status,
-            prev_completed_at.as_deref(),
-            watched_at.unwrap_or(&now),
-        );
-
-        if next_track_status == "none" || next_track_status == "planned" {
-            conn.execute(
-                "UPDATE media_items
-                 SET watch_status = ?1,
-                     track_status = ?2,
-                     want_to_watch = ?3,
-                     completed_at = ?4,
-                     updated_at = ?5,
-                     sync_dirty = 1,
-                     last_watched_at = NULL
-                 WHERE id = ?6",
-                params![
-                    legacy_status,
-                    next_track_status,
-                    if next_want_to_watch { 1 } else { 0 },
-                    next_comp,
-                    now,
-                    media_item_id
-                ],
-            )
-            .map_err(|e| e.to_string())?;
+        let last_watched = if next_track_status == "none" || next_track_status == "planned" {
+            LastWatchedRule::Clear
         } else {
-            conn.execute(
-                "UPDATE media_items
-                 SET watch_status = ?1,
-                     track_status = ?2,
-                     want_to_watch = ?3,
-                     completed_at = ?4,
-                     updated_at = ?5,
-                     sync_dirty = 1,
-                     last_watched_at = COALESCE(?6, last_watched_at)
-                 WHERE id = ?7",
-                params![
-                    legacy_status,
-                    next_track_status,
-                    if next_want_to_watch { 1 } else { 0 },
-                    next_comp,
-                    now,
-                    watched_at,
-                    media_item_id
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-        }
+            LastWatchedRule::SetOrKeep(watched_at)
+        };
+        apply_track_status(
+            conn,
+            media_item_id,
+            &ApplyStatusOptions {
+                status: next_track_status,
+                source: TrackStatusSource::Recompute,
+                want_to_watch: Some(next_want_to_watch),
+                planned_priority: None,
+                tier: None,
+                episodes: &[],
+                last_watched,
+            },
+            &now,
+        )?;
         Ok(())
     }
 
@@ -3386,111 +4211,333 @@ impl Database {
         Ok(conn.last_insert_rowid())
     }
 
+    /// Explicit status change (status menu, bulk, command search, discover
+    /// tracking). `episodes` is the show's TMDB episode list when the target
+    /// status is Completed on TV; it is used to tick the missing episodes and
+    /// is ignored for every other status.
     pub fn set_media_status(
         &self,
         media_id: i64,
         status: &str,
         want_to_watch_override: Option<bool>,
         planned_priority_override: Option<&str>,
-    ) -> Result<(), String> {
-        let valid = matches!(
-            status,
-            "none" | "in_progress" | "planned" | "completed" | "on_hold" | "dropped"
-        );
-        if !valid {
-            return Err(format!("Invalid track_status: {}", status));
-        }
-
+        episodes: &[EpisodeSeed],
+    ) -> Result<TrackStatusOutcome, String> {
+        validate_track_status(status)?;
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
-        let (prev_status, prev_want, prev_priority, prev_completed): (
-            String,
-            i64,
-            Option<String>,
-            Option<String>,
-        ) = conn
-            .query_row(
-                "SELECT track_status, want_to_watch, planned_priority, completed_at
-                 FROM media_items WHERE id = ?1",
-                params![media_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .map_err(|e| e.to_string())?;
-
-        let mut next_want = want_to_watch_override.unwrap_or(prev_want != 0);
-        if status == "completed" && want_to_watch_override.is_none() {
-            next_want = false;
-        } else if status == "planned" && want_to_watch_override.is_none() {
-            next_want = true;
-        }
-
-        let is_planned = status == "planned" || next_want;
-        let next_priority: Option<String> = if is_planned {
-            match planned_priority_override {
-                Some("up_next") | Some("high") | Some("normal") => {
-                    planned_priority_override.map(|s| s.to_string())
-                }
-                _ => prev_priority,
-            }
-        } else {
-            None
+        let last_watched = match status {
+            "in_progress" | "completed" => LastWatchedRule::Set(&now),
+            "none" | "planned" => LastWatchedRule::Clear,
+            _ => LastWatchedRule::Keep,
         };
-
-        let next_comp = next_completed_at(&prev_status, status, prev_completed.as_deref(), &now);
-        let legacy_status = tracker_to_legacy_status(status, next_want);
-        let next_last_watched: Option<String> = match status {
-            "in_progress" | "completed" => Some(now.clone()),
-            "none" | "planned" => None,
-            _ => conn
-                .query_row(
-                    "SELECT last_watched_at FROM media_items WHERE id = ?1",
-                    params![media_id],
-                    |r| r.get(0),
-                )
-                .ok()
-                .flatten(),
-        };
-
-        conn.execute(
-            "UPDATE media_items
-             SET track_status = ?1,
-                 want_to_watch = ?2,
-                 planned_priority = ?3,
-                 watch_status = ?4,
-                 completed_at = ?5,
-                 last_watched_at = ?6,
-                 updated_at = ?7,
-                 sync_dirty = 1
-             WHERE id = ?8",
-            params![
+        let (outcome, snapshot) = apply_track_status(
+            &conn,
+            media_id,
+            &ApplyStatusOptions {
                 status,
-                if next_want { 1 } else { 0 },
-                next_priority,
-                legacy_status,
-                next_comp,
-                next_last_watched,
-                now,
-                media_id
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-
-        if status == "completed" {
-            conn.execute(
-                "UPDATE media_files SET watched = 1 WHERE media_item_id = ?1",
-                params![media_id],
-            )
-            .map_err(|e| e.to_string())?;
-        } else if status == "none" || status == "planned" {
-            conn.execute(
-                "UPDATE media_files SET watched = 0, last_watched_at = NULL WHERE media_item_id = ?1",
-                params![media_id],
-            )
-            .map_err(|e| e.to_string())?;
+                source: TrackStatusSource::User,
+                want_to_watch: want_to_watch_override,
+                planned_priority: Some(planned_priority_override),
+                tier: None,
+                episodes,
+                last_watched,
+            },
+            &now,
+        )?;
+        {
+            let mut undo = self.manual_undo.lock().map_err(|e| e.to_string())?;
+            undo.remove(&media_id);
+            if outcome.can_undo {
+                if let Some(snap) = snapshot {
+                    undo.insert(media_id, snap);
+                }
+            }
         }
-
+        let next_priority: Option<String> = conn
+            .query_row(
+                "SELECT planned_priority FROM media_items WHERE id = ?1",
+                params![media_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .flatten();
         if next_priority.as_deref() == Some("up_next") {
             let _ = self.maybe_auto_notify_up_next(&conn, media_id);
+        }
+        Ok(outcome)
+    }
+
+    /// "Mark Completed" on the title page: the user-initiated Completed path,
+    /// including TV backfill and Undo support.
+    pub fn complete_title_manually(
+        &self,
+        media_id: i64,
+        want_to_watch_override: Option<bool>,
+        planned_priority_override: Option<&str>,
+        episodes: &[EpisodeSeed],
+    ) -> Result<TrackStatusOutcome, String> {
+        self.set_media_status(
+            media_id,
+            "completed",
+            want_to_watch_override,
+            planned_priority_override,
+            episodes,
+        )
+    }
+
+    /// Undoes the most recent user-initiated Completed that ticked episodes:
+    /// removes exactly the rows that call added and restores the previous
+    /// title fields, file flags and cleared bookmarks.
+    pub fn undo_manual_completion(&self, media_id: i64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let snapshot = {
+            let mut undo = self.manual_undo.lock().map_err(|e| e.to_string())?;
+            undo.remove(&media_id)
+        };
+        let Some(snapshot) = snapshot else {
+            return Ok(());
+        };
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        restore_manual_snapshot(&tx, media_id, &snapshot)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Player completion (plan R5). Ticks the TV episode or movie file only if
+    /// it was not watched before, recomputes only when something was newly
+    /// marked, and always stamps `playback_progress` as finished at 0.
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_playable(
+        &self,
+        media_item_id: i64,
+        season_number: i32,
+        episode_number: i32,
+        episode_title: Option<&str>,
+        runtime: Option<i32>,
+        file_id: Option<i64>,
+        duration_ms: Option<i64>,
+    ) -> Result<PlaybackCompletionOutcome, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let media_type: String = conn
+            .query_row(
+                "SELECT media_type FROM media_items WHERE id = ?1",
+                params![media_item_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let mut newly_watched = false;
+        let mut undo_record: Option<PlaybackUndoRecord> = None;
+
+        if media_type == "tv" {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM watched_episodes
+                     WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3)",
+                    params![media_item_id, season_number, episode_number],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if !exists {
+                conn.execute(
+                    "INSERT INTO watched_episodes (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        media_item_id,
+                        season_number,
+                        episode_number,
+                        episode_title,
+                        runtime,
+                        now
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+                conn.execute(
+                    "UPDATE media_files SET watched = 1, last_watched_at = ?1
+                     WHERE media_item_id = ?2 AND season = ?3 AND episode = ?4",
+                    params![now, media_item_id, season_number, episode_number],
+                )
+                .map_err(|e| e.to_string())?;
+                conn.execute(
+                    "UPDATE media_items SET last_watched_season = ?1, last_watched_episode = ?2 WHERE id = ?3",
+                    params![season_number, episode_number, media_item_id],
+                )
+                .map_err(|e| e.to_string())?;
+                newly_watched = true;
+                undo_record = Some(PlaybackUndoRecord::Episode);
+            }
+            mark_progress_finished(
+                &conn,
+                media_item_id,
+                season_number,
+                episode_number,
+                duration_ms,
+                &now,
+            )?;
+            if newly_watched {
+                self.recompute_media_watch_status(&conn, media_item_id, Some(&now))?;
+            }
+        } else {
+            // Movie: prefer the played file; fall back to the title's first
+            // indexed file. When there is none, mark the title Watched directly.
+            let target_file: Option<(i64, i64, Option<String>)> = if let Some(fid) = file_id {
+                conn.query_row(
+                    "SELECT id, watched, last_watched_at FROM media_files
+                     WHERE id = ?1 AND media_item_id = ?2",
+                    params![fid, media_item_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+            } else {
+                conn.query_row(
+                    "SELECT id, watched, last_watched_at FROM media_files
+                     WHERE media_item_id = ?1 ORDER BY id LIMIT 1",
+                    params![media_item_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+            };
+
+            if let Some((fid, watched_before, last_watched_before)) = target_file {
+                if watched_before == 0 {
+                    conn.execute(
+                        "UPDATE media_files SET watched = 1, last_watched_at = ?1 WHERE id = ?2",
+                        params![now, fid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    newly_watched = true;
+                    undo_record = Some(PlaybackUndoRecord::File {
+                        file_id: fid,
+                        watched_before,
+                        last_watched_before,
+                    });
+                }
+                mark_progress_finished(&conn, media_item_id, 0, 0, duration_ms, &now)?;
+                if newly_watched {
+                    self.recompute_media_watch_status(&conn, media_item_id, Some(&now))?;
+                }
+            } else {
+                let current_status: String = conn
+                    .query_row(
+                        "SELECT track_status FROM media_items WHERE id = ?1",
+                        params![media_item_id],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| e.to_string())?;
+                if current_status != "completed" {
+                    let (_, snapshot) = apply_track_status(
+                        &conn,
+                        media_item_id,
+                        &ApplyStatusOptions {
+                            status: "completed",
+                            source: TrackStatusSource::User,
+                            want_to_watch: Some(false),
+                            planned_priority: Some(None),
+                            tier: None,
+                            episodes: &[],
+                            last_watched: LastWatchedRule::Set(&now),
+                        },
+                        &now,
+                    )?;
+                    newly_watched = true;
+                    undo_record = snapshot.map(|s| PlaybackUndoRecord::Title(Box::new(s)));
+                }
+                mark_progress_finished(&conn, media_item_id, 0, 0, duration_ms, &now)?;
+            }
+        }
+
+        let key = if media_type == "tv" {
+            (media_item_id, season_number, episode_number)
+        } else {
+            (media_item_id, 0, 0)
+        };
+        {
+            let mut undo = self.playback_undo.lock().map_err(|e| e.to_string())?;
+            undo.remove(&key);
+            if newly_watched {
+                if let Some(record) = undo_record {
+                    undo.insert(key, record);
+                }
+            }
+        }
+        Ok(PlaybackCompletionOutcome {
+            newly_watched,
+            can_undo: newly_watched,
+        })
+    }
+
+    /// Undoes one playback completion that was newly watched: removes the
+    /// tick / restores the file flag or completed title snapshot, recomputes
+    /// when needed and turns the finished progress row back into a paused
+    /// bookmark at `position_ms` (plan R5).
+    pub fn undo_playback_completion(
+        &self,
+        media_item_id: i64,
+        season_number: i32,
+        episode_number: i32,
+        position_ms: i64,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let key = (media_item_id, season_number, episode_number);
+        let record = {
+            let mut undo = self.playback_undo.lock().map_err(|e| e.to_string())?;
+            undo.remove(&key)
+        };
+        let Some(record) = record else {
+            return Ok(());
+        };
+        let needs_recompute = !matches!(&record, PlaybackUndoRecord::Title(_));
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        match &record {
+            PlaybackUndoRecord::Episode => {
+                tx.execute(
+                    "DELETE FROM watched_episodes
+                     WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+                    params![media_item_id, season_number, episode_number],
+                )
+                .map_err(|e| e.to_string())?;
+                tx.execute(
+                    "UPDATE media_files SET watched = 0
+                     WHERE media_item_id = ?1 AND season = ?2 AND episode = ?3",
+                    params![media_item_id, season_number, episode_number],
+                )
+                .map_err(|e| e.to_string())?;
+                restore_progress_unfinished(
+                    &tx,
+                    media_item_id,
+                    season_number,
+                    episode_number,
+                    position_ms,
+                    &now,
+                )?;
+            }
+            PlaybackUndoRecord::File {
+                file_id,
+                watched_before,
+                last_watched_before,
+            } => {
+                tx.execute(
+                    "UPDATE media_files SET watched = ?1, last_watched_at = ?2
+                     WHERE id = ?3 AND media_item_id = ?4",
+                    params![watched_before, last_watched_before, file_id, media_item_id],
+                )
+                .map_err(|e| e.to_string())?;
+                restore_progress_unfinished(&tx, media_item_id, 0, 0, position_ms, &now)?;
+            }
+            PlaybackUndoRecord::Title(snapshot) => {
+                restore_manual_snapshot(&tx, media_item_id, snapshot)?;
+                restore_progress_unfinished(&tx, media_item_id, 0, 0, position_ms, &now)?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        if needs_recompute {
+            self.recompute_media_watch_status(&conn, media_item_id, None)?;
         }
         Ok(())
     }
@@ -3662,6 +4709,409 @@ impl Database {
         Ok(())
     }
 
+    // --- Playback progress: resume points (plan §1.8) ---
+
+    /// Stored resume point for one playable plus the position the player should
+    /// start at (`resume_position_ms`, already reduced to 0 when not resumable).
+    pub fn get_playback_state(
+        &self,
+        media_item_id: i64,
+        season_number: i32,
+        episode_number: i32,
+        duration_ms: Option<i64>,
+    ) -> Result<PlaybackState, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let progress = conn
+            .query_row(
+                "SELECT media_item_id, season_number, episode_number, position_ms, duration_ms,
+                        watch_seconds, finished_at, updated_at
+                 FROM playback_progress
+                 WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+                params![media_item_id, season_number, episode_number],
+                |r| {
+                    Ok(PlaybackProgress {
+                        media_item_id: r.get(0)?,
+                        season_number: r.get(1)?,
+                        episode_number: r.get(2)?,
+                        position_ms: r.get(3)?,
+                        duration_ms: r.get(4)?,
+                        watch_seconds: r.get(5)?,
+                        finished_at: r.get(6)?,
+                        updated_at: r.get(7)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let resume_position_ms = resume_position(progress.as_ref(), duration_ms);
+        Ok(PlaybackState {
+            progress,
+            resume_position_ms,
+        })
+    }
+
+    /// Saves one heartbeat for a playable. Creates the row if needed, stores
+    /// the new position, adds `watch_seconds` (played time since the previous
+    /// save; 0 for pause/seek/close saves) to the row's total and clears
+    /// `finished_at`, so the first heartbeat of a rewatch turns a finished row
+    /// back into a paused bookmark (§1.7).
+    pub fn save_playback_progress(
+        &self,
+        media_item_id: i64,
+        season_number: i32,
+        episode_number: i32,
+        position_ms: i64,
+        duration_ms: Option<i64>,
+        watch_seconds: i64,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO playback_progress
+                 (media_item_id, season_number, episode_number, position_ms, duration_ms,
+                  watch_seconds, finished_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7)
+             ON CONFLICT(media_item_id, season_number, episode_number) DO UPDATE SET
+                 position_ms = excluded.position_ms,
+                 duration_ms = COALESCE(excluded.duration_ms, playback_progress.duration_ms),
+                 watch_seconds = playback_progress.watch_seconds + excluded.watch_seconds,
+                 finished_at = NULL,
+                 updated_at = excluded.updated_at",
+            params![
+                media_item_id,
+                season_number,
+                episode_number,
+                position_ms.max(0),
+                duration_ms.filter(|d| *d > 0),
+                watch_seconds.max(0),
+                now
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Removes the resume point and its watch-time row (X on a shelf card,
+    /// "Start over" in the player). Ticks and status are not touched.
+    pub fn clear_playback_state(
+        &self,
+        media_item_id: i64,
+        season_number: i32,
+        episode_number: i32,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM playback_progress
+             WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+            params![media_item_id, season_number, episode_number],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// X on a home-shelf card: clears only that playable's bookmark (the same
+    /// as "Start over" in the player). Ticks and title status are untouched.
+    pub fn dismiss_bookmark(
+        &self,
+        media_item_id: i64,
+        season_number: i32,
+        episode_number: i32,
+    ) -> Result<(), String> {
+        self.clear_playback_state(media_item_id, season_number, episode_number)
+    }
+
+    /// Resumable paused bookmarks of one title, newest activity first. Drives
+    /// episode progress bars and play-button labels on the title page.
+    pub fn list_title_bookmarks(
+        &self,
+        media_item_id: i64,
+    ) -> Result<Vec<PlaybackProgress>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT media_item_id, season_number, episode_number, position_ms, duration_ms,
+                        watch_seconds, finished_at, updated_at
+                 FROM playback_progress
+                 WHERE media_item_id = ?1 AND finished_at IS NULL
+                 ORDER BY updated_at DESC, rowid DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![media_item_id], |r| {
+                Ok(PlaybackProgress {
+                    media_item_id: r.get(0)?,
+                    season_number: r.get(1)?,
+                    episode_number: r.get(2)?,
+                    position_ms: r.get(3)?,
+                    duration_ms: r.get(4)?,
+                    watch_seconds: r.get(5)?,
+                    finished_at: r.get(6)?,
+                    updated_at: r.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            let row = r.map_err(|e| e.to_string())?;
+            if is_resumable_position(row.position_ms, row.duration_ms) {
+                out.push(row);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Paused cards for the home shelf split into `(continue_watching,
+    /// continue_rewatching)` by the title's current status: Completed titles
+    /// go to Continue Rewatching, every other status to Continue Watching
+    /// (plan 1.6). A status change therefore only moves a card between the
+    /// two; it never hides or deletes it. Newest activity first, 12 per
+    /// section. Rows that are finished or not resumable (< 15 s, inside the
+    /// last minute) are not cards.
+    pub fn list_home_shelf_paused(
+        &self,
+    ) -> Result<(Vec<ShelfCard>, Vec<ShelfCard>), String> {
+        const SECTION_LIMIT: usize = 12;
+        struct RawCard {
+            card: ShelfCard,
+            finished: Option<String>,
+            completed: bool,
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut watching: Vec<ShelfCard> = Vec::new();
+        let mut rewatching: Vec<ShelfCard> = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT p.media_item_id, p.season_number, p.episode_number, p.position_ms,
+                            p.duration_ms, p.finished_at, p.updated_at,
+                            mi.media_type, mi.title, mi.year, mi.poster_local_path,
+                            mi.backdrop_local_path, mi.track_status
+                     FROM playback_progress p
+                     JOIN media_items mi ON mi.id = p.media_item_id
+                     ORDER BY p.updated_at DESC, p.rowid DESC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(RawCard {
+                        card: ShelfCard {
+                            media_item_id: r.get(0)?,
+                            season_number: r.get(1)?,
+                            episode_number: r.get(2)?,
+                            position_ms: r.get(3)?,
+                            duration_ms: r.get(4)?,
+                            episode_title: None,
+                            updated_at: r.get(6)?,
+                            media_type: r.get(7)?,
+                            title: r.get(8)?,
+                            year: r.get(9)?,
+                            poster_local_path: r.get(10)?,
+                            backdrop_local_path: r.get(11)?,
+                            file_id: None,
+                            file_path: None,
+                        },
+                        finished: r.get(5)?,
+                        completed: r.get::<_, String>(12)? == "completed",
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let raw = row.map_err(|e| e.to_string())?;
+                if raw.finished.is_some()
+                    || !is_resumable_position(raw.card.position_ms, raw.card.duration_ms)
+                {
+                    continue;
+                }
+                let target = if raw.completed {
+                    &mut rewatching
+                } else {
+                    &mut watching
+                };
+                if target.len() < SECTION_LIMIT {
+                    target.push(raw.card);
+                }
+                if watching.len() >= SECTION_LIMIT && rewatching.len() >= SECTION_LIMIT {
+                    break;
+                }
+            }
+        }
+        for cards in [&mut watching, &mut rewatching] {
+            for card in cards.iter_mut() {
+                let file: Option<(i64, String, Option<String>)> =
+                    if card.media_type == "movie" {
+                        conn.query_row(
+                            "SELECT id, file_path, episode_title FROM media_files
+                             WHERE media_item_id = ?1
+                             ORDER BY id LIMIT 1",
+                            params![card.media_item_id],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                        )
+                        .optional()
+                        .map_err(|e| e.to_string())?
+                    } else {
+                        conn.query_row(
+                            "SELECT id, file_path, episode_title FROM media_files
+                             WHERE media_item_id = ?1 AND season = ?2 AND episode = ?3
+                             ORDER BY id LIMIT 1",
+                            params![
+                                card.media_item_id,
+                                card.season_number,
+                                card.episode_number
+                            ],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                        )
+                        .optional()
+                        .map_err(|e| e.to_string())?
+                    };
+                if let Some((id, path, ep_title)) = file {
+                    card.file_id = Some(id);
+                    card.file_path = Some(path);
+                    if card.media_type == "tv" {
+                        card.episode_title = ep_title;
+                    }
+                }
+            }
+        }
+        Ok((watching, rewatching))
+    }
+
+    /// Active TV shows that may get a Next Episode card (plan 1.4 / 1.6):
+    /// status Active (`in_progress`), a TMDB id for the episode list, and no
+    /// paused bookmark. Newest activity first.
+    pub fn list_next_episode_shows(&self) -> Result<Vec<ShelfShow>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut paused_ids = std::collections::HashSet::new();
+        {
+            let mut pstmt = conn
+                .prepare_cached(
+                    "SELECT media_item_id, position_ms, duration_ms, finished_at
+                     FROM playback_progress",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = pstmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, Option<i64>>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for r in rows {
+                let (id, position_ms, duration_ms, finished_at) =
+                    r.map_err(|e| e.to_string())?;
+                if finished_at.is_none() && is_resumable_position(position_ms, duration_ms) {
+                    paused_ids.insert(id);
+                }
+            }
+        }
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT id, tmdb_id, title, year, poster_local_path, backdrop_local_path,
+                        COALESCE(last_watched_at, updated_at, '')
+                 FROM media_items
+                 WHERE media_type = 'tv' AND track_status = 'in_progress'
+                   AND tmdb_id IS NOT NULL
+                 ORDER BY COALESCE(last_watched_at, updated_at, '') DESC, id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(ShelfShow {
+                    media_item_id: r.get(0)?,
+                    tmdb_id: r.get(1)?,
+                    title: r.get(2)?,
+                    year: r.get(3)?,
+                    poster_local_path: r.get(4)?,
+                    backdrop_local_path: r.get(5)?,
+                    activity_at: r.get(6)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            let show = r.map_err(|e| e.to_string())?;
+            if !paused_ids.contains(&show.media_item_id) {
+                out.push(show);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Eligibility half of `get_show_next_episode` (plan 1.4 / B6): the same
+    /// rules as the shelf's Next Episode section — Active TV show with a TMDB
+    /// id and no paused bookmark. `None` for anything else (Completed, On
+    /// Hold, Dropped, Planned/Untracked, movies, shows without TMDB id, shows
+    /// with a resumable paused bookmark).
+    pub fn next_episode_show(&self, media_item_id: i64) -> Result<Option<ShelfShow>, String> {
+        Ok(self
+            .list_next_episode_shows()?
+            .into_iter()
+            .find(|s| s.media_item_id == media_item_id))
+    }
+
+    /// Builds the Next Episode card for one show from its TMDB episode list
+    /// (plan 1.4: anchor = latest ticked episode, next unticked after it, gap
+    /// fallback, none when everything is ticked). The local file is attached
+    /// when the episode is on disk.
+    pub fn next_episode_for_show(
+        &self,
+        show: &ShelfShow,
+        seeds: &[EpisodeSeed],
+    ) -> Result<Option<NextEpisodeCard>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let watched: Vec<(i32, i32, String)> = {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT season_number, episode_number, watched_at
+                     FROM watched_episodes WHERE media_item_id = ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![show.media_item_id], |r| {
+                    Ok((r.get::<_, i32>(0)?, r.get::<_, i32>(1)?, r.get::<_, String>(2)?))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(|e| e.to_string())?);
+            }
+            out
+        };
+        let Some(next) = pick_next_episode(seeds, &watched) else {
+            return Ok(None);
+        };
+        let file: Option<(i64, String)> = conn
+            .query_row(
+                "SELECT id, file_path FROM media_files
+                 WHERE media_item_id = ?1 AND season = ?2 AND episode = ?3
+                 ORDER BY id LIMIT 1",
+                params![
+                    show.media_item_id,
+                    next.season_number,
+                    next.episode_number
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        Ok(Some(NextEpisodeCard {
+            media_item_id: show.media_item_id,
+            media_type: "tv".to_string(),
+            title: show.title.clone(),
+            year: show.year,
+            poster_local_path: show.poster_local_path.clone(),
+            backdrop_local_path: show.backdrop_local_path.clone(),
+            season_number: next.season_number,
+            episode_number: next.episode_number,
+            episode_title: next.episode_title,
+            runtime: next.runtime,
+            file_id: file.as_ref().map(|(id, _)| *id),
+            file_path: file.map(|(_, path)| path),
+        }))
+    }
+
     pub fn get_watched_episodes(&self, media_item_id: i64) -> Result<Vec<WatchedEpisode>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
@@ -3692,7 +5142,12 @@ impl Database {
         Ok(out)
     }
 
-    pub fn toggle_episode_watched(
+    /// Ticks one episode watched (plan B2). Idempotent: when the episode is
+    /// already ticked nothing changes — in particular `watched_at` is not
+    /// moved and no bookmark is touched — and `false` is returned. `true` means
+    /// the episode was newly added; that also clears the episode's own
+    /// bookmark (plan §1.2.1) and recomputes the show's status.
+    pub fn mark_episode_watched(
         &self,
         media_item_id: i64,
         season_number: i32,
@@ -3708,52 +5163,62 @@ impl Database {
                 |r| r.get(0),
             )
             .map_err(|e| e.to_string())?;
-
-        let now = Utc::now().to_rfc3339();
-        let next_watched = !exists;
-
-        if next_watched {
-            conn.execute(
-                "INSERT INTO watched_episodes (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(media_item_id, season_number, episode_number) DO UPDATE SET
-                    watched_at = excluded.watched_at,
-                    episode_title = COALESCE(excluded.episode_title, watched_episodes.episode_title),
-                    runtime = COALESCE(excluded.runtime, watched_episodes.runtime)",
-                params![media_item_id, season_number, episode_number, episode_title, runtime, now],
-            )
-            .map_err(|e| e.to_string())?;
-            conn.execute(
-                "UPDATE media_files SET watched = 1, last_watched_at = ?1
-                 WHERE media_item_id = ?2 AND season = ?3 AND episode = ?4",
-                params![now, media_item_id, season_number, episode_number],
-            )
-            .map_err(|e| e.to_string())?;
-            conn.execute(
-                "UPDATE media_items SET last_watched_season = ?1, last_watched_episode = ?2 WHERE id = ?3",
-                params![season_number, episode_number, media_item_id],
-            )
-            .map_err(|e| e.to_string())?;
-        } else {
-            conn.execute(
-                "DELETE FROM watched_episodes WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
-                params![media_item_id, season_number, episode_number],
-            )
-            .map_err(|e| e.to_string())?;
-            conn.execute(
-                "UPDATE media_files SET watched = 0
-                 WHERE media_item_id = ?1 AND season = ?2 AND episode = ?3",
-                params![media_item_id, season_number, episode_number],
-            )
-            .map_err(|e| e.to_string())?;
+        if exists {
+            return Ok(false);
         }
 
-        self.recompute_media_watch_status(
-            &conn,
-            media_item_id,
-            if next_watched { Some(&now) } else { None },
-        )?;
-        Ok(next_watched)
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO watched_episodes (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![media_item_id, season_number, episode_number, episode_title, runtime, now],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE media_files SET watched = 1, last_watched_at = ?1
+             WHERE media_item_id = ?2 AND season = ?3 AND episode = ?4",
+            params![now, media_item_id, season_number, episode_number],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE media_items SET last_watched_season = ?1, last_watched_episode = ?2 WHERE id = ?3",
+            params![season_number, episode_number, media_item_id],
+        )
+        .map_err(|e| e.to_string())?;
+        // Ticking a playable clears its own bookmark (plan §1.2.1).
+        conn.execute(
+            "DELETE FROM playback_progress
+             WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+            params![media_item_id, season_number, episode_number],
+        )
+        .map_err(|e| e.to_string())?;
+
+        self.recompute_media_watch_status(&conn, media_item_id, Some(&now))?;
+        Ok(true)
+    }
+
+    /// Removes the watched tick of one episode (idempotent). Bookmarks are left
+    /// alone; the show's status is recomputed without a new `watched_at`.
+    pub fn unmark_episode_watched(
+        &self,
+        media_item_id: i64,
+        season_number: i32,
+        episode_number: i32,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM watched_episodes WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+            params![media_item_id, season_number, episode_number],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE media_files SET watched = 0
+             WHERE media_item_id = ?1 AND season = ?2 AND episode = ?3",
+            params![media_item_id, season_number, episode_number],
+        )
+        .map_err(|e| e.to_string())?;
+        self.recompute_media_watch_status(&conn, media_item_id, None)?;
+        Ok(())
     }
 
     pub fn mark_season_watched(
@@ -3767,29 +5232,45 @@ impl Database {
         let now = Utc::now().to_rfc3339();
         let tx = conn.transaction().map_err(|e| e.to_string())?;
 
+        let mut inserted_any = false;
         if watched {
             let mut max_ep = 0i32;
             for ep in episodes {
                 if ep.episode_number > max_ep {
                     max_ep = ep.episode_number;
                 }
-                tx.execute(
-                    "INSERT INTO watched_episodes (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                     ON CONFLICT(media_item_id, season_number, episode_number) DO UPDATE SET
-                        watched_at = excluded.watched_at,
-                        episode_title = COALESCE(excluded.episode_title, watched_episodes.episode_title),
-                        runtime = COALESCE(excluded.runtime, watched_episodes.runtime)",
-                    params![
-                        media_item_id,
-                        season_number,
-                        ep.episode_number,
-                        ep.episode_title,
-                        ep.runtime,
-                        now
-                    ],
-                )
-                .map_err(|e| e.to_string())?;
+                let exists: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM watched_episodes
+                         WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3)",
+                        params![media_item_id, season_number, ep.episode_number],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| e.to_string())?;
+                if !exists {
+                    tx.execute(
+                        "INSERT INTO watched_episodes (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![
+                            media_item_id,
+                            season_number,
+                            ep.episode_number,
+                            ep.episode_title,
+                            ep.runtime,
+                            now
+                        ],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    // Each newly ticked playable clears its own bookmark;
+                    // bookmarks on already-ticked episodes are left alone.
+                    tx.execute(
+                        "DELETE FROM playback_progress
+                         WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+                        params![media_item_id, season_number, ep.episode_number],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    inserted_any = true;
+                }
                 tx.execute(
                     "UPDATE media_files SET watched = 1, last_watched_at = ?1
                      WHERE media_item_id = ?2 AND season = ?3 AND episode = ?4",
@@ -3818,7 +5299,14 @@ impl Database {
         }
 
         tx.commit().map_err(|e| e.to_string())?;
-        self.recompute_media_watch_status(&conn, media_item_id, if watched { Some(&now) } else { None })
+        if watched {
+            if inserted_any {
+                self.recompute_media_watch_status(&conn, media_item_id, Some(&now))?;
+            }
+            Ok(())
+        } else {
+            self.recompute_media_watch_status(&conn, media_item_id, None)
+        }
     }
 
     pub fn clear_media_tracking(&self, media_id: i64) -> Result<(), String> {
@@ -3935,7 +5423,15 @@ impl Database {
         })
     }
 
-    pub fn save_entry(&self, input: &SaveEntryInput) -> Result<i64, String> {
+    /// Saves a diary entry and applies its status to the title through the
+    /// shared status helper. `episodes` is the show's TMDB episode list (used
+    /// only when the entry completes a TV show). An entry with no status (or
+    /// status `none`) leaves status, ticks, files and bookmarks untouched.
+    pub fn save_entry(
+        &self,
+        input: &SaveEntryInput,
+        episodes: &[EpisodeSeed],
+    ) -> Result<SaveEntryResult, String> {
         if let Some(ref b) = input.body {
             if b.len() > 20_000 {
                 return Err("Entry body too long (max 20,000 chars).".to_string());
@@ -4032,55 +5528,80 @@ impl Database {
         };
 
         // Sync entry → media_items (Musubi rule: rating with no status implies completed)
-        let (prev_status, prev_want, prev_completed): (String, i64, Option<String>) = conn
+        // Sync entry -> media_items (Musubi rule: a rating/tier with no status
+        // implies Completed for an Untracked title). Every change of status
+        // goes through the shared helper; a plain log (no status, or "none")
+        // changes nothing about the title's status, ticks, files or bookmarks.
+        let (prev_status, prev_want): (String, i64) = conn
             .query_row(
-                "SELECT track_status, want_to_watch, completed_at FROM media_items WHERE id = ?1",
+                "SELECT track_status, want_to_watch FROM media_items WHERE id = ?1",
                 params![input.media_item_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(|e| e.to_string())?;
 
-        let mut effective_status = status.unwrap_or("none");
-        if tier.is_some() && effective_status == "none" && prev_status == "none" {
-            effective_status = "completed";
-        }
-        let next_status = if effective_status != "none" {
-            effective_status
+        let requested_status = status.filter(|s| *s != "none");
+        let implies_completed = requested_status.is_none() && tier.is_some() && prev_status == "none";
+        let target_status = requested_status.or(if implies_completed {
+            Some("completed")
         } else {
-            prev_status.as_str()
-        };
-        let next_want = if next_status == "completed" {
-            false
+            None
+        });
+
+        let outcome = if let Some(target_status) = target_status {
+            let next_want = if target_status == "completed" {
+                false
+            } else {
+                prev_want != 0
+            };
+            let last_watched = match target_status {
+                "in_progress" | "completed" => LastWatchedRule::Set(&now),
+                "none" | "planned" => LastWatchedRule::Clear,
+                _ => LastWatchedRule::Keep,
+            };
+            let (outcome, snapshot) = apply_track_status(
+                &conn,
+                input.media_item_id,
+                &ApplyStatusOptions {
+                    status: target_status,
+                    source: TrackStatusSource::User,
+                    want_to_watch: Some(next_want),
+                    planned_priority: None,
+                    tier,
+                    episodes: if target_status == "completed" { episodes } else { &[] },
+                    last_watched,
+                },
+                &now,
+            )?;
+            {
+                let mut undo = self.manual_undo.lock().map_err(|e| e.to_string())?;
+                undo.remove(&input.media_item_id);
+                if outcome.can_undo {
+                    if let Some(snap) = snapshot {
+                        undo.insert(input.media_item_id, snap);
+                    }
+                }
+            }
+            outcome
         } else {
-            prev_want != 0
+            if tier.is_some() {
+                conn.execute(
+                    "UPDATE media_items
+                     SET tier = COALESCE(?1, tier), updated_at = ?2, sync_dirty = 1
+                     WHERE id = ?3",
+                    params![tier, now, input.media_item_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            TrackStatusOutcome {
+                previous_status: prev_status.clone(),
+                status: prev_status,
+                added_episodes: Vec::new(),
+                can_undo: false,
+            }
         };
-        let next_comp = next_completed_at(&prev_status, next_status, prev_completed.as_deref(), &now);
-        let legacy_status = tracker_to_legacy_status(next_status, next_want);
 
-        conn.execute(
-            "UPDATE media_items
-             SET track_status = ?1,
-                 watch_status = ?2,
-                 want_to_watch = ?3,
-                 tier = COALESCE(?4, tier),
-                 completed_at = ?5,
-                 last_watched_at = CASE WHEN ?1 IN ('in_progress', 'completed') THEN ?6 ELSE last_watched_at END,
-                 updated_at = ?6,
-                 sync_dirty = 1
-             WHERE id = ?7",
-            params![
-                next_status,
-                legacy_status,
-                if next_want { 1 } else { 0 },
-                tier,
-                next_comp,
-                now,
-                input.media_item_id
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-
-        Ok(entry_id)
+        Ok(SaveEntryResult { entry_id, outcome })
     }
 
     pub fn delete_entry(&self, entry_id: i64) -> Result<(), String> {
@@ -4546,6 +6067,15 @@ impl Database {
                 )
                 .map_err(|e| e.to_string())?;
             inserted += changed;
+            if changed > 0 {
+                // A newly ticked playable clears its own bookmark.
+                tx.execute(
+                    "DELETE FROM playback_progress
+                     WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3",
+                    params![media_item_id, ep.season_number, ep.episode_number],
+                )
+                .map_err(|e| e.to_string())?;
+            }
             tx.execute(
                 "UPDATE media_files SET watched = 1, last_watched_at = ?1
                  WHERE media_item_id = ?2 AND season = ?3 AND episode = ?4",
@@ -5715,5 +7245,1907 @@ impl Database {
             activity,
             available_years,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn progress(position_ms: i64, duration_ms: Option<i64>, finished: bool) -> PlaybackProgress {
+        PlaybackProgress {
+            media_item_id: 1,
+            season_number: 0,
+            episode_number: 0,
+            position_ms,
+            duration_ms,
+            watch_seconds: 0,
+            finished_at: finished.then(|| "2026-01-01T00:00:00Z".to_string()),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn resume_position_rules() {
+        // No row -> start from the beginning.
+        assert_eq!(resume_position(None, Some(7_200_000)), 0);
+        // Below 15 s -> start from the beginning; 15 s exactly resumes.
+        assert_eq!(
+            resume_position(Some(&progress(14_999, Some(7_200_000), false)), None),
+            0
+        );
+        assert_eq!(
+            resume_position(Some(&progress(15_000, Some(7_200_000), false)), None),
+            15_000
+        );
+        // Saved position is returned while outside the last 60 s.
+        assert_eq!(
+            resume_position(Some(&progress(600_000, Some(7_200_000), false)), Some(7_200_000)),
+            600_000
+        );
+        // Inside the last 60 s -> start from the beginning; exactly 60 s left resumes.
+        assert_eq!(
+            resume_position(Some(&progress(7_140_001, Some(7_200_000), false)), None),
+            0
+        );
+        assert_eq!(
+            resume_position(Some(&progress(7_140_000, Some(7_200_000), false)), None),
+            7_140_000
+        );
+        // Finished row -> start from the beginning.
+        assert_eq!(
+            resume_position(Some(&progress(600_000, Some(7_200_000), true)), None),
+            0
+        );
+        // A known duration passed in wins over the duration saved on the row.
+        assert_eq!(
+            resume_position(Some(&progress(600_000, Some(7_200_000), false)), Some(610_000)),
+            0
+        );
+        // No duration anywhere -> the saved position is used.
+        assert_eq!(
+            resume_position(Some(&progress(600_000, None, false)), None),
+            600_000
+        );
+    }
+
+    #[test]
+    fn completion_rules() {
+        let hour = Some(3_600_000.0);
+        // The last minute of the duration completes; just before does not.
+        assert!(!is_completion(3_539_999.0, hour, false));
+        assert!(is_completion(3_540_000.0, hour, false));
+        // 90 % is still mid-playback: with ten minutes left nothing is marked.
+        assert!(!is_completion(3_240_000.0, hour, false));
+        // EOF completes even when the position never reached the tail.
+        assert!(is_completion(10_000.0, hour, true));
+        // Duration must be known and at least 60 s.
+        assert!(!is_completion(3_600_000.0, None, true));
+        assert!(!is_completion(59_000.0, Some(59_000.0), true));
+        assert!(!is_completion(59_999.0, Some(59_999.0), false));
+        assert!(is_completion(60_000.0, Some(60_000.0), true));
+        // Very short playables use the last 10 % instead of a full minute.
+        assert!(!is_completion(53_999.0, Some(60_000.0), false));
+        assert!(is_completion(54_000.0, Some(60_000.0), false));
+    }
+
+    #[test]
+    fn completion_tracker_reports_only_once_per_session() {
+        let mut tracker = CompletionTracker::default();
+        assert!(!tracker.observe(1_000.0, Some(60_000.0), false));
+        assert!(!tracker.completed());
+        assert!(tracker.observe(55_000.0, Some(60_000.0), false));
+        assert!(tracker.completed());
+        // Further observations in the same session never report again.
+        assert!(!tracker.observe(56_000.0, Some(60_000.0), false));
+        assert!(!tracker.observe(60_000.0, Some(60_000.0), true));
+    }
+
+    fn memory_db() -> Database {
+        let conn = Connection::open_in_memory().expect("open in-memory db");
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE media_items (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 media_type TEXT NOT NULL,
+                 title TEXT NOT NULL,
+                 added_at TEXT NOT NULL
+             );
+             INSERT INTO media_items (media_type, title, added_at)
+             VALUES ('movie', 'Test Movie', '2026-01-01T00:00:00Z');",
+        )
+        .expect("base schema");
+        conn.execute_batch(PLAYBACK_PROGRESS_SQL)
+            .expect("playback schema");
+        let (manual_undo, playback_undo) = new_undo_maps();
+        Database {
+            conn: Mutex::new(conn),
+            shared_keys_path: None,
+            manual_undo,
+            playback_undo,
+        }
+    }
+
+    #[test]
+    fn playback_progress_round_trips_and_accumulates_watch_time() {
+        let db = memory_db();
+        let empty = db.get_playback_state(1, 0, 0, None).unwrap();
+        assert!(empty.progress.is_none());
+        assert_eq!(empty.resume_position_ms, 0);
+
+        db.save_playback_progress(1, 0, 0, 600_000, Some(7_200_000), 5)
+            .unwrap();
+        let state = db.get_playback_state(1, 0, 0, None).unwrap();
+        let row = state.progress.expect("row saved");
+        assert_eq!(row.media_item_id, 1);
+        assert_eq!(row.position_ms, 600_000);
+        assert_eq!(row.duration_ms, Some(7_200_000));
+        assert_eq!(row.watch_seconds, 5);
+        assert_eq!(row.finished_at, None);
+        assert_eq!(state.resume_position_ms, 600_000);
+
+        // Upsert keeps one row, replaces the position, keeps the duration when
+        // none is sent and adds the played seconds.
+        db.save_playback_progress(1, 0, 0, 605_000, None, 5).unwrap();
+        let state = db.get_playback_state(1, 0, 0, None).unwrap();
+        let row = state.progress.unwrap();
+        assert_eq!(row.position_ms, 605_000);
+        assert_eq!(row.duration_ms, Some(7_200_000));
+        assert_eq!(row.watch_seconds, 10);
+        assert_eq!(state.resume_position_ms, 605_000);
+
+        // Episode rows are keyed separately from the movie row.
+        db.save_playback_progress(1, 1, 2, 300_000, Some(2_700_000), 5)
+            .unwrap();
+        assert_eq!(
+            db.get_playback_state(1, 1, 2, None)
+                .unwrap()
+                .progress
+                .unwrap()
+                .position_ms,
+            300_000
+        );
+        assert_eq!(
+            db.get_playback_state(1, 0, 0, None)
+                .unwrap()
+                .progress
+                .unwrap()
+                .position_ms,
+            605_000
+        );
+
+        // Clearing removes only that playable's bookmark.
+        db.clear_playback_state(1, 0, 0).unwrap();
+        let cleared = db.get_playback_state(1, 0, 0, None).unwrap();
+        assert!(cleared.progress.is_none());
+        assert_eq!(cleared.resume_position_ms, 0);
+        assert!(db.get_playback_state(1, 1, 2, None).unwrap().progress.is_some());
+    }
+
+    #[test]
+    fn playback_progress_heartbeat_clears_finished_and_finished_rows_do_not_resume() {
+        let db = memory_db();
+        db.save_playback_progress(1, 0, 0, 7_100_000, Some(7_200_000), 5)
+            .unwrap();
+        // A finished row (complete_playable arrives in B3).
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "UPDATE playback_progress
+                 SET finished_at = '2026-01-02T00:00:00Z', position_ms = 0
+                 WHERE media_item_id = 1",
+                [],
+            )
+            .unwrap();
+        }
+        let finished = db.get_playback_state(1, 0, 0, Some(7_200_000)).unwrap();
+        let row = finished.progress.clone().unwrap();
+        assert!(row.finished_at.is_some());
+        assert_eq!(finished.resume_position_ms, 0);
+
+        // First heartbeat of a rewatch clears finished_at and keeps the watch
+        // total growing; a 5 s position is below the resume threshold.
+        db.save_playback_progress(1, 0, 0, 5_000, Some(7_200_000), 5)
+            .unwrap();
+        let rewatch = db.get_playback_state(1, 0, 0, Some(7_200_000)).unwrap();
+        let row = rewatch.progress.unwrap();
+        assert_eq!(row.finished_at, None);
+        assert_eq!(row.position_ms, 5_000);
+        assert_eq!(row.watch_seconds, 10);
+        assert_eq!(rewatch.resume_position_ms, 0);
+    }
+
+    #[test]
+    fn playback_progress_schema_is_added_to_an_existing_database() {
+        let unique = format!(
+            "watchflow-playback-schema-{}-{}.db",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        );
+        let path = std::env::temp_dir().join(&unique);
+        {
+            // Existing database from before the player existed.
+            let db = Database::init(path.clone()).unwrap();
+            db.conn
+                .lock()
+                .unwrap()
+                .execute_batch("DROP TABLE playback_progress")
+                .unwrap();
+        }
+        {
+            // Reopening adds the table and index again without touching data.
+            let db = Database::init(path.clone()).unwrap();
+            db.conn
+                .lock()
+                .unwrap()
+                .execute(
+                    "INSERT INTO media_items (media_type, title, added_at)
+                     VALUES ('movie', 'Old DB Movie', '2026-01-01T00:00:00Z')",
+                    [],
+                )
+                .unwrap();
+            let state = db.get_playback_state(1, 0, 0, None).unwrap();
+            assert!(state.progress.is_none());
+            db.save_playback_progress(1, 0, 0, 120_000, Some(3_600_000), 5)
+                .unwrap();
+            assert_eq!(
+                db.get_playback_state(1, 0, 0, None)
+                    .unwrap()
+                    .resume_position_ms,
+                120_000
+            );
+            let conn = db.conn.lock().unwrap();
+            let table: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master
+                     WHERE type = 'table' AND name = 'playback_progress'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(table, 1);
+            let index: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master
+                     WHERE type = 'index' AND name = 'idx_playback_progress_updated'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(index, 1);
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+        }
+    }
+
+    fn temp_db_path(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "watchflow-test-{}-{}-{}.db",
+            tag,
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ))
+    }
+
+    fn remove_db_files(path: &std::path::Path) {
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+        }
+    }
+
+    fn test_show_db(tag: &str) -> (Database, std::path::PathBuf) {
+        let path = temp_db_path(tag);
+        let db = Database::init(path.clone()).unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO media_items (media_type, title, added_at)
+                 VALUES ('tv', 'Test Show', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            conn.execute_batch(
+                "INSERT INTO media_files (media_item_id, file_path, file_name, season, episode, added_at)
+                 VALUES (1, 'C:/shows/s01e01.mkv', 's01e01.mkv', 1, 1, '2026-01-01T00:00:00Z'),
+                        (1, 'C:/shows/s01e02.mkv', 's01e02.mkv', 1, 2, '2026-01-01T00:00:00Z');",
+            )
+            .unwrap();
+        }
+        (db, path)
+    }
+
+    fn query_i64(db: &Database, sql: &str) -> i64 {
+        db.conn
+            .lock()
+            .unwrap()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn query_string(db: &Database, sql: &str) -> String {
+        db.conn
+            .lock()
+            .unwrap()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn mark_episode_watched_is_idempotent_and_clears_only_its_bookmark() {
+        let (db, path) = test_show_db("mark");
+        // Paused episode 1 (next to watch) and paused episode 2.
+        db.save_playback_progress(1, 1, 1, 300_000, Some(2_520_000), 5)
+            .unwrap();
+        db.save_playback_progress(1, 1, 2, 400_000, Some(2_520_000), 5)
+            .unwrap();
+
+        assert!(db
+            .mark_episode_watched(1, 1, 1, Some("Pilot"), Some(42))
+            .unwrap());
+        let watched = db.get_watched_episodes(1).unwrap();
+        assert_eq!(watched.len(), 1);
+        assert_eq!(
+            (watched[0].season_number, watched[0].episode_number),
+            (1, 1)
+        );
+        assert_eq!(watched[0].episode_title.as_deref(), Some("Pilot"));
+        assert_eq!(watched[0].runtime, Some(42));
+        let first_watched_at = watched[0].watched_at.clone();
+
+        // Episode 1's bookmark is cleared; episode 2's stays.
+        assert!(db
+            .get_playback_state(1, 1, 1, None)
+            .unwrap()
+            .progress
+            .is_none());
+        assert!(db
+            .get_playback_state(1, 1, 2, None)
+            .unwrap()
+            .progress
+            .is_some());
+
+        assert_eq!(
+            query_i64(&db, "SELECT watched FROM media_files WHERE id = 1"),
+            1
+        );
+        assert_eq!(
+            query_i64(&db, "SELECT watched FROM media_files WHERE id = 2"),
+            0
+        );
+        assert_eq!(
+            query_i64(
+                &db,
+                "SELECT last_watched_season FROM media_items WHERE id = 1"
+            ),
+            1
+        );
+        assert_eq!(
+            query_i64(
+                &db,
+                "SELECT last_watched_episode FROM media_items WHERE id = 1"
+            ),
+            1
+        );
+        assert_eq!(
+            query_string(&db, "SELECT track_status FROM media_items WHERE id = 1"),
+            "in_progress"
+        );
+
+        // A paused rewatch on the already-ticked episode, then tick again: the
+        // second call is a no-op (newly_watched = false, watched_at unchanged,
+        // the paused rewatch bookmark is not cleared).
+        db.save_playback_progress(1, 1, 1, 120_000, Some(2_520_000), 5)
+            .unwrap();
+        assert!(!db
+            .mark_episode_watched(1, 1, 1, Some("Pilot again"), Some(50))
+            .unwrap());
+        let watched = db.get_watched_episodes(1).unwrap();
+        assert_eq!(watched.len(), 1);
+        assert_eq!(watched[0].watched_at, first_watched_at);
+        assert_eq!(watched[0].episode_title.as_deref(), Some("Pilot"));
+        assert_eq!(watched[0].runtime, Some(42));
+        assert!(db
+            .get_playback_state(1, 1, 1, None)
+            .unwrap()
+            .progress
+            .is_some());
+
+        // Ticking the last remaining episode completes the show; its bookmark
+        // is cleared as well.
+        assert!(db
+            .mark_episode_watched(1, 1, 2, Some("Second"), Some(44))
+            .unwrap());
+        assert_eq!(
+            query_string(&db, "SELECT track_status FROM media_items WHERE id = 1"),
+            "completed"
+        );
+        assert!(db
+            .get_playback_state(1, 1, 2, None)
+            .unwrap()
+            .progress
+            .is_none());
+
+        // Unmark removes the tick, clears media_files.watched and recomputes
+        // (Completed -> Active); bookmarks are left alone.
+        db.unmark_episode_watched(1, 1, 2).unwrap();
+        let watched = db.get_watched_episodes(1).unwrap();
+        assert_eq!(watched.len(), 1);
+        assert_eq!(
+            (watched[0].season_number, watched[0].episode_number),
+            (1, 1)
+        );
+        assert_eq!(
+            query_string(&db, "SELECT track_status FROM media_items WHERE id = 1"),
+            "in_progress"
+        );
+        assert_eq!(
+            query_i64(&db, "SELECT watched FROM media_files WHERE id = 2"),
+            0
+        );
+        assert!(db
+            .get_playback_state(1, 1, 1, None)
+            .unwrap()
+            .progress
+            .is_some());
+
+        // Unmarking something that is not ticked is a harmless no-op, and the
+        // bookmark on the unticked episode survives.
+        db.unmark_episode_watched(1, 1, 2).unwrap();
+        db.unmark_episode_watched(1, 1, 1).unwrap();
+        assert!(db.get_watched_episodes(1).unwrap().is_empty());
+        assert_eq!(
+            query_string(&db, "SELECT track_status FROM media_items WHERE id = 1"),
+            "none"
+        );
+        assert_eq!(
+            query_i64(&db, "SELECT watched FROM media_files WHERE id = 1"),
+            0
+        );
+        assert!(db
+            .get_playback_state(1, 1, 1, None)
+            .unwrap()
+            .progress
+            .is_some());
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    // --- B3: status transitions, backfill, clear and undo (plan §1.2.1) ---
+
+    fn seed(season: i32, episode: i32, title: &str, runtime: i32) -> EpisodeSeed {
+        EpisodeSeed {
+            season_number: season,
+            episode_number: episode,
+            episode_title: Some(title.to_string()),
+            runtime: Some(runtime),
+        }
+    }
+
+    fn ep_ref(episode: i32, title: &str, runtime: i32) -> EpisodeRefInput {
+        EpisodeRefInput {
+            episode_number: episode,
+            episode_title: Some(title.to_string()),
+            runtime: Some(runtime),
+        }
+    }
+
+    fn show_seeds() -> Vec<EpisodeSeed> {
+        vec![
+            seed(1, 1, "One", 40),
+            seed(1, 2, "Two", 42),
+            seed(1, 3, "Three", 44),
+            seed(2, 1, "Four", 45),
+        ]
+    }
+
+    fn watched_pairs(db: &Database, media_id: i64) -> Vec<(i32, i32)> {
+        let mut v: Vec<(i32, i32)> = db
+            .get_watched_episodes(media_id)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.season_number, e.episode_number))
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn bookmark(db: &Database, media_id: i64, season: i32, episode: i32) -> Option<PlaybackProgress> {
+        db.get_playback_state(media_id, season, episode, None)
+            .unwrap()
+            .progress
+    }
+
+    /// (track_status, want_to_watch, planned_priority, completed_at,
+    ///  last_watched_at, last_watched_season, last_watched_episode, tier)
+    #[allow(clippy::type_complexity)]
+    fn item_row(
+        db: &Database,
+        media_id: i64,
+    ) -> (
+        String,
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<i32>,
+        Option<i32>,
+        Option<String>,
+    ) {
+        db.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT track_status, want_to_watch, planned_priority, completed_at,
+                        last_watched_at, last_watched_season, last_watched_episode, tier
+                 FROM media_items WHERE id = ?1",
+                params![media_id],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                    ))
+                },
+            )
+            .unwrap()
+    }
+
+    /// (id, watched, last_watched_at) for each file of a title, ordered by id.
+    fn file_rows(db: &Database, media_id: i64) -> Vec<(i64, i64, Option<String>)> {
+        let conn = db.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, watched, last_watched_at FROM media_files
+                 WHERE media_item_id = ?1 ORDER BY id",
+            )
+            .unwrap();
+        let rows = stmt
+            .query_map(params![media_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        rows
+    }
+
+    fn test_movie_db(tag: &str) -> (Database, std::path::PathBuf) {
+        let path = temp_db_path(tag);
+        let db = Database::init(path.clone()).unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO media_items (media_type, title, added_at)
+                 VALUES ('movie', 'Test Movie', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO media_files (media_item_id, file_path, file_name, added_at)
+                 VALUES (1, 'C:/movies/movie.mp4', 'movie.mp4', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+        }
+        (db, path)
+    }
+
+    fn entry_input(status: Option<&str>, tier: Option<&str>, body: Option<&str>) -> SaveEntryInput {
+        SaveEntryInput {
+            entry_id: None,
+            media_item_id: 1,
+            status: status.map(str::to_string),
+            logged_date: Some("2026-12-22".to_string()),
+            date_precision: None,
+            is_rewatch: None,
+            tier: tier.map(str::to_string),
+            body: body.map(str::to_string),
+            is_review: None,
+            has_spoilers: None,
+        }
+    }
+
+    #[test]
+    fn user_completed_backfills_tv_episodes_and_undo_restores_previous_state() {
+        let (db, path) = test_show_db("b3_backfill");
+        let seeds = show_seeds();
+
+        // S1E1 already ticked (Active), with a paused rewatch on S1E1 and a
+        // paused first watch on S1E2.
+        assert!(db
+            .mark_episode_watched(1, 1, 1, Some("One"), Some(40))
+            .unwrap());
+        db.save_playback_progress(1, 1, 1, 120_000, Some(2_400_000), 7)
+            .unwrap();
+        db.save_playback_progress(1, 1, 2, 600_000, Some(2_520_000), 12)
+            .unwrap();
+
+        let first_watched_at = db.get_watched_episodes(1).unwrap()[0].watched_at.clone();
+        let item_before = item_row(&db, 1);
+        let files_before = file_rows(&db, 1);
+        let ep1_bookmark_before = bookmark(&db, 1, 1, 1).unwrap();
+        let ep2_bookmark_before = bookmark(&db, 1, 1, 2).unwrap();
+        assert_eq!(item_before.0, "in_progress");
+
+        let outcome = db.complete_title_manually(1, None, None, &seeds).unwrap();
+        assert_eq!(outcome.previous_status, "in_progress");
+        assert_eq!(outcome.status, "completed");
+        assert!(outcome.can_undo);
+        assert_eq!(
+            outcome.added_episodes,
+            vec![
+                AddedEpisode {
+                    season_number: 1,
+                    episode_number: 2,
+                },
+                AddedEpisode {
+                    season_number: 1,
+                    episode_number: 3,
+                },
+                AddedEpisode {
+                    season_number: 2,
+                    episode_number: 1,
+                },
+            ]
+        );
+
+        // Every missing episode is ticked; the existing tick is untouched.
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1), (1, 2), (1, 3), (2, 1)]);
+        let watched = db.get_watched_episodes(1).unwrap();
+        let ep1 = watched
+            .iter()
+            .find(|e| (e.season_number, e.episode_number) == (1, 1))
+            .unwrap();
+        assert_eq!(ep1.watched_at, first_watched_at);
+        assert_eq!(ep1.episode_title.as_deref(), Some("One"));
+        assert_eq!(ep1.runtime, Some(40));
+        let ep2 = watched
+            .iter()
+            .find(|e| (e.season_number, e.episode_number) == (1, 2))
+            .unwrap();
+        assert_eq!(ep2.episode_title.as_deref(), Some("Two"));
+        assert_eq!(ep2.runtime, Some(42));
+
+        // Files become watched; the last watched pair is the highest added one.
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, _)| *w)
+                .collect::<Vec<_>>(),
+            vec![1, 1]
+        );
+        let item_after = item_row(&db, 1);
+        assert_eq!(item_after.0, "completed");
+        assert_eq!(item_after.1, 0); // want_to_watch
+        assert!(item_after.3.is_some()); // completed_at
+        assert_eq!((item_after.5, item_after.6), (Some(2), Some(1)));
+
+        // The just-ticked episode's bookmark is cleared; the rewatch bookmark
+        // on the already-ticked episode stays.
+        assert!(bookmark(&db, 1, 1, 2).is_none());
+        assert_eq!(bookmark(&db, 1, 1, 1).unwrap().position_ms, 120_000);
+
+        // Undo restores the exact previous title row, files, ticks and the
+        // cleared bookmark.
+        db.undo_manual_completion(1).unwrap();
+        assert_eq!(item_row(&db, 1), item_before);
+        assert_eq!(file_rows(&db, 1), files_before);
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
+        let watched = db.get_watched_episodes(1).unwrap();
+        assert_eq!(watched[0].watched_at, first_watched_at);
+        assert_eq!(watched[0].episode_title.as_deref(), Some("One"));
+        let restored = bookmark(&db, 1, 1, 2).unwrap();
+        assert_eq!(restored.position_ms, ep2_bookmark_before.position_ms);
+        assert_eq!(restored.duration_ms, ep2_bookmark_before.duration_ms);
+        assert_eq!(restored.watch_seconds, ep2_bookmark_before.watch_seconds);
+        assert_eq!(restored.finished_at, ep2_bookmark_before.finished_at);
+        let kept = bookmark(&db, 1, 1, 1).unwrap();
+        assert_eq!(kept.position_ms, ep1_bookmark_before.position_ms);
+        assert_eq!(kept.duration_ms, ep1_bookmark_before.duration_ms);
+        assert_eq!(kept.watch_seconds, ep1_bookmark_before.watch_seconds);
+
+        // A second Undo is a harmless no-op.
+        db.undo_manual_completion(1).unwrap();
+        assert_eq!(item_row(&db, 1), item_before);
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn active_on_hold_and_dropped_leave_ticks_files_and_bookmarks_alone() {
+        let (db, path) = test_show_db("b3_unchanged");
+        let seeds = show_seeds();
+        db.mark_episode_watched(1, 1, 1, Some("One"), Some(40))
+            .unwrap();
+        db.save_playback_progress(1, 1, 1, 120_000, Some(2_400_000), 7)
+            .unwrap();
+        db.save_playback_progress(1, 1, 2, 600_000, Some(2_520_000), 12)
+            .unwrap();
+        let files_before = file_rows(&db, 1);
+
+        for status in ["in_progress", "on_hold", "dropped"] {
+            let outcome = db.set_media_status(1, status, None, None, &seeds).unwrap();
+            assert_eq!(outcome.status, status);
+            assert!(!outcome.can_undo);
+            assert!(outcome.added_episodes.is_empty());
+            assert_eq!(item_row(&db, 1).0, status);
+            assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
+            assert_eq!(file_rows(&db, 1), files_before);
+            assert_eq!(bookmark(&db, 1, 1, 1).unwrap().position_ms, 120_000);
+            assert_eq!(bookmark(&db, 1, 1, 2).unwrap().position_ms, 600_000);
+        }
+        // No undo snapshot: Undo is a no-op and on_hold/dropped stay.
+        db.undo_manual_completion(1).unwrap();
+        assert_eq!(item_row(&db, 1).0, "dropped");
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn untracked_and_planned_clear_tv_ticks_and_files_but_keep_bookmarks() {
+        let (db, path) = test_show_db("b3_clear");
+        // Complete the show by ticking both episodes (recompute -> Completed),
+        // then add paused rewatch bookmarks on both.
+        db.mark_episode_watched(1, 1, 1, Some("One"), Some(40))
+            .unwrap();
+        db.mark_episode_watched(1, 1, 2, Some("Two"), Some(42))
+            .unwrap();
+        assert_eq!(item_row(&db, 1).0, "completed");
+        db.save_playback_progress(1, 1, 1, 100_000, Some(2_400_000), 3)
+            .unwrap();
+        db.save_playback_progress(1, 1, 2, 200_000, Some(2_520_000), 4)
+            .unwrap();
+
+        // Planned clears ticks, last watched season/episode and file flags;
+        // bookmarks stay.
+        let outcome = db.set_media_status(1, "planned", None, None, &[]).unwrap();
+        assert_eq!(outcome.previous_status, "completed");
+        assert_eq!(outcome.status, "planned");
+        assert!(!outcome.can_undo);
+        assert!(watched_pairs(&db, 1).is_empty());
+        let item = item_row(&db, 1);
+        assert_eq!(item.0, "planned");
+        assert_eq!(item.1, 1); // want_to_watch
+        assert_eq!((item.5, item.6), (None, None));
+        assert!(item.4.is_none()); // last_watched_at cleared
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, t)| (*w, t.is_none()))
+                .collect::<Vec<_>>(),
+            vec![(0, true), (0, true)]
+        );
+        assert_eq!(bookmark(&db, 1, 1, 1).unwrap().position_ms, 100_000);
+        assert_eq!(bookmark(&db, 1, 1, 2).unwrap().position_ms, 200_000);
+
+        // Ticking again clears only the ticked episode's own bookmark.
+        db.mark_episode_watched(1, 1, 1, Some("One"), Some(40))
+            .unwrap();
+        assert_eq!(item_row(&db, 1).0, "in_progress");
+        assert!(bookmark(&db, 1, 1, 1).is_none());
+        assert_eq!(bookmark(&db, 1, 1, 2).unwrap().position_ms, 200_000);
+
+        // Untracked clears ticks, file flags and the last watched pair;
+        // bookmarks of the unticked episodes stay as they are.
+        let outcome = db.set_media_status(1, "none", None, None, &[]).unwrap();
+        assert_eq!(outcome.status, "none");
+        assert!(watched_pairs(&db, 1).is_empty());
+        let item = item_row(&db, 1);
+        assert_eq!(item.0, "none");
+        // want_to_watch keeps its previous value when not overridden (the
+        // planned flag from the earlier Planned transition).
+        assert_eq!(item.1, 1);
+        assert_eq!((item.5, item.6), (None, None));
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, _)| *w)
+                .collect::<Vec<_>>(),
+            vec![0, 0]
+        );
+        assert!(bookmark(&db, 1, 1, 1).is_none());
+        assert_eq!(bookmark(&db, 1, 1, 2).unwrap().position_ms, 200_000);
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn completed_by_recompute_keeps_existing_ticks_and_rewatch_bookmarks() {
+        let (db, path) = test_show_db("b3_recompute");
+        db.mark_episode_watched(1, 1, 1, Some("One"), Some(40))
+            .unwrap();
+        // Rewatch of the already-ticked S1E1 paused mid-way.
+        db.save_playback_progress(1, 1, 1, 90_000, Some(2_400_000), 4)
+            .unwrap();
+        // Final unticked episode finishes via the normal tick path.
+        db.mark_episode_watched(1, 1, 2, Some("Two"), Some(42))
+            .unwrap();
+        let item = item_row(&db, 1);
+        assert_eq!(item.0, "completed");
+        assert_eq!(item.1, 0);
+        assert!(item.3.is_some());
+        // Recompute ticked nothing extra and left the rewatch bookmark alone.
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1), (1, 2)]);
+        assert_eq!(bookmark(&db, 1, 1, 1).unwrap().position_ms, 90_000);
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn save_entry_completed_ticks_episodes_and_undo_restores_previous_state() {
+        let (db, path) = test_show_db("b3_entry");
+        let seeds = show_seeds();
+        db.mark_episode_watched(1, 1, 1, Some("One"), Some(40))
+            .unwrap();
+        db.save_playback_progress(1, 1, 2, 300_000, Some(2_520_000), 9)
+            .unwrap();
+        let item_before = item_row(&db, 1);
+
+        let input = entry_input(Some("completed"), Some("loved"), None);
+        let result = db.save_entry(&input, &seeds).unwrap();
+        assert!(result.entry_id > 0);
+        assert_eq!(result.outcome.previous_status, "in_progress");
+        assert_eq!(result.outcome.status, "completed");
+        assert!(result.outcome.can_undo);
+        assert_eq!(result.outcome.added_episodes.len(), 3);
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1), (1, 2), (1, 3), (2, 1)]);
+        let item_after = item_row(&db, 1);
+        assert_eq!(item_after.0, "completed");
+        assert_eq!(item_after.7.as_deref(), Some("loved"));
+        assert!(bookmark(&db, 1, 1, 2).is_none());
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, _)| *w)
+                .collect::<Vec<_>>(),
+            vec![1, 1]
+        );
+        let entry_status: String = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT status FROM entries WHERE id = ?1",
+                params![result.entry_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(entry_status, "completed");
+
+        // Undo restores the exact previous state (tier included) and the
+        // cleared bookmark.
+        db.undo_manual_completion(1).unwrap();
+        assert_eq!(item_row(&db, 1), item_before);
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
+        assert_eq!(bookmark(&db, 1, 1, 2).unwrap().position_ms, 300_000);
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, _)| *w)
+                .collect::<Vec<_>>(),
+            vec![1, 0]
+        );
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn save_entry_without_status_changes_nothing_and_tier_on_untracked_completes() {
+        let (db, path) = test_show_db("b3_entry_plain");
+        let seeds = show_seeds();
+        db.mark_episode_watched(1, 1, 1, Some("One"), Some(40))
+            .unwrap();
+        db.save_playback_progress(1, 1, 2, 300_000, Some(2_520_000), 9)
+            .unwrap();
+        let item_before = item_row(&db, 1);
+        let files_before = file_rows(&db, 1);
+
+        // A plain diary log changes nothing about the title.
+        let result = db
+            .save_entry(&entry_input(None, None, Some("Just a note.")), &seeds)
+            .unwrap();
+        assert!(result.entry_id > 0);
+        assert_eq!(result.outcome.previous_status, "in_progress");
+        assert_eq!(result.outcome.status, "in_progress");
+        assert!(result.outcome.added_episodes.is_empty());
+        assert!(!result.outcome.can_undo);
+        assert_eq!(item_row(&db, 1), item_before);
+        assert_eq!(file_rows(&db, 1), files_before);
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
+        assert_eq!(bookmark(&db, 1, 1, 2).unwrap().position_ms, 300_000);
+
+        // Status "none" with a tier only applies the tier.
+        let result = db
+            .save_entry(&entry_input(Some("none"), Some("liked"), None), &seeds)
+            .unwrap();
+        assert_eq!(result.outcome.status, "in_progress");
+        assert!(!result.outcome.can_undo);
+        let item = item_row(&db, 1);
+        assert_eq!(item.0, "in_progress");
+        assert_eq!(item.7.as_deref(), Some("liked"));
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
+
+        // Untracked show: a tier with no status implies Completed for a TV
+        // show and goes through the same backfill + Undo path.
+        drop(db);
+        remove_db_files(&path);
+
+        let (db, path) = test_show_db("b3_entry_implicit");
+        let result = db
+            .save_entry(&entry_input(None, Some("loved"), None), &seeds)
+            .unwrap();
+        assert_eq!(result.outcome.previous_status, "none");
+        assert_eq!(result.outcome.status, "completed");
+        assert!(result.outcome.can_undo);
+        assert_eq!(result.outcome.added_episodes.len(), 4);
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1), (1, 2), (1, 3), (2, 1)]);
+        let item = item_row(&db, 1);
+        assert_eq!(item.0, "completed");
+        assert_eq!(item.7.as_deref(), Some("loved"));
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, _)| *w)
+                .collect::<Vec<_>>(),
+            vec![1, 1]
+        );
+        db.undo_manual_completion(1).unwrap();
+        let item = item_row(&db, 1);
+        assert_eq!(item.0, "none");
+        assert_eq!(item.7, None);
+        assert!(watched_pairs(&db, 1).is_empty());
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, _)| *w)
+                .collect::<Vec<_>>(),
+            vec![0, 0]
+        );
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn manual_ticks_clear_only_newly_ticked_bookmarks() {
+        // Mark season: ticking a season clears only the bookmarks of the
+        // episodes it newly ticks.
+        let (db, path) = test_show_db("b3_season");
+        db.mark_episode_watched(1, 1, 1, Some("One"), Some(40))
+            .unwrap();
+        db.save_playback_progress(1, 1, 1, 120_000, Some(2_400_000), 7)
+            .unwrap();
+        db.save_playback_progress(1, 1, 2, 600_000, Some(2_520_000), 12)
+            .unwrap();
+        db.mark_season_watched(
+            1,
+            1,
+            &[ep_ref(1, "One", 40), ep_ref(2, "Two", 42)],
+            true,
+        )
+        .unwrap();
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1), (1, 2)]);
+        assert_eq!(item_row(&db, 1).0, "completed");
+        // S1E1's bookmark is a paused rewatch on an already-ticked episode: kept.
+        assert_eq!(bookmark(&db, 1, 1, 1).unwrap().position_ms, 120_000);
+        // S1E2 was just ticked: its bookmark is cleared.
+        assert!(bookmark(&db, 1, 1, 2).is_none());
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, _)| *w)
+                .collect::<Vec<_>>(),
+            vec![1, 1]
+        );
+        drop(db);
+        remove_db_files(&path);
+
+        // Fresh show where both episodes are missing: both bookmarks clear.
+        let (db, path) = test_show_db("b3_season_all");
+        db.save_playback_progress(1, 1, 1, 120_000, Some(2_400_000), 7)
+            .unwrap();
+        db.save_playback_progress(1, 1, 2, 600_000, Some(2_520_000), 12)
+            .unwrap();
+        db.mark_season_watched(
+            1,
+            1,
+            &[ep_ref(1, "One", 40), ep_ref(2, "Two", 42)],
+            true,
+        )
+        .unwrap();
+        assert!(bookmark(&db, 1, 1, 1).is_none());
+        assert!(bookmark(&db, 1, 1, 2).is_none());
+        assert_eq!(item_row(&db, 1).0, "completed");
+        drop(db);
+        remove_db_files(&path);
+
+        // set_file_watched on TV: same rules, idempotent on an already ticked
+        // episode (no bookmark clear, no recompute).
+        let (db, path) = test_show_db("b3_file_tv");
+        db.save_playback_progress(1, 1, 1, 120_000, Some(2_400_000), 7)
+            .unwrap();
+        db.save_playback_progress(1, 1, 2, 600_000, Some(2_520_000), 12)
+            .unwrap();
+        db.set_file_watched(1, true).unwrap();
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
+        assert!(bookmark(&db, 1, 1, 1).is_none());
+        assert_eq!(bookmark(&db, 1, 1, 2).unwrap().position_ms, 600_000);
+        assert_eq!(item_row(&db, 1).0, "in_progress");
+
+        // Paused rewatch on the ticked episode, then tick again: untouched.
+        db.save_playback_progress(1, 1, 1, 50_000, Some(2_400_000), 2)
+            .unwrap();
+        db.set_file_watched(1, true).unwrap();
+        assert_eq!(bookmark(&db, 1, 1, 1).unwrap().position_ms, 50_000);
+
+        db.set_file_watched(2, true).unwrap();
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1), (1, 2)]);
+        assert!(bookmark(&db, 1, 1, 2).is_none());
+        assert_eq!(bookmark(&db, 1, 1, 1).unwrap().position_ms, 50_000);
+        assert_eq!(item_row(&db, 1).0, "completed");
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, _)| *w)
+                .collect::<Vec<_>>(),
+            vec![1, 1]
+        );
+
+        // Unticking recomputes; bookmarks are untouched.
+        db.set_file_watched(2, false).unwrap();
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
+        assert_eq!(item_row(&db, 1).0, "in_progress");
+        assert_eq!(bookmark(&db, 1, 1, 1).unwrap().position_ms, 50_000);
+        drop(db);
+        remove_db_files(&path);
+
+        // set_file_watched on a movie: ticking clears the movie's (0, 0)
+        // bookmark and recomputes; unticking restores the recomputed status.
+        let (db, path) = test_movie_db("b3_file_movie");
+        db.save_playback_progress(1, 0, 0, 300_000, Some(7_200_000), 20)
+            .unwrap();
+        db.set_file_watched(1, true).unwrap();
+        assert_eq!(item_row(&db, 1).0, "completed");
+        assert_eq!(file_rows(&db, 1)[0].1, 1);
+        assert!(bookmark(&db, 1, 0, 0).is_none());
+        db.set_file_watched(1, false).unwrap();
+        assert_eq!(file_rows(&db, 1)[0].1, 0);
+        assert_eq!(item_row(&db, 1).0, "none");
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn completed_movie_marks_files_watched_without_undo() {
+        let (db, path) = test_movie_db("b3_movie_complete");
+        let outcome = db.complete_title_manually(1, None, None, &[]).unwrap();
+        assert_eq!(outcome.previous_status, "none");
+        assert_eq!(outcome.status, "completed");
+        assert!(outcome.added_episodes.is_empty());
+        assert!(!outcome.can_undo);
+        assert_eq!(file_rows(&db, 1)[0].1, 1);
+        db.undo_manual_completion(1).unwrap();
+        assert_eq!(item_row(&db, 1).0, "completed");
+        assert_eq!(file_rows(&db, 1)[0].1, 1);
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn complete_playable_ticks_new_episode_once_and_undo_restores_bookmark() {
+        let (db, path) = test_show_db("b3_play_tv");
+        db.mark_episode_watched(1, 1, 1, Some("One"), Some(40))
+            .unwrap();
+        let ep1_watched_at = db.get_watched_episodes(1).unwrap()[0].watched_at.clone();
+        // S1E2 is paused; the player then finishes it.
+        db.save_playback_progress(1, 1, 2, 500_000, Some(2_520_000), 30)
+            .unwrap();
+
+        let outcome = db
+            .complete_playable(1, 1, 2, Some("Two"), Some(42), Some(2), Some(2_520_000))
+            .unwrap();
+        assert!(outcome.newly_watched);
+        assert!(outcome.can_undo);
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1), (1, 2)]);
+        assert_eq!(item_row(&db, 1).0, "completed");
+        assert_eq!(item_row(&db, 1).5, Some(1));
+        assert_eq!(item_row(&db, 1).6, Some(2));
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, _)| *w)
+                .collect::<Vec<_>>(),
+            vec![1, 1]
+        );
+        let done = bookmark(&db, 1, 1, 2).unwrap();
+        assert!(done.finished_at.is_some());
+        assert_eq!(done.position_ms, 0);
+        assert_eq!(done.watch_seconds, 30); // watch time preserved
+        assert_eq!(
+            db.get_playback_state(1, 1, 2, Some(2_520_000))
+                .unwrap()
+                .resume_position_ms,
+            0
+        );
+
+        // Undo removes the tick, restores the bookmark as paused and
+        // recomputes (Completed -> Active).
+        db.undo_playback_completion(1, 1, 2, 500_000).unwrap();
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
+        assert_eq!(item_row(&db, 1).0, "in_progress");
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, _)| *w)
+                .collect::<Vec<_>>(),
+            vec![1, 0]
+        );
+        let restored = bookmark(&db, 1, 1, 2).unwrap();
+        assert_eq!(restored.position_ms, 500_000);
+        assert!(restored.finished_at.is_none());
+        assert_eq!(restored.watch_seconds, 30);
+        assert_eq!(
+            db.get_playback_state(1, 1, 2, Some(2_520_000))
+                .unwrap()
+                .resume_position_ms,
+            500_000
+        );
+
+        // Rewatch of the already-ticked S1E1: no new tick, no undo, no status
+        // change, watched_at untouched; the row is only stamped finished.
+        let item_before = item_row(&db, 1);
+        db.save_playback_progress(1, 1, 1, 200_000, Some(2_400_000), 6)
+            .unwrap();
+        let rewatch = db
+            .complete_playable(1, 1, 1, Some("One"), Some(40), Some(1), Some(2_400_000))
+            .unwrap();
+        assert!(!rewatch.newly_watched);
+        assert!(!rewatch.can_undo);
+        assert_eq!(item_row(&db, 1), item_before);
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
+        assert_eq!(db.get_watched_episodes(1).unwrap()[0].watched_at, ep1_watched_at);
+        let finished = bookmark(&db, 1, 1, 1).unwrap();
+        assert!(finished.finished_at.is_some());
+        assert_eq!(finished.position_ms, 0);
+        assert_eq!(finished.watch_seconds, 6);
+        db.undo_playback_completion(1, 1, 1, 200_000).unwrap();
+        assert_eq!(bookmark(&db, 1, 1, 1).unwrap().position_ms, 0);
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn complete_playable_movie_file_and_movie_without_file() {
+        let (db, path) = test_movie_db("b3_play_movie");
+        db.save_playback_progress(1, 0, 0, 300_000, Some(7_200_000), 20)
+            .unwrap();
+        let outcome = db
+            .complete_playable(1, 0, 0, None, None, None, Some(7_200_000))
+            .unwrap();
+        assert!(outcome.newly_watched);
+        assert!(outcome.can_undo);
+        assert_eq!(item_row(&db, 1).0, "completed");
+        assert_eq!(file_rows(&db, 1)[0].1, 1);
+        let done = bookmark(&db, 1, 0, 0).unwrap();
+        assert!(done.finished_at.is_some());
+        assert_eq!(done.position_ms, 0);
+        assert_eq!(done.watch_seconds, 20);
+
+        // Undo restores the file flag and turns the bookmark paused again.
+        db.undo_playback_completion(1, 0, 0, 300_000).unwrap();
+        assert_eq!(item_row(&db, 1).0, "none");
+        assert_eq!(file_rows(&db, 1)[0].1, 0);
+        let restored = bookmark(&db, 1, 0, 0).unwrap();
+        assert_eq!(restored.position_ms, 300_000);
+        assert!(restored.finished_at.is_none());
+        assert_eq!(restored.watch_seconds, 20);
+
+        // Second completion (rewatch): already watched -> no undo, no status
+        // change; the earlier Undo record is dropped.
+        db.save_playback_progress(1, 0, 0, 10_000, Some(7_200_000), 1)
+            .unwrap();
+        let first = db
+            .complete_playable(1, 0, 0, None, None, Some(1), Some(7_200_000))
+            .unwrap();
+        assert!(first.newly_watched);
+        let item_after_first = item_row(&db, 1);
+        db.save_playback_progress(1, 0, 0, 10_000, Some(7_200_000), 1)
+            .unwrap();
+        let second = db
+            .complete_playable(1, 0, 0, None, None, Some(1), Some(7_200_000))
+            .unwrap();
+        assert!(!second.newly_watched);
+        assert!(!second.can_undo);
+        assert_eq!(item_row(&db, 1), item_after_first);
+        assert_eq!(item_row(&db, 1).0, "completed");
+        assert_eq!(file_rows(&db, 1)[0].1, 1);
+        // No undo record for the rewatch, so Undo does nothing.
+        db.undo_playback_completion(1, 0, 0, 10_000).unwrap();
+        assert_eq!(item_row(&db, 1), item_after_first);
+        assert_eq!(bookmark(&db, 1, 0, 0).unwrap().position_ms, 0);
+        drop(db);
+        remove_db_files(&path);
+
+        // Movie with no indexed file: completion marks the title Completed
+        // directly (snapshot undo), and Undo restores status + bookmark.
+        let path = temp_db_path("b3_play_movie_nofile");
+        let db = Database::init(path.clone()).unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO media_items (media_type, title, added_at)
+                 VALUES ('movie', 'Loose Movie', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+        }
+        db.save_playback_progress(1, 0, 0, 240_000, Some(7_200_000), 15)
+            .unwrap();
+        let outcome = db
+            .complete_playable(1, 0, 0, None, None, None, Some(7_200_000))
+            .unwrap();
+        assert!(outcome.newly_watched);
+        assert!(outcome.can_undo);
+        assert_eq!(item_row(&db, 1).0, "completed");
+        let done = bookmark(&db, 1, 0, 0).unwrap();
+        assert!(done.finished_at.is_some());
+        assert_eq!(done.position_ms, 0);
+        assert_eq!(done.watch_seconds, 15);
+
+        db.undo_playback_completion(1, 0, 0, 240_000).unwrap();
+        assert_eq!(item_row(&db, 1).0, "none");
+        let restored = bookmark(&db, 1, 0, 0).unwrap();
+        assert_eq!(restored.position_ms, 240_000);
+        assert!(restored.finished_at.is_none());
+        assert_eq!(restored.watch_seconds, 15);
+
+        // Rewatch of the completed movie with no file: no Undo, status stays.
+        let first = db
+            .complete_playable(1, 0, 0, None, None, None, Some(7_200_000))
+            .unwrap();
+        assert!(first.newly_watched);
+        let item_after_first = item_row(&db, 1);
+        db.save_playback_progress(1, 0, 0, 5_000, Some(7_200_000), 1)
+            .unwrap();
+        let second = db
+            .complete_playable(1, 0, 0, None, None, None, Some(7_200_000))
+            .unwrap();
+        assert!(!second.newly_watched);
+        assert!(!second.can_undo);
+        assert_eq!(item_row(&db, 1), item_after_first);
+        assert_eq!(item_row(&db, 1).0, "completed");
+        db.undo_playback_completion(1, 0, 0, 5_000).unwrap();
+        assert_eq!(item_row(&db, 1).0, "completed");
+        assert_eq!(bookmark(&db, 1, 0, 0).unwrap().position_ms, 0);
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    // --- B5: home shelf, Next Episode picking, paused info, title bookmarks ---
+
+    fn w(season: i32, episode: i32, at: &str) -> (i32, i32, String) {
+        (season, episode, at.to_string())
+    }
+
+    fn card_triples(cards: &[ShelfCard]) -> Vec<(i64, i32, i32)> {
+        cards
+            .iter()
+            .map(|c| (c.media_item_id, c.season_number, c.episode_number))
+            .collect()
+    }
+
+    fn set_progress_updated(db: &Database, media_id: i64, season: i32, episode: i32, at: &str) {
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE playback_progress SET updated_at = ?1
+                 WHERE media_item_id = ?2 AND season_number = ?3 AND episode_number = ?4",
+                params![at, media_id, season, episode],
+            )
+            .unwrap();
+    }
+
+    fn tick_row(db: &Database, media_id: i64, season: i32, episode: i32, at: &str) {
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO watched_episodes
+                     (media_item_id, season_number, episode_number, watched_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![media_id, season, episode, at],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn is_resumable_position_rules() {
+        assert!(!is_resumable_position(0, Some(7_200_000)));
+        assert!(!is_resumable_position(14_999, Some(7_200_000)));
+        assert!(is_resumable_position(15_000, Some(7_200_000)));
+        // Exactly 60 s before the end still resumes; one ms later does not.
+        assert!(is_resumable_position(7_140_000, Some(7_200_000)));
+        assert!(!is_resumable_position(7_140_001, Some(7_200_000)));
+        // Unknown / non-positive duration: anything >= 15 s is resumable.
+        assert!(!is_resumable_position(14_999, None));
+        assert!(is_resumable_position(15_000, None));
+        assert!(is_resumable_position(60_000, Some(0)));
+        assert!(is_resumable_position(60_000, Some(-5)));
+    }
+
+    #[test]
+    fn pick_next_episode_rules() {
+        // Empty episode list -> nothing to suggest.
+        assert!(pick_next_episode(&[], &[]).is_none());
+
+        let five: Vec<EpisodeSeed> = (1..=5).map(|n| seed(1, n, "Ep", 40)).collect();
+
+        // Nothing ticked -> first episode.
+        let got = pick_next_episode(&five, &[]).unwrap();
+        assert_eq!((got.season_number, got.episode_number), (1, 1));
+
+        // Anchor is the latest ticked episode in series order S1E1..S1E3 -> S1E4.
+        let got = pick_next_episode(
+            &five,
+            &[
+                w(1, 2, "2026-01-02T00:00:00Z"),
+                w(1, 3, "2026-01-03T00:00:00Z"),
+                w(1, 1, "2026-01-01T00:00:00Z"),
+            ],
+        )
+        .unwrap();
+        assert_eq!((got.season_number, got.episode_number), (1, 4));
+
+        // S1E1-E3 + S1E5 ticked (E5 latest) -> nothing after the anchor, so
+        // gap fill picks the first unticked episode before it (S1E4).
+        let got = pick_next_episode(
+            &five,
+            &[
+                w(1, 1, "2026-01-01T00:00:00Z"),
+                w(1, 2, "2026-01-02T00:00:00Z"),
+                w(1, 3, "2026-01-03T00:00:00Z"),
+                w(1, 5, "2026-01-05T00:00:00Z"),
+            ],
+        )
+        .unwrap();
+        assert_eq!((got.season_number, got.episode_number), (1, 4));
+
+        // Latest watched_at wins over series order: E1 is the latest tick, so
+        // the next unticked episode after E1 is E3 (an E4 anchor would give E5).
+        let got = pick_next_episode(
+            &five,
+            &[
+                w(1, 2, "2026-01-02T00:00:00Z"),
+                w(1, 4, "2026-01-03T00:00:00Z"),
+                w(1, 1, "2026-01-09T00:00:00Z"),
+            ],
+        )
+        .unwrap();
+        assert_eq!((got.season_number, got.episode_number), (1, 3));
+
+        // Tie on watched_at -> the later episode is the anchor.
+        let got = pick_next_episode(
+            &five,
+            &[
+                w(1, 1, "2026-01-05T00:00:00Z"),
+                w(1, 2, "2026-01-05T00:00:00Z"),
+            ],
+        )
+        .unwrap();
+        assert_eq!((got.season_number, got.episode_number), (1, 3));
+
+        // Finale ticked, everything before it ticked -> None (Completed).
+        let all: Vec<(i32, i32, String)> = (1..=5)
+            .map(|n| w(1, n, "2026-01-01T00:00:00Z"))
+            .collect();
+        assert!(pick_next_episode(&five, &all).is_none());
+
+        // Multi-season: S3E5 anchor picks S3E6, not S1E1.
+        let mixed = vec![
+            seed(1, 1, "Pilot", 40),
+            seed(2, 1, "S2", 40),
+            seed(3, 5, "Five", 40),
+            seed(3, 6, "Six", 40),
+        ];
+        let got = pick_next_episode(
+            &mixed,
+            &[
+                w(1, 1, "2026-01-01T00:00:00Z"),
+                w(2, 1, "2026-01-02T00:00:00Z"),
+                w(3, 5, "2026-01-03T00:00:00Z"),
+            ],
+        )
+        .unwrap();
+        assert_eq!((got.season_number, got.episode_number), (3, 6));
+
+        // Finale S3E6 is the anchor, S1E1 and S2E1 are unticked -> gap fill S1E1.
+        let got = pick_next_episode(
+            &mixed,
+            &[
+                w(2, 1, "2026-01-01T00:00:00Z"),
+                w(3, 5, "2026-01-02T00:00:00Z"),
+                w(3, 6, "2026-01-03T00:00:00Z"),
+            ],
+        )
+        .unwrap();
+        assert_eq!((got.season_number, got.episode_number), (1, 1));
+
+        // Unsorted episode list still resolves in series order.
+        let shuffled = vec![seed(2, 1, "S2", 40), seed(1, 2, "Two", 40), seed(1, 1, "One", 40)];
+        let got = pick_next_episode(&shuffled, &[]).unwrap();
+        assert_eq!((got.season_number, got.episode_number), (1, 1));
+    }
+
+    #[test]
+    fn home_shelf_paused_sections_classification_and_ordering() {
+        let path = temp_db_path("b5_shelf_paused");
+        let db = Database::init(path.clone()).unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "INSERT INTO media_items (id, media_type, title, tmdb_id, track_status, added_at) VALUES
+                    (1, 'movie', 'Movie A', NULL, 'planned', '2026-01-01T00:00:00Z'),
+                    (2, 'tv', 'Show B', 111, 'in_progress', '2026-01-01T00:00:00Z'),
+                    (3, 'tv', 'Show C', 222, 'completed', '2026-01-01T00:00:00Z'),
+                    (4, 'movie', 'Movie D', NULL, 'completed', '2026-01-01T00:00:00Z'),
+                    (5, 'tv', 'Show E', 333, 'on_hold', '2026-01-01T00:00:00Z'),
+                    (6, 'movie', 'Movie F', NULL, 'none', '2026-01-01T00:00:00Z'),
+                    (7, 'movie', 'Movie G', NULL, 'none', '2026-01-01T00:00:00Z'),
+                    (8, 'movie', 'Movie H', NULL, 'dropped', '2026-01-01T00:00:00Z');
+                 INSERT INTO media_files (media_item_id, file_path, file_name, season, episode, episode_title, added_at) VALUES
+                    (1, 'C:/movies/a.mkv', 'a.mkv', NULL, NULL, NULL, '2026-01-01T00:00:00Z'),
+                    (2, 'C:/shows/b/s01e02.mkv', 's01e02.mkv', 1, 2, 'B Two', '2026-01-01T00:00:00Z'),
+                    (2, 'C:/shows/b/s01e03.mkv', 's01e03.mkv', 1, 3, 'B Three', '2026-01-01T00:00:00Z'),
+                    (3, 'C:/shows/c/s02e04.mkv', 's02e04.mkv', 2, 4, 'C Four', '2026-01-01T00:00:00Z'),
+                    (4, 'C:/movies/d.mkv', 'd.mkv', NULL, NULL, NULL, '2026-01-01T00:00:00Z'),
+                    (5, 'C:/shows/e/s01e01.mkv', 's01e01.mkv', 1, 1, 'E One', '2026-01-01T00:00:00Z');",
+            )
+            .unwrap();
+        }
+        let dur = Some(2_700_000);
+        db.save_playback_progress(1, 0, 0, 600_000, Some(7_200_000), 10).unwrap();
+        db.save_playback_progress(2, 1, 2, 300_000, dur, 10).unwrap();
+        db.save_playback_progress(2, 1, 3, 600_000, dur, 10).unwrap();
+        db.save_playback_progress(3, 2, 4, 900_000, dur, 10).unwrap();
+        db.save_playback_progress(4, 0, 0, 1_000_000, Some(7_200_000), 10).unwrap();
+        db.save_playback_progress(5, 1, 1, 60_000, dur, 10).unwrap();
+        db.save_playback_progress(8, 0, 0, 100_000, Some(3_600_000), 10).unwrap();
+        // Not cards: below 15 s, inside the last 60 s, and a finished row.
+        db.save_playback_progress(6, 0, 0, 10_000, Some(7_200_000), 1).unwrap();
+        db.save_playback_progress(7, 0, 0, 7_170_000, Some(7_200_000), 1).unwrap();
+        db.save_playback_progress(6, 1, 1, 300_000, dur, 5).unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "UPDATE playback_progress SET finished_at = '2026-01-05T00:00:00Z'
+                 WHERE media_item_id = 6 AND season_number = 1 AND episode_number = 1",
+                [],
+            )
+            .unwrap();
+        }
+        set_progress_updated(&db, 1, 0, 0, "2026-03-01T10:00:00Z");
+        set_progress_updated(&db, 2, 1, 2, "2026-03-01T12:00:00Z");
+        set_progress_updated(&db, 2, 1, 3, "2026-03-01T11:00:00Z");
+        set_progress_updated(&db, 3, 2, 4, "2026-03-02T09:00:00Z");
+        set_progress_updated(&db, 4, 0, 0, "2026-03-03T09:00:00Z");
+        set_progress_updated(&db, 5, 1, 1, "2026-03-04T09:00:00Z");
+        set_progress_updated(&db, 8, 0, 0, "2026-03-01T09:00:00Z");
+
+        let (watching, rewatching) = db.list_home_shelf_paused().unwrap();
+        // Non-Completed titles (planned, active, on hold, dropped), newest first.
+        assert_eq!(
+            card_triples(&watching),
+            vec![
+                (5, 1, 1),
+                (2, 1, 2),
+                (2, 1, 3),
+                (1, 0, 0),
+                (8, 0, 0),
+            ]
+        );
+        // Completed titles (show and movie), newest first.
+        assert_eq!(card_triples(&rewatching), vec![(4, 0, 0), (3, 2, 4)]);
+
+        // Cards carry the still/title metadata and the local file they resume.
+        let show_b_e2 = watching.iter().find(|c| c.media_item_id == 2 && c.episode_number == 2).unwrap();
+        assert_eq!(show_b_e2.title, "Show B");
+        assert_eq!(show_b_e2.media_type, "tv");
+        assert_eq!(show_b_e2.season_number, 1);
+        assert_eq!(show_b_e2.episode_title.as_deref(), Some("B Two"));
+        assert_eq!(show_b_e2.file_path.as_deref(), Some("C:/shows/b/s01e02.mkv"));
+        assert!(show_b_e2.file_id.is_some());
+        let movie_a = watching.iter().find(|c| c.media_item_id == 1).unwrap();
+        assert_eq!(movie_a.file_path.as_deref(), Some("C:/movies/a.mkv"));
+        assert!(movie_a.episode_title.is_none());
+        let movie_h = watching.iter().find(|c| c.media_item_id == 8).unwrap();
+        assert!(movie_h.file_id.is_none());
+        assert!(movie_h.file_path.is_none());
+
+        // A status flip moves the card between sections; the bookmark is kept
+        // and never dropped, and flipping back moves it back.
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE media_items SET track_status = 'completed' WHERE id = 5", [])
+            .unwrap();
+        let (watching, rewatching) = db.list_home_shelf_paused().unwrap();
+        assert_eq!(
+            card_triples(&watching),
+            vec![(2, 1, 2), (2, 1, 3), (1, 0, 0), (8, 0, 0)]
+        );
+        assert_eq!(
+            card_triples(&rewatching),
+            vec![(5, 1, 1), (4, 0, 0), (3, 2, 4)]
+        );
+        assert_eq!(bookmark(&db, 5, 1, 1).unwrap().position_ms, 60_000);
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE media_items SET track_status = 'in_progress' WHERE id = 5", [])
+            .unwrap();
+        let (watching, rewatching) = db.list_home_shelf_paused().unwrap();
+        assert_eq!(card_triples(&watching)[0], (5, 1, 1));
+        assert_eq!(card_triples(&rewatching), vec![(4, 0, 0), (3, 2, 4)]);
+
+        // Dismissing one bookmark removes only that card; the other bookmark
+        // on the same title stays.
+        db.dismiss_bookmark(2, 1, 3).unwrap();
+        let (watching, _) = db.list_home_shelf_paused().unwrap();
+        assert_eq!(
+            card_triples(&watching),
+            vec![(5, 1, 1), (2, 1, 2), (1, 0, 0), (8, 0, 0)]
+        );
+        assert!(bookmark(&db, 2, 1, 3).is_none());
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn home_shelf_paused_caps_each_section_at_twelve() {
+        let path = temp_db_path("b5_shelf_cap");
+        let db = Database::init(path.clone()).unwrap();
+        // 1..=14: non-Completed (Continue Watching); 15..=28: Completed
+        // (Continue Rewatching). Each section has more rows than its cap.
+        for i in 1..=28 {
+            let status = if i <= 14 { "in_progress" } else { "completed" };
+            db.conn
+                .lock()
+                .unwrap()
+                .execute(
+                    "INSERT INTO media_items (id, media_type, title, track_status, added_at)
+                     VALUES (?1, 'movie', ?2, ?3, '2026-01-01T00:00:00Z')",
+                    params![i, format!("Movie {i}"), status],
+                )
+                .unwrap();
+            db.save_playback_progress(i, 0, 0, 600_000, Some(7_200_000), 5)
+                .unwrap();
+            let day = if i <= 14 { i } else { i - 14 };
+            set_progress_updated(&db, i, 0, 0, &format!("2026-04-{:02}T00:00:00Z", day));
+        }
+        let (watching, rewatching) = db.list_home_shelf_paused().unwrap();
+        assert_eq!(
+            watching.iter().map(|c| c.media_item_id).collect::<Vec<_>>(),
+            (3..=14).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            rewatching.iter().map(|c| c.media_item_id).collect::<Vec<_>>(),
+            (17..=28).rev().collect::<Vec<_>>()
+        );
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn dismiss_bookmark_clears_only_the_bookmark() {
+        let (db, path) = test_show_db("b5_dismiss");
+        assert!(db
+            .mark_episode_watched(1, 1, 1, Some("Pilot"), Some(42))
+            .unwrap());
+        let status_before = item_row(&db, 1);
+        // A paused rewatch on the ticked episode and a paused next episode.
+        db.save_playback_progress(1, 1, 1, 300_000, Some(2_520_000), 5)
+            .unwrap();
+        db.save_playback_progress(1, 1, 2, 200_000, Some(2_520_000), 5)
+            .unwrap();
+
+        db.dismiss_bookmark(1, 1, 1).unwrap();
+        assert!(bookmark(&db, 1, 1, 1).is_none());
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
+        assert_eq!(item_row(&db, 1), status_before);
+        assert_eq!(bookmark(&db, 1, 1, 2).unwrap().position_ms, 200_000);
+
+        // Title bookmarks list only the remaining resumable bookmark.
+        let marks = db.list_title_bookmarks(1).unwrap();
+        assert_eq!(marks.len(), 1);
+        assert_eq!((marks[0].season_number, marks[0].episode_number), (1, 2));
+
+        // Non-resumable rows (< 15 s) are not listed as title bookmarks.
+        db.save_playback_progress(1, 2, 1, 5_000, Some(2_520_000), 1)
+            .unwrap();
+        let marks = db.list_title_bookmarks(1).unwrap();
+        assert_eq!(marks.len(), 1);
+        assert_eq!((marks[0].season_number, marks[0].episode_number), (1, 2));
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn list_next_episode_shows_selects_active_unpaused_shows() {
+        let path = temp_db_path("b5_shelf_shows");
+        let db = Database::init(path.clone()).unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "INSERT INTO media_items (id, media_type, title, tmdb_id, track_status, last_watched_at, added_at) VALUES
+                    (1, 'tv', 'Active Unpaused', 111, 'in_progress', '2026-02-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+                    (2, 'tv', 'Active Paused', 222, 'in_progress', '2026-02-05T00:00:00Z', '2026-01-01T00:00:00Z'),
+                    (3, 'tv', 'Completed Show', 333, 'completed', '2026-02-06T00:00:00Z', '2026-01-01T00:00:00Z'),
+                    (4, 'tv', 'On Hold Show', 444, 'on_hold', '2026-02-07T00:00:00Z', '2026-01-01T00:00:00Z'),
+                    (5, 'tv', 'Active No TMDB', NULL, 'in_progress', '2026-02-08T00:00:00Z', '2026-01-01T00:00:00Z'),
+                    (6, 'movie', 'Active Movie', 555, 'in_progress', '2026-02-09T00:00:00Z', '2026-01-01T00:00:00Z'),
+                    (7, 'tv', 'Active Newer', 777, 'in_progress', '2026-02-03T00:00:00Z', '2026-01-01T00:00:00Z'),
+                    (8, 'tv', 'Active Finished Only', 888, 'in_progress', '2026-01-15T00:00:00Z', '2026-01-01T00:00:00Z');",
+            )
+            .unwrap();
+        }
+        // Item 2 has a resumable bookmark -> excluded while paused.
+        db.save_playback_progress(2, 1, 1, 300_000, Some(2_700_000), 5)
+            .unwrap();
+        // Item 1 has only a non-resumable bookmark -> still included.
+        db.save_playback_progress(1, 1, 1, 5_000, Some(2_700_000), 1)
+            .unwrap();
+        // Item 8 has only a finished row -> still included.
+        db.save_playback_progress(8, 1, 1, 300_000, Some(2_700_000), 5)
+            .unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE playback_progress SET finished_at = '2026-01-10T00:00:00Z'
+                 WHERE media_item_id = 8",
+                [],
+            )
+            .unwrap();
+
+        let shows = db.list_next_episode_shows().unwrap();
+        // Newest activity first: item 7 (2026-02-03) before item 1 (2026-02-01).
+        assert_eq!(
+            shows.iter().map(|s| s.media_item_id).collect::<Vec<_>>(),
+            vec![7, 1, 8]
+        );
+        let first = shows.iter().find(|s| s.media_item_id == 1).unwrap();
+        assert_eq!(first.tmdb_id, 111);
+        assert_eq!(first.title, "Active Unpaused");
+
+        // Dismissing the paused bookmark makes item 2 eligible (newest first).
+        db.dismiss_bookmark(2, 1, 1).unwrap();
+        let shows = db.list_next_episode_shows().unwrap();
+        assert_eq!(
+            shows.iter().map(|s| s.media_item_id).collect::<Vec<_>>(),
+            vec![2, 7, 1, 8]
+        );
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn next_episode_for_show_attaches_local_file_and_respects_ticks() {
+        let (db, path) = test_show_db("b5_next_ep");
+        let show = ShelfShow {
+            media_item_id: 1,
+            tmdb_id: 42,
+            title: "Test Show".to_string(),
+            year: Some(2020),
+            poster_local_path: None,
+            backdrop_local_path: None,
+            activity_at: String::new(),
+        };
+        let seeds = vec![
+            seed(1, 1, "One", 40),
+            seed(1, 2, "Two", 42),
+            seed(1, 3, "Three", 44),
+            seed(2, 1, "Four", 45),
+        ];
+
+        // Nothing ticked -> first episode, local file attached.
+        let card = db.next_episode_for_show(&show, &seeds).unwrap().unwrap();
+        assert_eq!((card.season_number, card.episode_number), (1, 1));
+        assert_eq!(card.episode_title.as_deref(), Some("One"));
+        assert_eq!(card.runtime, Some(40));
+        assert_eq!(card.file_path.as_deref(), Some("C:/shows/s01e01.mkv"));
+        assert!(card.file_id.is_some());
+        assert_eq!(card.media_type, "tv");
+        assert_eq!(card.title, "Test Show");
+
+        // Ticks S1E1, S1E2 and S2E1 (out of order) -> gap fill picks S1E3
+        // which is not on disk.
+        tick_row(&db, 1, 1, 1, "2026-01-01T00:00:00Z");
+        tick_row(&db, 1, 1, 2, "2026-01-02T00:00:00Z");
+        tick_row(&db, 1, 2, 1, "2026-01-03T00:00:00Z");
+        let card = db.next_episode_for_show(&show, &seeds).unwrap().unwrap();
+        assert_eq!((card.season_number, card.episode_number), (1, 3));
+        assert!(card.file_id.is_none());
+        assert!(card.file_path.is_none());
+
+        // Everything ticked -> no Next Episode card.
+        tick_row(&db, 1, 1, 3, "2026-01-04T00:00:00Z");
+        assert!(db.next_episode_for_show(&show, &seeds).unwrap().is_none());
+
+        // Empty episode list (TMDB unavailable) -> no card either.
+        let empty_show = ShelfShow {
+            media_item_id: 1,
+            ..show
+        };
+        assert!(db.next_episode_for_show(&empty_show, &[]).unwrap().is_none());
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn show_page_next_episode_gates_by_status_pause_and_ticks() {
+        let (db, path) = test_show_db("b6_show_ep");
+        let seeds = vec![
+            seed(1, 1, "Pilot", 40),
+            seed(1, 2, "Two", 41),
+            seed(1, 3, "Three", 42),
+            seed(2, 1, "Four", 43),
+        ];
+        // Untracked show without a TMDB id -> no card.
+        assert!(db.next_episode_show(1).unwrap().is_none());
+
+        // Active with a TMDB id, nothing ticked -> first episode, local file
+        // attached.
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "UPDATE media_items SET tmdb_id = 42, track_status = 'in_progress' WHERE id = 1;",
+            )
+            .unwrap();
+        let show = db.next_episode_show(1).unwrap().unwrap();
+        let card = db.next_episode_for_show(&show, &seeds).unwrap().unwrap();
+        assert_eq!((card.season_number, card.episode_number), (1, 1));
+        assert_eq!(card.file_id, Some(1));
+        assert_eq!(card.file_path.as_deref(), Some("C:/shows/s01e01.mkv"));
+
+        // A paused bookmark suppresses the card; X (dismiss) brings it back.
+        db.save_playback_progress(1, 1, 2, 300_000, Some(2_400_000), 5)
+            .unwrap();
+        assert!(db.next_episode_show(1).unwrap().is_none());
+        db.dismiss_bookmark(1, 1, 2).unwrap();
+        assert!(db.next_episode_show(1).unwrap().is_some());
+
+        // S1E1, S1E3 and S2E1 ticked out of order -> anchor is S2E1 (latest
+        // watched_at), nothing follows it, so gap fill picks S1E2 (on disk).
+        tick_row(&db, 1, 1, 1, "2026-01-01T00:00:00Z");
+        tick_row(&db, 1, 1, 3, "2026-01-02T00:00:00Z");
+        tick_row(&db, 1, 2, 1, "2026-01-03T00:00:00Z");
+        let show = db.next_episode_show(1).unwrap().unwrap();
+        let card = db.next_episode_for_show(&show, &seeds).unwrap().unwrap();
+        assert_eq!((card.season_number, card.episode_number), (1, 2));
+        assert_eq!(card.file_path.as_deref(), Some("C:/shows/s01e02.mkv"));
+
+        // A paused rewatch on the already-ticked S1E1 suppresses the card while
+        // paused; dismissing it does not move the anchor (S1E2 is still next).
+        db.save_playback_progress(1, 1, 1, 200_000, Some(2_400_000), 4)
+            .unwrap();
+        assert!(db.next_episode_show(1).unwrap().is_none());
+        db.dismiss_bookmark(1, 1, 1).unwrap();
+        let show = db.next_episode_show(1).unwrap().unwrap();
+        let card = db.next_episode_for_show(&show, &seeds).unwrap().unwrap();
+        assert_eq!((card.season_number, card.episode_number), (1, 2));
+
+        // On Hold, Dropped and Completed shows get no card while unpaused.
+        for status in ["on_hold", "dropped", "completed"] {
+            db.conn
+                .lock()
+                .unwrap()
+                .execute(
+                    "UPDATE media_items SET track_status = ?1 WHERE id = 1",
+                    params![status],
+                )
+                .unwrap();
+            assert!(db.next_episode_show(1).unwrap().is_none());
+        }
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE media_items SET track_status = 'in_progress' WHERE id = 1",
+                [],
+            )
+            .unwrap();
+        assert!(db.next_episode_show(1).unwrap().is_some());
+
+        // Every episode ticked -> active show with no episode left to suggest.
+        tick_row(&db, 1, 1, 2, "2026-01-04T00:00:00Z");
+        let show = db.next_episode_show(1).unwrap().unwrap();
+        assert!(db.next_episode_for_show(&show, &seeds).unwrap().is_none());
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn attach_paused_newest_resumable_bookmark_wins_with_local_file() {
+        let (db, path) = test_show_db("b5_attach");
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO media_items (id, media_type, title, added_at)
+                 VALUES (2, 'movie', 'Test Movie', '2026-01-01T00:00:00Z');
+                 INSERT INTO media_files (media_item_id, file_path, file_name, added_at)
+                 VALUES (2, 'C:/movies/m.mkv', 'm.mkv', '2026-01-01T00:00:00Z');",
+            )
+            .unwrap();
+        db.save_playback_progress(1, 1, 1, 100_000, Some(2_520_000), 5)
+            .unwrap();
+        db.save_playback_progress(1, 1, 2, 200_000, Some(2_520_000), 5)
+            .unwrap();
+        db.save_playback_progress(2, 0, 0, 300_000, Some(7_200_000), 5)
+            .unwrap();
+        set_progress_updated(&db, 1, 1, 1, "2026-05-01T00:00:00Z");
+        set_progress_updated(&db, 1, 1, 2, "2026-05-02T00:00:00Z");
+        set_progress_updated(&db, 2, 0, 0, "2026-05-01T00:00:00Z");
+
+        let items = db.list_media(&MediaQuery::default()).unwrap();
+        let show = items.iter().find(|i| i.id == 1).unwrap();
+        let paused = show.paused.as_ref().expect("show paused");
+        assert_eq!((paused.season_number, paused.episode_number), (1, 2));
+        assert_eq!(paused.position_ms, 200_000);
+        assert_eq!(paused.duration_ms, Some(2_520_000));
+        assert_eq!(paused.file_path.as_deref(), Some("C:/shows/s01e02.mkv"));
+        let movie = items.iter().find(|i| i.id == 2).unwrap();
+        let paused = movie.paused.as_ref().expect("movie paused");
+        assert_eq!((paused.season_number, paused.episode_number), (0, 0));
+        assert_eq!(paused.position_ms, 300_000);
+        assert_eq!(paused.file_path.as_deref(), Some("C:/movies/m.mkv"));
+
+        // Title detail attaches the same paused info.
+        let detail = db.get_media_detail(1).unwrap();
+        let paused = detail.item.paused.as_ref().expect("detail paused");
+        assert_eq!((paused.season_number, paused.episode_number), (1, 2));
+
+        // A newer non-resumable bookmark does not replace the paused one.
+        db.save_playback_progress(1, 1, 2, 10_000, Some(2_520_000), 1)
+            .unwrap();
+        set_progress_updated(&db, 1, 1, 2, "2026-05-03T00:00:00Z");
+        let detail = db.get_media_detail(1).unwrap();
+        let paused = detail.item.paused.as_ref().expect("still paused");
+        assert_eq!((paused.season_number, paused.episode_number), (1, 1));
+        assert_eq!(paused.position_ms, 100_000);
+
+        // A paused episode with no local file has no file path to resume.
+        db.save_playback_progress(1, 3, 1, 400_000, Some(2_520_000), 5)
+            .unwrap();
+        set_progress_updated(&db, 1, 3, 1, "2026-05-04T00:00:00Z");
+        let detail = db.get_media_detail(1).unwrap();
+        let paused = detail.item.paused.as_ref().expect("paused");
+        assert_eq!((paused.season_number, paused.episode_number), (3, 1));
+        assert!(paused.file_path.is_none());
+
+        drop(db);
+        remove_db_files(&path);
     }
 }

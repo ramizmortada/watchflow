@@ -64,7 +64,11 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import { openInPlayer } from "@/lib/playback";
+import {
+  openInPlayer,
+  type PlaybackMeta,
+  type QuickPlayContext,
+} from "@/lib/playback";
 import {
   isItemUntracked,
   isPlannedItem,
@@ -100,7 +104,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
-import { Toast, useToast } from "@/components/ui/toast";
+import { ToastHost } from "@/components/ui/toast";
 import { collectVisibleAvailabilityTargets } from "@/lib/visibleAvailability";
 import { PaginationBar } from "@/components/ui/pagination-bar";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
@@ -112,6 +116,7 @@ import {
   type StorageFilter,
 } from "@/components/ui/storage-filter-select";
 import { MediaCard, mediaFromLibraryItem } from "@/components/MediaCard";
+import { HomeShelf } from "@/components/HomeShelf";
 import { MediaGridSkeleton, SettingsSkeleton } from "@/components/ui/skeleton";
 import {
   MediaTable,
@@ -1312,14 +1317,41 @@ export function App() {
     };
   }, [queryClient]);
 
-  const continueWatching = useMemo(
-    () =>
-      allItems
-        .filter((i) => i.watch_status === "watching" || (i.last_watched_at && i.watch_status !== "watched"))
-        .sort((a, b) => (b.last_watched_at ?? "").localeCompare(a.last_watched_at ?? ""))
-        .slice(0, 10),
-    [allItems],
-  );
+  // The built-in player writes bookmarks / completions from its own window:
+  // refresh the library when it changes something, and open the global entry
+  // composer in this window when the completion toast asks for "Log entry".
+  useEffect(() => {
+    const unlistenChanged = listen("player://library-changed", () => {
+      queryClient.invalidateQueries();
+    });
+    const unlistenLog = listen<{ mediaItemId: number }>(
+      "player://log-entry",
+      (event) => {
+        const mediaItemId = event.payload?.mediaItemId;
+        if (mediaItemId == null) return;
+        api
+          .getMediaDetail(mediaItemId)
+          .then((detail) => {
+            const it = detail.item;
+            setLogTarget({
+              mediaItemId: it.id,
+              mediaType: it.media_type === "tv" ? "tv" : "movie",
+              title: it.title,
+              year: it.year,
+              posterLocalPath: it.poster_local_path,
+              currentStatus: it.track_status,
+              currentTier: it.tier,
+            });
+            setGlobalLogOpen(true);
+          })
+          .catch(() => {});
+      },
+    );
+    return () => {
+      unlistenChanged.then((fn) => fn());
+      unlistenLog.then((fn) => fn());
+    };
+  }, [queryClient]);
 
   const toWatchItems = useMemo(
     () =>
@@ -1526,8 +1558,39 @@ export function App() {
     }
   }
 
-  async function handleQuickPlay(filePath: string) {
-    await openInPlayer({ kind: "local", path: filePath });
+  async function handleQuickPlay(filePath: string, context?: QuickPlayContext) {
+    let meta: PlaybackMeta | undefined;
+    if (context?.libraryId != null) {
+      try {
+        const detail = await api.getMediaDetail(context.libraryId);
+        const item = detail.item;
+        const file = detail.files.find((f) => f.file_path === filePath) ?? null;
+        if (item.media_type === "movie") {
+          meta = {
+            title: item.title,
+            mediaItemId: item.id,
+            season: 0,
+            episode: 0,
+            fileId: file?.id ?? null,
+            runtime: item.runtime,
+          };
+        } else if (file && file.episode != null) {
+          meta = {
+            title: item.title,
+            mediaItemId: item.id,
+            season: file.season ?? 1,
+            episode: file.episode,
+            fileId: file.id,
+            episodeTitle: file.episode_title,
+            runtime: item.runtime,
+          };
+        }
+        // TV file not found in the title: leave the playback untracked.
+      } catch {
+        // Fall back to an untracked playback.
+      }
+    }
+    await openInPlayer({ kind: "local", path: filePath }, meta);
     await queryClient.invalidateQueries({ queryKey: ["media-list"] });
   }
 
@@ -1996,7 +2059,7 @@ export function App() {
   }
 
   const [refreshingPage, setRefreshingPage] = useState(false);
-  const { toast } = useToast(3600);
+
 
   /**
    * The toolbar Refresh button force-rechecks every visible card that
@@ -3402,37 +3465,10 @@ export function App() {
                 </div>
               ) : (
                 <>
-                  {continueWatching.length > 0 && (
-                    <section className="space-y-3">
-                      <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
-                        Continue Watching
-                      </h2>
-                      <div className={gridClass}>
-                        {continueWatching.map((item) => (
-                          <MediaCard
-                            key={item.id}
-                            media={mediaFromLibraryItem(item, {
-                              inWishlist:
-                                item.tmdb_id != null &&
-                                wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
-                            })}
-                            downloadMatch={findDownloadForItem(item)}
-                            onSelect={() => openDetail(item.id)}
-                            onQuickPlay={handleQuickPlay}
-                            onContextMenu={(e) =>
-                              setContextMenu({ x: e.clientX, y: e.clientY, item })
-                            }
-                            onSelectYear={filterByYear}
-                            onSelectDirector={filterByDirector}
-                            onToggleGenre={filterByGenre}
-                            selectionMode={selectionMode}
-                            selected={selectedIds.has(item.id)}
-                            onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
-                          />
-                        ))}
-                      </div>
-                    </section>
-                  )}
+                  <HomeShelf
+                    onQuickPlay={handleQuickPlay}
+                    onOpenDetail={openDetail}
+                  />
 
                   {toWatchItems.length > 0 && (
                     <section className="space-y-3">
@@ -4739,7 +4775,7 @@ export function App() {
           </DialogContent>
         </Dialog>
       )}
-      <Toast message={toast} />
+      <ToastHost />
     </div>
   );
 }

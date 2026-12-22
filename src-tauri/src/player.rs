@@ -215,6 +215,9 @@ pub struct PlayerSnapshot {
     /// Display name for the loaded source (given by the caller, or derived from
     /// the path / stream URL). Not an mpv property; survives until the next load.
     pub title: Option<String>,
+    /// Library context of the loaded source (from `player_load` meta). `None`
+    /// for untracked files / streams; survives EOF and crashes like `title`.
+    pub playback: Option<crate::models::PlaybackMeta>,
     pub track_list: Vec<Value>,
     pub chapter_list: Vec<Value>,
 }
@@ -235,6 +238,7 @@ impl Default for PlayerSnapshot {
             loaded: false,
             error: None,
             title: None,
+            playback: None,
             track_list: Vec::new(),
             chapter_list: Vec::new(),
         }
@@ -254,6 +258,7 @@ impl PlayerSnapshot {
         self.loaded = false;
         self.error = None;
         self.title = None;
+        self.playback = None;
         self.track_list.clear();
         self.chapter_list.clear();
     }
@@ -620,11 +625,16 @@ impl MpvProcess {
     }
 
     /// Clears the previous file's state before a new `loadfile` is sent and
-    /// records the display title of the incoming source.
-    pub fn reset_for_load(&self, title: Option<String>) {
+    /// records the display title and library context of the incoming source.
+    pub fn reset_for_load(
+        &self,
+        title: Option<String>,
+        playback: Option<crate::models::PlaybackMeta>,
+    ) {
         if let Ok(mut guard) = self.snapshot.lock() {
             guard.reset_for_load();
             guard.title = title;
+            guard.playback = playback;
         }
     }
 
@@ -1134,8 +1144,14 @@ pub fn set_video_rect(
 
 /// Tells mpv to play a local file or an http(s) stream URL, replacing whatever
 /// is loaded. `title` is the display name shown in the player header (derived
-/// from the path / URL when omitted).
-pub fn load_file(path: &str, title: Option<&str>) -> Result<(), String> {
+/// from the path / URL when omitted). `playback` is the library context the
+/// player window uses for resume points and completion tracking (`None` for
+/// untracked files / streams).
+pub fn load_file(
+    path: &str,
+    title: Option<&str>,
+    playback: Option<crate::models::PlaybackMeta>,
+) -> Result<(), String> {
     let target = resolve_load_target(path)?;
     let title = title_for_source(&target, title);
     // Clear the previous file's position/duration/error before mpv starts the
@@ -1145,7 +1161,7 @@ pub fn load_file(path: &str, title: Option<&str>) -> Result<(), String> {
         let session = slot
             .as_ref()
             .ok_or_else(|| "The player is not running.".to_string())?;
-        session.process.reset_for_load(title);
+        session.process.reset_for_load(title, playback);
     }
     send_session_command(json!(["loadfile", target, "replace"]))?;
     // A fresh source always starts playing, even if the previous one was paused.
@@ -1462,6 +1478,12 @@ mod tests {
             loaded: true,
             error: Some("boom".to_string()),
             title: Some("Old.mkv".to_string()),
+            playback: Some(crate::models::PlaybackMeta {
+                media_item_id: Some(7),
+                season: Some(0),
+                episode: Some(0),
+                ..Default::default()
+            }),
             paused: false,
             volume: 42.0,
             ..Default::default()
@@ -1475,6 +1497,7 @@ mod tests {
         assert!(!snapshot.eof_reached);
         assert_eq!(snapshot.error, None);
         assert_eq!(snapshot.title, None);
+        assert_eq!(snapshot.playback, None);
         assert!(!snapshot.paused);
         assert_eq!(snapshot.volume, 42.0);
     }
@@ -1537,6 +1560,12 @@ mod tests {
             eof_reached: true,
             path: Some("C:\\videos\\movie.mkv".to_string()),
             title: Some("Movie".to_string()),
+            playback: Some(crate::models::PlaybackMeta {
+                media_item_id: Some(7),
+                season: Some(0),
+                episode: Some(0),
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let crashed = crashed_snapshot(snapshot);
@@ -1549,6 +1578,10 @@ mod tests {
         assert_eq!(crashed.error.as_deref(), Some(CRASH_ERROR));
         // Context kept for the error panel's fallback actions and header.
         assert_eq!(crashed.title.as_deref(), Some("Movie"));
+        assert_eq!(
+            crashed.playback.as_ref().and_then(|p| p.media_item_id),
+            Some(7)
+        );
         assert_eq!(crashed.position_ms, 5_000.0);
         assert_eq!(crashed.duration_ms, Some(6_000.0));
     }

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { MediaItem, Mood, PlannedPriority, Tier, TrackStatus } from "@/types";
 import { getStatusLabel, PLANNED_PRIORITY_CONFIG, PLANNED_PRIORITY_ORDER } from "@/lib/mediaStatus";
+import { libraryPlayTarget } from "@/lib/playback";
 import { PlannedPriorityIcon, TierIcon } from "@/components/ui/tier-badge";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
@@ -130,10 +131,7 @@ export function MediaContextMenu({
     setPos({ left: Math.max(margin, nextLeft), top: Math.max(margin, nextTop) });
   }, [x, y, item.want_to_watch]);
 
-  const playTarget =
-    item.media_type === "tv"
-      ? item.next_episode_file_path || item.primary_file_path
-      : item.primary_file_path;
+  const playTarget = libraryPlayTarget(item);
 
   const currentStatus = item.track_status ?? "none";
   const isLibraryItem = item.id > 0;

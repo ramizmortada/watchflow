@@ -86,6 +86,107 @@ export interface WatchedEpisode {
   watched_at: string;
 }
 
+/** One episode of a show's TMDB episode list, used for Completed backfill. */
+export interface EpisodeSeed {
+  season_number: number;
+  episode_number: number;
+  episode_title: string | null;
+  runtime: number | null;
+}
+
+/** An episode ticked by a status change (removed again by Undo). */
+export interface AddedEpisode {
+  season_number: number;
+  episode_number: number;
+}
+
+/** Result of a status change: what changed and whether Undo is offered. */
+export interface TrackStatusOutcome {
+  previous_status: TrackStatus;
+  status: TrackStatus;
+  added_episodes: AddedEpisode[];
+  can_undo: boolean;
+}
+
+export interface SaveEntryResult {
+  entry_id: number;
+  outcome: TrackStatusOutcome;
+}
+
+/** Result of the player completing a playable (only newly ticked items undo). */
+export interface PlaybackCompletionOutcome {
+  newly_watched: boolean;
+  can_undo: boolean;
+}
+
+/** Resume point and watch time of one playable (movie = season 0 / episode 0). */
+export interface PlaybackProgress {
+  media_item_id: number;
+  season_number: number;
+  episode_number: number;
+  position_ms: number;
+  duration_ms: number | null;
+  watch_seconds: number;
+  finished_at: string | null;
+  updated_at: string;
+}
+
+/** Stored resume point plus the position the player should start at. */
+export interface PlaybackState {
+  progress: PlaybackProgress | null;
+  resume_position_ms: number;
+}
+
+/** Newest resumable paused bookmark of a title, with the file it resumes. */
+export interface PausedPlayable {
+  season_number: number;
+  episode_number: number;
+  position_ms: number;
+  duration_ms: number | null;
+  file_path: string | null;
+}
+
+/** A paused bookmark card on the home shelf (Continue Watching / Rewatching). */
+export interface ShelfCard {
+  media_item_id: number;
+  media_type: "movie" | "tv";
+  title: string;
+  year: number | null;
+  poster_local_path: string | null;
+  backdrop_local_path: string | null;
+  season_number: number;
+  episode_number: number;
+  episode_title: string | null;
+  position_ms: number;
+  duration_ms: number | null;
+  updated_at: string;
+  file_id: number | null;
+  file_path: string | null;
+}
+
+/** A Next Episode card on the home shelf (one Active show, no paused card). */
+export interface NextEpisodeCard {
+  media_item_id: number;
+  media_type: "movie" | "tv";
+  title: string;
+  year: number | null;
+  poster_local_path: string | null;
+  backdrop_local_path: string | null;
+  season_number: number;
+  episode_number: number;
+  episode_title: string | null;
+  runtime: number | null;
+  file_id: number | null;
+  file_path: string | null;
+}
+
+/** Home shelf: paused cards split by title status plus Next Episode cards. */
+export interface HomeShelf {
+  continue_watching: ShelfCard[];
+  next_episode: NextEpisodeCard[];
+  continue_rewatching: ShelfCard[];
+}
+
 export type ListMode = "standard" | "ranked";
 export type ListType = "media" | "person";
 export type ListViewMode = "minimal" | "detailed" | "mini" | "notes";
@@ -356,6 +457,8 @@ export interface MediaItem {
   primary_file_path: string | null;
   original_language?: string | null;
   origin_country?: string[];
+  /** Newest resumable paused bookmark of this title, if any. */
+  paused?: PausedPlayable | null;
 }
 
 export interface MediaFile {
