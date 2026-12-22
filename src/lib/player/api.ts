@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Screenshot } from "@/types";
 
 /**
  * Library context for the loaded source (see `PlaybackMeta` in
@@ -30,7 +31,32 @@ export interface MpvTrack {
   external?: boolean;
   "external-filename"?: string | null;
   codec?: string | null;
+  /** mpv's channel layout for audio tracks, e.g. "stereo" or "5.1". */
+  "demux-channels"?: string | null;
   selected?: boolean;
+}
+
+/** Built-in player preferences remembered across sessions (D4). */
+export interface PlayerPrefs {
+  /** 0–100. */
+  volume: number;
+  /** Playback speed multiplier (0.25–4.0). */
+  speed: number;
+  /** Reopen the player window in fullscreen. */
+  fullscreen: boolean;
+}
+
+/** Partial update sent to `player_prefs_set` (omitted fields keep their value). */
+export interface PlayerPrefsPatch {
+  volume?: number;
+  speed?: number;
+  fullscreen?: boolean;
+}
+
+/** Last-used audio / subtitle tracks of one playable (D4). */
+export interface TrackPrefs {
+  audioTrack: string | null;
+  subTrack: string | null;
 }
 
 /** State mirrored from mpv (see `PlayerSnapshot` in `src-tauri/src/player.rs`). */
@@ -58,6 +84,8 @@ export interface PlayerSnapshot {
   chapterList: unknown[];
   /** Selected subtitle track id (`null` = subtitles off). */
   sid: number | null;
+  /** Selected audio track id (`null` = no audio track / no file). */
+  aid: number | null;
   /** Subtitle delay in milliseconds from mpv's `sub-delay` (positive = subtitles later). */
   subDelayMs: number;
 }
@@ -123,6 +151,49 @@ export const playerApi = {
       meta: playback ?? null,
       delayMs: Math.round(delayMs),
     }),
+  /** Remembered player preferences (D4): volume, speed, fullscreen. */
+  prefsGet: () => invoke<PlayerPrefs>("player_prefs_get"),
+  /** Merges a partial update into the remembered player preferences. */
+  prefsSet: (patch: PlayerPrefsPatch) =>
+    invoke<void>("player_prefs_set", {
+      volume: patch.volume ?? null,
+      speed: patch.speed ?? null,
+      fullscreen: patch.fullscreen ?? null,
+    }),
+  /**
+   * Last-used audio / subtitle track signatures of a playable (D4). Keyed like
+   * `subtitleDelayGet`: the loaded source and library context.
+   */
+  trackPrefsGet: (path?: string | null, playback?: PlaybackContext | null) =>
+    invoke<TrackPrefs>("player_track_prefs_get", {
+      path: path ?? null,
+      meta: playback ?? null,
+    }),
+  /**
+   * Remembers one track choice for a playable (D4). `value` is the track
+   * signature, `"off"` for subtitles disabled, or `null` to forget it.
+   */
+  trackPrefSet: (
+    path: string | null | undefined,
+    playback: PlaybackContext | null | undefined,
+    kind: "audio" | "sub",
+    value: string | null,
+  ) =>
+    invoke<void>("player_track_pref_set", {
+      path: path ?? null,
+      meta: playback ?? null,
+      kind,
+      value,
+    }),
+  /** Screenshot folder (D6); empty string = same folder as the video. */
+  screenshotDirGet: () => invoke<string>("player_screenshot_dir_get"),
+  /** Saves the screenshot folder; empty string resets to the video's folder. */
+  screenshotDirSet: (dir: string) =>
+    invoke<string>("player_screenshot_dir_set", { dir }),
+  /** Captures the current frame of the loaded video (saved in the screenshot folder). */
+  takeScreenshot: () => invoke<Screenshot>("player_take_screenshot"),
+  /** Switches the same player window into / out of the small mini-player mode (D4). */
+  setMini: (mini: boolean) => invoke<void>("player_set_mini", { mini }),
   /** True once the player window's video host and mpv are attached. */
   isAttached: () => invoke<boolean>("player_is_attached"),
   /** Opens a file in the chosen external player (or the system default); no library writes. */
@@ -143,8 +214,14 @@ export const playerCommands = {
   setVolume: (volume: number) =>
     ["set_property", "volume", Math.round(Math.min(100, Math.max(0, volume)))],
   setMuted: (muted: boolean) => ["set_property", "mute", muted],
+  /** Playback speed multiplier (0.25–4.0). */
+  setSpeed: (speed: number) => ["set_property", "speed", speed],
+  /** Steps one frame forward (`1`) or back (`-1`); mpv pauses after the step. */
+  frameStep: (direction: 1 | -1) => [direction > 0 ? "frame-step" : "frame-back-step"],
   /** Selects a subtitle track by id, or `"no"` to turn subtitles off. */
   selectSubtitle: (id: number | "no") => ["set_property", "sid", id],
+  /** Selects an audio track by id (`aid`). */
+  selectAudio: (id: number) => ["set_property", "aid", id],
   /** Subtitle delay in **seconds** (positive = subtitles shown later). */
   setSubDelay: (seconds: number) => ["set_property", "sub-delay", seconds],
   /**

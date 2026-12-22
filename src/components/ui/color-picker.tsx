@@ -66,7 +66,7 @@ export function ColorPicker({ value, onChange, label, className }: ColorPickerPr
         aria-expanded={open}
         title={`${label}: ${current}`}
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-8 w-full cursor-pointer items-center gap-2 rounded-md border border-white/10 bg-white/[0.04] px-2 text-xs text-zinc-200 transition-colors hover:border-white/20 hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30"
+        className="inline-flex h-8 w-full cursor-pointer items-center gap-2 rounded-md border border-white/10 bg-white/[0.04] px-2 text-xs text-zinc-200 transition-colors hover:border-white/20 hover:bg-white/[0.07] focus-visible:outline-none"
       >
         <span
           className="h-5 w-5 shrink-0 rounded-full border border-white/25 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.25)]"

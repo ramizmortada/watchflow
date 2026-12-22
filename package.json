@@ -8,6 +8,9 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "player:fetch-mpv": "node scripts/fetch-mpv.mjs",
+    "check:shortcuts": "node --experimental-strip-types scripts/check-player-shortcuts.mjs",
+    "check:d3": "node --experimental-strip-types scripts/check-player-d3.mjs",
+    "check:d4": "node --experimental-strip-types scripts/check-player-d4.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

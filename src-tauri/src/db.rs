@@ -5,7 +5,7 @@ use crate::models::{
     ImportEpisodeInput, LibraryStats, ListMembershipInfo, ListPersonInput, MediaDetail, MediaFile,
     MediaItem, MediaQuery, MoodUpdateItem, NextEpisodeCard, PausedPlayable,
     PlaybackCompletionOutcome, PlaybackProgress, PlaybackState, RewatchInfo, SaveEntryInput,
-    SaveEntryResult, ShelfCard, ShelfShow, StatCountItem, StatsActivityBucket, TorrentMatch,
+    SaveEntryResult, ScreenshotRecord, ShelfCard, ShelfShow, StatCountItem, StatsActivityBucket, TorrentMatch,
     TrackStatusOutcome, WantToDownloadItem, WatchedEpisode, WatchedFolder,
 };
 use chrono::Utc;
@@ -476,6 +476,38 @@ CREATE TABLE IF NOT EXISTS subtitle_prefs (
     audio_track  TEXT
 );
 ";
+
+/// Video screenshots taken in the built-in player (D6), listed in the title
+/// page's Screenshots tab. `media_item_id` is nullable so a screenshot of an
+/// untracked file / stream still gets a row; deleting a title removes its rows.
+const SCREENSHOTS_SQL: &str = "
+CREATE TABLE IF NOT EXISTS screenshots (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    media_item_id INTEGER,
+    file_path     TEXT NOT NULL,
+    position_ms   INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL,
+    source_path   TEXT,
+    season        INTEGER,
+    episode       INTEGER,
+    file_id       INTEGER,
+    episode_title TEXT,
+    runtime       INTEGER,
+    FOREIGN KEY (media_item_id) REFERENCES media_items(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_screenshots_media ON screenshots(media_item_id, created_at DESC);
+";
+
+/// Trims a screenshot folder path and drops control characters (D6). Empty
+/// means the default title folder beside the video (D8).
+fn normalize_screenshot_dir(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control())
+        .take(1024)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
 
 /// Largest subtitle delay accepted either way (one minute), in milliseconds.
 pub const SUBTITLE_DELAY_MAX_MS: i64 = 60_000;
@@ -1379,6 +1411,34 @@ impl Database {
             .map_err(|e| e.to_string())?;
         conn.execute_batch(SUBTITLE_PREFS_SQL)
             .map_err(|e| e.to_string())?;
+        conn.execute_batch(SCREENSHOTS_SQL)
+            .map_err(|e| e.to_string())?;
+
+        // D8: screenshots remember where they were taken from so the title
+        // page can reopen that video at the capture time. Existing databases
+        // get the new nullable columns added in place.
+        let shot_cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(screenshots)")
+            .and_then(|mut s| {
+                let rows = s.query_map([], |r| r.get::<_, String>(1))?;
+                Ok(rows.flatten().collect())
+            })
+            .unwrap_or_default();
+        for (col, def) in [
+            ("source_path", "TEXT"),
+            ("season", "INTEGER"),
+            ("episode", "INTEGER"),
+            ("file_id", "INTEGER"),
+            ("episode_title", "TEXT"),
+            ("runtime", "INTEGER"),
+        ] {
+            if !shot_cols.iter().any(|c| c == col) {
+                let _ = conn.execute(
+                    &format!("ALTER TABLE screenshots ADD COLUMN {} {}", col, def),
+                    [],
+                );
+            }
+        }
 
         let wtd_cols: Vec<String> = conn
             .prepare("PRAGMA table_info(want_to_download)")
@@ -2144,6 +2204,11 @@ impl Database {
         let subtitle_ass_override =
             read_setting("subtitle_ass_override")?.unwrap_or_else(|| "scale".to_string());
 
+        // Built-in player shortcut overrides (D1); a missing/corrupt value means "all defaults".
+        let player_shortcuts: std::collections::BTreeMap<String, String> = read_setting("player_shortcuts")?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+
         if let Some(ref shared) = shared_keys {
             if !shared.gemini_api_key.trim().is_empty() {
                 gemini_api_key = shared.gemini_api_key.clone();
@@ -2201,15 +2266,19 @@ impl Database {
             show_mood_filter,
             auto_notify_up_next,
             stremio_addons,
+            player_shortcuts,
         };
         settings.sanitize_subtitle_style();
+        settings.sanitize_player_shortcuts();
         Ok(settings)
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), String> {
-        // Normalise the subtitle style so the database only holds valid values.
+        // Normalise the subtitle style and shortcut overrides so the database
+        // only holds valid values.
         let mut sanitized = settings.clone();
         sanitized.sanitize_subtitle_style();
+        sanitized.sanitize_player_shortcuts();
         let settings = &sanitized;
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
@@ -2416,6 +2485,14 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('stremio_addons', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![stremio_json],
+        )
+        .map_err(|e| e.to_string())?;
+        let shortcuts_json =
+            serde_json::to_string(&settings.player_shortcuts).unwrap_or_else(|_| "{}".to_string());
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('player_shortcuts', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![shortcuts_json],
         )
         .map_err(|e| e.to_string())?;
         conn.execute(
@@ -4938,6 +5015,365 @@ impl Database {
             "INSERT INTO subtitle_prefs (file_key, delay_ms) VALUES (?1, ?2)
              ON CONFLICT(file_key) DO UPDATE SET delay_ms = excluded.delay_ms",
             params![file_key, delay],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Built-in player preferences (D4): volume, speed, fullscreen. Missing
+    /// keys fall back to the defaults (80, 1.0, windowed).
+    pub fn get_player_prefs(&self) -> Result<crate::models::PlayerPrefs, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let read = |key: &str| -> Result<Option<String>, String> {
+            conn.query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+        };
+        let mut prefs = crate::models::PlayerPrefs::default();
+        if let Some(value) = read("player_volume")?.and_then(|v| v.trim().parse::<u8>().ok()) {
+            prefs.volume = value;
+        }
+        if let Some(value) = read("player_speed")?.and_then(|v| v.trim().parse::<f64>().ok()) {
+            prefs.speed = value;
+        }
+        if let Some(value) = read("player_fullscreen")? {
+            prefs.fullscreen = value.trim() == "true";
+        }
+        prefs.sanitize();
+        Ok(prefs)
+    }
+
+    /// Saves the built-in player preferences, clamped to sane ranges.
+    pub fn set_player_prefs(&self, prefs: &crate::models::PlayerPrefs) -> Result<(), String> {
+        let mut clean = prefs.clone();
+        clean.sanitize();
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        for (key, value) in [
+            ("player_volume", clean.volume.to_string()),
+            ("player_speed", format!("{:.2}", clean.speed)),
+            (
+                "player_fullscreen",
+                if clean.fullscreen { "true" } else { "false" }.to_string(),
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Last-used audio and subtitle track signatures of one playable (D4).
+    /// Empty fields mean "never chosen" for that kind.
+    pub fn get_track_prefs(&self, file_key: &str) -> Result<crate::models::TrackPrefs, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let row: Option<(Option<String>, Option<String>)> = conn
+            .query_row(
+                "SELECT sub_track, audio_track FROM subtitle_prefs WHERE file_key = ?1",
+                params![file_key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let clean = |value: Option<String>| {
+            value
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let (sub_track, audio_track) = match row {
+            Some((sub, audio)) => (clean(sub), clean(audio)),
+            None => (None, None),
+        };
+        Ok(crate::models::TrackPrefs {
+            audio_track,
+            sub_track,
+        })
+    }
+
+    /// Remembers one track choice (`kind` = "audio" | "sub") for a playable
+    /// (D4). The subtitle delay in the same row is preserved; a new row starts
+    /// at delay 0.
+    pub fn set_track_pref(
+        &self,
+        file_key: &str,
+        kind: &str,
+        value: Option<&str>,
+    ) -> Result<(), String> {
+        let column = match kind {
+            "audio" => "audio_track",
+            "sub" => "sub_track",
+            _ => return Err(format!("Unknown track preference: {}", kind)),
+        };
+        let clean: Option<String> = value
+            .map(|v| {
+                v.chars()
+                    .filter(|c| !c.is_control())
+                    .take(200)
+                    .collect::<String>()
+                    .trim()
+                    .to_string()
+            })
+            .filter(|v| !v.is_empty());
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let sql = format!(
+            "INSERT INTO subtitle_prefs (file_key, delay_ms, {col}) VALUES (?1, 0, ?2)
+             ON CONFLICT(file_key) DO UPDATE SET {col} = excluded.{col}",
+            col = column
+        );
+        conn.execute(&sql, params![file_key, clean])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Records a video screenshot taken in the built-in player (D6).
+    /// `media_item_id` is `None` for untracked files / streams. `source_path`
+    /// and `playback` let the Screenshots tab reopen the video at the capture
+    /// time (D8); both are optional for older captures.
+    pub fn add_screenshot(
+        &self,
+        media_item_id: Option<i64>,
+        file_path: &str,
+        position_ms: i64,
+        source_path: Option<&str>,
+        playback: Option<&crate::models::PlaybackMeta>,
+    ) -> Result<ScreenshotRecord, String> {
+        let path = file_path.trim().to_string();
+        if path.is_empty() {
+            return Err("Screenshot path is empty.".to_string());
+        }
+        let source = source_path
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string);
+        let season = playback.and_then(|m| m.season);
+        let episode = playback.and_then(|m| m.episode);
+        let file_id = playback.and_then(|m| m.file_id);
+        let episode_title = playback.and_then(|m| m.episode_title.clone());
+        let runtime = playback.and_then(|m| m.runtime);
+        let created_at = Utc::now().to_rfc3339();
+        let position_ms = position_ms.max(0);
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO screenshots
+                (media_item_id, file_path, position_ms, created_at, source_path, season,
+                 episode, file_id, episode_title, runtime)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                media_item_id,
+                path,
+                position_ms,
+                created_at,
+                source,
+                season,
+                episode,
+                file_id,
+                episode_title,
+                runtime
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(ScreenshotRecord {
+            id: conn.last_insert_rowid(),
+            media_item_id,
+            file_path: path,
+            position_ms,
+            created_at,
+            source_path: source,
+            season,
+            episode,
+            file_id,
+            episode_title,
+            runtime,
+        })
+    }
+
+    /// Screenshots linked to one title (D6), newest first.
+    pub fn list_screenshots(&self, media_item_id: i64) -> Result<Vec<ScreenshotRecord>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, media_item_id, file_path, position_ms, created_at,
+                        source_path, season, episode, file_id, episode_title, runtime
+                 FROM screenshots WHERE media_item_id = ?1
+                 ORDER BY created_at DESC, id DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![media_item_id], |r| {
+                Ok(ScreenshotRecord {
+                    id: r.get(0)?,
+                    media_item_id: r.get(1)?,
+                    file_path: r.get(2)?,
+                    position_ms: r.get(3)?,
+                    created_at: r.get(4)?,
+                    source_path: r.get(5)?,
+                    season: r.get(6)?,
+                    episode: r.get(7)?,
+                    file_id: r.get(8)?,
+                    episode_title: r.get(9)?,
+                    runtime: r.get(10)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    /// Title of one media item, used to find its `<Title> Screenshots` folder
+    /// when a screenshot file was moved on disk (D8 follow-up).
+    pub fn get_media_title(&self, media_id: i64) -> Result<Option<String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT title FROM media_items WHERE id = ?1",
+            params![media_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    /// Points a screenshot record at the file's new location after the user
+    /// moved it on disk, so the title page keeps listing it (D8 follow-up).
+    pub fn update_screenshot_path(&self, id: i64, file_path: &str) -> Result<(), String> {
+        let path = file_path.trim();
+        if path.is_empty() {
+            return Err("Screenshot path is empty.".to_string());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE screenshots SET file_path = ?1 WHERE id = ?2",
+            params![path, id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Specific screenshot rows by id (used when deleting selected captures).
+    pub fn get_screenshots_by_ids(&self, ids: &[i64]) -> Result<Vec<ScreenshotRecord>, String> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, media_item_id, file_path, position_ms, created_at,
+                        source_path, season, episode, file_id, episode_title, runtime
+                 FROM screenshots WHERE id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = Vec::new();
+        for id in ids {
+            let found = stmt
+                .query_row(params![id], |r| {
+                    Ok(ScreenshotRecord {
+                        id: r.get(0)?,
+                        media_item_id: r.get(1)?,
+                        file_path: r.get(2)?,
+                        position_ms: r.get(3)?,
+                        created_at: r.get(4)?,
+                        source_path: r.get(5)?,
+                        season: r.get(6)?,
+                        episode: r.get(7)?,
+                        file_id: r.get(8)?,
+                        episode_title: r.get(9)?,
+                        runtime: r.get(10)?,
+                    })
+                })
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some(row) = found {
+                rows.push(row);
+            }
+        }
+        Ok(rows)
+    }
+
+    /// Removes screenshot rows by id; returns how many rows were deleted.
+    pub fn delete_screenshot_rows(&self, ids: &[i64]) -> Result<usize, String> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut removed = 0usize;
+        for id in ids {
+            removed += tx
+                .execute("DELETE FROM screenshots WHERE id = ?1", params![id])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(removed)
+    }
+
+    /// Folder where screenshots are saved (D6). Empty = the default title
+    /// folder beside the video (D8).
+    pub fn get_screenshot_dir(&self) -> Result<String, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let stored: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'screenshot_dir'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        Ok(normalize_screenshot_dir(stored.as_deref().unwrap_or("")))
+    }
+
+    /// Saves the screenshot folder; blank resets it to the default title
+    /// folder beside the video. Returns the stored (trimmed, control-stripped) value.
+    pub fn set_screenshot_dir(&self, dir: &str) -> Result<String, String> {
+        let clean = normalize_screenshot_dir(dir);
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('screenshot_dir', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![clean],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(clean)
+    }
+
+    /// Last on-screen position of the mini player window (D7), in physical
+    /// pixels. `None` until the mini player has been used and left once.
+    pub fn get_mini_position(&self) -> Result<Option<(i32, i32)>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let stored: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'player_mini_pos'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some(raw) = stored else {
+            return Ok(None);
+        };
+        let mut parts = raw.split(',');
+        let parsed = parts
+            .next()
+            .and_then(|x| x.trim().parse::<i32>().ok())
+            .zip(parts.next().and_then(|y| y.trim().parse::<i32>().ok()));
+        Ok(parsed)
+    }
+
+    /// Remembers the mini player window position (D7). Out-of-range values are
+    /// ignored rather than stored.
+    pub fn set_mini_position(&self, x: i32, y: i32) -> Result<(), String> {
+        if !(-100_000..=100_000).contains(&x) || !(-100_000..=100_000).contains(&y) {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('player_mini_pos', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![format!("{},{}", x, y)],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
@@ -7734,6 +8170,266 @@ mod tests {
     }
 
     #[test]
+    fn player_prefs_round_trip_and_clamp() {
+        let path = temp_db_path("player-prefs.db");
+        {
+            let db = Database::init(path.clone()).unwrap();
+            // Nothing stored: defaults (80 %, 1×, windowed).
+            let defaults = db.get_player_prefs().unwrap();
+            assert_eq!(defaults.volume, 80);
+            assert_eq!(defaults.speed, 1.0);
+            assert!(!defaults.fullscreen);
+
+            db.set_player_prefs(&crate::models::PlayerPrefs {
+                volume: 35,
+                speed: 1.25,
+                fullscreen: true,
+            })
+            .unwrap();
+            let saved = db.get_player_prefs().unwrap();
+            assert_eq!(saved.volume, 35);
+            assert_eq!(saved.speed, 1.25);
+            assert!(saved.fullscreen);
+
+            // Out-of-range values are clamped on save and on read.
+            db.set_player_prefs(&crate::models::PlayerPrefs {
+                volume: 250,
+                speed: 99.0,
+                fullscreen: false,
+            })
+            .unwrap();
+            let clamped = db.get_player_prefs().unwrap();
+            assert_eq!(clamped.volume, 100);
+            assert_eq!(clamped.speed, 4.0);
+            assert!(!clamped.fullscreen);
+            db.set_player_prefs(&crate::models::PlayerPrefs {
+                volume: 10,
+                speed: 0.01,
+                fullscreen: false,
+            })
+            .unwrap();
+            assert_eq!(db.get_player_prefs().unwrap().speed, 0.25);
+            // Garbage in the table falls back to the defaults.
+            db.conn
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "UPDATE settings SET value = 'garbage' WHERE key = 'player_volume';
+                     UPDATE settings SET value = 'NaN' WHERE key = 'player_speed';",
+                )
+                .unwrap();
+            let recovered = db.get_player_prefs().unwrap();
+            assert_eq!(recovered.volume, 80);
+            assert_eq!(recovered.speed, 1.0);
+        }
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn track_prefs_round_trip_and_keep_delay() {
+        let path = temp_db_path("track-prefs.db");
+        {
+        let db = Database::init(path.clone()).unwrap();
+        let empty = db.get_track_prefs("c:\\videos\\a.mkv").unwrap();
+        assert_eq!(empty.audio_track, None);
+        assert_eq!(empty.sub_track, None);
+
+        // A new row keeps the default delay (0) and round-trips both tracks.
+        db.set_track_pref("c:\\videos\\a.mkv", "audio", Some("en||ac3"))
+            .unwrap();
+        db.set_track_pref("c:\\videos\\a.mkv", "sub", Some("ar||subrip"))
+            .unwrap();
+        let prefs = db.get_track_prefs("c:\\videos\\a.mkv").unwrap();
+        assert_eq!(prefs.audio_track.as_deref(), Some("en||ac3"));
+        assert_eq!(prefs.sub_track.as_deref(), Some("ar||subrip"));
+        assert_eq!(db.get_subtitle_delay_ms("c:\\videos\\a.mkv").unwrap(), 0);
+
+        // Setting a track keeps the stored subtitle delay, and setting a delay
+        // keeps the stored tracks.
+        db.set_subtitle_delay_ms("c:\\videos\\a.mkv", 500).unwrap();
+        db.set_track_pref("c:\\videos\\a.mkv", "sub", Some("off")).unwrap();
+        assert_eq!(db.get_subtitle_delay_ms("c:\\videos\\a.mkv").unwrap(), 500);
+        assert_eq!(
+            db.get_track_prefs("c:\\videos\\a.mkv").unwrap().sub_track.as_deref(),
+            Some("off")
+        );
+        db.set_subtitle_delay_ms("c:\\videos\\a.mkv", 750).unwrap();
+        let kept = db.get_track_prefs("c:\\videos\\a.mkv").unwrap();
+        assert_eq!(kept.audio_track.as_deref(), Some("en||ac3"));
+        assert_eq!(kept.sub_track.as_deref(), Some("off"));
+
+        // Per-playable: another file has nothing stored.
+        assert_eq!(db.get_track_prefs("c:\\videos\\b.mkv").unwrap().audio_track, None);
+
+        // Whitespace/control characters are trimmed; blank clears the field.
+        db.set_track_pref("c:\\videos\\a.mkv", "audio", Some("  en||ac3\u{0007} "))
+            .unwrap();
+        assert_eq!(
+            db.get_track_prefs("c:\\videos\\a.mkv").unwrap().audio_track.as_deref(),
+            Some("en||ac3")
+        );
+        db.set_track_pref("c:\\videos\\a.mkv", "audio", Some("   ")).unwrap();
+        assert_eq!(db.get_track_prefs("c:\\videos\\a.mkv").unwrap().audio_track, None);
+        assert!(db.set_track_pref("c:\\videos\\a.mkv", "video", Some("x")).is_err());
+        }
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn screenshots_add_list_and_cascade_with_title() {
+        let path = temp_db_path("screenshots.db");
+        {
+            let db = Database::init(path.clone()).unwrap();
+            let media_id = {
+                let conn = db.conn.lock().unwrap();
+                conn.execute(
+                    "INSERT INTO media_items (media_type, title, added_at)
+                     VALUES ('movie', 'Screenshot Movie', '2026-01-01T00:00:00Z')",
+                    [],
+                )
+                .unwrap();
+                conn.last_insert_rowid()
+            };
+
+            // Untracked captures get a row but are not listed under any title.
+            let untracked = db
+                .add_screenshot(None, "  C:\\shots\\free.png  ", -50, None, None)
+                .unwrap();
+            assert_eq!(untracked.media_item_id, None);
+            assert_eq!(untracked.file_path, "C:\\shots\\free.png");
+            assert_eq!(untracked.position_ms, 0);
+            assert_eq!(untracked.source_path, None);
+            assert!(db.list_screenshots(media_id).unwrap().is_empty());
+
+            let meta = crate::models::PlaybackMeta {
+                media_item_id: Some(media_id),
+                season: Some(0),
+                episode: Some(0),
+                file_id: Some(42),
+                episode_title: Some("Pilot".to_string()),
+                runtime: Some(45),
+                ..Default::default()
+            };
+            let first = db
+                .add_screenshot(
+                    Some(media_id),
+                    "C:\\videos\\movie - 1.png",
+                    61_000,
+                    Some("  C:\\videos\\movie.mkv  "),
+                    Some(&meta),
+                )
+                .unwrap();
+            let second = db
+                .add_screenshot(
+                    Some(media_id),
+                    "C:\\videos\\movie - 2.png",
+                    125_500,
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert_eq!(first.media_item_id, Some(media_id));
+            assert_eq!(first.position_ms, 61_000);
+            assert_eq!(first.source_path.as_deref(), Some("C:\\videos\\movie.mkv"));
+            assert_eq!(first.season, Some(0));
+            assert_eq!(first.episode, Some(0));
+            assert_eq!(first.file_id, Some(42));
+            assert_eq!(first.episode_title.as_deref(), Some("Pilot"));
+            assert_eq!(first.runtime, Some(45));
+            assert!(!first.created_at.is_empty());
+
+            // Newest first; another title sees none of them.
+            let listed = db.list_screenshots(media_id).unwrap();
+            assert_eq!(listed.len(), 2);
+            assert_eq!(listed[0].id, second.id);
+            assert_eq!(listed[0].file_path, "C:\\videos\\movie - 2.png");
+            assert_eq!(listed[0].source_path, None);
+            assert_eq!(listed[1].id, first.id);
+            assert_eq!(listed[1].source_path.as_deref(), Some("C:\\videos\\movie.mkv"));
+            assert_eq!(listed[1].file_id, Some(42));
+
+            // Deleting the title removes its screenshot rows (ON DELETE CASCADE).
+            db.conn
+                .lock()
+                .unwrap()
+                .execute("DELETE FROM media_items WHERE id = ?1", params![media_id])
+                .unwrap();
+            assert!(db.list_screenshots(media_id).unwrap().is_empty());
+            assert!(db
+                .add_screenshot(Some(999_999), "C:\\x.png", 0, None, None)
+                .is_err());
+            assert!(db.add_screenshot(None, "   ", 0, None, None).is_err());
+        }
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn screenshots_delete_rows_by_id() {
+        let path = temp_db_path("screenshots-delete.db");
+        {
+            let db = Database::init(path.clone()).unwrap();
+            let a = db
+                .add_screenshot(None, "C:\\shots\\a.png", 1000, None, None)
+                .unwrap();
+            let b = db
+                .add_screenshot(None, "C:\\shots\\b.png", 2000, None, None)
+                .unwrap();
+            let c = db
+                .add_screenshot(None, "C:\\shots\\c.png", 3000, None, None)
+                .unwrap();
+            let found = db.get_screenshots_by_ids(&[a.id, c.id, 999_999]).unwrap();
+            assert_eq!(found.len(), 2);
+            assert_eq!(found[0].id, a.id);
+            assert_eq!(found[1].file_path, "C:\\shots\\c.png");
+            assert!(db.get_screenshots_by_ids(&[]).unwrap().is_empty());
+            assert_eq!(
+                db.delete_screenshot_rows(&[a.id, c.id, 999_999]).unwrap(),
+                2
+            );
+            let left = db.get_screenshots_by_ids(&[a.id, b.id, c.id]).unwrap();
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].id, b.id);
+            assert_eq!(db.delete_screenshot_rows(&[]).unwrap(), 0);
+        }
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn screenshot_dir_round_trip() {
+        let path = temp_db_path("screenshot-dir.db");
+        {
+            let db = Database::init(path.clone()).unwrap();
+            assert_eq!(db.get_screenshot_dir().unwrap(), "");
+            assert_eq!(
+                db.set_screenshot_dir("  D:\\Shots\u{0007}  ").unwrap(),
+                "D:\\Shots"
+            );
+            assert_eq!(db.get_screenshot_dir().unwrap(), "D:\\Shots");
+            // Blank resets to the default (title folder beside the video).
+            assert_eq!(db.set_screenshot_dir("   ").unwrap(), "");
+            assert_eq!(db.get_screenshot_dir().unwrap(), "");
+        }
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn mini_position_round_trip() {
+        let path = temp_db_path("mini-position.db");
+        {
+            let db = Database::init(path.clone()).unwrap();
+            assert_eq!(db.get_mini_position().unwrap(), None);
+            db.set_mini_position(-1920, 140).unwrap();
+            assert_eq!(db.get_mini_position().unwrap(), Some((-1920, 140)));
+            db.set_mini_position(48, 900).unwrap();
+            assert_eq!(db.get_mini_position().unwrap(), Some((48, 900)));
+            // Out-of-range positions are ignored, keeping the last good value.
+            db.set_mini_position(999_999, 0).unwrap();
+            assert_eq!(db.get_mini_position().unwrap(), Some((48, 900)));
+        }
+        remove_db_files(&path);
+    }
+
+    #[test]
     fn subtitle_style_settings_round_trip_and_sanitize() {
         let path = temp_db_path("subtitle-style-settings.db");
         {
@@ -7795,6 +8491,70 @@ mod tests {
             assert_eq!(clamped.subtitle_background_opacity, 100);
             assert_eq!(clamped.subtitle_position, 100);
             assert_eq!(clamped.subtitle_ass_override, "scale");
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+        }
+    }
+
+    #[test]
+    fn player_shortcut_settings_round_trip_and_sanitize() {
+        let path = temp_db_path("player-shortcut-settings.db");
+        {
+            let db = Database::init(path.clone()).unwrap();
+            let defaults = db.get_settings().unwrap();
+            assert!(defaults.player_shortcuts.is_empty());
+
+            let mut settings = defaults.clone();
+            settings.player_shortcuts.insert("play-pause".into(), "KeyK".into());
+            settings.player_shortcuts.insert("cycle-subtitles".into(), "KeyX".into());
+            db.save_settings(&settings).unwrap();
+
+            let saved = db.get_settings().unwrap();
+            assert_eq!(saved.player_shortcuts.len(), 2);
+            assert_eq!(saved.player_shortcuts.get("play-pause").map(String::as_str), Some("KeyK"));
+            assert_eq!(
+                saved.player_shortcuts.get("cycle-subtitles").map(String::as_str),
+                Some("KeyX")
+            );
+
+            // Unknown actions, empty/control bindings, long bindings and
+            // duplicate bindings are cleaned up on save.
+            let mut dirty = defaults.clone();
+            dirty.player_shortcuts.insert("not-an-action".into(), "KeyZ".into());
+            dirty.player_shortcuts.insert("play-pause".into(), "   ".into());
+            dirty.player_shortcuts.insert("seek-back-5".into(), "  Alt+ArrowLeft\u{0007} ".into());
+            dirty.player_shortcuts.insert("seek-forward-5".into(), "ALT+ArrowLeft".into());
+            dirty.player_shortcuts.insert("toggle-mute".into(), "Key".repeat(80));
+            dirty.player_shortcuts.insert("stop".into(), "End".into());
+            db.save_settings(&dirty).unwrap();
+
+            let clean = db.get_settings().unwrap();
+            assert!(!clean.player_shortcuts.contains_key("not-an-action"));
+            assert!(!clean.player_shortcuts.contains_key("play-pause"));
+            assert_eq!(
+                clean.player_shortcuts.get("seek-back-5").map(String::as_str),
+                Some("Alt+ArrowLeft")
+            );
+            // "ALT+ArrowLeft" collides with seek-back-5 (case-insensitive) and is dropped.
+            assert!(!clean.player_shortcuts.contains_key("seek-forward-5"));
+            // Over-long bindings are capped, never rejected outright.
+            assert_eq!(
+                clean.player_shortcuts.get("toggle-mute").map(String::len),
+                Some(48)
+            );
+            assert_eq!(clean.player_shortcuts.get("stop").map(String::as_str), Some("End"));
+
+            // A corrupt stored value reads as "no overrides".
+            db.conn
+                .lock()
+                .unwrap()
+                .execute(
+                    "UPDATE settings SET value = 'not json' WHERE key = 'player_shortcuts'",
+                    [],
+                )
+                .unwrap();
+            assert!(db.get_settings().unwrap().player_shortcuts.is_empty());
         }
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));

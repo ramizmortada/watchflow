@@ -25,7 +25,6 @@ import {
   Download,
   Eye,
   EyeOff,
-  FileText,
   Film,
   Flame,
   FolderCheck,
@@ -35,6 +34,7 @@ import {
   Home as HomeIcon,
   Layers,
   LayoutGrid,
+  LayoutList,
   Library,
   ListPlus,
   Loader2,
@@ -106,6 +106,7 @@ import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ToastHost } from "@/components/ui/toast";
 import { collectVisibleAvailabilityTargets } from "@/lib/visibleAvailability";
+import { isKeyCaptureActive } from "@/lib/ui/keyCapture";
 import { PaginationBar } from "@/components/ui/pagination-bar";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
@@ -1318,12 +1319,22 @@ export function App() {
   }, [queryClient]);
 
   // The built-in player writes bookmarks / completions from its own window:
-  // refresh the library when it changes something, and open the global entry
-  // composer in this window when the completion toast asks for "Log entry".
+  // refresh the library when it changes something, open the global entry
+  // composer in this window when the completion toast asks for "Log entry",
+  // and open a title's page when the player header title is clicked (D7).
+  const openTitleRef = useRef<(id: number) => void>(() => {});
   useEffect(() => {
     const unlistenChanged = listen("player://library-changed", () => {
       queryClient.invalidateQueries();
     });
+    const unlistenOpenTitle = listen<{ mediaItemId: number }>(
+      "player://open-title",
+      (event) => {
+        const mediaItemId = event.payload?.mediaItemId;
+        if (mediaItemId == null) return;
+        openTitleRef.current(mediaItemId);
+      },
+    );
     const unlistenLog = listen<{ mediaItemId: number }>(
       "player://log-entry",
       (event) => {
@@ -1350,6 +1361,7 @@ export function App() {
     return () => {
       unlistenChanged.then((fn) => fn());
       unlistenLog.then((fn) => fn());
+      unlistenOpenTitle.then((fn) => fn());
     };
   }, [queryClient]);
 
@@ -1928,6 +1940,25 @@ export function App() {
     });
   }
 
+  /** D7: opens a title page requested by the built-in player (header title). */
+  function openTitleFromPlayer(id: number) {
+    setTargetLogId(null);
+    if (mainRef.current) {
+      const key = `${tab}:${mediaTypeFilter}:${watchStatus}`;
+      scrollPositionsRef.current[key] = mainRef.current.scrollTop;
+    }
+    pushNav({
+      tab: "library",
+      selectedId: id,
+      discoverDetailTarget: null,
+      directorTarget: null,
+    });
+    requestAnimationFrame(() => {
+      if (mainRef.current) mainRef.current.scrollTop = 0;
+    });
+  }
+  openTitleRef.current = openTitleFromPlayer;
+
   function openDiscoverDetail(target: DiscoverDetailTarget) {
     setTargetLogId(null);
     pushNav({
@@ -1993,6 +2024,8 @@ export function App() {
   // Support Alt+Left / Alt+Right and selection shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // The Settings shortcut recorder (D2) owns every key while it is active.
+      if (isKeyCaptureActive()) return;
       if (e.altKey && e.key === "ArrowLeft") {
         e.preventDefault();
         goBack();
@@ -2626,7 +2659,7 @@ export function App() {
                     : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                 )}
               >
-                <FileText className="h-4 w-4 shrink-0 text-sky-400" strokeWidth={1.5} />
+                <LayoutList className="h-4 w-4 shrink-0 text-sky-400" strokeWidth={1.5} />
                 <span>Entries</span>
               </button>
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Chapter } from "@/lib/player/chapters";
 
 interface SeekBarProps {
   /** Played position in ms (may be a local preview while dragging). */
@@ -6,6 +7,8 @@ interface SeekBarProps {
   durationMs: number;
   /** Buffered position in ms (>= positionMs). */
   bufferedMs: number;
+  /** Chapter start times (ms) drawn as ticks on the track (D3). */
+  chapters?: readonly Chapter[];
   disabled?: boolean;
   /** Reports a seek to `ms` when the pointer is released. */
   onSeek: (ms: number) => void;
@@ -27,6 +30,7 @@ export default function SeekBar({
   positionMs,
   durationMs,
   bufferedMs,
+  chapters = [],
   disabled = false,
   onSeek,
   onDraggingChange,
@@ -124,6 +128,21 @@ export default function SeekBar({
           className="absolute inset-y-0 left-0 rounded-full bg-white"
           style={{ width: `${playedPct}%` }}
         />
+        {/* Chapter ticks: short marks over the fills, visible on both the
+            played (white) and unplayed (dim) parts of the track. */}
+        {durationMs > 0 &&
+          chapters.map((chapter) => {
+            if (chapter.timeMs <= 0 || chapter.timeMs >= durationMs) return null;
+            return (
+              <span
+                key={`${chapter.index}-${chapter.timeMs}`}
+                aria-hidden="true"
+                title={chapter.title}
+                className="pointer-events-none absolute top-1/2 h-2.5 w-[2px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-zinc-950/80 shadow-[0_0_0_1px_rgba(255,255,255,0.45)]"
+                style={{ left: `${(chapter.timeMs / durationMs) * 100}%` }}
+              />
+            );
+          })}
         <div
           className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-0 shadow transition-opacity group-hover:opacity-100"
           style={{ left: `${playedPct}%`, opacity: dragMs !== null ? 1 : undefined }}

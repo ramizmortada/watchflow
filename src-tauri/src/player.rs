@@ -223,6 +223,9 @@ pub struct PlayerSnapshot {
     /// Selected subtitle track id from mpv's `sid` property (`None` = subtitles
     /// off, or no file loaded).
     pub sid: Option<i64>,
+    /// Selected audio track id from mpv's `aid` property (`None` = no file
+    /// loaded or mpv reports no audio track).
+    pub aid: Option<i64>,
     /// Subtitle delay from mpv's `sub-delay` (milliseconds; positive = subtitles
     /// shown later). Reset to 0 on every load; the saved per-playable delay is
     /// applied again by the player UI (C4).
@@ -249,6 +252,7 @@ impl Default for PlayerSnapshot {
             track_list: Vec::new(),
             chapter_list: Vec::new(),
             sid: None,
+            aid: None,
             sub_delay_ms: 0.0,
         }
     }
@@ -271,6 +275,7 @@ impl PlayerSnapshot {
         self.track_list.clear();
         self.chapter_list.clear();
         self.sid = None;
+        self.aid = None;
         self.sub_delay_ms = 0.0;
     }
 }
@@ -476,6 +481,11 @@ pub fn apply_property(snapshot: &mut PlayerSnapshot, name: &str, data: &Value) {
         "sid" => {
             // mpv reports `false` (or nil) when no subtitle track is selected.
             snapshot.sid = data.as_i64();
+        }
+        "aid" => {
+            // Same encoding as `sid`: an integer id, or `false` / nil when the
+            // file has no audio track.
+            snapshot.aid = data.as_i64();
         }
         "sub-delay" => {
             // Seconds in mpv (can be negative); milliseconds in the snapshot.
@@ -751,7 +761,7 @@ impl Drop for MpvProcess {
     }
 }
 
-const OBSERVED_PROPERTIES: [&str; 14] = [
+const OBSERVED_PROPERTIES: [&str; 15] = [
     "pause",
     "volume",
     "mute",
@@ -765,6 +775,7 @@ const OBSERVED_PROPERTIES: [&str; 14] = [
     "track-list",
     "chapter-list",
     "sid",
+    "aid",
     "sub-delay",
 ];
 
@@ -1533,6 +1544,7 @@ pub fn crashed_snapshot(mut snapshot: PlayerSnapshot) -> PlayerSnapshot {
     snapshot.eof_reached = false;
     snapshot.path = None;
     snapshot.sid = None;
+    snapshot.aid = None;
     snapshot.error = Some(CRASH_ERROR.to_string());
     snapshot
 }
@@ -1864,6 +1876,26 @@ mod tests {
         assert_eq!(snapshot.sid, None);
         snapshot.reset_for_load();
         assert_eq!(snapshot.sid, None);
+    }
+
+    #[test]
+    fn apply_property_tracks_selected_audio() {
+        let mut snapshot = PlayerSnapshot::default();
+        assert_eq!(snapshot.aid, None);
+        apply_property(&mut snapshot, "aid", &json!(2));
+        assert_eq!(snapshot.aid, Some(2));
+        // Files without an audio track report `false` (or nil).
+        apply_property(&mut snapshot, "aid", &json!(false));
+        assert_eq!(snapshot.aid, None);
+        apply_property(&mut snapshot, "aid", &json!(1));
+        assert_eq!(snapshot.aid, Some(1));
+        apply_property(&mut snapshot, "aid", &Value::Null);
+        assert_eq!(snapshot.aid, None);
+        apply_property(&mut snapshot, "aid", &json!(3));
+        snapshot.reset_for_load();
+        assert_eq!(snapshot.aid, None);
+        let crashed = crashed_snapshot(snapshot);
+        assert_eq!(crashed.aid, None);
     }
 
     #[test]

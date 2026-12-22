@@ -1,3 +1,4 @@
+import { emit } from "@tauri-apps/api/event";
 import { api } from "@/lib/api";
 import { playerApi, type PlaybackContext } from "@/lib/player/api";
 import { resumeLabel } from "@/lib/utils";
@@ -27,6 +28,15 @@ export interface PlaybackMeta {
 export interface QuickPlayContext {
   libraryId: number | null;
   mediaType: "movie" | "tv";
+}
+
+/** Options for `openInPlayer` (D8). */
+export interface OpenInPlayerOptions {
+  /**
+   * Seek to this position (milliseconds) once the source is loaded. Always
+   * uses the built-in player, since an external player cannot be told to seek.
+   */
+  startAtMs?: number | null;
 }
 
 /**
@@ -119,14 +129,46 @@ async function waitForPlayerAttachment(): Promise<void> {
   throw new Error("The player window did not become ready in time.");
 }
 
+/** Whether two playback targets point at the same source (Windows paths are case-insensitive). */
+function samePlaybackTarget(a: string, b: string): boolean {
+  const left = a.trim();
+  const right = b.trim();
+  const isUrl = (value: string) => /^https?:\/\//i.test(value);
+  if (isUrl(left) || isUrl(right)) return left === right;
+  const normalize = (value: string) =>
+    value.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  return normalize(left) === normalize(right);
+}
+
+/** Whether the loaded library context is the same playable (so a skip-load is faithful). */
+function samePlaybackContext(
+  a: PlaybackContext | null | undefined,
+  b: PlaybackContext | null | undefined,
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    (a.mediaItemId ?? null) === (b.mediaItemId ?? null) &&
+    (a.season ?? 0) === (b.season ?? 0) &&
+    (a.episode ?? 0) === (b.episode ?? 0) &&
+    (a.fileId ?? null) === (b.fileId ?? null)
+  );
+}
+
 async function runOpenInPlayer(
   source: PlaybackSource,
   meta?: PlaybackMeta,
+  options?: OpenInPlayerOptions,
 ): Promise<void> {
   const settings = await api.getSettings();
   const target = source.kind === "local" ? source.path : source.url;
+  const rawStartAt = options?.startAtMs;
+  const startAtMs =
+    rawStartAt != null && Number.isFinite(rawStartAt)
+      ? Math.max(0, Math.round(rawStartAt))
+      : null;
 
-  if (settings.player_mode !== "builtin") {
+  if (startAtMs == null && settings.player_mode !== "builtin") {
     if (source.kind === "local") {
       await api.playInPlayer(source.path);
     } else {
@@ -136,9 +178,38 @@ async function runOpenInPlayer(
   }
 
   const title = meta?.title?.trim() || null;
+  const playback = toPlaybackContext(meta, source);
+
+  // D8: reopening the already-loaded video at a timestamp skips the reload so
+  // playback does not flash; any other state reloads and the player seeks
+  // once the matching file has loaded.
+  let alreadyLoaded = false;
+  if (startAtMs != null) {
+    try {
+      const state = await playerApi.getState();
+      alreadyLoaded =
+        !!state.loaded &&
+        !state.error &&
+        !!state.path &&
+        samePlaybackTarget(state.path, target) &&
+        samePlaybackContext(state.playback, playback);
+    } catch {
+      alreadyLoaded = false;
+    }
+  }
+
   await playerApi.openWindow(title ?? undefined);
-  await waitForPlayerAttachment();
-  await playerApi.load(target, title, toPlaybackContext(meta, source));
+  if (!alreadyLoaded) {
+    await waitForPlayerAttachment();
+    await playerApi.load(target, title, playback);
+  }
+  if (startAtMs != null) {
+    await emit("player://seek-to", {
+      path: target,
+      positionMs: startAtMs,
+      reload: !alreadyLoaded,
+    });
+  }
 }
 
 /**
@@ -159,8 +230,9 @@ let playbackQueue: Promise<unknown> = Promise.resolve();
 export function openInPlayer(
   source: PlaybackSource,
   meta?: PlaybackMeta,
+  options?: OpenInPlayerOptions,
 ): Promise<void> {
-  const result = playbackQueue.then(() => runOpenInPlayer(source, meta));
+  const result = playbackQueue.then(() => runOpenInPlayer(source, meta, options));
   // Keep the queue alive after a failed request.
   playbackQueue = result.catch(() => undefined);
   return result;

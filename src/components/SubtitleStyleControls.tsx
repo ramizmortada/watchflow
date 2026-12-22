@@ -118,7 +118,7 @@ function FontPicker({ value, fonts, fontsLoading, fontsFailed, onChange }: FontP
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-8 w-full cursor-pointer items-center gap-2 rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-xs text-zinc-100 transition-colors hover:border-white/20 hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30"
+        className="inline-flex h-8 w-full cursor-pointer items-center gap-2 rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-xs text-zinc-100 transition-colors hover:border-white/20 hover:bg-white/[0.07] focus-visible:outline-none"
       >
         <span
           className="min-w-0 flex-1 truncate text-left"
@@ -352,7 +352,7 @@ export function SubtitleStyleControls({
                 title={lang.label}
                 onClick={() => setPreviewCode(lang.code)}
                 className={cn(
-                  "inline-flex h-6 cursor-pointer items-center rounded-full border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30",
+                  "inline-flex h-6 cursor-pointer items-center rounded-full border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none",
                   active
                     ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
                     : "border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:text-white",
@@ -368,7 +368,7 @@ export function SubtitleStyleControls({
           onClick={onReset}
           disabled={isDefault}
           title="Restore the default subtitle style"
-          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30 disabled:cursor-default disabled:opacity-40"
+          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
         >
           <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
           Reset
@@ -438,7 +438,7 @@ export function SubtitleStyleControls({
                 title="Italic"
                 onClick={() => onChange({ italic: !value.italic })}
                 className={cn(
-                  "inline-flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md px-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]",
+                  "inline-flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md px-2 transition-colors duration-150 focus-visible:outline-none",
                   value.italic
                     ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] shadow-sm"
                     : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",

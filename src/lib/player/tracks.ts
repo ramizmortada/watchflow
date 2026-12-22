@@ -297,6 +297,81 @@ export function nextSubtitleSid(
   return tracks[index + 1].id;
 }
 
+/** An audio track as shown in the player's audio menu. */
+export interface AudioTrack {
+  /** mpv track id (`aid` value when selected). */
+  id: number;
+  /** Primary label: title, language name or "Track N". */
+  name: string;
+  language: string | null;
+  /** Uppercase codec label ("AC3", "DTS", "AAC", …) or null when unknown. */
+  codec: string | null;
+  /** Channel layout ("5.1", "Stereo", …) or null when unknown. */
+  channels: string | null;
+  /** Secondary line: language (when not already the name), codec, channels. */
+  detail: string;
+}
+
+const AUDIO_CODECS: Record<string, string> = {
+  ac3: "AC3",
+  eac3: "E-AC3",
+  "e-ac-3": "E-AC3",
+  truehd: "TrueHD",
+  dts: "DTS",
+  "dts-hd": "DTS-HD",
+  aac: "AAC",
+  opus: "Opus",
+  flac: "FLAC",
+  mp3: "MP3",
+  mp2: "MP2",
+  vorbis: "Vorbis",
+  pcm: "PCM",
+  alac: "ALAC",
+  wmapro: "WMA Pro",
+  wmav2: "WMA",
+};
+
+function audioCodecLabel(raw: string | null | undefined): string | null {
+  const key = raw?.trim().toLowerCase();
+  if (!key) return null;
+  return AUDIO_CODECS[key] ?? key.toUpperCase();
+}
+
+/** Lower-case channel names like "stereo" / "mono" read better capitalised. */
+function channelLabel(raw: string | null | undefined): string | null {
+  const value = raw?.trim();
+  if (!value) return null;
+  if (/^(stereo|mono)$/i.test(value)) return value[0].toUpperCase() + value.slice(1).toLowerCase();
+  return value;
+}
+
+/** Audio tracks from mpv's track-list, in mpv's order. */
+export function audioTracks(trackList: unknown): AudioTrack[] {
+  if (!Array.isArray(trackList)) return [];
+  const tracks: AudioTrack[] = [];
+  for (const raw of trackList as MpvTrack[]) {
+    if (!raw || raw.type !== "audio" || typeof raw.id !== "number") continue;
+    const title = raw.title?.trim() || null;
+    const language = languageName(raw.lang);
+    const codec = audioCodecLabel(raw.codec);
+    const channels = channelLabel(raw["demux-channels"]);
+    const name = title ?? language ?? `Track ${raw.id}`;
+    const detailParts: string[] = [];
+    if (language && language !== name) detailParts.push(language);
+    if (codec) detailParts.push(codec);
+    if (channels) detailParts.push(channels);
+    tracks.push({
+      id: raw.id,
+      name,
+      language,
+      codec,
+      channels,
+      detail: detailParts.join(" · ") || "Audio",
+    });
+  }
+  return tracks;
+}
+
 /** Short footer notice for a subtitle choice. */
 export function subtitleChoiceLabel(
   tracks: readonly SubtitleTrack[],

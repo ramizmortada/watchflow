@@ -40,6 +40,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { SettingsDataTab } from "@/components/SettingsDataTab";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { SubtitleStyleControls } from "@/components/SubtitleStyleControls";
+import { PlayerShortcutsSettings } from "@/components/PlayerShortcutsSettings";
 import {
   SUBTITLE_STYLE_DEFAULTS,
   type SubtitleStyle,
@@ -170,6 +171,9 @@ export function SettingsView({
   const [message, setMessage] = useState<string | null>(null);
   const lastSavedJsonRef = useRef<string | null>(null);
   const lastNotificationQualityRef = useRef<string | null>(null);
+  // Built-in player keyboard shortcut overrides (D1/D2): action id → binding.
+  // Edited by the remap card below, saved with the rest of Settings.
+  const [playerShortcuts, setPlayerShortcuts] = useState<Record<string, string>>({});
   const [appVersion, setAppVersion] = useState<string>("0.1.0");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
@@ -219,6 +223,7 @@ export function SettingsView({
       setTorznabUrl(settings.torznab_url || "");
       setTorznabApiKey(settings.torznab_api_key || "");
       setStremioAddons(settings.stremio_addons || []);
+      setPlayerShortcuts(settings.player_shortcuts ?? {});
       setYtsBaseUrl(settings.yts_base_url || "https://yts.pw");
       setEztvBaseUrl(settings.eztv_base_url || "https://eztvx.to");
       setAkwamBaseUrl(settings.akwam_base_url || "https://akwam.ss");
@@ -311,6 +316,7 @@ export function SettingsView({
         show_mood_filter: Boolean(settings.show_mood_filter),
         auto_notify_up_next: Boolean(settings.auto_notify_up_next),
         stremio_addons: settings.stremio_addons || [],
+        player_shortcuts: settings.player_shortcuts ?? {},
       });
     }
   }, [settings]);
@@ -364,6 +370,7 @@ export function SettingsView({
       show_mood_filter: showMoodFilter,
       auto_notify_up_next: autoNotifyUpNext,
       stremio_addons: stremioAddons,
+      player_shortcuts: playerShortcuts,
     }),
     [
       tmdbKey,
@@ -397,6 +404,7 @@ export function SettingsView({
       showMoodFilter,
       autoNotifyUpNext,
       stremioAddons,
+      playerShortcuts,
     ],
   );
 
@@ -1069,6 +1077,11 @@ export function SettingsView({
               : "Leave empty to open videos with your system default player, or pick an installed player above."}
           </p>
         </div>
+
+        <PlayerShortcutsSettings
+          overrides={playerShortcuts}
+          onChange={setPlayerShortcuts}
+        />
 
         <div
           role="switch"

@@ -3,8 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCheck,
   Edit3,
-  FileText,
   Film,
+  LayoutList,
   Loader2,
   Pause,
   Play,
@@ -204,7 +204,7 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
           </div>
         ) : entries.length === 0 ? (
           <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[hsl(var(--border))] text-center">
-            <FileText className="h-8 w-8 text-[hsl(var(--muted-foreground))]/60" />
+            <LayoutList className="h-8 w-8 text-[hsl(var(--muted-foreground))]/60" />
             <p className="text-sm font-medium text-[hsl(var(--foreground))]">
               No entries yet
             </p>

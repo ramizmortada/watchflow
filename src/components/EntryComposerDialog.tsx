@@ -4,8 +4,8 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   Calendar,
   CheckCheck,
-  FileText,
   Film,
+  LayoutList,
   Loader2,
   Pause,
   Play,
@@ -251,7 +251,7 @@ export function EntryComposerDialog({
           <div className="flex shrink-0 items-center justify-between border-b border-[hsl(var(--border))] px-5 py-3">
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--foreground))]">
-                <FileText className="h-4 w-4 text-emerald-400" />
+                <LayoutList className="h-4 w-4 text-emerald-400" />
               </div>
               <div>
                 <DialogPrimitive.Title className="text-sm font-semibold">

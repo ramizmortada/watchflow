@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Captions,
   Check,
   ChevronRight,
   Download,
@@ -10,7 +9,6 @@ import {
   Palette,
   RefreshCw,
   Search,
-  X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { SubtitleChoice, SubtitleTrack } from "@/lib/player/tracks";
@@ -24,7 +22,6 @@ interface SubtitleMenuProps {
   /** Currently selected track id (`null` = subtitles off). */
   selectedSid: number | null;
   onSelect: (choice: SubtitleChoice) => void;
-  onClose: () => void;
   /** Opens the file picker and adds the chosen subtitle file (C3). */
   onAddFile: () => void;
   /** Runs the SubDL search for the loaded playable; rejects with a message. */
@@ -52,7 +49,7 @@ interface SubtitleMenuProps {
 const DELAY_LIMIT_MS = 60_000;
 
 const delayStepButton =
-  "inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-white/5 bg-white/[0.04] px-2 text-xs font-medium tabular-nums text-zinc-200 transition-colors hover:border-white/10 hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30 disabled:cursor-default disabled:opacity-40";
+  "inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-white/5 bg-white/[0.04] px-2 text-xs font-medium tabular-nums text-zinc-200 transition-colors hover:border-white/10 hover:bg-white/[0.08] hover:text-white focus-visible:outline-none disabled:cursor-default disabled:opacity-40";
 
 /** "+1.0 s" / "−0.5 s" / "0.0 s". */
 function formatDelay(ms: number): string {
@@ -61,10 +58,10 @@ function formatDelay(ms: number): string {
 }
 
 const actionButton =
-  "inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/5 bg-white/[0.03] px-3 text-xs font-medium text-zinc-200 transition-colors hover:border-white/10 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30 disabled:cursor-default disabled:opacity-40";
+  "inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/5 bg-white/[0.03] px-3 text-xs font-medium text-zinc-200 transition-colors hover:border-white/10 hover:bg-white/[0.06] focus-visible:outline-none disabled:cursor-default disabled:opacity-40";
 
 const quietButton =
-  "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-default disabled:opacity-40";
+  "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none disabled:cursor-default disabled:opacity-40";
 
 function errorText(err: unknown): string {
   if (typeof err === "string") return err;
@@ -73,19 +70,18 @@ function errorText(err: unknown): string {
 }
 
 /**
- * Subtitle panel (C2 + C3 + C4). Dockable side panel: it sits to the right
- * of the stage while the player window shrinks the video stage beside it, so
- * the video stays visible while tracks, delay or files are changed.
+ * Subtitle tab (C2 + C3 + C4, D5). Rendered inside `PlayerSidePanel`, which
+ * owns the docked wrapper, the tabs and the close button, so the video stays
+ * visible while tracks, delay or files are changed.
  *
- * Two views: the track list (select / Off, delay, add a file, find online)
- * and the SubDL search view. Search state lives here so closing the panel
- * resets it.
+ * Views: the track list (select / Off, delay, add a file, find online),
+ * the SubDL search view and the style view. Search state lives here so
+ * closing the panel resets it.
  */
 export default function SubtitleMenu({
   tracks,
   selectedSid,
   onSelect,
-  onClose,
   onAddFile,
   onSearch,
   onDownload,
@@ -178,51 +174,30 @@ export default function SubtitleMenu({
   );
 
   return (
-    <div
-      data-picker-bounds
-      className="absolute bottom-[4.5rem] right-0 top-12 z-20 w-[22rem] overflow-y-auto border-l border-white/5 bg-[#0b0b0c] shadow-[-16px_0_32px_rgba(0,0,0,0.35)]"
-    >
-      <div className="flex min-h-full w-full flex-col px-4 py-4">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-1">
-            {view !== "tracks" && (
-              <button
-                type="button"
-                onClick={() => setView("tracks")}
-                aria-label="Back to subtitle tracks"
-                title="Back (Esc)"
-                className="-ml-1.5 inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-              >
-                <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
-              </button>
-            )}
-            <h2 className="flex items-center gap-2 text-[13px] font-medium text-zinc-100">
-              {view === "search" ? (
-                <Search className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
-              ) : view === "style" ? (
-                <Palette className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
-              ) : (
-                <Captions className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
-              )}
-              {view === "search"
-                ? "Find subtitles"
-                : view === "style"
-                  ? "Subtitle style"
-                  : "Subtitles"}
-            </h2>
-          </div>
+    <>
+      {view !== "tracks" && (
+        <div className="mb-3 flex min-w-0 items-center gap-1">
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close subtitle menu"
-            title="Close (Esc)"
-            className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+            onClick={() => setView("tracks")}
+            aria-label="Back to subtitle tracks"
+            title="Back (Esc)"
+            className="-ml-1.5 inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none"
           >
-            <X className="h-4 w-4" strokeWidth={1.75} />
+            <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
           </button>
+          <h2 className="flex items-center gap-2 text-[13px] font-medium text-zinc-100">
+            {view === "search" ? (
+              <Search className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
+            ) : (
+              <Palette className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
+            )}
+            {view === "search" ? "Find subtitles" : "Subtitle style"}
+          </h2>
         </div>
+      )}
 
-        {view === "tracks" && (
+      {view === "tracks" && (
           <>
             <div className="mb-3 grid grid-cols-2 gap-2">
               <button type="button" onClick={onAddFile} className={actionButton}>
@@ -266,7 +241,7 @@ export default function SubtitleMenu({
                     aria-selected={selected}
                     onClick={() => onSelect(track.id)}
                     className={cn(
-                      "flex w-full cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30",
+                      "flex w-full cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none",
                       selected
                         ? "border-emerald-500/40 bg-emerald-500/10"
                         : "border-white/5 bg-white/[0.03] hover:border-white/10 hover:bg-white/[0.06]",
@@ -299,7 +274,7 @@ export default function SubtitleMenu({
                 aria-selected={offSelected}
                 onClick={() => onSelect("no")}
                 className={cn(
-                  "flex w-full cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30",
+                  "flex w-full cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none",
                   offSelected
                     ? "border-emerald-500/40 bg-emerald-500/10"
                     : "border-white/5 bg-white/[0.03] hover:border-white/10 hover:bg-white/[0.06]",
@@ -389,7 +364,7 @@ export default function SubtitleMenu({
             <button
               type="button"
               onClick={() => setView("style")}
-              className="mt-3 flex w-full cursor-pointer items-center gap-3 rounded-lg border border-white/5 bg-white/[0.03] px-3 py-2.5 text-left transition-colors hover:border-white/10 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30"
+              className="mt-3 flex w-full cursor-pointer items-center gap-3 rounded-lg border border-white/5 bg-white/[0.03] px-3 py-2.5 text-left transition-colors hover:border-white/10 hover:bg-white/[0.06] focus-visible:outline-none"
             >
               <Palette className="h-4 w-4 shrink-0 text-zinc-400" strokeWidth={1.75} />
               <span className="min-w-0 flex-1">
@@ -528,7 +503,6 @@ export default function SubtitleMenu({
             </p>
           </>
         )}
-      </div>
-    </div>
+    </>
   );
 }

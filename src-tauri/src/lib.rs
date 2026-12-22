@@ -28,7 +28,7 @@ use models::{
     WatchedFolder, YtsMovie,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -1158,7 +1158,25 @@ fn player_mpv_paths() -> (Option<PathBuf>, PathBuf, Vec<PathBuf>) {
     (bundled_dir, dev, installed)
 }
 
-const PLAYER_VOLUME: u8 = 80;
+/// Remembered built-in player preferences (D4): volume, speed, fullscreen.
+fn saved_player_prefs(app: &tauri::AppHandle) -> models::PlayerPrefs {
+    app.try_state::<AppState>()
+        .and_then(|state| state.db.get_player_prefs().ok())
+        .unwrap_or_default()
+}
+
+/// Pushes the remembered playback speed (D4) to the attached player. Sent
+/// before a load so the property event lands before `file-loaded` (and the
+/// speed toast's baseline sees the restored value).
+fn apply_player_speed(prefs: &models::PlayerPrefs) {
+    if player::is_attached() {
+        let _ = player::send_session_command(serde_json::json!([
+            "set_property",
+            "speed",
+            prefs.speed
+        ]));
+    }
+}
 
 /// Creates the video host window inside `window` and starts mpv attached to it
 /// (returns the live snapshot when a session is already attached). `rect` is
@@ -1190,6 +1208,7 @@ fn attach_player_window(
     #[cfg(not(windows))]
     let (parent_hwnd, x, y, width, height) = (0isize, 0i32, 0i32, 0i32, 0i32);
     let (bundled, dev, installed) = player_mpv_paths();
+    let prefs = saved_player_prefs(app);
     let snapshot = player::attach_session(
         app,
         parent_hwnd,
@@ -1200,9 +1219,10 @@ fn attach_player_window(
         bundled.as_deref(),
         Some(&dev),
         &installed,
-        PLAYER_VOLUME,
+        prefs.volume,
     )?;
     apply_player_subtitle_style(app);
+    apply_player_speed(&prefs);
     Ok(snapshot)
 }
 
@@ -1262,9 +1282,11 @@ async fn player_load(
             attach_player_window(&app, &window, None)?;
         }
     }
-    // Re-apply the subtitle style before each load so a session created
-    // outside `attach_player_window` (e.g. idle session) also gets it.
+    // Re-apply the subtitle style and remembered speed before each load so a
+    // session created outside `attach_player_window` (e.g. idle session) also
+    // gets them.
     apply_player_subtitle_style(&app);
+    apply_player_speed(&saved_player_prefs(&app));
     player::load_file(&path, title.as_deref(), meta)
 }
 
@@ -1328,6 +1350,137 @@ const PLAYER_WINDOW_LABEL: &str = "player";
 /// race to build two windows with the same label (or attach twice).
 static PLAYER_WINDOW_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Normal player-window metrics (also used when leaving the mini player).
+const NORMAL_MIN_WIDTH: f64 = 720.0;
+const NORMAL_MIN_HEIGHT: f64 = 420.0;
+
+/// Mini player (D4): a small always-on-top mode of the same player window
+/// (same mpv session, so playback never hiccups): 400×225 video plus a 36 px
+/// hover bar, which is the same height as the React `bottom-9` bar.
+const MINI_WIDTH: f64 = 400.0;
+const MINI_VIDEO_HEIGHT: f64 = 225.0;
+const MINI_BAR_HEIGHT: f64 = 36.0;
+
+/// Window geometry saved when entering the mini player, restored on exit.
+struct MiniRestore {
+    position: Option<tauri::PhysicalPosition<i32>>,
+    size: Option<tauri::PhysicalSize<u32>>,
+    maximized: bool,
+    fullscreen: bool,
+}
+
+static MINI_RESTORE: std::sync::Mutex<Option<MiniRestore>> = std::sync::Mutex::new(None);
+
+fn clear_mini_restore() {
+    if let Ok(mut guard) = MINI_RESTORE.lock() {
+        *guard = None;
+    }
+}
+
+/// True when a remembered mini-player position still overlaps a connected
+/// monitor by enough to grab it again (D7), e.g. after a monitor was unplugged.
+fn mini_position_visible(window: &tauri::WebviewWindow, x: i32, y: i32) -> bool {
+    let Ok(monitors) = window.available_monitors() else {
+        return false;
+    };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let width = (MINI_WIDTH * scale).round() as i32;
+    let height = ((MINI_VIDEO_HEIGHT + MINI_BAR_HEIGHT) * scale).round() as i32;
+    monitors.iter().any(|monitor| {
+        let origin = monitor.position();
+        let size = monitor.size();
+        let left = origin.x;
+        let top = origin.y;
+        let right = origin.x + size.width as i32;
+        let bottom = origin.y + size.height as i32;
+        let overlap_w = (x + width).min(right) - x.max(left);
+        let overlap_h = (y + height).min(bottom) - y.max(top);
+        overlap_w >= 80 && overlap_h >= 40
+    })
+}
+
+/// Toggles the mini player on the existing player window (D4). Entering
+/// remembers the outer position / inner size / maximized / fullscreen state,
+/// drops fullscreen + maximize, shrinks to 400×225 (+ 36 px bar), moves to the
+/// last mini position (D7) when it is still on a monitor, lowers the minimum
+/// size and pins the window on top. Leaving saves the mini position and
+/// restores everything.
+#[tauri::command]
+fn player_set_mini(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    mini: bool,
+) -> Result<(), String> {
+    let window = app
+        .get_webview_window(PLAYER_WINDOW_LABEL)
+        .ok_or_else(|| "The player window is not open.".to_string())?;
+    let mut guard = MINI_RESTORE.lock().map_err(|e| e.to_string())?;
+    if mini {
+        let entering = guard.is_none();
+        if entering {
+            *guard = Some(MiniRestore {
+                position: window.outer_position().ok(),
+                size: window.inner_size().ok(),
+                maximized: window.is_maximized().unwrap_or(false),
+                fullscreen: window.is_fullscreen().unwrap_or(false),
+            });
+        }
+        let (was_fullscreen, was_maximized) = guard
+            .as_ref()
+            .map(|state| (state.fullscreen, state.maximized))
+            .unwrap_or((false, false));
+        if was_fullscreen {
+            let _ = window.set_fullscreen(false);
+        }
+        if was_maximized {
+            let _ = window.unmaximize();
+        }
+        let _ = window.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(
+            320.0,
+            180.0 + MINI_BAR_HEIGHT,
+        ))));
+        let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            MINI_WIDTH,
+            MINI_VIDEO_HEIGHT + MINI_BAR_HEIGHT,
+        )));
+        // D7: open the mini player where it was last left (if that spot is
+        // still on a connected monitor); otherwise it keeps the spot it came from.
+        if entering {
+            if let Ok(Some((x, y))) = state.db.get_mini_position() {
+                if mini_position_visible(&window, x, y) {
+                    let _ = window.set_position(tauri::Position::Physical(
+                        tauri::PhysicalPosition::new(x, y),
+                    ));
+                }
+            }
+        }
+        let _ = window.set_always_on_top(true);
+        let _ = window.set_focus();
+    } else if let Some(saved) = guard.take() {
+        // D7: save where the mini player was before restoring the normal window.
+        if let Ok(position) = window.outer_position() {
+            let _ = state.db.set_mini_position(position.x, position.y);
+        }
+        let _ = window.set_always_on_top(false);
+        let _ = window.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(
+            NORMAL_MIN_WIDTH,
+            NORMAL_MIN_HEIGHT,
+        ))));
+        if let Some(size) = saved.size {
+            let _ = window.set_size(tauri::Size::Physical(size));
+        }
+        if let Some(position) = saved.position {
+            let _ = window.set_position(tauri::Position::Physical(position));
+        }
+        if saved.fullscreen {
+            let _ = window.set_fullscreen(true);
+        } else if saved.maximized {
+            let _ = window.maximize();
+        }
+    }
+    Ok(())
+}
+
 /// Opens the built-in player window, or brings the existing one to the front.
 /// If the window is still open but its mpv session is gone (mpv crashed or was
 /// killed), a fresh session is attached to it so the next `player_load` works.
@@ -1369,6 +1522,10 @@ async fn player_open_window(app: tauri::AppHandle, title: Option<String>) -> Res
     .background_color(tauri::window::Color(11, 11, 12, 255))
     .build()
     .map_err(|e| format!("Failed to open the player window: {}", e))?;
+    // D4: reopen in fullscreen when that is how the player was last used.
+    if saved_player_prefs(&app).fullscreen {
+        let _ = window.set_fullscreen(true);
+    }
     let _ = window.show();
     let _ = window.set_focus();
     Ok(())
@@ -1381,12 +1538,29 @@ async fn player_open_window(app: tauri::AppHandle, title: Option<String>) -> Res
 /// the window would stay open waiting for a JS round-trip (and a missing
 /// `core:window:allow-destroy` permission would leave it stuck for good).
 #[tauri::command]
-async fn player_close_window(app: tauri::AppHandle) -> Result<(), String> {
-    player::shutdown_session();
+async fn player_close_window(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(PLAYER_WINDOW_LABEL) {
+        // D7: closing straight from the mini player still remembers its spot.
+        let in_mini = MINI_RESTORE
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false);
+        if in_mini {
+            if let Ok(position) = window.outer_position() {
+                let _ = state.db.set_mini_position(position.x, position.y);
+            }
+        }
+        clear_mini_restore();
+        player::shutdown_session();
         window
             .destroy()
             .map_err(|e| format!("Failed to close the player window: {}", e))?;
+    } else {
+        clear_mini_restore();
+        player::shutdown_session();
     }
     Ok(())
 }
@@ -4560,6 +4734,445 @@ fn player_subtitle_delay_set(
     }
 }
 
+/// Built-in player preferences remembered across sessions (D4): volume,
+/// playback speed and fullscreen.
+#[tauri::command]
+fn player_prefs_get(state: State<AppState>) -> Result<models::PlayerPrefs, String> {
+    state.db.get_player_prefs()
+}
+
+/// Updates any subset of the remembered player preferences (D4). Omitted
+/// fields keep their stored value; the result is clamped and sanitised.
+#[tauri::command]
+fn player_prefs_set(
+    state: State<AppState>,
+    volume: Option<u8>,
+    speed: Option<f64>,
+    fullscreen: Option<bool>,
+) -> Result<(), String> {
+    let mut prefs = state.db.get_player_prefs()?;
+    if let Some(volume) = volume {
+        prefs.volume = volume;
+    }
+    if let Some(speed) = speed {
+        prefs.speed = speed;
+    }
+    if let Some(fullscreen) = fullscreen {
+        prefs.fullscreen = fullscreen;
+    }
+    state.db.set_player_prefs(&prefs)
+}
+
+/// Last-used audio / subtitle track of the playable loaded in the built-in
+/// player (D4). Keyed like the subtitle delay: local video path, or the
+/// torrent's file / stream hash.
+#[tauri::command]
+fn player_track_prefs_get(
+    state: State<AppState>,
+    path: Option<String>,
+    meta: Option<models::PlaybackMeta>,
+) -> Result<models::TrackPrefs, String> {
+    match player::playable_file_key(path.as_deref(), meta.as_ref()) {
+        Some(key) => state.db.get_track_prefs(&key),
+        None => Ok(models::TrackPrefs::default()),
+    }
+}
+
+/// Remembers one track choice (`kind` = "audio" | "sub") for the playable in
+/// the built-in player (D4). `value` is the track signature, "off" for
+/// subtitles disabled, or null to forget it.
+#[tauri::command]
+fn player_track_pref_set(
+    state: State<AppState>,
+    path: Option<String>,
+    meta: Option<models::PlaybackMeta>,
+    kind: String,
+    value: Option<String>,
+) -> Result<(), String> {
+    match player::playable_file_key(path.as_deref(), meta.as_ref()) {
+        Some(key) => state.db.set_track_pref(&key, &kind, value.as_deref()),
+        None => Ok(()),
+    }
+}
+
+/// Replaces characters Windows forbids in file names with spaces and caps the
+/// length, so a video name can become a safe screenshot file stem (D6).
+fn sanitize_screenshot_stem(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_control()
+                || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim_matches(|c: char| c == '.' || c == ' ');
+    let capped: String = trimmed.chars().take(80).collect();
+    let capped = capped.trim_end_matches(|c: char| c == '.' || c == ' ');
+    if capped.is_empty() {
+        "Screenshot".to_string()
+    } else {
+        capped.to_string()
+    }
+}
+
+/// Name of the per-title screenshot folder (D8): `<Title> Screenshots`.
+fn screenshot_folder_name(title: &str) -> String {
+    let clean = sanitize_screenshot_stem(title);
+    if clean == "Screenshot" && title.trim().is_empty() {
+        "Screenshots".to_string()
+    } else {
+        format!("{} Screenshots", clean)
+    }
+}
+
+/// First free path for `<stem> - <stamp>.png` (then ` (2)`, ` (3)`, ...) so
+/// rapid captures never overwrite an earlier screenshot (D6).
+fn next_screenshot_path(dir: &Path, stem: &str, stamp: &str) -> PathBuf {
+    let base = format!("{} - {}", stem, stamp);
+    let first = dir.join(format!("{}.png", base));
+    if !first.exists() {
+        return first;
+    }
+    for n in 2..=9999u32 {
+        let candidate = dir.join(format!("{} ({}).png", base, n));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{}.png", base))
+}
+
+/// Base folder where the built-in player saves screenshots (D6): the chosen
+/// folder, or the video's folder when empty. Each title gets its own
+/// `<Title> Screenshots` subfolder inside it (D8).
+#[tauri::command]
+fn player_screenshot_dir_get(state: State<AppState>) -> Result<String, String> {
+    state.db.get_screenshot_dir()
+}
+
+/// Saves the screenshot folder; blank resets it to the title folder beside the video.
+#[tauri::command]
+fn player_screenshot_dir_set(state: State<AppState>, dir: String) -> Result<String, String> {
+    state.db.set_screenshot_dir(&dir)
+}
+
+/// Resolves where a screenshot file lives now (D8 follow-up). Returns the
+/// recorded path when it still exists; otherwise looks for the same file name
+/// in the `<Title> Screenshots` folder next to the recorded path, next to the
+/// source video, and under the chosen base folder. Also checks any sibling
+/// folder whose name ends with "Screenshots", so a capture whose title (and so
+/// folder name) later changed is still found. `None` when the file is gone.
+fn locate_screenshot_file(
+    recorded: &Path,
+    title: &str,
+    custom_dir: Option<&Path>,
+    source_path: Option<&Path>,
+) -> Option<PathBuf> {
+    if recorded.is_file() {
+        return Some(recorded.to_path_buf());
+    }
+    let file_name = recorded.file_name()?;
+    let title_folder = screenshot_folder_name(title);
+    let mut bases: Vec<PathBuf> = Vec::new();
+    let mut push_base = |dir: &Path| {
+        if !dir.as_os_str().is_empty() && !bases.iter().any(|b| b == dir) {
+            bases.push(dir.to_path_buf());
+        }
+    };
+    if let Some(parent) = recorded.parent() {
+        push_base(parent);
+    }
+    if let Some(dir) = custom_dir {
+        push_base(dir);
+    }
+    if let Some(parent) = source_path.and_then(Path::parent) {
+        push_base(parent);
+    }
+    // Moved back out of a `... Screenshots` folder into its parent folder.
+    if let Some(parent) = recorded.parent() {
+        let parent_name = parent
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if parent_name.trim_end().ends_with("screenshots") {
+            if let Some(grand) = parent.parent() {
+                let candidate = grand.join(file_name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    for base in &bases {
+        let direct = base.join(&title_folder).join(file_name);
+        if direct.is_file() {
+            return Some(direct);
+        }
+    }
+    for base in &bases {
+        let Ok(entries) = std::fs::read_dir(base) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if !is_dir {
+                continue;
+            }
+            let folder = entry.file_name();
+            let folder = folder.to_string_lossy();
+            if !folder.trim_end().to_lowercase().ends_with("screenshots") {
+                continue;
+            }
+            let candidate = entry.path().join(file_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Screenshots of one title (D6), newest first. Each listed file is allowed
+/// through the asset protocol so the UI can show it. A screenshot the user
+/// moved into (or out of) the title's `Screenshots` folder is found again and
+/// its stored path is repaired, so moving PNGs never hides them (D8 follow-up).
+/// Files that cannot be found anywhere are skipped. A source path that no
+/// longer exists is cleared so the menu only offers "Open in player at ..."
+/// when the video is actually available (D8).
+#[tauri::command]
+fn list_screenshots(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    media_item_id: i64,
+) -> Result<Vec<models::ScreenshotRecord>, String> {
+    let scope = app.asset_protocol_scope();
+    let title = state.db.get_media_title(media_item_id)?.unwrap_or_default();
+    let custom = state.db.get_screenshot_dir()?;
+    let custom_dir = if custom.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(custom))
+    };
+    let rows = state.db.list_screenshots(media_item_id)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|mut row| {
+            let recorded = Path::new(&row.file_path);
+            let source = row
+                .source_path
+                .as_deref()
+                .map(Path::new)
+                .filter(|p| p.is_file());
+            let path = locate_screenshot_file(recorded, &title, custom_dir.as_deref(), source)?;
+            if path != recorded {
+                let resolved = path.to_string_lossy().to_string();
+                let _ = state.db.update_screenshot_path(row.id, &resolved);
+                row.file_path = resolved;
+            }
+            let _ = scope.allow_file(&path);
+            if let Some(source) = row.source_path.as_deref() {
+                if !Path::new(source).is_file() {
+                    row.source_path = None;
+                }
+            }
+            Some(row)
+        })
+        .collect())
+}
+
+/// Outcome of deleting screenshots from the title page's Screenshots tab (D8).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct DeleteScreenshotsResult {
+    /// Rows removed (their PNG files were deleted or already gone).
+    deleted: usize,
+    /// Screenshots whose PNG could not be removed (e.g. locked by another app);
+    /// those rows are kept so the screenshot stays listed.
+    failed: usize,
+}
+
+/// Deletes screenshots (D8): removes each PNG from disk, drops its database
+/// row, and withdraws it from the asset scope so the title page stops listing
+/// it. A missing PNG still has its row removed; a PNG that cannot be deleted
+/// keeps its row and counts as failed.
+#[tauri::command]
+fn delete_screenshots(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    ids: Vec<i64>,
+) -> Result<DeleteScreenshotsResult, String> {
+    if ids.is_empty() {
+        return Ok(DeleteScreenshotsResult {
+            deleted: 0,
+            failed: 0,
+        });
+    }
+    let rows = state.db.get_screenshots_by_ids(&ids)?;
+    let scope = app.asset_protocol_scope();
+    let mut removable: Vec<i64> = Vec::new();
+    let mut failed = 0usize;
+    for row in &rows {
+        let path = Path::new(&row.file_path);
+        match std::fs::remove_file(path) {
+            Ok(()) => {
+                let _ = scope.forbid_file(path);
+                removable.push(row.id);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                removable.push(row.id);
+            }
+            Err(_) => failed += 1,
+        }
+    }
+    let deleted = state.db.delete_screenshot_rows(&removable)?;
+    Ok(DeleteScreenshotsResult { deleted, failed })
+}
+
+/// Captures the current frame of the loaded video to a PNG (D6). Files go into
+/// a `<Title> Screenshots` subfolder of the saved screenshot folder (D8), or of
+/// the video's own folder by default; a stream with no local video file needs
+/// a saved folder. The file is recorded against the loaded playable's title
+/// (when tracked) with its source path and playback context, and allowed
+/// through the asset protocol for the title page's Screenshots tab.
+#[tauri::command]
+async fn player_take_screenshot(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<models::ScreenshotRecord, String> {
+    let snapshot = player::current_snapshot();
+    if !snapshot.loaded {
+        return Err("Open a video before taking a screenshot.".to_string());
+    }
+    let source = snapshot
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| "Open a video before taking a screenshot.".to_string())?;
+    let video_file: Option<PathBuf> = if player::is_stream_url(source) {
+        snapshot
+            .playback
+            .as_ref()
+            .and_then(|m| m.file_path.as_deref())
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+    } else {
+        Some(PathBuf::from(source))
+    };
+
+    let custom_dir = state.db.get_screenshot_dir()?;
+    let base_dir = if !custom_dir.is_empty() {
+        Some(PathBuf::from(custom_dir))
+    } else {
+        video_file
+            .as_deref()
+            .and_then(|p| p.parent())
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+    };
+    let Some(base_dir) = base_dir else {
+        return Err("Choose a screenshot folder in the Playback tab first.".to_string());
+    };
+    let folder_title = snapshot
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .unwrap_or("");
+    let target_dir = base_dir.join(screenshot_folder_name(folder_title));
+    std::fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Could not create the screenshot folder: {}", e))?;
+
+    let stem_source = video_file
+        .as_deref()
+        .and_then(|p| p.file_stem())
+        .and_then(|s| s.to_str())
+        .or(snapshot.title.as_deref())
+        .unwrap_or("Screenshot");
+    let stem = sanitize_screenshot_stem(stem_source);
+    let stamp = chrono::Local::now()
+        .format("%Y-%m-%d_%H-%M-%S")
+        .to_string();
+    let target = next_screenshot_path(&target_dir, &stem, &stamp);
+    let target_string = target.to_string_lossy().to_string();
+
+    player::send_session_command(serde_json::json!([
+        "screenshot-to-file",
+        target_string.as_str(),
+        "subtitles"
+    ]))
+    .map_err(|e| format!("Could not take the screenshot: {}", e))?;
+
+    // mpv writes the file on its own thread and sends no reply, so wait for the
+    // PNG to appear and stay at a non-zero size before recording it.
+    let mut last_size = 0u64;
+    let mut stable_ticks = 0u32;
+    let mut saved = false;
+    for _ in 0..150 {
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        let Ok(metadata) = std::fs::metadata(&target) else {
+            continue;
+        };
+        if !metadata.is_file() || metadata.len() == 0 {
+            continue;
+        }
+        if metadata.len() == last_size {
+            stable_ticks += 1;
+            if stable_ticks >= 3 {
+                saved = true;
+                break;
+            }
+        } else {
+            last_size = metadata.len();
+            stable_ticks = 0;
+        }
+    }
+    if !saved {
+        let _ = std::fs::remove_file(&target);
+        return Err("The screenshot could not be saved.".to_string());
+    }
+
+    let _ = app.asset_protocol_scope().allow_file(&target);
+    let position_ms = snapshot.position_ms.max(0.0).round() as i64;
+    let playback = snapshot.playback.as_ref();
+    let media_item_id = playback.and_then(|m| m.media_item_id);
+    // Local files can be reopened straight from the Screenshots tab (D8);
+    // stream URLs are session-bound, so no source path is stored for them.
+    let source_path = if player::is_stream_url(source) {
+        None
+    } else {
+        Some(source)
+    };
+    let record = state
+        .db
+        .add_screenshot(
+            media_item_id,
+            &target_string,
+            position_ms,
+            source_path,
+            playback,
+        )
+        .or_else(|_| {
+            state
+                .db
+                .add_screenshot(None, &target_string, position_ms, source_path, None)
+        })
+        .map_err(|e| {
+            format!(
+                "Screenshot saved, but it could not be listed under this title: {}",
+                e
+            )
+        })?;
+    Ok(record)
+}
+
 #[tauri::command]
 async fn launch_stream_player(
     state: State<'_, AppState>,
@@ -5264,6 +5877,16 @@ pub fn run() {
             player_subtitles_for,
             player_subtitle_delay_get,
             player_subtitle_delay_set,
+            player_prefs_get,
+            player_prefs_set,
+            player_track_prefs_get,
+            player_track_pref_set,
+            player_screenshot_dir_get,
+            player_screenshot_dir_set,
+            player_take_screenshot,
+            list_screenshots,
+            delete_screenshots,
+            player_set_mini,
             player_is_attached,
             player_open_external,
             player_open_window,
@@ -5412,12 +6035,140 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
-    app.run(|_app_handle, event| {
+    app.run(|app_handle, event| {
         // Last-resort cleanup: whichever exit path is taken (tray Quit,
         // updater relaunch, last window closed), mpv and its control pipe must
         // not outlive the app.
         if let tauri::RunEvent::Exit = event {
+            // D7: if the app quits straight from the mini player, remember
+            // where that small window was before the window goes away.
+            let in_mini = MINI_RESTORE
+                .lock()
+                .map(|guard| guard.is_some())
+                .unwrap_or(false);
+            if in_mini {
+                if let Some(window) = app_handle.get_webview_window(PLAYER_WINDOW_LABEL) {
+                    if let Ok(position) = window.outer_position() {
+                        if let Some(state) = app_handle.try_state::<AppState>() {
+                            let _ = state.db.set_mini_position(position.x, position.y);
+                        }
+                    }
+                }
+            }
+            clear_mini_restore();
             player::shutdown_session();
         }
     });
+}
+
+#[cfg(test)]
+mod screenshot_path_tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_screenshot_stem_replaces_forbidden_characters() {
+        assert_eq!(
+            sanitize_screenshot_stem("Movie: Part 1/2?"),
+            "Movie Part 1 2"
+        );
+        assert_eq!(sanitize_screenshot_stem("  ...  "), "Screenshot");
+        assert_eq!(
+            sanitize_screenshot_stem("  Name.2020.1080p.  "),
+            "Name.2020.1080p"
+        );
+        assert_eq!(sanitize_screenshot_stem("a\u{0007}b"), "a b");
+    }
+
+    #[test]
+    fn screenshot_folder_name_uses_title_and_screenshots_suffix() {
+        assert_eq!(screenshot_folder_name("Movie"), "Movie Screenshots");
+        assert_eq!(
+            screenshot_folder_name("Movie: Part 1/2?"),
+            "Movie Part 1 2 Screenshots"
+        );
+        assert_eq!(screenshot_folder_name(""), "Screenshots");
+        assert_eq!(screenshot_folder_name("   "), "Screenshots");
+    }
+
+    #[test]
+    fn next_screenshot_path_avoids_collisions() {
+        let dir = std::env::temp_dir().join(format!(
+            "watchflow-shot-test-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = next_screenshot_path(&dir, "Movie", "2026-01-01_10-00-00");
+        assert_eq!(
+            first.file_name().unwrap().to_string_lossy(),
+            "Movie - 2026-01-01_10-00-00.png"
+        );
+        std::fs::write(&first, b"x").unwrap();
+        let second = next_screenshot_path(&dir, "Movie", "2026-01-01_10-00-00");
+        assert_eq!(
+            second.file_name().unwrap().to_string_lossy(),
+            "Movie - 2026-01-01_10-00-00 (2).png"
+        );
+        std::fs::write(&second, b"x").unwrap();
+        let third = next_screenshot_path(&dir, "Movie", "2026-01-01_10-00-00");
+        assert_eq!(
+            third.file_name().unwrap().to_string_lossy(),
+            "Movie - 2026-01-01_10-00-00 (3).png"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn locate_screenshot_file_finds_moved_capture() {
+        let root = std::env::temp_dir().join(format!(
+            "watchflow-shot-move-test-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let video_dir = root.join("video");
+        let title_dir = video_dir.join("Movie Screenshots");
+        std::fs::create_dir_all(&title_dir).unwrap();
+
+        // Moved from beside the video into the title's Screenshots folder.
+        let moved = title_dir.join("Movie - 2026-01-01_10-00-00.png");
+        std::fs::write(&moved, b"x").unwrap();
+        let recorded = video_dir.join("Movie - 2026-01-01_10-00-00.png");
+        assert_eq!(
+            locate_screenshot_file(&recorded, "Movie", None, None),
+            Some(moved.clone())
+        );
+
+        // Existing file is returned untouched.
+        assert_eq!(
+            locate_screenshot_file(&moved, "Movie", None, None),
+            Some(moved.clone())
+        );
+
+        // A renamed title folder still counts when it ends with "Screenshots".
+        let renamed_dir = root.join("custom").join("Old Name Screenshots");
+        std::fs::create_dir_all(&renamed_dir).unwrap();
+        let renamed = renamed_dir.join("Movie - 2026-01-01_13-00-00.png");
+        std::fs::write(&renamed, b"x").unwrap();
+        let custom = root.join("custom");
+        let recorded_custom = video_dir.join("Movie - 2026-01-01_13-00-00.png");
+        assert_eq!(
+            locate_screenshot_file(&recorded_custom, "Movie", Some(&custom), None),
+            Some(renamed.clone())
+        );
+
+        // Moving back out of the folder into the video's folder is found too.
+        let back_rec = title_dir.join("Movie - 2026-01-01_11-00-00.png");
+        let back_file = video_dir.join("Movie - 2026-01-01_11-00-00.png");
+        std::fs::write(&back_file, b"x").unwrap();
+        assert_eq!(
+            locate_screenshot_file(&back_rec, "Movie", None, None),
+            Some(back_file.clone())
+        );
+
+        // A file that exists nowhere is not listed.
+        let gone = video_dir.join("Missing - 2026-01-01_12-00-00.png");
+        assert_eq!(locate_screenshot_file(&gone, "Movie", None, None), None);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

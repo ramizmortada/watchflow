@@ -32,6 +32,8 @@ import type {
   SaveEntryInput,
   SaveEntryResult,
   ScanResult,
+  Screenshot,
+  DeleteScreenshotsResult,
   StreamBufferStatus,
   StreamSession,
   SubtitleOption,
@@ -655,6 +657,12 @@ export const api = {
     }),
   listDownloadedSubtitles: (filePath: string) =>
     invoke<Record<string, string>>("list_downloaded_subtitles", { filePath }),
+  /** Video screenshots linked to a library title, newest first (D6). */
+  listScreenshots: (mediaItemId: number) =>
+    invoke<Screenshot[]>("list_screenshots", { mediaItemId }),
+  /** Deletes screenshots (PNG files on disk and their rows) (D8). */
+  deleteScreenshots: (ids: number[]) =>
+    invoke<DeleteScreenshotsResult>("delete_screenshots", { ids }),
   downloadSubtitle: (params: {
     mediaId?: number | null;
     filePath: string;

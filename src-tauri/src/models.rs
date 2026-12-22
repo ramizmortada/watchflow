@@ -1,4 +1,23 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Built-in player actions that can be rebound (D1). Kept in sync with
+/// `PLAYER_ACTIONS` in `src/lib/player/shortcuts.ts`.
+pub const PLAYER_SHORTCUT_ACTIONS: &[&str] = &[
+    "play-pause",
+    "seek-back-5",
+    "seek-forward-5",
+    "seek-back-10",
+    "seek-forward-10",
+    "volume-up",
+    "volume-down",
+    "toggle-mute",
+    "toggle-fullscreen",
+    "cycle-subtitles",
+    "toggle-audio-menu",
+    "show-shortcuts",
+    "stop",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StremioAddonConfig {
@@ -117,6 +136,11 @@ pub struct AppSettings {
     pub auto_notify_up_next: bool,
     #[serde(default)]
     pub stremio_addons: Vec<StremioAddonConfig>,
+    /// Built-in player shortcut overrides (D1): action id → binding string
+    /// (e.g. `"cycle-subtitles"` → `"KeyX"`). Only user overrides are stored;
+    /// missing actions keep their defaults from `shortcuts.ts`.
+    #[serde(default)]
+    pub player_shortcuts: BTreeMap<String, String>,
 }
 
 fn default_notification_quality() -> String {
@@ -185,6 +209,32 @@ impl AppSettings {
         };
     }
 
+    /// Normalises the player shortcut overrides (D1): unknown actions, empty
+    /// or control-filled bindings are dropped, bindings are trimmed and capped,
+    /// and no two actions keep the same binding (first action id wins).
+    pub fn sanitize_player_shortcuts(&mut self) {
+        let mut clean: BTreeMap<String, String> = BTreeMap::new();
+        let mut used: Vec<String> = Vec::new();
+        for (action, raw) in &self.player_shortcuts {
+            if !PLAYER_SHORTCUT_ACTIONS.contains(&action.as_str()) {
+                continue;
+            }
+            let binding: String = raw
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(48)
+                .collect::<String>()
+                .trim()
+                .to_string();
+            if binding.is_empty() || used.iter().any(|b| b.eq_ignore_ascii_case(&binding)) {
+                continue;
+            }
+            used.push(binding.clone());
+            clean.insert(action.clone(), binding);
+        }
+        self.player_shortcuts = clean;
+    }
+
     pub fn effective_tmdb_api_key(&self) -> &str {
         if self.use_custom_tmdb_key {
             self.tmdb_api_key.trim()
@@ -200,6 +250,50 @@ impl AppSettings {
             _ => (0, 0),
         }
     }
+}
+
+/// Built-in player preferences remembered across sessions (D4): last volume,
+/// playback speed and whether the player window should reopen fullscreen.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerPrefs {
+    /// 0–100.
+    pub volume: u8,
+    /// Playback speed multiplier (0.25–4.0).
+    pub speed: f64,
+    /// Reopen the player window in fullscreen.
+    pub fullscreen: bool,
+}
+
+impl Default for PlayerPrefs {
+    fn default() -> Self {
+        Self {
+            volume: 80,
+            speed: 1.0,
+            fullscreen: false,
+        }
+    }
+}
+
+impl PlayerPrefs {
+    /// Clamps values read from the database or sent by the UI.
+    pub fn sanitize(&mut self) {
+        self.volume = self.volume.min(100);
+        self.speed = if self.speed.is_finite() {
+            (self.speed.clamp(0.25, 4.0) * 100.0).round() / 100.0
+        } else {
+            1.0
+        };
+    }
+}
+
+/// Last-used audio / subtitle track of one playable (D4), stored in
+/// `subtitle_prefs.audio_track` / `sub_track` next to its subtitle delay.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackPrefs {
+    pub audio_track: Option<String>,
+    pub sub_track: Option<String>,
 }
 
 fn default_qbt_url() -> String {
@@ -549,6 +643,30 @@ pub struct PlaybackMeta {
     /// Local video file behind the playable when it differs from the loaded
     /// source (torrent streams): used for subtitle lookup and downloads.
     pub file_path: Option<String>,
+}
+
+/// One video screenshot taken in the built-in player (D6). `media_item_id`
+/// links it to the title page's Screenshots tab; `None` when the loaded source
+/// is not a tracked library title (the file is still saved on disk).
+/// The `source_path` and playable fields (D8) let the Screenshots tab reopen
+/// the exact video at `position_ms`; older rows have them empty / null.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenshotRecord {
+    pub id: i64,
+    pub media_item_id: Option<i64>,
+    pub file_path: String,
+    /// Playback position when the screenshot was taken, in milliseconds.
+    pub position_ms: i64,
+    pub created_at: String,
+    /// Local video file the capture came from; `None` when unknown, taken from
+    /// a stream, or no longer on disk.
+    pub source_path: Option<String>,
+    pub season: Option<i32>,
+    pub episode: Option<i32>,
+    pub file_id: Option<i64>,
+    pub episode_title: Option<String>,
+    pub runtime: Option<i32>,
 }
 
 /// What the player needs before starting a playable: the stored row (if any)

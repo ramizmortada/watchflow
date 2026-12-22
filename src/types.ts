@@ -58,6 +58,8 @@ export interface AppSettings {
   show_mood_filter?: boolean;
   auto_notify_up_next?: boolean;
   stremio_addons?: StremioAddonConfig[];
+  /** Built-in player shortcut overrides (D1): action id → binding, e.g. { "cycle-subtitles": "KeyX" }. */
+  player_shortcuts?: Record<string, string>;
 }
 
 export interface AiChatMessage {
@@ -150,6 +152,37 @@ export interface PlaybackProgress {
 export interface PlaybackState {
   progress: PlaybackProgress | null;
   resume_position_ms: number;
+}
+
+/** One video screenshot captured in the built-in player (D6). */
+export interface Screenshot {
+  id: number;
+  /** Library title the capture belongs to; null for untracked files / streams. */
+  mediaItemId: number | null;
+  filePath: string;
+  /** Playback position when the screenshot was taken, in milliseconds. */
+  positionMs: number;
+  createdAt: string;
+  /**
+   * Local video file the capture came from (D8); null when unknown, taken from
+   * a stream, or the file is no longer on disk.
+   */
+  sourcePath: string | null;
+  /** Playable context when the capture was taken (D8); lets the title page
+   *  reopen the video at `positionMs`. Null on older rows. */
+  season: number | null;
+  episode: number | null;
+  fileId: number | null;
+  episodeTitle: string | null;
+  runtime: number | null;
+}
+
+/** Outcome of deleting screenshots from the title page's Screenshots tab (D8). */
+export interface DeleteScreenshotsResult {
+  /** Rows removed (their PNG files were deleted or already gone). */
+  deleted: number;
+  /** PNGs that could not be deleted (e.g. locked); those stay listed. */
+  failed: number;
 }
 
 /** Newest resumable paused bookmark of a title, with the file it resumes. */

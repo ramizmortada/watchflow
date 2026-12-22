@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   Bell,
   BellRing,
+  CalendarClock,
   Check,
   CheckCircle2,
+  CheckSquare,
   CircleDashed,
   Clock,
   CloudRain,
@@ -28,6 +30,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Square,
   Star,
   Subtitles,
   Sun,
@@ -50,6 +53,7 @@ import type {
   MediaFile,
   PlaybackProgress,
   PlannedPriority,
+  Screenshot,
   StreamBufferStatus,
   StreamSession,
   SubtitleOption,
@@ -89,7 +93,216 @@ type DownloadSortOption =
   | "quality_desc"
   | "quality_asc";
 
+type TitleSectionTab =
+  | "episodes"
+  | "active"
+  | "downloads"
+  | "subtitles"
+  | "screenshots"
+  | "logs"
+  | "lists";
+
+/** Playback position of a screenshot card (`H:MM:SS` or `MM:SS`). */
+function formatScreenshotPosition(ms: number): string {
+  const total = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const mm = hours > 0 ? String(minutes).padStart(2, "0") : String(minutes);
+  const ss = String(seconds).padStart(2, "0");
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/** Short local date + time label for a captured screenshot. */
+function formatScreenshotDate(createdAt: string): string {
+  const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+/** Normalizes a local path for "same video" checks (Windows, either slash). */
+function sameLocalPath(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  const norm = (value: string) =>
+    value.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
+/** How the title page's screenshot grid is ordered (D7). */
+type ScreenshotSort = "taken" | "position";
+
+/** Sorted copy of a title's screenshots: newest capture first, or by video time. */
+function sortScreenshots(shots: readonly Screenshot[], sort: ScreenshotSort): Screenshot[] {
+  const copy = [...shots];
+  if (sort === "position") {
+    copy.sort(
+      (a, b) =>
+        a.positionMs - b.positionMs ||
+        b.createdAt.localeCompare(a.createdAt) ||
+        b.id - a.id,
+    );
+  } else {
+    copy.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id);
+  }
+  return copy;
+}
+
+/**
+ * Right-click menu for a screenshot card / preview (D7/D8). Replaces the
+ * browser menu with "Open in location" (reveal the PNG in Explorer), "Open in
+ * player at <time>" when the video and timestamp are known, and "Delete" for
+ * the screenshot (or every selected screenshot when multi-selecting).
+ */
+function ScreenshotContextMenu({
+  x,
+  y,
+  onPlayAt,
+  playAtLabel,
+  onOpenLocation,
+  onDelete,
+  deleteLabel,
+  onClose,
+}: {
+  x: number;
+  y: number;
+  onPlayAt?: (() => void) | null;
+  playAtLabel?: string | null;
+  onOpenLocation: () => void;
+  onDelete?: (() => void) | null;
+  deleteLabel?: string | null;
+  onClose: () => void;
+}) {
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: x, top: y });
+
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const margin = 12;
+    const maxW = window.innerWidth - margin;
+    const maxH = window.innerHeight - margin;
+    let left = x;
+    let top = y;
+    if (left + rect.width > maxW) left = Math.max(margin, maxW - rect.width);
+    if (top + rect.height > maxH) top = Math.max(margin, maxH - rect.height);
+    setPos({ left, top });
+  }, [x, y]);
+
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const close = () => closeRef.current();
+    window.addEventListener("click", close);
+    window.addEventListener("contextmenu", close);
+    window.addEventListener("blur", close);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("contextmenu", close);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, []);
+
+  return (
+    <div
+      ref={menuRef}
+      style={{ left: pos.left, top: pos.top }}
+      onClick={(event) => event.stopPropagation()}
+      onContextMenu={(event) => event.preventDefault()}
+      className="fixed z-[120] min-w-[11rem] rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.65)]"
+    >
+      {onPlayAt && playAtLabel && (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              onPlayAt();
+              onClose();
+            }}
+            className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[hsl(var(--foreground))] transition-colors hover:bg-white/[0.06] focus-visible:outline-none"
+          >
+            <Play className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.75} />
+            {playAtLabel}
+          </button>
+          <div className="mx-1.5 my-1 h-px bg-[hsl(var(--border))]" />
+        </>
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          onOpenLocation();
+          onClose();
+        }}
+        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[hsl(var(--foreground))] transition-colors hover:bg-white/[0.06] focus-visible:outline-none"
+      >
+        <FolderOpen className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.75} />
+        Open in location
+      </button>
+      {onDelete && deleteLabel && (
+        <>
+          <div className="mx-1.5 my-1 h-px bg-[hsl(var(--border))]" />
+          <button
+            type="button"
+            onClick={() => {
+              onDelete();
+              onClose();
+            }}
+            className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-red-300 transition-colors hover:bg-red-500/10 focus-visible:outline-none"
+          >
+            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+            {deleteLabel}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 const DOWNLOAD_OPTIONS_PREFS_KEY = "watchflow_download_options_prefs";
+
+const TITLE_TAB_STORAGE_PREFIX = "watchflow_title_tab_v1:";
+
+const TITLE_SECTION_TABS: readonly TitleSectionTab[] = [
+  "episodes",
+  "active",
+  "downloads",
+  "subtitles",
+  "screenshots",
+  "logs",
+  "lists",
+];
+
+/** Last section tab the user opened on a title (remembered per media id). */
+function loadRememberedTitleTab(mediaId: number | null): TitleSectionTab | null {
+  if (mediaId === null) return null;
+  try {
+    const raw = localStorage.getItem(`${TITLE_TAB_STORAGE_PREFIX}${mediaId}`);
+    return raw && (TITLE_SECTION_TABS as readonly string[]).includes(raw)
+      ? (raw as TitleSectionTab)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveRememberedTitleTab(mediaId: number | null, tab: TitleSectionTab): void {
+  if (mediaId === null) return;
+  try {
+    localStorage.setItem(`${TITLE_TAB_STORAGE_PREFIX}${mediaId}`, tab);
+  } catch {
+    // ignore storage failures (private mode, quota)
+  }
+}
 
 const DOWNLOAD_SORT_OPTIONS: { value: DownloadSortOption; label: string }[] = [
   { value: "seeds_desc", label: "Most Seeds" },
@@ -374,18 +587,157 @@ export function MediaDetailView({
   const effectiveMediaId =
     mediaId ?? discoverTarget?.inLibraryId ?? trackedLibraryId ?? torrentLibraryId ?? null;
   const downloadSectionRef = useRef<HTMLDivElement>(null);
-  const [activeSectionTab, setActiveSectionTab] = useState<
-    "episodes" | "active" | "downloads" | "subtitles" | "logs" | "lists"
-  >(
+  const [activeSectionTab, setActiveSectionTab] = useState<TitleSectionTab>(
     mediaId !== null || discoverTarget?.inLibraryId != null || discoverTarget?.mediaType === "tv"
       ? "episodes"
       : "downloads",
   );
-  const { data: mediaEntries = [] } = useQuery({
+  const { data: mediaEntries = [], isLoading: mediaEntriesLoading } = useQuery({
     queryKey: ["media-entries", effectiveMediaId],
     queryFn: () => api.listEntriesForMedia(effectiveMediaId as number),
     enabled: effectiveMediaId !== null,
   });
+  // Screenshots captured in the built-in player (D6); the tab only appears
+  // when at least one exists for this title. Invalidated by player events.
+  const { data: screenshots = [], isLoading: screenshotsLoading } = useQuery({
+    queryKey: ["screenshots", effectiveMediaId],
+    queryFn: () => api.listScreenshots(effectiveMediaId as number),
+    enabled: effectiveMediaId !== null,
+    staleTime: 10 * 1000,
+  });
+  const [screenshotSort, setScreenshotSort] = useState<ScreenshotSort>("taken");
+  const sortedScreenshots = useMemo(
+    () => sortScreenshots(screenshots, screenshotSort),
+    [screenshots, screenshotSort],
+  );
+  const [lightboxScreenshot, setLightboxScreenshot] = useState<Screenshot | null>(null);
+  const [screenshotMenu, setScreenshotMenu] = useState<{
+    x: number;
+    y: number;
+    shot: Screenshot;
+  } | null>(null);
+  // D8: multi-select + delete for screenshots.
+  const [selectedScreenshots, setSelectedScreenshots] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const [screenshotSelectMode, setScreenshotSelectMode] = useState(false);
+  const [screenshotDeleteIds, setScreenshotDeleteIds] = useState<number[] | null>(null);
+  const [deletingScreenshots, setDeletingScreenshots] = useState(false);
+  /** Checkboxes show once select mode is on or at least one card is selected. */
+  const selectingScreenshots = screenshotSelectMode || selectedScreenshots.size > 0;
+  useEffect(() => {
+    setLightboxScreenshot(null);
+    setScreenshotMenu(null);
+    setSelectedScreenshots(new Set());
+    setScreenshotSelectMode(false);
+    setScreenshotDeleteIds(null);
+  }, [effectiveMediaId]);
+  // Drop ids that no longer exist (e.g. after a delete or a new capture).
+  useEffect(() => {
+    setSelectedScreenshots((prev) => {
+      if (prev.size === 0) return prev;
+      const alive = new Set(screenshots.map((shot) => shot.id));
+      const next = new Set<number>();
+      prev.forEach((id) => {
+        if (alive.has(id)) next.add(id);
+      });
+      return next.size === prev.size ? prev : next;
+    });
+  }, [screenshots]);
+  useEffect(() => {
+    if (!lightboxScreenshot && !screenshotMenu && !selectingScreenshots) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // The delete confirmation dialog handles its own Esc.
+      if (screenshotDeleteIds !== null) return;
+      event.stopPropagation();
+      // Esc closes the context menu first, then the large preview, then
+      // leaves screenshot selection.
+      if (screenshotMenu) {
+        setScreenshotMenu(null);
+      } else if (lightboxScreenshot) {
+        setLightboxScreenshot(null);
+      } else {
+        setScreenshotSelectMode(false);
+        setSelectedScreenshots(new Set());
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [
+    lightboxScreenshot,
+    screenshotMenu,
+    selectingScreenshots,
+    screenshotDeleteIds,
+  ]);
+  /** Shows a screenshot's PNG in File Explorer (D7 context menu). */
+  const openScreenshotLocation = (shot: Screenshot) => {
+    void api.openInExplorer(shot.filePath).catch((err) => {
+      showToast(err instanceof Error ? err.message : String(err));
+    });
+  };
+  const clearScreenshotSelection = () => {
+    setScreenshotSelectMode(false);
+    setSelectedScreenshots(new Set());
+  };
+  const toggleScreenshotSelected = (id: number) => {
+    setSelectedScreenshots((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  /**
+   * Ids a context-menu action targets: every selected card when the clicked
+   * card is part of the selection, otherwise just the clicked card.
+   */
+  const screenshotTargetIds = (shot: Screenshot): number[] =>
+    selectedScreenshots.has(shot.id) && selectedScreenshots.size > 0
+      ? Array.from(selectedScreenshots)
+      : [shot.id];
+  /** Opens the confirm dialog for deleting the given screenshots. */
+  const requestDeleteScreenshots = (ids: number[]) => {
+    if (ids.length === 0) return;
+    setScreenshotMenu(null);
+    setLightboxScreenshot(null);
+    setScreenshotDeleteIds(ids);
+  };
+  const confirmDeleteScreenshots = async () => {
+    const ids = screenshotDeleteIds ?? [];
+    if (ids.length === 0) return;
+    setDeletingScreenshots(true);
+    try {
+      const result = await api.deleteScreenshots(ids);
+      setScreenshotDeleteIds(null);
+      setLightboxScreenshot((prev) =>
+        prev && ids.includes(prev.id) ? null : prev,
+      );
+      const remainingSelection = Array.from(selectedScreenshots).filter(
+        (id) => !ids.includes(id),
+      );
+      setSelectedScreenshots(new Set(remainingSelection));
+      if (remainingSelection.length === 0) setScreenshotSelectMode(false);
+      await queryClient.invalidateQueries({
+        queryKey: ["screenshots", effectiveMediaId],
+      });
+      if (result.failed > 0) {
+        showToast(
+          result.deleted > 0
+            ? `Deleted ${result.deleted} screenshot${result.deleted === 1 ? "" : "s"}; ${result.failed} could not be removed.`
+            : `Could not delete ${result.failed} screenshot${result.failed === 1 ? "" : "s"}.`,
+        );
+      } else {
+        showToast(
+          `Deleted ${result.deleted} screenshot${result.deleted === 1 ? "" : "s"}`,
+        );
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingScreenshots(false);
+    }
+  };
   const userPickedTabRef = useRef(false);
   const [activeStatusFilter, setActiveStatusFilter] = useState<"all" | "downloading" | "paused">(
     "all",
@@ -622,12 +974,15 @@ export function MediaDetailView({
     setActiveStatusFilter("all");
     setActiveSeasonFilter("all");
     setActiveSearchQuery("");
+    // Restore the tab the user last opened on this title (e.g. Screenshots).
+    const rememberedTab = targetLogId ? null : loadRememberedTitleTab(effectiveMediaId);
     setActiveSectionTab(
       targetLogId
         ? "logs"
-        : effectiveMediaId !== null || discoverTarget?.mediaType === "tv"
-          ? "episodes"
-          : "downloads",
+        : rememberedTab ??
+            (effectiveMediaId !== null || discoverTarget?.mediaType === "tv"
+              ? "episodes"
+              : "downloads"),
     );
   }, [effectiveMediaId, discoverTarget?.tmdbId, discoverTarget?.mediaType, targetLogId]);
 
@@ -1128,7 +1483,7 @@ export function MediaDetailView({
       });
   }, [item, playTarget, mediaType, appSettings?.auto_download_subtitles, subtitleOptions]);
 
-  const { data: titleLists = [] } = useQuery({
+  const { data: titleLists = [], isLoading: titleListsLoading } = useQuery({
     queryKey: ["lists-for-media", item?.id ?? 0],
     queryFn: () => api.getListsForMedia([item!.id]),
     enabled: Boolean(item?.id),
@@ -1503,6 +1858,56 @@ export function MediaDetailView({
     return map;
   }, [seasons, tmdbSeasons, files]);
 
+  // Section tab availability and resolution. Kept above the loading early
+  // return below so every hook runs in the same order while the title data is
+  // still loading (a conditional hook here crashed the page on open).
+  const hasEpisodesTab = mediaType === "tv" || (isInLibrary && files.length > 0);
+  const hasSubtitlesTab = Boolean(activeSubFilePath);
+  // A remembered/active tab stays available while its data is still loading,
+  // so restoring it doesn't briefly flash the fallback tab.
+  const hasScreenshotsTab =
+    Boolean(item) &&
+    (screenshots.length > 0 ||
+      (screenshotsLoading && activeSectionTab === "screenshots"));
+  // Entries and Lists tabs only appear when the title actually has content
+  // (Entries stays visible when navigating straight to a specific entry).
+  const hasLogsTab =
+    Boolean(item) &&
+    (mediaEntries.length > 0 ||
+      targetLogId != null ||
+      (mediaEntriesLoading && activeSectionTab === "logs"));
+  const hasListsTab =
+    Boolean(item) &&
+    (includedLists.length > 0 ||
+      (titleListsLoading && activeSectionTab === "lists"));
+  const fallbackTab: "episodes" | "active" | "downloads" = hasEpisodesTab
+    ? "episodes"
+    : inProgressTorrents.length > 0
+      ? "active"
+      : "downloads";
+  const resolvedSectionTab: TitleSectionTab =
+    activeSectionTab === "episodes" && !hasEpisodesTab
+      ? inProgressTorrents.length > 0
+        ? "active"
+        : "downloads"
+      : activeSectionTab === "active" && inProgressTorrents.length === 0
+        ? fallbackTab
+        : activeSectionTab === "subtitles" && !hasSubtitlesTab
+          ? fallbackTab
+          : activeSectionTab === "screenshots" && !hasScreenshotsTab
+            ? fallbackTab
+            : activeSectionTab === "logs" && !hasLogsTab
+              ? fallbackTab
+              : activeSectionTab === "lists" && !hasListsTab
+                ? fallbackTab
+                : activeSectionTab;
+  // Leaving the Screenshots tab drops any active screenshot selection.
+  useEffect(() => {
+    if (resolvedSectionTab === "screenshots") return;
+    setSelectedScreenshots((prev) => (prev.size === 0 ? prev : new Set()));
+    setScreenshotSelectMode(false);
+  }, [resolvedSectionTab]);
+
   if (effectiveMediaId !== null && (isLoading || !data)) {
     return <MediaDetailSkeleton />;
   }
@@ -1622,6 +2027,76 @@ export function MediaDetailView({
     };
   }
 
+  /**
+   * D8: finds the video a screenshot came from so the context menu can reopen
+   * it at the captured timestamp. Prefers the recorded source path (with the
+   * stored playable context), then falls back to the title's local files by
+   * file id, season/episode, movie primary file or the only file.
+   */
+  function resolveScreenshotSource(
+    shot: Screenshot,
+  ): { path: string; meta: PlaybackMeta } | null {
+    if (!item) return null;
+    const findFileByPath = (path: string | null | undefined) =>
+      path ? (files.find((f) => sameLocalPath(f.file_path, path)) ?? null) : null;
+    const sourcePath = shot.sourcePath?.trim();
+    if (sourcePath) {
+      const file = findFileByPath(sourcePath);
+      return {
+        path: sourcePath,
+        meta: {
+          title: item.title,
+          mediaItemId: shot.mediaItemId ?? item.id,
+          season: shot.season ?? file?.season ?? 0,
+          episode: shot.episode ?? file?.episode ?? 0,
+          fileId: shot.fileId ?? file?.id ?? null,
+          episodeTitle: shot.episodeTitle ?? file?.episode_title ?? null,
+          runtime: shot.runtime ?? item.runtime ?? runtime ?? null,
+        },
+      };
+    }
+    if (shot.fileId != null) {
+      const file = files.find((f) => f.id === shot.fileId) ?? null;
+      if (file) return { path: file.file_path, meta: localPlaybackMeta(file) };
+    }
+    if (shot.season != null && shot.episode != null) {
+      const file =
+        files.find(
+          (f) => (f.season ?? 1) === shot.season && f.episode === shot.episode,
+        ) ?? null;
+      if (file) return { path: file.file_path, meta: localPlaybackMeta(file) };
+    }
+    if (item.media_type === "movie") {
+      const file = findFileByPath(item.primary_file_path) ?? files[0] ?? null;
+      const path = file?.file_path ?? item.primary_file_path ?? null;
+      if (path) return { path, meta: localPlaybackMeta(file) };
+    }
+    if (files.length === 1) {
+      const file = files[0];
+      return { path: file.file_path, meta: localPlaybackMeta(file) };
+    }
+    return null;
+  }
+
+  /** D8: reopens a screenshot's video in the built-in player at its timestamp. */
+  const openScreenshotAt = (shot: Screenshot) => {
+    if (!Number.isFinite(shot.positionMs) || shot.positionMs < 0) return;
+    const target = resolveScreenshotSource(shot);
+    if (!target) {
+      showToast("The video for this screenshot is not available.");
+      return;
+    }
+    setScreenshotMenu(null);
+    setLightboxScreenshot(null);
+    void openInPlayer({ kind: "local", path: target.path }, target.meta, {
+      startAtMs: Math.round(shot.positionMs),
+    })
+      .then(() => refresh())
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : String(err));
+      });
+  };
+
   async function handlePlay(path: string, meta?: PlaybackMeta) {
     setActionError(null);
     try {
@@ -1693,6 +2168,7 @@ export function MediaDetailView({
     setShowDownloadOptions(true);
     userPickedTabRef.current = true;
     setActiveSectionTab("downloads");
+    saveRememberedTitleTab(effectiveMediaId, "downloads");
     requestAnimationFrame(() => {
       downloadSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
@@ -1840,32 +2316,9 @@ export function MediaDetailView({
     .filter((f) => !matchedFileIds.has(f.id))
     .sort((a, b) => (a.episode ?? 9999) - (b.episode ?? 9999));
 
-  const hasEpisodesTab = mediaType === "tv" || (isInLibrary && files.length > 0);
-  const hasSubtitlesTab = Boolean(activeSubFilePath);
-  // Entries and Lists tabs only appear when the title actually has content
-  // (Entries stays visible when navigating straight to a specific entry).
-  const hasLogsTab =
-    Boolean(item) && (mediaEntries.length > 0 || targetLogId != null);
-  const hasListsTab = Boolean(item) && includedLists.length > 0;
-  const fallbackTab: "episodes" | "active" | "downloads" = hasEpisodesTab
-    ? "episodes"
-    : inProgressTorrents.length > 0
-      ? "active"
-      : "downloads";
-  const resolvedSectionTab: "episodes" | "active" | "downloads" | "subtitles" | "logs" | "lists" =
-    activeSectionTab === "episodes" && !hasEpisodesTab
-      ? inProgressTorrents.length > 0
-        ? "active"
-        : "downloads"
-      : activeSectionTab === "active" && inProgressTorrents.length === 0
-        ? fallbackTab
-        : activeSectionTab === "subtitles" && !hasSubtitlesTab
-          ? fallbackTab
-          : activeSectionTab === "logs" && !hasLogsTab
-            ? fallbackTab
-            : activeSectionTab === "lists" && !hasListsTab
-              ? fallbackTab
-              : activeSectionTab;
+  const allScreenshotsSelected =
+    sortedScreenshots.length > 0 &&
+    sortedScreenshots.every((shot) => selectedScreenshots.has(shot.id));
 
   return (
     <div className="pb-12">
@@ -1987,6 +2440,7 @@ export function MediaDetailView({
                             setShowSubtitlesPicker(true);
                             userPickedTabRef.current = true;
                             setActiveSectionTab("subtitles");
+                            saveRememberedTitleTab(effectiveMediaId, "subtitles");
                           } else {
                             setShowSubtitlesPicker(false);
                           }
@@ -2003,6 +2457,7 @@ export function MediaDetailView({
                         userPickedTabRef.current = true;
                         setShowDownloadOptions(true);
                         setActiveSectionTab("downloads");
+                        saveRememberedTitleTab(effectiveMediaId, "downloads");
                         setTimeout(() => {
                           downloadSectionRef.current?.scrollIntoView({
                             behavior: "smooth",
@@ -2136,6 +2591,7 @@ export function MediaDetailView({
                         value={item.track_status}
                         mediaType={item.media_type}
                         wantToWatch={Boolean(item.want_to_watch)}
+                        inProgressLabel="Watching"
                         onChange={async (
                           next: TrackStatus,
                           options?: { wantToWatch?: boolean },
@@ -2256,6 +2712,7 @@ export function MediaDetailView({
                         <StatusMenu
                           value="none"
                           mediaType={mediaType}
+                          inProgressLabel="Watching"
                           onChange={async (
                             next: TrackStatus,
                             options?: { wantToWatch?: boolean },
@@ -2370,8 +2827,13 @@ export function MediaDetailView({
         </div>
       </div>
 
-      {/* Section Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] pb-3">
+      {/* Section Tabs - D7: the Screenshots tab drops the rule under the tabs. */}
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-3 pb-3",
+          resolvedSectionTab !== "screenshots" && "border-b border-[hsl(var(--border))]",
+        )}
+      >
         <SegmentedTabs
           ariaLabel="Title sections"
           value={resolvedSectionTab}
@@ -2380,6 +2842,7 @@ export function MediaDetailView({
             if (next === "downloads") setShowDownloadOptions(true);
             if (next === "subtitles") setShowSubtitlesPicker(true);
             setActiveSectionTab(next);
+            saveRememberedTitleTab(effectiveMediaId, next);
           }}
           items={[
             ...(hasEpisodesTab
@@ -2415,6 +2878,16 @@ export function MediaDetailView({
                     label: "Subtitles",
                     Icon: Subtitles,
                     count: subtitleOptions.length > 0 ? subtitleOptions.length : undefined,
+                  },
+                ]
+              : []),
+            ...(hasScreenshotsTab
+              ? [
+                  {
+                    id: "screenshots" as const,
+                    label: "Screenshots",
+                    Icon: ImageIcon,
+                    count: screenshots.length,
                   },
                 ]
               : []),
@@ -2720,6 +3193,7 @@ export function MediaDetailView({
                                   setShowSubtitlesPicker(true);
                                   userPickedTabRef.current = true;
                                   setActiveSectionTab("subtitles");
+                                  saveRememberedTitleTab(effectiveMediaId, "subtitles");
                                 }}
                                 className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--muted-foreground))] transition hover:text-[hsl(var(--foreground))] cursor-pointer"
                               >
@@ -3190,6 +3664,7 @@ export function MediaDetailView({
                                     setShowSubtitlesPicker(true);
                                     userPickedTabRef.current = true;
                                     setActiveSectionTab("subtitles");
+                                    saveRememberedTitleTab(effectiveMediaId, "subtitles");
                                   }}
                                 >
                                   <Subtitles className="h-3.5 w-3.5" />
@@ -3903,6 +4378,26 @@ export function MediaDetailView({
       )}
 
       <DeleteConfirmDialog
+        open={screenshotDeleteIds !== null}
+        busy={deletingScreenshots}
+        title={
+          (screenshotDeleteIds?.length ?? 0) > 1
+            ? `Delete ${screenshotDeleteIds?.length} screenshots`
+            : "Delete screenshot"
+        }
+        description="This permanently removes the PNG file from disk and from this title's Screenshots tab."
+        deleteFilesLabel={
+          (screenshotDeleteIds?.length ?? 0) > 1
+            ? `Delete ${screenshotDeleteIds?.length} Screenshots`
+            : "Delete Screenshot"
+        }
+        onOpenChange={(open) => {
+          if (!open && !deletingScreenshots) setScreenshotDeleteIds(null);
+        }}
+        onDeleteFiles={() => void confirmDeleteScreenshots()}
+      />
+
+      <DeleteConfirmDialog
         open={Boolean(deleteTorrentTarget)}
         busy={deletingTorrent}
         title="Remove Download"
@@ -4032,6 +4527,215 @@ export function MediaDetailView({
         onAddPaused={() => handleAddTorrent(true)}
       />
 
+      {resolvedSectionTab === "screenshots" && item && screenshots.length > 0 && (
+        <div
+          className="space-y-3"
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Tooltip
+              content={selectingScreenshots ? "Done selecting" : "Select screenshots"}
+              side="top"
+            >
+              <Button
+                type="button"
+                size="icon"
+                variant={selectingScreenshots ? "secondary" : "outline"}
+                className={cn(
+                  "h-8 w-8",
+                  selectingScreenshots && "border-emerald-400/60 text-emerald-300",
+                )}
+                aria-label={
+                  selectingScreenshots
+                    ? "Done selecting screenshots"
+                    : "Select screenshots"
+                }
+                aria-pressed={selectingScreenshots}
+                onClick={() => {
+                  if (selectingScreenshots) clearScreenshotSelection();
+                  else setScreenshotSelectMode(true);
+                }}
+              >
+                <CheckSquare className="h-4 w-4" />
+              </Button>
+            </Tooltip>
+            <SegmentedTabs
+              ariaLabel="Sort screenshots"
+              value={screenshotSort}
+              onChange={setScreenshotSort}
+              items={[
+                { id: "taken" as const, label: "Latest taken", Icon: CalendarClock },
+                { id: "position" as const, label: "Video time", Icon: Clock },
+              ]}
+            />
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {sortedScreenshots.map((shot) => {
+              const src = localImageUrl(shot.filePath);
+              if (!src) return null;
+              const timeLabel = formatScreenshotPosition(shot.positionMs);
+              const selected = selectedScreenshots.has(shot.id);
+              return (
+                <Tooltip
+                  key={shot.id}
+                  content={
+                    selectingScreenshots
+                      ? selected
+                        ? "Deselect screenshot"
+                        : "Select screenshot"
+                      : `View screenshot at ${timeLabel}`
+                  }
+                  side="top"
+                  className="flex w-full"
+                >
+                  <div className="group relative w-full">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectingScreenshots) toggleScreenshotSelected(shot.id);
+                      else setLightboxScreenshot(shot);
+                    }}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setScreenshotMenu({ x: event.clientX, y: event.clientY, shot });
+                    }}
+                    aria-pressed={selectingScreenshots ? selected : undefined}
+                    className={cn(
+                      "w-full cursor-pointer overflow-hidden rounded-xl border bg-[hsl(var(--card))] text-left transition-colors focus-visible:outline-none",
+                      selected
+                        ? "border-emerald-400/70"
+                        : "border-[hsl(var(--border))] hover:border-white/20",
+                    )}
+                  >
+                  <div className="relative aspect-video overflow-hidden bg-black">
+                    <img
+                      src={src}
+                      alt={`Screenshot at ${timeLabel}`}
+                      loading="lazy"
+                      draggable={false}
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2">
+                    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium tabular-nums text-[hsl(var(--foreground))]">
+                      <Clock className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
+                      {timeLabel}
+                    </span>
+                    <span className="truncate text-[11px] text-[hsl(var(--muted-foreground))]">
+                      {formatScreenshotDate(shot.createdAt)}
+                    </span>
+                  </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setScreenshotSelectMode(true);
+                      toggleScreenshotSelected(shot.id);
+                    }}
+                    aria-label={
+                      selected
+                        ? `Deselect screenshot at ${timeLabel}`
+                        : `Select screenshot at ${timeLabel}`
+                    }
+                    aria-pressed={selected}
+                    className={cn(
+                      "absolute left-2 top-2 z-10 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border transition-all focus-visible:outline-none",
+                      selected
+                        ? "border-emerald-400 bg-emerald-500 text-zinc-950"
+                        : "border-white/40 bg-black/60 text-transparent hover:border-white/80 hover:text-white/70",
+                      selectingScreenshots
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                    )}
+                  >
+                    <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+                  </button>
+                  </div>
+                </Tooltip>
+              );
+            })}
+          </div>
+
+          {/* Floating selection bar (same pattern as the library / downloads bars) */}
+          {selectingScreenshots && (
+            <div
+              data-selection-bar
+              onClick={(event) => event.stopPropagation()}
+              className="fixed bottom-5 left-1/2 z-40 flex max-w-[95vw] -translate-x-1/2 flex-nowrap items-center gap-1.5 overflow-visible whitespace-nowrap rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+            >
+              <span className="inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-full bg-[hsl(var(--primary))]/15 px-2 font-mono text-xs font-semibold text-[hsl(var(--primary))] tabular-nums">
+                {selectedScreenshots.size}
+              </span>
+              <Tooltip
+                content={allScreenshotsSelected ? "Deselect All" : "Select All"}
+                side="top"
+              >
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="outline"
+                  className="h-8 w-8"
+                  aria-label={
+                    allScreenshotsSelected
+                      ? "Deselect all screenshots"
+                      : "Select all screenshots"
+                  }
+                  onClick={() =>
+                    setSelectedScreenshots(
+                      allScreenshotsSelected
+                        ? new Set()
+                        : new Set(sortedScreenshots.map((shot) => shot.id)),
+                    )
+                  }
+                >
+                  {allScreenshotsSelected ? (
+                    <CheckSquare className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Square className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+              </Tooltip>
+              <Tooltip
+                content={
+                  selectedScreenshots.size > 1
+                    ? `Delete ${selectedScreenshots.size} screenshots`
+                    : "Delete screenshot"
+                }
+                side="top"
+              >
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="destructive"
+                  className="h-8 w-8"
+                  aria-label="Delete selected screenshots"
+                  disabled={selectedScreenshots.size === 0}
+                  onClick={() =>
+                    requestDeleteScreenshots(Array.from(selectedScreenshots))
+                  }
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </Tooltip>
+              <Tooltip content="Exit Selection" side="top">
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-8 w-8"
+                  aria-label="Exit selection"
+                  onClick={clearScreenshotSelection}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              </Tooltip>
+            </div>
+          )}
+        </div>
+      )}
+
       {resolvedSectionTab === "logs" && item && (
         mediaEntries.length > 0 ? (
           <MediaLogsSection
@@ -4121,6 +4825,93 @@ export function MediaDetailView({
       )}
 
       </div>
+
+      {lightboxScreenshot &&
+        (() => {
+          const src = localImageUrl(lightboxScreenshot.filePath);
+          const timeLabel = formatScreenshotPosition(lightboxScreenshot.positionMs);
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Screenshot preview"
+              className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm"
+              onClick={() => {
+                setLightboxScreenshot(null);
+                setScreenshotMenu(null);
+              }}
+              onContextMenu={(event) => event.preventDefault()}
+            >
+              {/* D7: a compact preview card (not a near-fullscreen image). */}
+              <div
+                className="relative flex w-fit max-w-[min(760px,92vw)] flex-col rounded-2xl border border-white/10 bg-[#111113] p-3 shadow-2xl"
+                onClick={(event) => event.stopPropagation()}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setScreenshotMenu({
+                    x: event.clientX,
+                    y: event.clientY,
+                    shot: lightboxScreenshot,
+                  });
+                }}
+              >
+                {src ? (
+                  <img
+                    src={src}
+                    alt={`Screenshot at ${timeLabel}`}
+                    draggable={false}
+                    className="max-h-[min(62vh,520px)] max-w-full rounded-xl object-contain"
+                  />
+                ) : null}
+                <div className="flex items-center justify-between gap-3 px-1 pt-2.5">
+                  <p className="truncate text-xs tabular-nums text-zinc-300">
+                    {timeLabel} - {formatScreenshotDate(lightboxScreenshot.createdAt)}
+                  </p>
+                  <Tooltip content="Close (Esc)" side="top">
+                    <button
+                      type="button"
+                      onClick={() => setLightboxScreenshot(null)}
+                      aria-label="Close screenshot"
+                      className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none"
+                    >
+                      <X className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                  </Tooltip>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+      {screenshotMenu &&
+        (() => {
+          const shot = screenshotMenu.shot;
+          const hasTimestamp = Number.isFinite(shot.positionMs) && shot.positionMs >= 0;
+          const canPlayAt = hasTimestamp && resolveScreenshotSource(shot) !== null;
+          const deleteIds = screenshotTargetIds(shot);
+          return (
+            <ScreenshotContextMenu
+              x={screenshotMenu.x}
+              y={screenshotMenu.y}
+              onPlayAt={canPlayAt ? () => openScreenshotAt(shot) : null}
+              playAtLabel={
+                canPlayAt
+                  ? `Open in player at ${formatScreenshotPosition(shot.positionMs)}`
+                  : null
+              }
+              onOpenLocation={() => openScreenshotLocation(shot)}
+              onDelete={() => requestDeleteScreenshots(deleteIds)}
+              deleteLabel={
+                deleteIds.length > 1
+                  ? `Delete ${deleteIds.length} screenshots`
+                  : "Delete screenshot"
+              }
+              onClose={() => setScreenshotMenu(null)}
+            />
+          );
+        })()}
+
       {item && (
         <EntryComposerDialog
           open={logComposerOpen}

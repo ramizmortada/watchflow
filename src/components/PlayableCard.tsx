@@ -215,7 +215,7 @@ export function PlayableCard({
               onDisk ? `${playLabel} ${epCode}` : `Open ${title}`
             }
             title={onDisk ? tooltip : `Open ${title}`}
-            className="group/thumb absolute inset-0 block w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[hsl(var(--primary))]"
+            className="group/thumb absolute inset-0 block w-full cursor-pointer focus-visible:outline-none"
           >
             <Still src={stillUrl} mediaType={mediaType} />
             {highlightLabel && (

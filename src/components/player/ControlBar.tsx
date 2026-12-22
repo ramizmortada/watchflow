@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Captions,
+  ListVideo,
   Loader2,
   Maximize2,
   Minimize2,
@@ -8,12 +9,14 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  SlidersHorizontal,
   Square,
   Volume1,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import type { PlayerSnapshot } from "@/lib/player/api";
+import { chapterAt, type Chapter } from "@/lib/player/chapters";
 import SeekBar from "./SeekBar";
 
 interface ControlBarProps {
@@ -23,13 +26,21 @@ interface ControlBarProps {
   durationMs: number;
   /** Buffered position in ms (>= positionMs), or equal to positionMs when unknown. */
   bufferedMs: number;
+  /** Chapters of the loaded file (ticks on the seek bar + hovered chapter name). */
+  chapters?: readonly Chapter[];
   dragging: boolean;
   onDraggingChange: (dragging: boolean) => void;
   busyLabel: string | null;
   /** Short-lived footer notice (e.g. "Subtitles: English") replacing "Finished" while shown. */
   notice: string | null;
-  /** True while the subtitle menu is open. */
+  /** True while the subtitle tab of the side panel is open. */
   subtitlesOpen: boolean;
+  /** True while the playback tab (audio, speed, seek, screenshots) of the side panel is open. */
+  playbackOpen: boolean;
+  /** True while the chapter list is open. */
+  chaptersOpen: boolean;
+  onTogglePlayback: () => void;
+  onToggleChapters: () => void;
   /** Shows the stop/start-over button (a source with a backtracked media item is loaded). */
   showStop: boolean;
   /** Clears the bookmark and plays from the beginning. */
@@ -45,7 +56,7 @@ interface ControlBarProps {
 }
 
 const iconButton =
-  "inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent";
+  "inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent";
 
 export function formatTime(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) ms = 0;
@@ -67,11 +78,16 @@ export default function ControlBar({
   positionMs,
   durationMs,
   bufferedMs,
+  chapters = [],
   dragging,
   onDraggingChange,
   busyLabel,
   notice,
   subtitlesOpen,
+  playbackOpen,
+  chaptersOpen,
+  onTogglePlayback,
+  onToggleChapters,
   showStop,
   onStop,
   isFullscreen,
@@ -97,6 +113,8 @@ export default function ControlBar({
   const volume = Math.min(100, Math.max(0, Math.round(snap.volume)));
   const muted = snap.muted || volume === 0;
   const VolumeIcon = muted ? VolumeX : volume < 50 ? Volume1 : Volume2;
+  const hoverChapter =
+    hoverMs !== null && chapters.length > 0 ? chapterAt(chapters, hoverMs) : null;
 
   return (
     <footer className="absolute inset-x-0 bottom-0 z-10 flex h-[4.5rem] flex-col border-t border-white/5 bg-[#0b0b0c]">
@@ -105,6 +123,7 @@ export default function ControlBar({
           positionMs={shownMs}
           durationMs={duration}
           bufferedMs={shownBuffered}
+          chapters={chapters}
           disabled={!snap.loaded || !!snap.error || duration <= 0}
           onSeek={onSeek}
           onDraggingChange={(next) => {
@@ -175,6 +194,11 @@ export default function ControlBar({
           <span className={hoverMs !== null ? "text-white" : undefined}>{formatTime(shownMs)}</span>
           <span className="text-zinc-600">/</span>
           <span className="text-zinc-400">{formatTime(duration)}</span>
+          {hoverChapter && (
+            <span className="ml-1.5 max-w-[11rem] truncate text-[11px] text-zinc-500">
+              {hoverChapter.title}
+            </span>
+          )}
         </div>
 
         {busyLabel && (
@@ -195,6 +219,8 @@ export default function ControlBar({
         <div className="min-w-2 flex-1" />
 
         <div className="flex shrink-0 items-center gap-1">
+          {/* D7: buttons mirror the side-panel tabs in order and icon
+              (Subtitles then Playback), so each button matches its tab. */}
           <button
             type="button"
             onClick={onToggleSubtitles}
@@ -205,8 +231,8 @@ export default function ControlBar({
             aria-pressed={snap.sid != null}
             title={
               snap.sid != null
-                ? "Subtitles on — track menu (C cycles)"
-                : "Subtitles off — track menu (C cycles)"
+                ? "Subtitles on - track menu (C cycles)"
+                : "Subtitles off - track menu (C cycles)"
             }
             className={`${iconButton} ${
               subtitlesOpen
@@ -218,6 +244,32 @@ export default function ControlBar({
           >
             <Captions className="h-[18px] w-[18px]" strokeWidth={1.75} />
           </button>
+          <button
+            type="button"
+            onClick={onTogglePlayback}
+            disabled={controlsDisabled}
+            aria-label="Playback panel"
+            aria-haspopup="dialog"
+            aria-expanded={playbackOpen}
+            title="Playback panel - audio, speed, seek, screenshots (V)"
+            className={`${iconButton} ${playbackOpen ? "bg-white/10 text-white" : ""}`}
+          >
+            <SlidersHorizontal className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </button>
+          {chapters.length > 0 && (
+            <button
+              type="button"
+              onClick={onToggleChapters}
+              disabled={controlsDisabled}
+              aria-label="Chapters"
+              aria-haspopup="listbox"
+              aria-expanded={chaptersOpen}
+              title="Chapters"
+              className={`${iconButton} ${chaptersOpen ? "bg-white/10 text-white" : ""}`}
+            >
+              <ListVideo className="h-[18px] w-[18px]" strokeWidth={1.75} />
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleMute}

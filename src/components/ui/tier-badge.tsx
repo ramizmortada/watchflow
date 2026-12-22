@@ -693,15 +693,22 @@ export function StatusMenu({
   value,
   mediaType,
   wantToWatch = false,
+  inProgressLabel,
   onChange,
   className,
 }: {
   value: TrackStatus | null | undefined;
   mediaType: "movie" | "tv";
   wantToWatch?: boolean;
+  /** Surface-specific label for `in_progress` (title pages say "Watching"; global default stays "Active"). */
+  inProgressLabel?: string;
   onChange: (status: TrackStatus, options?: { wantToWatch?: boolean }) => void;
   className?: string;
 }) {
+  const statusLabel = (key: StatusMenuKey) =>
+    key === "in_progress" && inProgressLabel
+      ? inProgressLabel
+      : getStatusLabel(key, mediaType);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -749,7 +756,7 @@ export function StatusMenu({
           <Plus className="h-3.5 w-3.5 text-zinc-400" strokeWidth={2} />
         )}
         <span>
-          {effectiveStatus ? getStatusLabel(effectiveStatus, mediaType) : "Set Status"}
+          {effectiveStatus ? statusLabel(effectiveStatus) : "Set Status"}
         </span>
         <ChevronDown className="h-3.5 w-3.5 opacity-60" />
       </button>
@@ -784,7 +791,7 @@ export function StatusMenu({
                 >
                   <span className="flex items-center gap-2">
                     <Icon className={cn("h-3.5 w-3.5", iconClass)} />
-                    <span>{getStatusLabel(key, mediaType)}</span>
+                    <span>{statusLabel(key)}</span>
                   </span>
                   {active && <Check className="h-3.5 w-3.5" />}
                 </button>

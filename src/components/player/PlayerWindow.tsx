@@ -12,8 +12,12 @@ import {
   FileVideo,
   FolderOpen,
   Loader2,
+  Maximize2,
   Minus,
   Minimize2,
+  Pause,
+  PictureInPicture2,
+  Play,
   Square,
   X,
 } from "lucide-react";
@@ -33,20 +37,50 @@ import {
 import {
   playerApi,
   playerCommands,
+  type MpvTrack,
   type PlaybackContext,
+  type PlayerPrefsPatch,
   type PlayerSnapshot,
+  type TrackPrefs,
 } from "@/lib/player/api";
+import {
+  SUB_TRACK_OFF,
+  findTrackIdBySignature,
+  formatSpeed,
+  normalizeSpeed,
+  screenshotFolderName,
+  trackSignature,
+} from "@/lib/player/prefs";
 import { PlaybackTracker } from "@/lib/player/progress";
 import {
+  PLAYER_ACTIONS,
+  actionForEvent,
+  isTypingTarget,
+  resolveKeymap,
+  type PlayerActionId,
+  type ShortcutOverrides,
+} from "@/lib/player/shortcuts";
+import { hasOpenPicker } from "@/lib/ui/pickers";
+import {
+  audioTracks,
   nextSubtitleSid,
   subtitleChoiceLabel,
   subtitleTracks,
+  type AudioTrack,
   type SubtitleChoice,
   type SubtitleTrack,
 } from "@/lib/player/tracks";
+import { parseChapters } from "@/lib/player/chapters";
 import { Toast, useToast } from "@/components/ui/toast";
+import ChapterMenu from "./ChapterMenu";
 import ControlBar from "./ControlBar";
+import PlaybackPanel from "./PlaybackPanel";
+import PlayerSidePanel from "./PlayerSidePanel";
+import ShortcutSheet from "./ShortcutSheet";
 import SubtitleMenu from "./SubtitleMenu";
+
+/** The docked side panels / full-stage panels (D3, D5) share one open slot. */
+type PlayerPanel = "subtitles" | "playback" | "chapters" | "shortcuts" | null;
 
 const VIDEO_EXTENSIONS = ["mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "wmv", "flv"];
 const SUBTITLE_EXTENSIONS = ["srt", "ass", "ssa", "vtt", "sub"];
@@ -54,6 +88,12 @@ const CHROME_HIDE_DELAY_MS = 3000;
 const SEEK_HOLD_MS = 450;
 /** How long a footer notice ("Subtitles: English") stays on screen. */
 const NOTICE_MS = 2500;
+/** How long an OSD toast (volume / speed / delay / seek jump) stays on screen. */
+const OSD_MS = 1800;
+/** Mini player (D4): how long the hover bar stays up after pointer activity. */
+const MINI_BAR_HIDE_MS = 2500;
+/** Debounce for saving the volume preference (speed / fullscreen save at once). */
+const PREFS_SAVE_DELAY_MS = 400;
 /** Parks the native video host off-screen (clipped by the window) while a DOM panel covers the stage. */
 const HIDDEN_RECT: [number, number, number, number] = [-10, -10, 1, 1];
 /** Largest subtitle delay accepted either way (matches `SUBTITLE_DELAY_MAX_MS` in Rust). */
@@ -90,10 +130,29 @@ function normalizePath(path: string): string {
   return path.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 }
 
+/** Whether two playback paths are the same source (HTTP URLs exact, local files normalized). */
+function sameSourcePath(a: string, b: string): boolean {
+  if (isHttpUrl(a) || isHttpUrl(b)) return a.trim() === b.trim();
+  return normalizePath(a) === normalizePath(b);
+}
+
 function errorText(err: unknown): string {
   if (typeof err === "string") return err;
   if (err instanceof Error) return err.message;
   return String(err);
+}
+
+/** D4: signature of the raw mpv track with this id and type (null when absent). */
+function signatureOfTrack(
+  trackList: unknown,
+  type: "audio" | "sub",
+  id: number,
+): string | null {
+  if (!Array.isArray(trackList)) return null;
+  const raw = (trackList as MpvTrack[]).find(
+    (track) => track && track.type === type && track.id === id,
+  );
+  return raw ? trackSignature(raw) : null;
 }
 
 function readStageRect(stage: HTMLDivElement | null): [number, number, number, number] | null {
@@ -109,11 +168,11 @@ function readStageRect(stage: HTMLDivElement | null): [number, number, number, n
 }
 
 const primaryButton =
-  "inline-flex h-9 cursor-pointer items-center gap-2 rounded-md bg-zinc-100 px-3.5 text-[13px] font-medium text-zinc-900 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40";
+  "inline-flex h-9 cursor-pointer items-center gap-2 rounded-md bg-zinc-100 px-3.5 text-[13px] font-medium text-zinc-900 transition-colors hover:bg-white focus-visible:outline-none";
 const secondaryButton =
-  "inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border border-white/15 px-3.5 text-[13px] font-medium text-zinc-200 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40";
+  "inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border border-white/15 px-3.5 text-[13px] font-medium text-zinc-200 transition-colors hover:bg-white/10 focus-visible:outline-none";
 const iconButton =
-  "inline-flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-default disabled:opacity-40";
+  "inline-flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none disabled:cursor-default disabled:opacity-40";
 
 /**
  * Dedicated `player` window (A5 shell + A6 controls). Layout B: the window is
@@ -137,8 +196,63 @@ export default function PlayerWindow() {
   const [chromeHidden, setChromeHidden] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [subMenuOpen, setSubMenuOpen] = useState(false);
+  // Subtitles / playback (audio, speed, seek) / chapters are docked side
+  // panels; shortcuts is the full-stage cheat-sheet. Only one panel is open
+  // at a time (D3); subtitles and playback share one tabbed shell (D5).
+  const [panel, setPanel] = useState<PlayerPanel>(null);
+  const subMenuOpen = panel === "subtitles";
+  const playbackOpen = panel === "playback";
+  const chaptersOpen = panel === "chapters";
+  const sheetOpen = panel === "shortcuts";
+  const sidePanelOpen = subMenuOpen || playbackOpen || chaptersOpen;
+  const togglePanel = useCallback((next: Exclude<PlayerPanel, null>) => {
+    setPanel((current) => (current === next ? null : next));
+  }, []);
+  // OSD toast (D3): short message shown in the header strip (layout B has no
+  // DOM over the video). `id` re-keys the pill so a repeated value animates.
+  const [osd, setOsd] = useState<{ text: string; id: number } | null>(null);
+  const osdTimerRef = useRef<number | null>(null);
+  const osdIdRef = useRef(0);
   const [notice, setNotice] = useState<string | null>(null);
+  // Mini player (D4): a small always-on-top mode of this same window (same
+  // mpv session, so playback never hiccups). The header and footer give way
+  // to a 36 px hover bar that hides itself while playback continues.
+  const [mini, setMini] = useState(false);
+  const miniRef = useRef(false);
+  miniRef.current = mini;
+  const [miniBarHidden, setMiniBarHidden] = useState(false);
+  const miniBarHideTimerRef = useRef<number | null>(null);
+  const miniCanHideRef = useRef(false);
+  // Screenshots (D6/D8): chosen base folder ("" = the video's folder; each
+  // title saves into a "<Title> Screenshots" subfolder) and whether a capture
+  // is currently being written.
+  const [screenshotDir, setScreenshotDir] = useState("");
+  const [screenshotBusy, setScreenshotBusy] = useState(false);
+  // D8: a "seek to this timestamp" request from the title page's Screenshots
+  // tab. It runs once the matching file is loaded (or, after a reload, once
+  // the previous load has cleared so it is not applied to the outgoing file).
+  const [pendingSeek, setPendingSeek] = useState<{
+    path: string;
+    positionMs: number;
+    armed: boolean;
+  } | null>(null);
+  /** Latest `performSeek`, so the pending-seek effect and event listener stay mounted. */
+  const performSeekRef = useRef<(ms: number, userSeek: boolean) => void>(() => {});
+  // Remembered preferences (D4): volume is debounced, speed / fullscreen save
+  // at once. Patched on top of each other and flushed on close / unmount.
+  const pendingPrefsRef = useRef<PlayerPrefsPatch>({});
+  const prefsTimerRef = useRef<number | null>(null);
+  // Track memory (D4): last audio / subtitle choice of the loaded playable.
+  const trackPrefsForRef = useRef<string | null>(null);
+  /** Remembered track choices of the loaded playable, tagged with its path. */
+  const [trackPrefs, setTrackPrefs] = useState<{ path: string; prefs: TrackPrefs } | null>(null);
+  const loadedTrackPrefs = snap?.path && trackPrefs?.path === snap.path ? trackPrefs.prefs : null;
+  /** Path whose remembered audio track was already restored into mpv. */
+  const audioRestoredForRef = useRef<string | null>(null);
+  /** Signature (or "off") already restored as the subtitle choice for the loaded playable. */
+  const subRestoredForRef = useRef<string | null>(null);
+  /** Path whose resolved subtitle files finished being added (D4). */
+  const [subsDonePath, setSubsDonePath] = useState<string | null>(null);
   // A file drag can be over the webview (header/footer/panels) or over the
   // native video area (the host's OLE drop target, reported by Rust); track
   // both so neither channel's leave event hides the hint while the other
@@ -175,6 +289,13 @@ export default function PlayerWindow() {
   const [subLanguageSetting, setSubLanguageSetting] = useState("Arabic,English");
   /** Pending debounced save of a style change made in the player panel. */
   const styleSaveTimerRef = useRef<number | null>(null);
+  /** Shortcut overrides (D1) from settings; defaults come from shortcuts.ts. */
+  const [shortcutOverrides, setShortcutOverrides] = useState<ShortcutOverrides>({});
+  const keymap = useMemo(() => resolveKeymap(shortcutOverrides), [shortcutOverrides]);
+  const keymapRef = useRef(keymap);
+  keymapRef.current = keymap;
+  /** Runs a matched shortcut action; assigned after the playback handlers exist. */
+  const runShortcutRef = useRef<(action: PlayerActionId) => void>(() => {});
   const appWindow = useMemo(() => getCurrentWindow(), []);
 
   /**
@@ -185,7 +306,21 @@ export default function PlayerWindow() {
   const refreshSubtitleStyle = useCallback(async () => {
     try {
       const settings = await api.getSettings();
-      if (styleSaveTimerRef.current !== null) return;
+      // Shortcuts are edited in the main window only, so they can always be
+      // refreshed from the latest settings (D1).
+      setShortcutOverrides(settings.player_shortcuts ?? {});
+      if (styleSaveTimerRef.current !== null) {
+        // A style change from this panel is still waiting to be saved: keep
+        // its style fields, but carry the newer shortcut overrides along so
+        // the pending save does not write stale shortcuts back.
+        if (subSettingsRef.current) {
+          subSettingsRef.current = {
+            ...subSettingsRef.current,
+            player_shortcuts: settings.player_shortcuts ?? {},
+          };
+        }
+        return;
+      }
       subSettingsRef.current = settings;
       setSubLanguageSetting(settings.subtitle_language || "Arabic,English");
       setSubtitleStyle(subtitleStyleFromSettings(settings));
@@ -205,15 +340,22 @@ export default function PlayerWindow() {
     snap.playback?.mediaItemId != null &&
     (snap.loaded || isEnded);
   const showChrome = !chromeHidden;
+  /** True while the mini player's hover bar takes up the bottom 36 px. */
+  const miniBarShown = !mini || !miniBarHidden;
   const subtitleTracksList = useMemo(() => subtitleTracks(snap?.trackList), [snap?.trackList]);
   const subtitleTracksRef = useRef<SubtitleTrack[]>(subtitleTracksList);
   subtitleTracksRef.current = subtitleTracksList;
+  const audioTracksList = useMemo(() => audioTracks(snap?.trackList), [snap?.trackList]);
+  const audioTracksRef = useRef<AudioTrack[]>(audioTracksList);
+  audioTracksRef.current = audioTracksList;
+  const chaptersList = useMemo(() => parseChapters(snap?.chapterList), [snap?.chapterList]);
   // Layout B: DOM panels cannot draw over the native host, so the host is
   // parked off-screen whenever the stage shows DOM content instead (empty
-  // state, error panel) or does not exist yet. The subtitle menu is a side
-  // panel: the stage shrinks beside it so the video stays visible while
-  // subtitles are changed.
-  const hideHost = status !== "ready" || !!errorMessage || !hasFile;
+  // state, error panel, shortcut cheat-sheet) or does not exist yet. The
+  // subtitle / audio / chapter panels are docked side panels: the stage
+  // shrinks beside them so the video stays visible while they are open.
+  const hideHost =
+    status !== "ready" || !!errorMessage || !hasFile || (sheetOpen && !mini);
   const hideHostRef = useRef(hideHost);
   hideHostRef.current = hideHost;
 
@@ -224,6 +366,47 @@ export default function PlayerWindow() {
     }
     const rect = readStageRect(stageRef.current);
     if (rect) playerApi.setVideoRect(...rect).catch(() => {});
+  }, []);
+
+  // ----- Screenshot timestamp seek (D8) -------------------------------------
+  // Registered before the attach effect so a freshly opened window is already
+  // listening by the time the main window loads the source and emits the
+  // request.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    listen<{ path?: string | null; positionMs?: number | null; reload?: boolean }>(
+      "player://seek-to",
+      (event) => {
+        const payload = event.payload ?? {};
+        const path = typeof payload.path === "string" ? payload.path.trim() : "";
+        const positionMs =
+          typeof payload.positionMs === "number" && Number.isFinite(payload.positionMs)
+            ? Math.max(0, Math.round(payload.positionMs))
+            : null;
+        if (!path || positionMs == null) return;
+        const current = snapRef.current;
+        const sameLoaded =
+          !!current &&
+          current.loaded &&
+          !current.error &&
+          !!current.path &&
+          sameSourcePath(current.path, path);
+        // A reload request that arrives while the old snapshot still shows
+        // the same file loaded must wait for it to clear first.
+        const waitForReload = payload.reload === true && sameLoaded;
+        setPendingSeek({ path, positionMs, armed: !waitForReload });
+      },
+    )
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 
   // ----- Attach mpv ---------------------------------------------------------
@@ -251,7 +434,8 @@ export default function PlayerWindow() {
   // Keep the video rectangle in sync with the stage. The stage element only
   // exists while a file is loaded and there is no error panel, so it is
   // observed whenever it is (re)mounted.
-  const stageVisible = status === "ready" && !errorMessage && hasFile;
+  const stageVisible =
+    status === "ready" && !errorMessage && hasFile && (mini || !sheetOpen);
   useEffect(() => {
     if (status !== "ready") return;
     reportRect();
@@ -271,7 +455,7 @@ export default function PlayerWindow() {
       window.removeEventListener("resize", scheduleReport);
       document.removeEventListener("fullscreenchange", scheduleReport);
     };
-  }, [status, stageVisible, hideHost, showChrome, subMenuOpen, reportRect]);
+  }, [status, stageVisible, hideHost, showChrome, sidePanelOpen, mini, miniBarShown, reportRect]);
 
   // ----- Poll mpv state (~5/s) ---------------------------------------------
   useEffect(() => {
@@ -314,13 +498,17 @@ export default function PlayerWindow() {
       if (!snap?.loaded) {
         subsAddedForRef.current = null;
         subsGenRef.current += 1;
-        setSubMenuOpen(false);
+        setSubsDonePath(null);
+        audioRestoredForRef.current = null;
+        subRestoredForRef.current = null;
+        setPanel(null);
       }
       return;
     }
     const path = snap.path;
     if (subsAddedForRef.current === path) return;
     subsAddedForRef.current = path;
+    setSubsDonePath(null);
     const gen = ++subsGenRef.current;
     const playback = snap.playback;
     void (async () => {
@@ -338,6 +526,10 @@ export default function PlayerWindow() {
         }
       } catch {
         // Subtitles are best-effort: a failed lookup never blocks playback.
+      } finally {
+        // D4: the remembered subtitle choice is restored only after the
+        // resolved files are in, so the auto-select above cannot override it.
+        if (subsGenRef.current === gen) setSubsDonePath(path);
       }
     })();
   }, [status, snap?.loaded, snap?.path]);
@@ -418,12 +610,12 @@ export default function PlayerWindow() {
     [],
   );
 
-  // Close the subtitle menu when the stage it covers is needed again.
+  // Close any open panel when the stage it covers is needed again.
   useEffect(() => {
-    if (subMenuOpen && (status !== "ready" || !!errorMessage || !hasFile || isEnded)) {
-      setSubMenuOpen(false);
+    if (panel !== null && (status !== "ready" || !!errorMessage || !hasFile || isEnded)) {
+      setPanel(null);
     }
-  }, [subMenuOpen, status, errorMessage, hasFile, isEnded]);
+  }, [panel, status, errorMessage, hasFile, isEnded]);
 
   // ----- Window state (fullscreen / maximized) ------------------------------
   useEffect(() => {
@@ -452,6 +644,7 @@ export default function PlayerWindow() {
   // The chrome only auto-hides in fullscreen. In a windowed player (normal or
   // maximized) the header and footer stay visible for the whole session.
   const canAutoHide =
+    !mini &&
     isFullscreen &&
     status === "ready" &&
     !errorMessage &&
@@ -463,8 +656,25 @@ export default function PlayerWindow() {
     !loadingFile &&
     !dragging &&
     !dragOver &&
-    !subMenuOpen &&
+    panel === null &&
+    !osd &&
     !toast;
+
+  // Mini player (D4): the hover bar may hide itself only while playback is
+  // actually running and nothing needs it (panel, toast, source change).
+  const miniCanHide =
+    mini &&
+    status === "ready" &&
+    !errorMessage &&
+    !!snap &&
+    snap.loaded &&
+    !snap.paused &&
+    !snap.buffering &&
+    !snap.error &&
+    !loadingFile &&
+    panel === null &&
+    !toast;
+  miniCanHideRef.current = miniCanHide;
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -480,11 +690,117 @@ export default function PlayerWindow() {
       setChromeHidden(true);
     }, CHROME_HIDE_DELAY_MS);
   }, [clearHideTimer]);
+  const clearMiniBarTimer = useCallback(() => {
+    if (miniBarHideTimerRef.current !== null) {
+      window.clearTimeout(miniBarHideTimerRef.current);
+      miniBarHideTimerRef.current = null;
+    }
+  }, []);
+  /** Mini player: shows the hover bar again and restarts its idle countdown. */
+  const wakeMiniBar = useCallback(() => {
+    if (!miniRef.current) return;
+    clearMiniBarTimer();
+    setMiniBarHidden(false);
+    if (!miniCanHideRef.current) return;
+    miniBarHideTimerRef.current = window.setTimeout(() => {
+      miniBarHideTimerRef.current = null;
+      setMiniBarHidden(true);
+    }, MINI_BAR_HIDE_MS);
+  }, [clearMiniBarTimer]);
   /** Any pointer activity (over the chrome or over the video) shows the chrome and restarts the timer. */
   const wake = useCallback(() => {
     setChromeHidden(false);
+    wakeMiniBar();
     scheduleHide();
-  }, [scheduleHide]);
+  }, [scheduleHide, wakeMiniBar]);
+
+  // Mini player bar: visible whenever playback is paused / idle or chrome is
+  // needed; while playing it appears on pointer activity and hides again.
+  useEffect(() => {
+    if (!mini || !miniCanHide) {
+      clearMiniBarTimer();
+      setMiniBarHidden(false);
+      return;
+    }
+    wakeMiniBar();
+  }, [mini, miniCanHide, clearMiniBarTimer, wakeMiniBar]);
+
+  // ----- Screenshot folder (D6) ---------------------------------------------
+  // Loaded once the player is ready; the default is "" (the video's folder).
+  useEffect(() => {
+    if (status !== "ready") return;
+    let disposed = false;
+    playerApi
+      .screenshotDirGet()
+      .then((dir) => {
+        if (!disposed) setScreenshotDir(dir);
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+    };
+  }, [status]);
+
+  // ----- Remembered preferences (D4) -----------------------------------------
+  /** Sends any pending preference patch (called by the debounce, on close and on unmount). */
+  const flushPrefs = useCallback(() => {
+    if (prefsTimerRef.current !== null) {
+      window.clearTimeout(prefsTimerRef.current);
+      prefsTimerRef.current = null;
+    }
+    const patch = pendingPrefsRef.current;
+    pendingPrefsRef.current = {};
+    if (Object.keys(patch).length === 0) return;
+    void playerApi.prefsSet(patch).catch(() => {});
+  }, []);
+  /** Queues a preference change; volume is debounced, speed / fullscreen save at once. */
+  const savePrefs = useCallback(
+    (patch: PlayerPrefsPatch, immediate = false) => {
+      pendingPrefsRef.current = { ...pendingPrefsRef.current, ...patch };
+      if (immediate) {
+        flushPrefs();
+        return;
+      }
+      if (prefsTimerRef.current !== null) window.clearTimeout(prefsTimerRef.current);
+      prefsTimerRef.current = window.setTimeout(() => {
+        prefsTimerRef.current = null;
+        flushPrefs();
+      }, PREFS_SAVE_DELAY_MS);
+    },
+    [flushPrefs],
+  );
+  useEffect(() => () => flushPrefs(), [flushPrefs]);
+
+  /** Switches the same window into / out of the mini player (D4). */
+  const setMiniMode = useCallback(
+    async (next: boolean) => {
+      if (miniRef.current === next) return;
+      miniRef.current = next;
+      setMini(next);
+      if (next) {
+        // A docked panel / toast / hidden chrome have no place in mini mode.
+        setPanel(null);
+        setChromeHidden(false);
+        setDragging(false);
+        setDragSources({ webview: false, catcher: false });
+        setMiniBarHidden(false);
+        clearMiniBarTimer();
+      }
+      try {
+        await playerApi.setMini(next);
+      } catch (err) {
+        miniRef.current = !next;
+        setMini(!next);
+        setUiError(String(err));
+      }
+    },
+    [clearMiniBarTimer],
+  );
+  // A source error has no room in the mini player (and no way to recover):
+  // return to the normal window so the error panel and its buttons are shown.
+  useEffect(() => {
+    if (mini && errorMessage) void setMiniMode(false);
+  }, [mini, errorMessage, setMiniMode]);
 
   useEffect(() => {
     canAutoHideRef.current = canAutoHide;
@@ -533,6 +849,111 @@ export default function PlayerWindow() {
     }
   }, []);
 
+  // ----- Track memory (D4) ---------------------------------------------------
+  // Audio and subtitle track choices are remembered per playable (keyed like
+  // the subtitle delay) and restored once per load. Audio is restored as soon
+  // as mpv reports the audio tracks; subtitles wait until the resolved
+  // subtitle files have been added so the automatic selection cannot win.
+  useEffect(() => {
+    if (status !== "ready") return;
+    if (!snap?.loaded || !snap.path) {
+      if (!snap?.loaded) {
+        trackPrefsForRef.current = null;
+        setTrackPrefs(null);
+      }
+      return;
+    }
+    const path = snap.path;
+    if (trackPrefsForRef.current === path) return;
+    trackPrefsForRef.current = path;
+    setTrackPrefs(null);
+    let cancelled = false;
+    const playback = snap.playback;
+    void (async () => {
+      let prefs: TrackPrefs = { audioTrack: null, subTrack: null };
+      try {
+        prefs = await playerApi.trackPrefsGet(path, playback);
+      } catch {
+        // No remembered tracks: keep mpv's defaults.
+      }
+      if (cancelled || trackPrefsForRef.current !== path) return;
+      const current = snapRef.current;
+      if (!current || current.path !== path || !current.loaded) return;
+      setTrackPrefs({ path, prefs });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [status, snap?.loaded, snap?.path]);
+
+  // Restore the remembered audio track (`aid`).
+  useEffect(() => {
+    if (status !== "ready" || !snap?.loaded || !snap.path) return;
+    const path = snap.path;
+    if (audioRestoredForRef.current === path) return;
+    if (!loadedTrackPrefs) return;
+    const saved = loadedTrackPrefs.audioTrack;
+    if (!saved) {
+      audioRestoredForRef.current = path;
+      return;
+    }
+    // Wait for mpv to report the audio tracks before deciding there is no match.
+    if (audioTracksList.length === 0) return;
+    audioRestoredForRef.current = path;
+    const id = findTrackIdBySignature(snap.trackList, "audio", saved);
+    if (id === null || snap.aid === id) return;
+    setSnap((prev) => (prev ? { ...prev, aid: id } : prev));
+    void runCommandQuiet(playerCommands.selectAudio(id));
+  }, [
+    status,
+    snap?.loaded,
+    snap?.path,
+    snap?.trackList,
+    snap?.aid,
+    loadedTrackPrefs,
+    audioTracksList,
+    runCommandQuiet,
+  ]);
+
+  // Restore the remembered subtitle choice (`sid`), or Off.
+  useEffect(() => {
+    if (status !== "ready" || !snap?.loaded || !snap.path) return;
+    const path = snap.path;
+    if (subRestoredForRef.current === path) return;
+    if (!loadedTrackPrefs) return;
+    // Wait until the resolved subtitle files are in the track list.
+    if (subsDonePath !== path) return;
+    const saved = loadedTrackPrefs.subTrack;
+    if (!saved) {
+      subRestoredForRef.current = path;
+      return;
+    }
+    if (saved === SUB_TRACK_OFF) {
+      subRestoredForRef.current = path;
+      if (snap.sid !== null) {
+        setSnap((prev) => (prev ? { ...prev, sid: null } : prev));
+        void runCommandQuiet(playerCommands.selectSubtitle("no"));
+      }
+      return;
+    }
+    if (subtitleTracksList.length === 0) return;
+    subRestoredForRef.current = path;
+    const id = findTrackIdBySignature(snap.trackList, "sub", saved);
+    if (id === null || snap.sid === id) return;
+    setSnap((prev) => (prev ? { ...prev, sid: id } : prev));
+    void runCommandQuiet(playerCommands.selectSubtitle(id));
+  }, [
+    status,
+    snap?.loaded,
+    snap?.path,
+    snap?.trackList,
+    snap?.sid,
+    loadedTrackPrefs,
+    subsDonePath,
+    subtitleTracksList,
+    runCommandQuiet,
+  ]);
+
   const loadPath = useCallback(
     async (
       path: string,
@@ -543,9 +964,15 @@ export default function PlayerWindow() {
       setLoadingFile(true);
       setUiError(null);
       setCurrentPath(path);
-      setSubMenuOpen(false);
+      setPanel(null);
+      setPendingSeek(null);
       subsAddedForRef.current = null;
       subsGenRef.current += 1;
+      setSubsDonePath(null);
+      trackPrefsForRef.current = null;
+      setTrackPrefs(null);
+      audioRestoredForRef.current = null;
+      subRestoredForRef.current = null;
       delayRestoredForRef.current = null;
       delayGenRef.current += 1;
       setSubDelayMs(0);
@@ -611,6 +1038,36 @@ export default function PlayerWindow() {
     },
     [runCommand],
   );
+  performSeekRef.current = performSeek;
+
+  // D8: apply a pending screenshot timestamp seek once its file is loaded.
+  useEffect(() => {
+    if (!pendingSeek) return;
+    const current = snapRef.current;
+    if (!pendingSeek.armed) {
+      const stillOldLoad =
+        !!current &&
+        current.loaded &&
+        !current.error &&
+        !!current.path &&
+        sameSourcePath(current.path, pendingSeek.path);
+      if (!stillOldLoad) {
+        setPendingSeek((prev) =>
+          prev === pendingSeek ? { ...prev, armed: true } : prev,
+        );
+      }
+      return;
+    }
+    if (!current) return;
+    if (current.error) {
+      setPendingSeek((prev) => (prev === pendingSeek ? null : prev));
+      return;
+    }
+    if (!current.loaded || !current.path) return;
+    if (!sameSourcePath(current.path, pendingSeek.path)) return;
+    setPendingSeek((prev) => (prev === pendingSeek ? null : prev));
+    performSeekRef.current(pendingSeek.positionMs, true);
+  }, [pendingSeek, snap]);
 
   /** Stop while the file is still loaded: back to 0 and pause (does not auto-play). */
   const stopAtZero = useCallback(() => {
@@ -636,19 +1093,66 @@ export default function PlayerWindow() {
     },
     [wake],
   );
+  /** Shows an OSD toast in the header strip (D3) and keeps the chrome awake for it. */
+  const showOsd = useCallback(
+    (text: string) => {
+      osdIdRef.current += 1;
+      setOsd({ text, id: osdIdRef.current });
+      if (osdTimerRef.current !== null) window.clearTimeout(osdTimerRef.current);
+      osdTimerRef.current = window.setTimeout(() => {
+        osdTimerRef.current = null;
+        setOsd(null);
+      }, OSD_MS);
+      wake();
+    },
+    [wake],
+  );
   useEffect(
     () => () => {
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+      if (osdTimerRef.current !== null) window.clearTimeout(osdTimerRef.current);
+      if (miniBarHideTimerRef.current !== null) {
+        window.clearTimeout(miniBarHideTimerRef.current);
+      }
     },
     [],
   );
 
-  /** Switches the active subtitle (or turns them off) and reflects it immediately. */
+  // OSD toast when mpv's playback speed changes (D3). No speed control exists
+  // in the UI yet, so this also covers changes sent through mpv commands and
+  // stays ready for the speed control in D4. The first loaded value is only
+  // recorded as a baseline.
+  const lastSpeedRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (status !== "ready" || !snap?.loaded) {
+      lastSpeedRef.current = null;
+      return;
+    }
+    const speed = snap.speed;
+    if (lastSpeedRef.current === null) {
+      lastSpeedRef.current = speed;
+      return;
+    }
+    if (Math.abs(speed - lastSpeedRef.current) < 0.005) return;
+    lastSpeedRef.current = speed;
+    showOsd(`Speed ${formatSpeed(speed)}×`);
+  }, [status, snap?.loaded, snap?.speed, showOsd]);
+
+  /** Switches the active subtitle (or turns them off), reflects it immediately and remembers it (D4). */
   const applySubtitleChoice = useCallback(
     (choice: SubtitleChoice, tracks: SubtitleTrack[]) => {
       setSnap((prev) => (prev ? { ...prev, sid: choice === "no" ? null : choice } : prev));
       void runCommandQuiet(playerCommands.selectSubtitle(choice));
       showNotice(subtitleChoiceLabel(tracks, choice));
+      const current = snapRef.current;
+      if (!current) return;
+      const value =
+        choice === "no" ? SUB_TRACK_OFF : signatureOfTrack(current.trackList, "sub", choice);
+      if (value) {
+        void playerApi
+          .trackPrefSet(current.path, current.playback, "sub", value)
+          .catch(() => {});
+      }
     },
     [runCommandQuiet, showNotice],
   );
@@ -673,6 +1177,35 @@ export default function PlayerWindow() {
     applySubtitleChoice(nextSubtitleSid(tracks, current), tracks);
   }, [applySubtitleChoice, showNotice]);
 
+  // ----- Audio tracks (D3) --------------------------------------------------
+  /** Switches the audio track (`aid`), reflects it immediately and remembers it (D4). */
+  const handleSelectAudio = useCallback(
+    (id: number) => {
+      setSnap((prev) => (prev ? { ...prev, aid: id } : prev));
+      void runCommandQuiet(playerCommands.selectAudio(id));
+      const track = audioTracksRef.current.find((item) => item.id === id);
+      showOsd(track ? `Audio: ${track.name}` : "Audio track changed");
+      const current = snapRef.current;
+      if (!current) return;
+      const value = signatureOfTrack(current.trackList, "audio", id);
+      if (value) {
+        void playerApi
+          .trackPrefSet(current.path, current.playback, "audio", value)
+          .catch(() => {});
+      }
+    },
+    [runCommandQuiet, showOsd],
+  );
+
+  // ----- Chapters (D3) ------------------------------------------------------
+  /** Jumps to a chapter start time (ms). */
+  const handleSelectChapter = useCallback(
+    (timeMs: number) => {
+      performSeek(timeMs, true);
+    },
+    [performSeek],
+  );
+
   // ----- Subtitles: delay (C4) ----------------------------------------------
   /** Sets the subtitle delay (milliseconds, clamped to ±60 s), applies it in mpv and saves it. */
   const applySubDelay = useCallback(
@@ -690,11 +1223,11 @@ export default function PlayerWindow() {
       setSubDelayMs(clamped);
       // mpv takes seconds; failures are harmless (the next poll shows mpv's value).
       void runCommandQuiet(playerCommands.setSubDelay(clamped / 1000));
-      showNotice(`Subtitle delay: ${formatDelay(clamped)}`);
+      showOsd(`Subtitle delay ${formatDelay(clamped)}`);
       // Saved per playable (local video path, or the torrent's file / stream hash).
       void playerApi.subtitleDelaySet(current.path, current.playback, clamped).catch(() => {});
     },
-    [runCommandQuiet, showNotice],
+    [runCommandQuiet, showOsd],
   );
 
   /** Shifts the subtitle delay by `deltaMs` (the buttons send ±100 / ±1000). */
@@ -925,37 +1458,58 @@ export default function PlayerWindow() {
     };
   }, [handleDroppedPaths, setDragSource]);
 
-  // Keyboard: C cycles subtitles, Esc closes the subtitle menu. Ignored while
-  // typing in a field and when a modifier is held (so shortcuts / menus keep working).
+  // Keyboard (D1/D3): shortcuts come from the keymap in `shortcuts.ts` with
+  // the user's overrides from settings; `C` cycles subtitles and `V` opens the
+  // audio menu by default; F1 or `?` (Shift+Slash) toggles the cheat-sheet;
+  // Esc closes whichever panel is open (sub-menu views handle Esc themselves
+  // in the capture phase). Ignored while typing in a field, while a picker
+  // popover is open, and for non-repeatable actions on key repeat.
   useEffect(() => {
     if (status !== "ready") return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      const target = event.target as HTMLElement | null;
-      if (target) {
-        const tag = target.tagName;
-        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) {
-          return;
-        }
-      }
+      if (isTypingTarget(event.target)) return;
       if (event.key === "Escape") {
-        if (subMenuOpen) {
+        if (hasOpenPicker()) return;
+        if (panel !== null) {
           event.preventDefault();
-          setSubMenuOpen(false);
+          setPanel(null);
         }
         return;
       }
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      // Physical key, so the shortcut also works on non-Latin keyboard layouts.
-      if (event.code !== "KeyC" || event.repeat) return;
+      if (hasOpenPicker()) return;
       const current = snapRef.current;
-      if (!current || current.error || !current.loaded) return;
-      event.preventDefault();
-      cycleSubtitles();
+      if (!current || current.error) return;
+      const ended = !!current.eofReached && !current.loaded;
+      if (!current.loaded && !ended) return;
+      // Physical `code` (layout-independent): pressing the C key on any layout
+      // gives `KeyC`, and custom bindings work the same way.
+      const action = actionForEvent(event, keymapRef.current);
+      if (action) {
+        const def = PLAYER_ACTIONS.find((item) => item.id === action);
+        if (event.repeat && !def?.repeatable) return;
+        event.preventDefault();
+        runShortcutRef.current(action);
+        return;
+      }
+      // `?` (Shift+Slash on a US layout) is the second default key for the
+      // cheat-sheet (D3); it yields to any action bound to Shift+Slash above.
+      if (
+        event.code === "Slash" &&
+        event.shiftKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.repeat
+      ) {
+        event.preventDefault();
+        // The mini player has no room for the cheat-sheet (D4).
+        if (!miniRef.current) togglePanel("shortcuts");
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [status, subMenuOpen, cycleSubtitles]);
+  }, [status, panel, togglePanel]);
 
   if (!trackerRef.current) {
     trackerRef.current = new PlaybackTracker({
@@ -1013,9 +1567,18 @@ export default function PlayerWindow() {
     (seconds: number) => {
       const current = snapRef.current;
       if (!current) return;
-      performSeek(current.positionMs + seconds * 1000, true);
+      // Build on a seek that is still being held (rapid clicks / held shortcut
+      // key), so repeated ±steps accumulate instead of re-reading the poll.
+      const hold = seekHoldRef.current;
+      const base = hold && Date.now() < hold.until ? hold.posMs : current.positionMs;
+      performSeek(base + seconds * 1000, true);
+      // Whole-minute jumps (the Playback tab's ±1 min buttons) read "+1 min";
+      // everything else stays in seconds.
+      const abs = Math.abs(seconds);
+      const magnitude = abs >= 60 && abs % 60 === 0 ? `${abs / 60} min` : `${abs} s`;
+      showOsd(`${seconds > 0 ? "+" : "−"}${magnitude}`);
     },
-    [performSeek],
+    [performSeek, showOsd],
   );
 
   const handleVolumeChange = useCallback(
@@ -1025,25 +1588,113 @@ export default function PlayerWindow() {
       setSnap((prev) => (prev ? { ...prev, volume: next, muted: false } : prev));
       void runCommand(playerCommands.setVolume(next));
       if (wasMuted) void runCommand(playerCommands.setMuted(false));
+      showOsd(`Volume ${next}%`);
+      // Remembered across sessions (D4); debounced while a slider is dragged.
+      savePrefs({ volume: next });
     },
-    [snap?.muted, runCommand],
+    [snap?.muted, runCommand, showOsd, savePrefs],
   );
+
+  /**
+   * Applies a playback speed (D4/D5). Called with a preset from the Playback
+   * tab; the speed is normalized like Rust does, applied optimistically and
+   * remembered at once.
+   */
+  const handleSpeedChange = useCallback(
+    (value: number) => {
+      const speed = normalizeSpeed(value);
+      const current = snapRef.current?.speed ?? 1;
+      if (Math.abs(current - speed) < 0.005) return;
+      setSnap((prev) => (prev ? { ...prev, speed } : prev));
+      void runCommandQuiet(playerCommands.setSpeed(speed));
+      savePrefs({ speed }, true);
+      // The speed OSD comes from the `snap.speed` watcher above.
+    },
+    [runCommandQuiet, savePrefs],
+  );
+
+  /** Steps one frame (D5). mpv pauses after the step, mirrored optimistically. */
+  const handleFrameStep = useCallback(
+    (direction: 1 | -1) => {
+      const current = snapRef.current;
+      if (!current || current.error || !current.loaded) return;
+      setSnap((prev) => (prev ? { ...prev, paused: true } : prev));
+      void runCommandQuiet(playerCommands.frameStep(direction));
+      showOsd(direction > 0 ? "Next frame" : "Previous frame");
+    },
+    [runCommandQuiet, showOsd],
+  );
+
+  /** Captures the current frame to the saved screenshot folder (D6). */
+  const handleTakeScreenshot = useCallback(async () => {
+    if (screenshotBusy) return;
+    setScreenshotBusy(true);
+    try {
+      await playerApi.takeScreenshot();
+      showOsd("Screenshot saved");
+      // The title page's Screenshots tab listens for this via the main window.
+      void emit("player://library-changed").catch(() => {});
+    } catch (err) {
+      showNotice(errorText(err));
+      showOsd("Screenshot failed");
+    } finally {
+      setScreenshotBusy(false);
+    }
+  }, [screenshotBusy, showNotice, showOsd]);
+
+  /** Lets the user pick a screenshot folder; blank is never returned by the dialog. */
+  const handleChooseScreenshotDir = useCallback(async () => {
+    try {
+      const selected = await openDialog({
+        directory: true,
+        multiple: false,
+        title: "Choose screenshot folder",
+        defaultPath: screenshotDir || undefined,
+      });
+      if (typeof selected !== "string") return;
+      const saved = await playerApi.screenshotDirSet(selected);
+      setScreenshotDir(saved);
+      showOsd("Screenshot folder updated");
+    } catch (err) {
+      showNotice(errorText(err));
+    }
+  }, [screenshotDir, showNotice, showOsd]);
+
+  /** Resets screenshots to the folder of the video being played. */
+  const handleResetScreenshotDir = useCallback(async () => {
+    try {
+      const saved = await playerApi.screenshotDirSet("");
+      setScreenshotDir(saved);
+      showOsd("Screenshots save beside the video");
+    } catch (err) {
+      showNotice(errorText(err));
+    }
+  }, [showNotice, showOsd]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = !(snap?.muted ?? false);
     setSnap((prev) => (prev ? { ...prev, muted: nextMuted } : prev));
     void runCommand(playerCommands.setMuted(nextMuted));
-  }, [snap?.muted, runCommand]);
+    showOsd(nextMuted ? "Muted" : "Unmuted");
+  }, [snap?.muted, runCommand, showOsd]);
 
   const toggleFullscreen = useCallback(async () => {
+    // In the mini player `F` / the fullscreen toggle restores the normal
+    // window instead (fullscreen is one of the restored states).
+    if (miniRef.current) {
+      await setMiniMode(false);
+      return;
+    }
     try {
       const next = !(await appWindow.isFullscreen());
       await appWindow.setFullscreen(next);
       setIsFullscreen(next);
+      // Remembered across sessions (D4) — only explicit toggles are saved.
+      savePrefs({ fullscreen: next }, true);
     } catch (err) {
       setUiError(String(err));
     }
-  }, [appWindow]);
+  }, [appWindow, savePrefs, setMiniMode]);
 
   /**
    * Saves the bookmark before closing, but never lets a stalled progress write
@@ -1063,6 +1714,7 @@ export default function PlayerWindow() {
 
   const closePlayerWindow = useCallback(async () => {
     closingRef.current = true;
+    flushPrefs();
     await flushForClose();
     try {
       // Rust shuts mpv down and force-destroys the window (no close-requested
@@ -1072,7 +1724,7 @@ export default function PlayerWindow() {
       // The window may already be closing; allow a retry.
       closingRef.current = false;
     }
-  }, [flushForClose]);
+  }, [flushForClose, flushPrefs]);
 
   const handleClose = useCallback(async () => {
     if (closingRef.current) return;
@@ -1127,6 +1779,31 @@ export default function PlayerWindow() {
   // streams, derived from the path otherwise) and it survives EOF / errors.
   const title =
     snap?.title?.trim() || (currentPath ? fileName(currentPath) : "Watchflow Player");
+  // D8: screenshots save into a "<Title> Screenshots" subfolder of the chosen
+  // folder (or of the video's folder). Mirror that name and base here so the
+  // Playback tab shows the real destination.
+  const screenshotFolder = screenshotFolderName(title);
+  const localVideoPath =
+    (snap?.path && !isHttpUrl(snap.path) ? snap.path : null) ??
+    snap?.playback?.filePath ??
+    (currentPath && !isHttpUrl(currentPath) ? currentPath : null);
+  const screenshotBaseDir =
+    screenshotDir || (localVideoPath ? dirName(localVideoPath) ?? null : null);
+  const screenshotFolderPath = screenshotBaseDir
+    ? `${screenshotBaseDir.replace(/[\\/]+$/, "")}\\${screenshotFolder}`
+    : null;
+  // D7: clicking the header title opens the tracked title's page in the main
+  // window. Untracked files / streams (no mediaItemId) keep a plain label.
+  const titleMediaItemId = snap?.playback?.mediaItemId ?? null;
+  const handleOpenTitlePage = useCallback(async () => {
+    if (titleMediaItemId == null) return;
+    try {
+      await emit("player://open-title", { mediaItemId: titleMediaItemId });
+      await api.focusMainWindow();
+    } catch (err) {
+      showNotice(errorText(err));
+    }
+  }, [titleMediaItemId, showNotice]);
 
   /**
    * Press-and-drag on any non-interactive part of the window moves the player
@@ -1153,6 +1830,64 @@ export default function PlayerWindow() {
     [appWindow],
   );
 
+  // D1: dispatch for shortcuts matched by the keyboard listener above. Kept in
+  // a ref so the listener can stay mounted while handlers change each render.
+  runShortcutRef.current = (action: PlayerActionId) => {
+    switch (action) {
+      case "play-pause":
+        handleTogglePlay();
+        break;
+      case "seek-back-5":
+        handleSeekBy(-5);
+        break;
+      case "seek-forward-5":
+        handleSeekBy(5);
+        break;
+      case "seek-back-10":
+        handleSeekBy(-10);
+        break;
+      case "seek-forward-10":
+        handleSeekBy(10);
+        break;
+      case "volume-up":
+        handleVolumeChange((snapRef.current?.volume ?? 0) + 5);
+        break;
+      case "volume-down":
+        handleVolumeChange((snapRef.current?.volume ?? 0) - 5);
+        break;
+      case "toggle-mute":
+        handleToggleMute();
+        break;
+      case "toggle-fullscreen":
+        void toggleFullscreen();
+        break;
+      case "cycle-subtitles": {
+        const current = snapRef.current;
+        if (!current || current.error || !current.loaded) break;
+        cycleSubtitles();
+        break;
+      }
+      case "toggle-audio-menu": {
+        const current = snapRef.current;
+        if (!current || current.error || !current.loaded) break;
+        // Panels are unavailable in the mini player (D4).
+        if (miniRef.current) break;
+        togglePanel("playback");
+        break;
+      }
+      case "show-shortcuts": {
+        const current = snapRef.current;
+        if (!current || current.error) break;
+        if (miniRef.current) break;
+        togglePanel("shortcuts");
+        break;
+      }
+      case "stop":
+        void trackerRef.current?.startOver();
+        break;
+    }
+  };
+
   return (
     <div
       className="relative h-screen w-screen select-none overflow-hidden bg-[#0b0b0c] text-zinc-100"
@@ -1163,7 +1898,7 @@ export default function PlayerWindow() {
       }}
     >
       {/* Header — hidden together with the footer only while the chrome auto-hides in fullscreen */}
-      {status === "ready" && showChrome && (
+      {status === "ready" && showChrome && !mini && (
         <header
           data-tauri-drag-region
           className="absolute inset-x-0 top-0 z-10 flex h-12 items-center justify-between gap-3 border-b border-white/5 bg-[#0b0b0c] pl-4 pr-1.5"
@@ -1176,12 +1911,39 @@ export default function PlayerWindow() {
               data-tauri-drag-region
               className="h-6 w-6 shrink-0"
             />
-            <span
-              data-tauri-drag-region
-              className="truncate text-[13px] font-medium tracking-tight text-zinc-200"
-            >
-              {title}
-            </span>
+            {titleMediaItemId != null ? (
+              <button
+                type="button"
+                onClick={() => void handleOpenTitlePage()}
+                title="Open title page"
+                className="min-w-0 cursor-pointer truncate rounded text-left text-[13px] font-medium tracking-tight text-zinc-200 transition-colors hover:text-white hover:underline hover:underline-offset-2 focus-visible:outline-none"
+              >
+                {title}
+              </button>
+            ) : (
+              <span
+                data-tauri-drag-region
+                className="truncate text-[13px] font-medium tracking-tight text-zinc-200"
+              >
+                {title}
+              </span>
+            )}
+          </div>
+          {/* OSD toast (D3): lives in the header strip because the native
+              video host covers the stage in layout B. */}
+          <div
+            data-tauri-drag-region
+            className="pointer-events-none flex min-w-0 flex-1 items-center justify-center px-2"
+          >
+            {osd && (
+              <span
+                key={osd.id}
+                role="status"
+                className="max-w-full truncate rounded-full border border-white/10 bg-white/[0.08] px-3 py-1 text-xs font-medium tabular-nums text-zinc-100 shadow-lg"
+              >
+                {osd.text}
+              </span>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <button
@@ -1189,7 +1951,7 @@ export default function PlayerWindow() {
               onClick={handleOpenFile}
               disabled={loadingFile}
               title="Open file"
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded px-2.5 text-[13px] font-medium text-zinc-100 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-default disabled:opacity-40"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded px-2.5 text-[13px] font-medium text-zinc-100 transition-colors hover:bg-white/10 focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
             >
               {loadingFile ? (
                 <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
@@ -1199,6 +1961,15 @@ export default function PlayerWindow() {
               Open file
             </button>
             <div className="mx-1 h-5 w-px bg-white/10" />
+            <button
+              type="button"
+              onClick={() => void setMiniMode(true)}
+              aria-label="Mini player"
+              title="Mini player - small always-on-top window"
+              className={iconButton}
+            >
+              <PictureInPicture2 className="h-4 w-4" strokeWidth={1.75} />
+            </button>
             {isFullscreen ? (
               <button
                 type="button"
@@ -1238,7 +2009,7 @@ export default function PlayerWindow() {
                   onClick={handleClose}
                   aria-label="Close player"
                   title="Close player"
-                  className="inline-flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-300 transition-colors hover:bg-red-500/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+                  className="inline-flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-300 transition-colors hover:bg-red-500/90 hover:text-white focus-visible:outline-none"
                 >
                   <X className="h-4 w-4" strokeWidth={1.75} />
                 </button>
@@ -1255,35 +2026,133 @@ export default function PlayerWindow() {
         <div
           ref={stageRef}
           className={
-            subMenuOpen && showChrome
-              ? "pointer-events-none absolute bottom-[4.5rem] left-0 right-[22rem] top-12"
-              : showChrome
-                ? "pointer-events-none absolute inset-x-0 bottom-[4.5rem] top-12"
+            mini
+              ? miniBarShown
+                ? "pointer-events-none absolute inset-x-0 bottom-9 top-0"
                 : "pointer-events-none absolute inset-0"
+              : sidePanelOpen && showChrome
+                ? "pointer-events-none absolute bottom-[4.5rem] left-0 right-[22rem] top-12"
+                : showChrome
+                  ? "pointer-events-none absolute inset-x-0 bottom-[4.5rem] top-12"
+                  : "pointer-events-none absolute inset-0"
           }
         />
       )}
 
-      {/* Subtitle menu (tracks + delay + add/find): docked to the right of the
-          stage so the video stays visible and shrinks beside it while open. */}
-      {status === "ready" && !errorMessage && hasFile && snap && subMenuOpen && (
-        <SubtitleMenu
-          tracks={subtitleTracksList}
-          selectedSid={snap.sid}
-          onSelect={handleSelectSubtitle}
-          onClose={() => setSubMenuOpen(false)}
-          onAddFile={() => void handlePickSubtitleFile()}
-          onSearch={handleSearchSubtitles}
-          onDownload={handleDownloadSubtitle}
-          searchDisabledReason={searchDisabledReason}
-          delayMs={subDelayMs}
-          onDelayChange={handleDelayChange}
-          onDelayReset={handleDelayReset}
-          style={subtitleStyle}
-          onStyleChange={handleStyleChange}
-          onStyleReset={handleStyleReset}
-          languageSetting={subLanguageSetting}
+      {/* Mini player hover bar (D4): 36 px strip along the bottom. It hides
+          while playback continues so the video fills the whole small window,
+          and comes back on pointer activity or whenever paused. */}
+      {mini && showChrome && miniBarShown && (
+        <div
+          data-tauri-drag-region
+          className="absolute inset-x-0 bottom-0 z-10 flex h-9 items-center gap-1 border-t border-white/10 bg-[#0b0b0c] pl-3 pr-1"
+        >
+          <span
+            data-tauri-drag-region
+            className="min-w-0 flex-1 truncate text-[11px] font-medium text-zinc-300"
+          >
+            {osd ? osd.text : title}
+          </span>
+          <button
+            type="button"
+            onClick={handleTogglePlay}
+            aria-label={snap?.paused ? "Play" : "Pause"}
+            title={snap?.paused ? "Play" : "Pause"}
+            className="inline-flex h-7 w-8 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none"
+          >
+            {snap?.paused ? (
+              <Play className="h-3.5 w-3.5" strokeWidth={2} />
+            ) : (
+              <Pause className="h-3.5 w-3.5" strokeWidth={2} />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => void setMiniMode(false)}
+            aria-label="Restore player"
+            title="Restore player"
+            className="inline-flex h-7 w-8 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none"
+          >
+            <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="Close player"
+            title="Close player"
+            className="inline-flex h-7 w-8 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-200 transition-colors hover:bg-red-500/90 hover:text-white focus-visible:outline-none"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </button>
+        </div>
+      )}
+
+      {/* Docked side panel (D5): Subtitles | Playback (audio, speed, seek).
+          It sits to the right of the stage so the video stays visible and
+          shrinks beside it while open; switching tabs keeps it open. */}
+      {status === "ready" &&
+        !errorMessage &&
+        hasFile &&
+        snap &&
+        (subMenuOpen || playbackOpen) && (
+          <PlayerSidePanel
+            tab={subMenuOpen ? "subtitles" : "playback"}
+            onTabChange={(next) => setPanel(next)}
+            onClose={() => setPanel(null)}
+          >
+            {subMenuOpen ? (
+              <SubtitleMenu
+                tracks={subtitleTracksList}
+                selectedSid={snap.sid}
+                onSelect={handleSelectSubtitle}
+                onAddFile={() => void handlePickSubtitleFile()}
+                onSearch={handleSearchSubtitles}
+                onDownload={handleDownloadSubtitle}
+                searchDisabledReason={searchDisabledReason}
+                delayMs={subDelayMs}
+                onDelayChange={handleDelayChange}
+                onDelayReset={handleDelayReset}
+                style={subtitleStyle}
+                onStyleChange={handleStyleChange}
+                onStyleReset={handleStyleReset}
+                languageSetting={subLanguageSetting}
+              />
+            ) : (
+              <PlaybackPanel
+                tracks={audioTracksList}
+                selectedAid={snap.aid}
+                onSelectAudio={handleSelectAudio}
+                speed={snap.speed}
+                onSpeedChange={handleSpeedChange}
+                onSeekBy={handleSeekBy}
+                onFrameStep={handleFrameStep}
+                screenshotDir={screenshotDir}
+                screenshotFolderName={screenshotFolder}
+                screenshotFolderPath={screenshotFolderPath}
+                screenshotBusy={screenshotBusy}
+                onTakeScreenshot={() => void handleTakeScreenshot()}
+                onChooseScreenshotDir={() => void handleChooseScreenshotDir()}
+                onResetScreenshotDir={() => void handleResetScreenshotDir()}
+                disabled={!snap.loaded || !!snap.error}
+              />
+            )}
+          </PlayerSidePanel>
+        )}
+
+      {/* Chapter list (D3): docked right; jumping keeps it open for skipping around. */}
+      {status === "ready" && !errorMessage && hasFile && snap && chaptersOpen && (
+        <ChapterMenu
+          chapters={chaptersList}
+          positionMs={positionMs}
+          onSelect={handleSelectChapter}
+          onClose={() => setPanel(null)}
         />
+      )}
+
+      {/* Shortcut cheat-sheet (D3): full-stage DOM panel, so the native host
+          is parked while it is open (see hideHost). */}
+      {status === "ready" && !errorMessage && hasFile && snap && sheetOpen && (
+        <ShortcutSheet keymap={keymap} onClose={() => setPanel(null)} />
       )}
 
       {status === "attaching" && (
@@ -1369,24 +2238,29 @@ export default function PlayerWindow() {
         </div>
       )}
 
-      {status === "ready" && !errorMessage && hasFile && showChrome && snap && (
+      {status === "ready" && !errorMessage && hasFile && showChrome && snap && !mini && (
         <ControlBar
           snap={snap}
           positionMs={positionMs}
           durationMs={durationMs}
           bufferedMs={bufferedMs}
+          chapters={chaptersList}
           dragging={dragging}
           onDraggingChange={setDragging}
           busyLabel={busyLabel}
           notice={dragOver ? "Drop subtitle file to add it" : notice}
           subtitlesOpen={subMenuOpen}
+          playbackOpen={playbackOpen}
+          chaptersOpen={chaptersOpen}
+          onTogglePlayback={() => togglePanel("playback")}
+          onToggleChapters={() => togglePanel("chapters")}
           showStop={showStartOver}
           onStop={() => void trackerRef.current?.startOver()}
           isFullscreen={isFullscreen}
           onSeek={handleSeek}
           onTogglePlay={handleTogglePlay}
           onSeekBy={handleSeekBy}
-          onToggleSubtitles={() => setSubMenuOpen((open) => !open)}
+          onToggleSubtitles={() => togglePanel("subtitles")}
           onVolumeChange={handleVolumeChange}
           onToggleMute={handleToggleMute}
           onToggleFullscreen={toggleFullscreen}
@@ -1396,7 +2270,7 @@ export default function PlayerWindow() {
       {/* Completion toast (Undo / Log entry): floats over the bottom-right of
           the control bar. It stays inside the 64 px footer, below the stage,
           because the native video host sits above the webview. */}
-      {status === "ready" && showChrome && toast && (
+      {status === "ready" && showChrome && toast && !mini && (
         <div className="pointer-events-none absolute bottom-1.5 right-3 z-30">
           <Toast message={toast} inline />
         </div>
