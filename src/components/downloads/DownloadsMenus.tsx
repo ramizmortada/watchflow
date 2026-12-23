@@ -24,12 +24,8 @@ import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import type { StreamBufferStatus, TorrentItem } from "@/types";
 import type { ActiveStreamSession } from "@/lib/useStreamSession";
 import type { ToastContent } from "@/components/ui/toast";
-import {
-  DEFAULT_TABLE_COLUMNS,
-  isNotStarted,
-  isPausedState,
-  type TableSortCol,
-} from "./downloadsViewHelpers";
+import { DEFAULT_TABLE_COLUMNS, type TableSortCol } from "./downloadsFilters";
+import { isNotStarted, isPausedState } from "./downloadsViewHelpers";
 
 export interface DownloadsContextMenuProps {
   ctxBulk: boolean;

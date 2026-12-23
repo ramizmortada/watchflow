@@ -7,9 +7,8 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
-import type { SavedDownloadsFilters, TableSortCol } from "./downloadsViewHelpers";
+import type { TableSort, TableSortCol } from "./downloadsFilters";
 
-type TableSort = { col: TableSortCol; dir: "asc" | "desc" } | null;
 type ColMenuPos = { x: number; y: number } | null;
 
 export interface DownloadsTableColumnsResult {
@@ -33,17 +32,20 @@ export interface DownloadsTableColumnsResult {
 }
 
 export function useDownloadsTableColumns({
-  initialFilters,
+  tableSort,
+  setTableSort,
+  tableColumns,
+  setTableColumns,
+  hiddenTableColumns,
+  setHiddenTableColumns,
 }: {
-  initialFilters: SavedDownloadsFilters;
+  tableSort: TableSort;
+  setTableSort: Dispatch<SetStateAction<TableSort>>;
+  tableColumns: TableSortCol[];
+  setTableColumns: Dispatch<SetStateAction<TableSortCol[]>>;
+  hiddenTableColumns: TableSortCol[];
+  setHiddenTableColumns: Dispatch<SetStateAction<TableSortCol[]>>;
 }): DownloadsTableColumnsResult {
-  const [tableSort, setTableSort] = useState<{ col: TableSortCol; dir: "asc" | "desc" } | null>(
-    initialFilters.tableSort,
-  );
-  const [tableColumns, setTableColumns] = useState<TableSortCol[]>(initialFilters.tableColumns);
-  const [hiddenTableColumns, setHiddenTableColumns] = useState<TableSortCol[]>(
-    initialFilters.hiddenTableColumns,
-  );
   const [colMenuPos, setColMenuPos] = useState<{ x: number; y: number } | null>(null);
   const visibleTableColumns = tableColumns.filter(
     (c) => c === "title" || !hiddenTableColumns.includes(c),

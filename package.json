@@ -13,6 +13,7 @@
     "check:d4": "node --experimental-strip-types scripts/check-player-d4.mjs",
     "check:fuzzy": "node --experimental-strip-types scripts/check-fuzzy.mjs",
     "check:recents": "node --experimental-strip-types scripts/check-command-recents.mjs",
+    "check:filters": "node --experimental-strip-types scripts/check-downloads-filters.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

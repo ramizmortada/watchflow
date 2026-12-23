@@ -32,7 +32,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
-import type { SortOption, StateFilter } from "./downloadsViewHelpers";
+import type { SortOption, StateFilter } from "./downloadsFilters";
 
 export interface DownloadsToolbarProps {
   appSettings: AppSettings | undefined;

@@ -15,22 +15,7 @@ export interface DownloadsViewProps {
   onOpenDirector?: (director: string) => void;
 }
 
-export type StateFilter = "all" | "downloading" | "paused" | "queued" | "completed";
-export type MediaTypeFilter = "everything" | "movie" | "tv" | "game" | "program" | "other";
-export type SortOption = "added_desc" | "status" | "type" | "progress_desc" | "size_desc" | "title_asc";
-export type TableSortCol = "title" | "type" | "status" | "progress" | "size" | "speed" | "eta" | "seeds" | "peers";
-
-export const DEFAULT_TABLE_COLUMNS: TableSortCol[] = [
-  "title",
-  "type",
-  "status",
-  "progress",
-  "size",
-  "speed",
-  "eta",
-  "seeds",
-  "peers",
-];
+import type { MediaTypeFilter } from "./downloadsFilters";
 
 /** Canonical title key shared by multiple torrent versions of the same title. */
 export function torrentTitleKey(t: TorrentItem): string | null {
@@ -47,18 +32,6 @@ export function torrentFuzzyFields(t: TorrentItem) {
   };
 }
 
-export function normalizeTableColumns(raw: unknown): TableSortCol[] {
-  if (!Array.isArray(raw)) return DEFAULT_TABLE_COLUMNS;
-  const valid = raw.filter(
-    (c): c is TableSortCol => typeof c === "string" && DEFAULT_TABLE_COLUMNS.includes(c as TableSortCol),
-  );
-  const deduped = Array.from(new Set(valid));
-  for (const col of DEFAULT_TABLE_COLUMNS) {
-    if (!deduped.includes(col)) deduped.push(col);
-  }
-  return deduped;
-}
-
 /** Best-effort SxxEyy / NxNN parse from a torrent name (for episode subtitle search). */
 export function seasonEpisodeFromName(name: string): { season?: number; episode?: number } {
   const match = /\bs(\d{1,2})[\s._-]?e(\d{1,3})\b/i.exec(name)
@@ -73,63 +46,6 @@ export function seasonEpisodeFromName(name: string): { season?: number; episode?
 // Track torrents seen below 100% so we only auto-scan when an active download finishes
 export const inProgressHashes = new Set<string>();
 export const autoScannedCompletedHashes = new Set<string>();
-
-export const DOWNLOADS_FILTERS_KEY = "watchflow_downloads_filters";
-
-export interface SavedDownloadsFilters {
-  stateFilter: StateFilter;
-  mediaTypeFilter: MediaTypeFilter;
-  genres: string[];
-  year: string;
-  sortBy: SortOption;
-  tableSort: { col: TableSortCol; dir: "asc" | "desc" } | null;
-  tableColumns: TableSortCol[];
-  hiddenTableColumns: TableSortCol[];
-}
-
-export function loadSavedDownloadsFilters(): SavedDownloadsFilters {
-  const defaults: SavedDownloadsFilters = {
-    stateFilter: "all",
-    mediaTypeFilter: "everything",
-    genres: [],
-    year: "all",
-    sortBy: "added_desc",
-    tableSort: null,
-    tableColumns: DEFAULT_TABLE_COLUMNS,
-    hiddenTableColumns: [],
-  };
-  try {
-    const raw = localStorage.getItem(DOWNLOADS_FILTERS_KEY);
-    if (!raw) return defaults;
-    const p = JSON.parse(raw) as Partial<SavedDownloadsFilters>;
-    const ts =
-      p.tableSort &&
-      typeof p.tableSort.col === "string" &&
-      DEFAULT_TABLE_COLUMNS.includes(p.tableSort.col as TableSortCol) &&
-      (p.tableSort.dir === "asc" || p.tableSort.dir === "desc")
-        ? { col: p.tableSort.col as TableSortCol, dir: p.tableSort.dir }
-        : null;
-    return {
-      stateFilter: p.stateFilter ?? "all",
-      mediaTypeFilter: p.mediaTypeFilter ?? "everything",
-      genres: Array.isArray(p.genres) ? p.genres.filter((g) => typeof g === "string") : [],
-      year: typeof p.year === "string" ? p.year : "all",
-      sortBy: p.sortBy ?? "added_desc",
-      tableSort: ts,
-      tableColumns: normalizeTableColumns(p.tableColumns),
-      hiddenTableColumns: Array.isArray(p.hiddenTableColumns)
-        ? p.hiddenTableColumns.filter(
-            (c): c is TableSortCol =>
-              typeof c === "string" &&
-              c !== "title" &&
-              DEFAULT_TABLE_COLUMNS.includes(c as TableSortCol),
-          )
-        : [],
-    };
-  } catch {
-    return defaults;
-  }
-}
 
 export function formatSpeed(bytesPerSec: number): string {
   if (!bytesPerSec || bytesPerSec <= 0) return "";

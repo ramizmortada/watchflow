@@ -19,23 +19,19 @@ import { PaginationBar } from "@/components/ui/pagination-bar";
 import { Toast, useToast } from "@/components/ui/toast";
 import { DownloadsErrorBoundary } from "./downloads/DownloadsErrorBoundary";
 import {
-  DOWNLOADS_FILTERS_KEY,
   autoScannedCompletedHashes,
   inProgressHashes,
   isDownloadingState,
   isNotStarted,
   isPausedState,
   isResumablePaused,
-  loadSavedDownloadsFilters,
   seasonEpisodeFromName,
   torrentFuzzyFields,
   torrentTitleKey,
-  type MediaTypeFilter,
-  type SavedDownloadsFilters,
-  type SortOption,
-  type StateFilter,
   type DownloadsViewProps,
 } from "./downloads/downloadsViewHelpers";
+import { type MediaTypeFilter, type StateFilter } from "./downloads/downloadsFilters";
+import { useDownloadsFilters } from "./downloads/useDownloadsFilters";
 import { useDownloadsTableColumns } from "./downloads/useDownloadsTableColumns";
 import DownloadsSelectionBar from "./downloads/DownloadsSelectionBar";
 import DownloadsToolbar from "./downloads/DownloadsToolbar";
@@ -72,23 +68,25 @@ export function DownloadsView({ mediaType = "all", typeFilter, searchText, onSea
 
 function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenDiscoverDetail, onOpenYts, onOpenDirector }: DownloadsViewProps) {
   const queryClient = useQueryClient();
-  const [initialFilters] = useState<SavedDownloadsFilters>(() => loadSavedDownloadsFilters());
-  const [stateFilter, setStateFilter] = useState<StateFilter>(initialFilters.stateFilter);
-  const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>(
-    typeFilter ?? initialFilters.mediaTypeFilter,
-  );
-  useEffect(() => {
-    if (typeFilter) setMediaTypeFilter(typeFilter);
-  }, [typeFilter]);
-  const [selectedGenres, setSelectedGenres] = useState<string[]>(initialFilters.genres);
-  const [selectedYear, setSelectedYear] = useState<string>(initialFilters.year);
-  const [sortBy, setSortBy] = useState<SortOption>(initialFilters.sortBy);
   const {
+    stateFilter,
+    setStateFilter,
+    mediaTypeFilter,
+    setMediaTypeFilter,
+    selectedGenres,
+    setSelectedGenres,
+    selectedYear,
+    setSelectedYear,
+    sortBy,
+    setSortBy,
     tableSort,
+    setTableSort,
     tableColumns,
     setTableColumns,
     hiddenTableColumns,
     setHiddenTableColumns,
+  } = useDownloadsFilters({ typeFilter });
+  const {
     colMenuPos,
     setColMenuPos,
     visibleTableColumns,
@@ -98,7 +96,14 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
     suppressSortClickRef,
     startColumnPointerDrag,
     toggleTableSort,
-  } = useDownloadsTableColumns({ initialFilters });
+  } = useDownloadsTableColumns({
+    tableSort,
+    setTableSort,
+    tableColumns,
+    setTableColumns,
+    hiddenTableColumns,
+    setHiddenTableColumns,
+  });
   const [locationTargets, setLocationTargets] = useState<TorrentItem[]>([]);
   const [locationInput, setLocationInput] = useState("");
   const [locationMoveFiles, setLocationMoveFiles] = useState(true);
@@ -119,23 +124,6 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
     }
   }
 
-  useEffect(() => {
-    try {
-      const payload: SavedDownloadsFilters = {
-        stateFilter,
-        mediaTypeFilter,
-        genres: selectedGenres,
-        year: selectedYear,
-        sortBy,
-        tableSort,
-        tableColumns,
-        hiddenTableColumns,
-      };
-      localStorage.setItem(DOWNLOADS_FILTERS_KEY, JSON.stringify(payload));
-    } catch {
-      // ignore storage errors
-    }
-  }, [stateFilter, mediaTypeFilter, selectedGenres, selectedYear, sortBy, tableSort, tableColumns, hiddenTableColumns]);
   const [actionError, setActionError] = useState<string | null>(null);
   const { toast, showToast, setToast, dismissToast } = useToast(3500);
   const [startingStreamHash, setStartingStreamHash] = useState<string | null>(null);

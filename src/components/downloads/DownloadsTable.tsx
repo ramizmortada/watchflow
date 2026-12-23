@@ -23,13 +23,13 @@ import { api, localImageUrl } from "@/lib/api";
 import { cn, formatBytes } from "@/lib/utils";
 import type { TorrentItem } from "@/types";
 import { Tooltip } from "@/components/ui/tooltip";
+import type { TableSortCol } from "./downloadsFilters";
 import {
   formatEta,
   formatSpeed,
   isCheckingState,
   isPausedState,
   stateLabel,
-  type TableSortCol,
 } from "./downloadsViewHelpers";
 
 export interface DownloadsTableProps {
