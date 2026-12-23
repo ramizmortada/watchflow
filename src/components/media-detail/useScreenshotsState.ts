@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
+import type { ToastContent } from "@/components/ui/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { Screenshot } from "@/types";
 import { sortScreenshots, type ScreenshotSort } from "./helpers";
-import type { ShowToast } from "./types";
 
 export interface ScreenshotsStateProps {
   active: boolean;
   onPlayAt: (shot: Screenshot) => boolean;
   mediaId: number | null;
   screenshots: Screenshot[];
-  showToast: ShowToast;
+  showToast: (input: ToastContent) => void;
 }
 
 export function useScreenshotsState({

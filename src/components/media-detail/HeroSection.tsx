@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { RefObject } from "react";
+import type { Dispatch, RefObject, SetStateAction } from "react";
 import {
   Bell,
   BellRing,
@@ -35,7 +35,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
-import { showAppToast } from "@/components/ui/toast";
+import { showAppToast, type ToastContent } from "@/components/ui/toast";
 import { PlannedPriorityMenu, StatusMenu, TierMenu } from "@/components/ui/tier-badge";
 import type {
   AppSettings,
@@ -46,7 +46,7 @@ import type {
   TrackStatus,
 } from "@/types";
 import { DETAIL_MOOD_TABS, saveRememberedTitleTab, type TitleSectionTab } from "./helpers";
-import type { Setter, ShowToast, SubtitleTarget } from "./types";
+import type { SubtitleTarget } from "../MediaDetailView";
 
 export interface HeroSectionProps {
   actionError: string | null;
@@ -78,19 +78,19 @@ export interface HeroSectionProps {
   rating: number | null;
   refresh: () => Promise<void>;
   runtime: number | null;
-  setActiveSectionTab: Setter<TitleSectionTab>;
-  setAddToListOpen: Setter<boolean>;
-  setChangePosterOpen: Setter<boolean>;
-  setDeleteLibraryOpen: Setter<boolean>;
-  setDeleteTorrentTarget: Setter<TorrentItem | null>;
-  setFixMatchOpen: Setter<boolean>;
-  setLogComposerOpen: Setter<boolean>;
-  setShowDownloadOptions: Setter<boolean>;
-  setShowSubtitlesPicker: Setter<boolean>;
-  setSubtitleTarget: Setter<SubtitleTarget | null>;
-  setTrackedLibraryId: Setter<number | null>;
+  setActiveSectionTab: Dispatch<SetStateAction<TitleSectionTab>>;
+  setAddToListOpen: Dispatch<SetStateAction<boolean>>;
+  setChangePosterOpen: Dispatch<SetStateAction<boolean>>;
+  setDeleteLibraryOpen: Dispatch<SetStateAction<boolean>>;
+  setDeleteTorrentTarget: Dispatch<SetStateAction<TorrentItem | null>>;
+  setFixMatchOpen: Dispatch<SetStateAction<boolean>>;
+  setLogComposerOpen: Dispatch<SetStateAction<boolean>>;
+  setShowDownloadOptions: Dispatch<SetStateAction<boolean>>;
+  setShowSubtitlesPicker: Dispatch<SetStateAction<boolean>>;
+  setSubtitleTarget: Dispatch<SetStateAction<SubtitleTarget | null>>;
+  setTrackedLibraryId: Dispatch<SetStateAction<number | null>>;
   showSubtitlesPicker: boolean;
-  showToast: ShowToast;
+  showToast: (input: ToastContent) => void;
   title: string;
   tmdbId: number | null;
   togglingNotify: boolean;

@@ -5,7 +5,8 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 import { AddDownloadDialog } from "@/components/AddDownloadDialog";
-import { showAppToast } from "@/components/ui/toast";
+import type { Dispatch, SetStateAction } from "react";
+import { showAppToast, type ToastContent } from "@/components/ui/toast";
 import type { ActiveStreamSession } from "@/lib/useStreamSession";
 import type {
   MediaItem,
@@ -15,7 +16,6 @@ import type {
   WatchedFolder,
 } from "@/types";
 import { getOptionDisplayName, providerLabel } from "./helpers";
-import type { Setter, ShowToast } from "./types";
 
 export interface DetailDialogsProps {
   addError: string | null;
@@ -40,16 +40,16 @@ export interface DetailDialogsProps {
   savePath: string;
   selectedFileIndices: number[] | null;
   selectedOption: UnifiedTorrentOption | null;
-  setChangePosterOpen: Setter<boolean>;
-  setDeleteLibraryOpen: Setter<boolean>;
-  setDeleteTorrentTarget: Setter<TorrentItem | null>;
-  setDeletingLibrary: Setter<boolean>;
-  setDeletingTorrent: Setter<boolean>;
-  setFixMatchOpen: Setter<boolean>;
-  setSavePath: Setter<string>;
-  setSelectedFileIndices: Setter<number[] | null>;
-  setSelectedOption: Setter<UnifiedTorrentOption | null>;
-  showToast: ShowToast;
+  setChangePosterOpen: Dispatch<SetStateAction<boolean>>;
+  setDeleteLibraryOpen: Dispatch<SetStateAction<boolean>>;
+  setDeleteTorrentTarget: Dispatch<SetStateAction<TorrentItem | null>>;
+  setDeletingLibrary: Dispatch<SetStateAction<boolean>>;
+  setDeletingTorrent: Dispatch<SetStateAction<boolean>>;
+  setFixMatchOpen: Dispatch<SetStateAction<boolean>>;
+  setSavePath: Dispatch<SetStateAction<string>>;
+  setSelectedFileIndices: Dispatch<SetStateAction<number[] | null>>;
+  setSelectedOption: Dispatch<SetStateAction<UnifiedTorrentOption | null>>;
+  showToast: (input: ToastContent) => void;
   streamSession: ActiveStreamSession | null;
   title: string;
 }

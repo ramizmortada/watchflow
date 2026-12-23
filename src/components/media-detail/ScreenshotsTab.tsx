@@ -1,3 +1,4 @@
+import type { Dispatch, SetStateAction } from "react";
 import {
   CalendarClock,
   Check,
@@ -14,7 +15,6 @@ import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { MediaItem, Screenshot } from "@/types";
 import { formatScreenshotDate, formatScreenshotPosition, type ScreenshotSort } from "./helpers";
-import type { Setter } from "./types";
 
 export interface ScreenshotsTabViewProps {
   active: boolean;
@@ -26,11 +26,11 @@ export interface ScreenshotsTabViewProps {
   screenshots: Screenshot[];
   selectedScreenshots: Set<number>;
   selectingScreenshots: boolean;
-  setLightboxScreenshot: Setter<Screenshot | null>;
-  setScreenshotMenu: Setter<{ x: number; y: number; shot: Screenshot } | null>;
-  setScreenshotSelectMode: Setter<boolean>;
-  setScreenshotSort: Setter<ScreenshotSort>;
-  setSelectedScreenshots: Setter<Set<number>>;
+  setLightboxScreenshot: Dispatch<SetStateAction<Screenshot | null>>;
+  setScreenshotMenu: Dispatch<SetStateAction<{ x: number; y: number; shot: Screenshot } | null>>;
+  setScreenshotSelectMode: Dispatch<SetStateAction<boolean>>;
+  setScreenshotSort: Dispatch<SetStateAction<ScreenshotSort>>;
+  setSelectedScreenshots: Dispatch<SetStateAction<Set<number>>>;
   sortedScreenshots: Screenshot[];
   toggleScreenshotSelected: (id: number) => void;
 }

@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { Dispatch, RefObject, SetStateAction } from "react";
 import {
   Check,
   Download,
@@ -31,7 +31,6 @@ import {
   providerLabel,
   type DownloadSortOption,
 } from "./helpers";
-import type { Setter } from "./types";
 
 export interface DownloadOptionsTabProps {
   availableProviders: string[];
@@ -59,17 +58,17 @@ export interface DownloadOptionsTabProps {
   selectedOption: UnifiedTorrentOption | null;
   selectedProvider: string;
   selectedQuality: string;
-  setAddError: Setter<string | null>;
-  setCustomTorrentQuery: Setter<string>;
-  setDownloadSortBy: Setter<DownloadSortOption>;
-  setSelectedOption: Setter<UnifiedTorrentOption | null>;
-  setSelectedProvider: Setter<string>;
-  setSelectedQuality: Setter<string>;
-  setShowDownloadOptions: Setter<boolean>;
-  setStreamError: Setter<string | null>;
-  setSubmittedTorrentQuery: Setter<string>;
-  setTorrentEpisodeFilter: Setter<string>;
-  setTorrentSeasonFilter: Setter<string>;
+  setAddError: Dispatch<SetStateAction<string | null>>;
+  setCustomTorrentQuery: Dispatch<SetStateAction<string>>;
+  setDownloadSortBy: Dispatch<SetStateAction<DownloadSortOption>>;
+  setSelectedOption: Dispatch<SetStateAction<UnifiedTorrentOption | null>>;
+  setSelectedProvider: Dispatch<SetStateAction<string>>;
+  setSelectedQuality: Dispatch<SetStateAction<string>>;
+  setShowDownloadOptions: Dispatch<SetStateAction<boolean>>;
+  setStreamError: Dispatch<SetStateAction<string | null>>;
+  setSubmittedTorrentQuery: Dispatch<SetStateAction<string>>;
+  setTorrentEpisodeFilter: Dispatch<SetStateAction<string>>;
+  setTorrentSeasonFilter: Dispatch<SetStateAction<string>>;
   shouldFetchTorrents: boolean;
   startingStreamKey: string | null;
   streamError: string | null;

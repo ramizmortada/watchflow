@@ -1,12 +1,13 @@
-import type { RefObject } from "react";
+import type { Dispatch, RefObject, SetStateAction } from "react";
 import { Download, FolderOpen, Loader2, RefreshCw, Search } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
+import type { ToastContent } from "@/components/ui/toast";
 import type { MediaItem, SubtitleOption } from "@/types";
-import type { Setter, ShowToast, SubtitleTarget } from "./types";
+import type { SubtitleTarget } from "../MediaDetailView";
 
 export interface SubtitlesTabProps {
   activeSubFilePath: string;
@@ -21,11 +22,11 @@ export interface SubtitlesTabProps {
   refetchSubtitles: () => Promise<unknown>;
   refresh: () => Promise<void>;
   savedSubPaths: Record<string, string>;
-  setDownloadingSubId: Setter<string | null>;
-  setSavedSubPaths: Setter<Record<string, string>>;
-  setSubActiveLangTab: Setter<string>;
-  setSubSearchTriggered: Setter<boolean>;
-  showToast: ShowToast;
+  setDownloadingSubId: Dispatch<SetStateAction<string | null>>;
+  setSavedSubPaths: Dispatch<SetStateAction<Record<string, string>>>;
+  setSubActiveLangTab: Dispatch<SetStateAction<string>>;
+  setSubSearchTriggered: Dispatch<SetStateAction<boolean>>;
+  showToast: (input: ToastContent) => void;
   subActiveLangTab: string;
   subForceRefreshRef: RefObject<boolean>;
   subSearchTriggered: boolean;

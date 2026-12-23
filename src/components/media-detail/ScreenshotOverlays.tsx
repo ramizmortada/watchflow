@@ -1,3 +1,4 @@
+import type { Dispatch, SetStateAction } from "react";
 import { X } from "lucide-react";
 import { localImageUrl } from "@/lib/api";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
@@ -5,7 +6,6 @@ import { Tooltip } from "@/components/ui/tooltip";
 import type { Screenshot } from "@/types";
 import { ScreenshotContextMenu } from "./ScreenshotContextMenu";
 import { formatScreenshotDate, formatScreenshotPosition } from "./helpers";
-import type { Setter } from "./types";
 
 export interface ScreenshotOverlaysProps {
   canResolveSource: (shot: Screenshot) => boolean;
@@ -18,9 +18,9 @@ export interface ScreenshotOverlaysProps {
   screenshotDeleteIds: number[] | null;
   screenshotMenu: { x: number; y: number; shot: Screenshot } | null;
   screenshotTargetIds: (shot: Screenshot) => number[];
-  setLightboxScreenshot: Setter<Screenshot | null>;
-  setScreenshotDeleteIds: Setter<number[] | null>;
-  setScreenshotMenu: Setter<{ x: number; y: number; shot: Screenshot } | null>;
+  setLightboxScreenshot: Dispatch<SetStateAction<Screenshot | null>>;
+  setScreenshotDeleteIds: Dispatch<SetStateAction<number[] | null>>;
+  setScreenshotMenu: Dispatch<SetStateAction<{ x: number; y: number; shot: Screenshot } | null>>;
 }
 
 export function ScreenshotOverlays({

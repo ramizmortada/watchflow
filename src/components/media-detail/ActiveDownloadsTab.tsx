@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { Dispatch, RefObject, SetStateAction } from "react";
 import {
   Download,
   FolderOpen,
@@ -21,7 +21,7 @@ import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { StreamBufferStatus, TorrentItem } from "@/types";
 import { parseTorrentSeasonEpisode, saveRememberedTitleTab, type TitleSectionTab } from "./helpers";
-import type { Setter, SubtitleTarget } from "./types";
+import type { SubtitleTarget } from "../MediaDetailView";
 
 export interface ActiveDownloadsTabProps {
   activeSearchQuery: string;
@@ -37,13 +37,13 @@ export interface ActiveDownloadsTabProps {
   mediaType: "movie" | "tv";
   reopenLaunchedStream: () => void;
   runtime: number | null;
-  setActiveSearchQuery: Setter<string>;
-  setActiveSeasonFilter: Setter<string>;
-  setActiveSectionTab: Setter<TitleSectionTab>;
-  setActiveStatusFilter: Setter<"all" | "downloading" | "paused">;
-  setDeleteTorrentTarget: Setter<TorrentItem | null>;
-  setShowSubtitlesPicker: Setter<boolean>;
-  setSubtitleTarget: Setter<SubtitleTarget | null>;
+  setActiveSearchQuery: Dispatch<SetStateAction<string>>;
+  setActiveSeasonFilter: Dispatch<SetStateAction<string>>;
+  setActiveSectionTab: Dispatch<SetStateAction<TitleSectionTab>>;
+  setActiveStatusFilter: Dispatch<SetStateAction<"all" | "downloading" | "paused">>;
+  setDeleteTorrentTarget: Dispatch<SetStateAction<TorrentItem | null>>;
+  setShowSubtitlesPicker: Dispatch<SetStateAction<boolean>>;
+  setSubtitleTarget: Dispatch<SetStateAction<SubtitleTarget | null>>;
   startingStreamKey: string | null;
   streamLaunchedHash: string | null;
   streamSession: ActiveStreamSession | null;

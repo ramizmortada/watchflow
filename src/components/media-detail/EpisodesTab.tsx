@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { Dispatch, RefObject, SetStateAction } from "react";
 import {
   CheckCircle2,
   CircleDashed,
@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { CardBadge, CardProgressBar } from "@/components/ui/card-badge";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Tooltip } from "@/components/ui/tooltip";
+import type { ToastContent } from "@/components/ui/toast";
 import type { PlaybackMeta } from "@/lib/playback";
 import { cn, formatDuration } from "@/lib/utils";
 import type {
@@ -29,7 +30,7 @@ import {
   saveRememberedTitleTab,
   type TitleSectionTab,
 } from "./helpers";
-import type { FileMenuState, Setter, ShowToast, SubtitleTarget } from "./types";
+import type { FileMenuState, SubtitleTarget } from "../MediaDetailView";
 
 export interface EpisodesTabProps {
   backdropUrl: string | null;
@@ -59,12 +60,12 @@ export interface EpisodesTabProps {
   seasonFiles: MediaFile[];
   seasonProgressMap: Map<number, { downloaded: number; total: number }>;
   seasons: number[];
-  setActiveSeason: Setter<number | null>;
-  setActiveSectionTab: Setter<TitleSectionTab>;
-  setFileMenu: Setter<FileMenuState>;
-  setShowSubtitlesPicker: Setter<boolean>;
-  setSubtitleTarget: Setter<SubtitleTarget | null>;
-  showToast: ShowToast;
+  setActiveSeason: Dispatch<SetStateAction<number | null>>;
+  setActiveSectionTab: Dispatch<SetStateAction<TitleSectionTab>>;
+  setFileMenu: Dispatch<SetStateAction<FileMenuState>>;
+  setShowSubtitlesPicker: Dispatch<SetStateAction<boolean>>;
+  setSubtitleTarget: Dispatch<SetStateAction<SubtitleTarget | null>>;
+  showToast: (input: ToastContent) => void;
   title: string;
   tmdbEpisodes: TmdbTvEpisode[];
   userPickedTabRef: RefObject<boolean>;

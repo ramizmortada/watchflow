@@ -44,7 +44,9 @@ import { ActiveDownloadsTab } from "./media-detail/ActiveDownloadsTab";
 import { DownloadOptionsTab } from "./media-detail/DownloadOptionsTab";
 import { SubtitlesTab } from "./media-detail/SubtitlesTab";
 import { DetailDialogs } from "./media-detail/DetailDialogs";
-import { DetailOverlays } from "./media-detail/DetailOverlays";
+import { EntryComposerDialog } from "@/components/EntryComposerDialog";
+import { AddToListDialog } from "@/components/AddToListDialog";
+import { FileContextMenu } from "@/components/FileContextMenu";
 import { ScreenshotsTab } from "./media-detail/ScreenshotsTab";
 import { ScreenshotOverlays } from "./media-detail/ScreenshotOverlays";
 import { useScreenshotsState } from "./media-detail/useScreenshotsState";
@@ -60,6 +62,21 @@ import {
   type SavedDownloadOptionPrefs,
   type TitleSectionTab,
 } from "./media-detail/helpers";
+
+/** Which file/episode the Subtitles tab (or picker) targets. */
+export type SubtitleTarget = {
+  filePath: string;
+  label: string;
+  season?: number | null;
+  episode?: number | null;
+};
+
+/** Right-click menu state for a local file card. */
+export type FileMenuState = {
+  x: number;
+  y: number;
+  file: MediaFile;
+} | null;
 
 /** E4: a missing episode whose download options the player asked to open. */
 export interface EpisodeDownloadTarget {
@@ -153,12 +170,7 @@ export function MediaDetailView({
   const [actionError, setActionError] = useState<string | null>(null);
   const [showDownloadOptions, setShowDownloadOptions] = useState(false);
   const [showSubtitlesPicker, setShowSubtitlesPicker] = useState(false);
-  const [subtitleTarget, setSubtitleTarget] = useState<{
-    filePath: string;
-    label: string;
-    season?: number | null;
-    episode?: number | null;
-  } | null>(null);
+  const [subtitleTarget, setSubtitleTarget] = useState<SubtitleTarget | null>(null);
   const [subActiveLangTab, setSubActiveLangTab] = useState<string>("all");
   const [downloadingSubId, setDownloadingSubId] = useState<string | null>(null);
   const [savedSubPaths, setSavedSubPaths] = useState<Record<string, string>>({});
@@ -218,11 +230,7 @@ export function MediaDetailView({
   const [deleteLibraryOpen, setDeleteLibraryOpen] = useState(false);
   const [deletingLibrary, setDeletingLibrary] = useState(false);
   const [togglingNotify, setTogglingNotify] = useState(false);
-  const [fileMenu, setFileMenu] = useState<{
-    x: number;
-    y: number;
-    file: MediaFile;
-  } | null>(null);
+  const [fileMenu, setFileMenu] = useState<FileMenuState>(null);
   const { toast: toastMessage, showToast, dismissToast } = useToast(3000);
   const {
     streamSession,
@@ -1998,26 +2006,68 @@ export function MediaDetailView({
         setScreenshotMenu={setScreenshotMenu}
       />
 
-      <DetailOverlays
-        addToListOpen={addToListOpen}
-        fileMenu={fileMenu}
-        handlePlay={handlePlay}
-        handleShowFileInExplorer={handleShowFileInExplorer}
-        handleUnlinkFile={handleUnlinkFile}
-        item={item}
-        localPlaybackMeta={localPlaybackMeta}
-        logComposerOpen={logComposerOpen}
-        mediaType={mediaType}
-        overview={overview}
-        refresh={refresh}
-        setAddToListOpen={setAddToListOpen}
-        setFileMenu={setFileMenu}
-        setLogComposerOpen={setLogComposerOpen}
-        showToast={showToast}
-        title={title}
-        tmdbId={tmdbId}
-        year={year}
+      {item && (
+        <EntryComposerDialog
+          open={logComposerOpen}
+          onOpenChange={setLogComposerOpen}
+          target={{
+            mediaItemId: item.id,
+            mediaType: item.media_type === "tv" ? "tv" : "movie",
+            title: item.title,
+            year: item.year,
+            posterLocalPath: item.poster_local_path,
+            currentStatus: item.track_status,
+            currentTier: item.tier,
+          }}
+          onSaved={(outcome) => {
+            refresh();
+            // A Completed TV entry shows its own Undo toast (from the
+            // composer); otherwise confirm the save here.
+            if (!outcome?.can_undo) showToast("Entry saved to Diary");
+          }}
+        />
+      )}
+
+      <AddToListDialog
+        open={addToListOpen}
+        onOpenChange={setAddToListOpen}
+        items={
+          item
+            ? [{ media_item_id: item.id, title: item.title }]
+            : tmdbId !== null
+              ? [
+                  {
+                    tmdb_id: tmdbId,
+                    media_type: mediaType,
+                    title,
+                    year,
+                    overview,
+                  },
+                ]
+              : []
+        }
+        titleLabel={item?.title ?? title}
+        onChanged={(msg) => msg && showToast(msg)}
       />
+
+      {fileMenu && (
+        <FileContextMenu
+          x={fileMenu.x}
+          y={fileMenu.y}
+          fileName={fileMenu.file.file_name}
+          onClose={() => setFileMenu(null)}
+          onPlay={() =>
+            void handlePlay(
+              fileMenu.file.file_path,
+              localPlaybackMeta(fileMenu.file),
+            )
+          }
+          onShowInExplorer={() =>
+            void handleShowFileInExplorer(fileMenu.file.file_path)
+          }
+          onUnlink={() => void handleUnlinkFile(fileMenu.file)}
+        />
+      )}
 
       <Toast message={toastMessage} />
     </div>
