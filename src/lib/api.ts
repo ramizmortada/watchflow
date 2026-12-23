@@ -130,8 +130,9 @@ export const api = {
   ) => invoke<void>("set_planned_priority", { mediaId, priority }),
   toggleFavorite: (mediaId: number) =>
     invoke<boolean>("toggle_favorite", { mediaId }),
+  /** Applying a tier implies Completed unless the title already is. */
   setMediaTier: (mediaId: number, tier: Tier | null) =>
-    invoke<void>("set_media_tier", { mediaId, tier }),
+    invoke<TrackStatusOutcome>("set_media_tier", { mediaId, tier }),
   clearMediaTracking: (mediaId: number) =>
     invoke<void>("clear_media_tracking", { mediaId }),
   unlinkMediaFile: (fileId: number) =>

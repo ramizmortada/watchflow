@@ -596,12 +596,32 @@ fn toggle_favorite(state: State<AppState>, media_id: i64) -> Result<bool, String
 }
 
 #[tauri::command]
-fn set_media_tier(
-    state: State<AppState>,
+async fn set_media_tier(
+    state: State<'_, AppState>,
     media_id: i64,
     tier: Option<String>,
-) -> Result<(), String> {
-    state.db.set_media_tier(media_id, tier.as_deref())
+) -> Result<models::TrackStatusOutcome, String> {
+    db::validate_tier(tier.as_deref())?;
+    let has_tier = tier
+        .as_deref()
+        .map(str::trim)
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+    // Applying a tier implies Completed unless the title already is Completed
+    // (clearing a tier never changes status), so only fetch the show's episode
+    // list in that case.
+    let needs_episodes = has_tier
+        && state
+            .db
+            .get_track_status(media_id)
+            .map(|s| s != "completed")
+            .unwrap_or(false);
+    let episodes = if needs_episodes {
+        resolve_show_episodes(&state, media_id).await
+    } else {
+        Vec::new()
+    };
+    state.db.set_media_tier(media_id, tier.as_deref(), &episodes)
 }
 
 #[tauri::command]
@@ -633,8 +653,8 @@ async fn save_entry(
     input: models::SaveEntryInput,
 ) -> Result<models::SaveEntryResult, String> {
     // Resolve the show's episode list only when this entry may complete a TV
-    // title: an explicit Completed status, or a tier with no status on an
-    // Untracked title (the implicit Completed rule in save_entry).
+    // title: an explicit Completed status, or a tier with no status on a title
+    // that is not already Completed (the implicit Completed rule in save_entry).
     let requested = input
         .status
         .as_deref()
@@ -650,7 +670,7 @@ async fn save_entry(
         let is_completed_entry = requested == Some("completed");
         if let Ok(detail) = state.db.get_media_detail(input.media_item_id) {
             if detail.item.media_type == "tv"
-                && (is_completed_entry || detail.item.track_status == "none")
+                && (is_completed_entry || detail.item.track_status != "completed")
             {
                 episodes = resolve_show_episodes(&state, input.media_item_id).await;
             }
@@ -1029,8 +1049,12 @@ async fn track_discover_title(
         .await;
     }
 
-    if let Some(st) = status {
-        db::validate_track_status(&st)?;
+    if let Some(ref t) = tier {
+        db::validate_tier(Some(t))?;
+    }
+
+    if let Some(st) = status.as_deref() {
+        db::validate_track_status(st)?;
         let episodes = if st == "completed" {
             resolve_show_episodes(&state, media_id).await
         } else {
@@ -1038,20 +1062,30 @@ async fn track_discover_title(
         };
         state.db.set_media_status(
             media_id,
-            &st,
+            st,
             want_to_watch,
             planned_priority.as_deref(),
             &episodes,
         )?;
+        // An explicit status always wins over the tier's implicit Completed.
+        if let Some(ref t) = tier {
+            state.db.set_media_tier_only(media_id, Some(t))?;
+        }
     } else if want_to_watch == Some(true) {
         let prio_arg = planned_priority.as_deref().map(Some);
         state.db.toggle_want_to_watch(media_id, prio_arg)?;
+        if let Some(ref t) = tier {
+            state.db.set_media_tier_only(media_id, Some(t))?;
+        }
     } else if let Some(ref prio) = planned_priority {
         state.db.set_planned_priority(media_id, Some(prio))?;
-    }
-
-    if let Some(t) = tier {
-        state.db.set_media_tier(media_id, Some(&t))?;
+        if let Some(ref t) = tier {
+            state.db.set_media_tier_only(media_id, Some(t))?;
+        }
+    } else if let Some(ref t) = tier {
+        // A tier with no status implies Completed, like set_media_tier.
+        let episodes = resolve_show_episodes(&state, media_id).await;
+        state.db.set_media_tier(media_id, Some(t), &episodes)?;
     }
 
     if toggle_fav == Some(true) {

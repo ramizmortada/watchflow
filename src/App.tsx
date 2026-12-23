@@ -112,7 +112,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
-import { ToastHost } from "@/components/ui/toast";
+import { ToastHost, showAppToast } from "@/components/ui/toast";
 import { collectVisibleAvailabilityTargets } from "@/lib/visibleAvailability";
 import { isKeyCaptureActive } from "@/lib/ui/keyCapture";
 import { PaginationBar } from "@/components/ui/pagination-bar";
@@ -1889,11 +1889,26 @@ export function App() {
     setBulkBusy(true);
     try {
       const nextTier = tier === "clear" ? null : tier;
-      await runBulkInChunks(ids, (id) => api.setMediaTier(id, nextTier));
+      // Applying a tier implies Completed for every title that was not
+      // already Completed, so count those for the feedback message.
+      let completedCount = 0;
+      await runBulkInChunks(ids, async (id) => {
+        const outcome = await api.setMediaTier(id, nextTier);
+        if (
+          outcome.status === "completed" &&
+          outcome.previous_status !== "completed"
+        ) {
+          completedCount += 1;
+        }
+      });
       await refreshAllLists();
       showBulkFeedback(
         nextTier
-          ? `Set tier to ${TIER_CONFIG[nextTier].label} for ${ids.length} title(s)`
+          ? `Set tier to ${TIER_CONFIG[nextTier].label} for ${ids.length} title(s)${
+              completedCount > 0
+                ? ` - ${completedCount} marked Completed`
+                : ""
+            }`
           : `Cleared rating for ${ids.length} title(s)`,
         ids.length,
       );
@@ -4398,7 +4413,29 @@ export function App() {
           }}
           onSetTier={async (it, tier) => {
             if (it.id > 0) {
-              await api.setMediaTier(it.id, tier);
+              const outcome = await api.setMediaTier(it.id, tier);
+              await refreshAllLists();
+              if (outcome.can_undo && tier) {
+                const count = outcome.added_episodes.length;
+                showAppToast({
+                  message: `Rated ${
+                    TIER_CONFIG[tier].label
+                  } - Marked Completed, ${count} ${
+                    count === 1 ? "episode" : "episodes"
+                  } ticked`,
+                  actionLabel: "Undo",
+                  durationMs: 8000,
+                  onAction: async () => {
+                    try {
+                      await api.undoManualCompletion(it.id);
+                      await refreshAllLists();
+                    } catch {
+                      // Toast is gone; the next refresh shows the actual state.
+                    }
+                  },
+                });
+              }
+              return;
             } else if (contextMenu.discoverItem && tier) {
               const d = contextMenu.discoverItem;
               await api.trackDiscoverTitle({

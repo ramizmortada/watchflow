@@ -66,6 +66,7 @@ import type {
   TrackStatus,
   UnifiedTorrentOption,
 } from "@/types";
+import { TIER_CONFIG } from "@/lib/tiers";
 import { PlannedPriorityMenu, StatusMenu, TierMenu } from "@/components/ui/tier-badge";
 import { EntryComposerDialog } from "@/components/EntryComposerDialog";
 import { AddToListDialog } from "@/components/AddToListDialog";
@@ -2884,8 +2885,40 @@ export function MediaDetailView({
                       <TierMenu
                         value={item.tier ?? null}
                         onChange={async (next: Tier | null) => {
-                          await api.setMediaTier(item.id, next);
-                          await refresh();
+                          try {
+                            // Rating a title implies Completed; a TV show
+                            // ticks its remaining episodes and offers Undo.
+                            const outcome = await api.setMediaTier(item.id, next);
+                            await refresh();
+                            if (outcome.can_undo && next) {
+                              const count = outcome.added_episodes.length;
+                              showToast({
+                                message: `Rated ${
+                                  TIER_CONFIG[next].label
+                                } - Marked Completed, ${count} ${
+                                  count === 1 ? "episode" : "episodes"
+                                } ticked`,
+                                actionLabel: "Undo",
+                                durationMs: 8000,
+                                onAction: async () => {
+                                  try {
+                                    await api.undoManualCompletion(item.id);
+                                    await refresh();
+                                  } catch (err) {
+                                    showToast(
+                                      err instanceof Error
+                                        ? err.message
+                                        : String(err),
+                                    );
+                                  }
+                                },
+                              });
+                            }
+                          } catch (err) {
+                            showToast(
+                              err instanceof Error ? err.message : String(err),
+                            );
+                          }
                         }}
                       />
 

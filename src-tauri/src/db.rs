@@ -706,6 +706,22 @@ pub(crate) fn validate_track_status(status: &str) -> Result<(), String> {
     }
 }
 
+/// Validates and normalizes a tier: `None` / blank clears the tier, otherwise
+/// it must be one of the five tiers.
+fn normalize_tier(tier: Option<&str>) -> Result<Option<&str>, String> {
+    let Some(raw) = tier.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    match raw {
+        "favorite" | "loved" | "liked" | "mixed" | "disliked" => Ok(Some(raw)),
+        _ => Err("Invalid tier".to_string()),
+    }
+}
+
+pub(crate) fn validate_tier(tier: Option<&str>) -> Result<(), String> {
+    normalize_tier(tier).map(|_| ())
+}
+
 fn capture_manual_snapshot(
     conn: &Connection,
     media_id: i64,
@@ -5050,18 +5066,20 @@ impl Database {
         Ok(next)
     }
 
-    pub fn set_media_tier(&self, media_id: i64, tier: Option<&str>) -> Result<(), String> {
-        let valid = match tier {
-            None | Some("") => true,
-            Some("favorite") | Some("loved") | Some("liked") | Some("mixed") | Some("disliked") => {
-                true
-            }
-            _ => false,
-        };
-        if !valid {
-            return Err("Invalid tier".to_string());
-        }
-        let norm_tier = tier.filter(|s| !s.is_empty());
+    pub fn get_track_status(&self, media_id: i64) -> Result<String, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT track_status FROM media_items WHERE id = ?1",
+            params![media_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    /// Updates only the tier column, with no status side effects. Used when an
+    /// explicit status was already applied in the same operation.
+    pub fn set_media_tier_only(&self, media_id: i64, tier: Option<&str>) -> Result<(), String> {
+        let norm_tier = normalize_tier(tier)?;
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
         conn.execute(
@@ -5070,6 +5088,66 @@ impl Database {
         )
         .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// Applies a tier. Assigning any tier implies Completed whenever the title
+    /// is not already Completed: a TV show backfills its missing episodes from
+    /// `episodes` (with Undo support), movie files become watched, and Planned
+    /// state is cleared. Clearing a tier, or rating an already-Completed title,
+    /// only changes the tier and never touches status, ticks or files.
+    pub fn set_media_tier(
+        &self,
+        media_id: i64,
+        tier: Option<&str>,
+        episodes: &[EpisodeSeed],
+    ) -> Result<TrackStatusOutcome, String> {
+        let norm_tier = normalize_tier(tier)?;
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let prev_status: String = conn
+            .query_row(
+                "SELECT track_status FROM media_items WHERE id = ?1",
+                params![media_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if let (Some(tier_value), true) = (norm_tier, prev_status != "completed") {
+            let (outcome, snapshot) = apply_track_status(
+                &conn,
+                media_id,
+                &ApplyStatusOptions {
+                    status: "completed",
+                    source: TrackStatusSource::User,
+                    want_to_watch: None,
+                    planned_priority: Some(None),
+                    tier: Some(tier_value),
+                    episodes,
+                    last_watched: LastWatchedRule::Set(&now),
+                },
+                &now,
+            )?;
+            {
+                let mut undo = self.manual_undo.lock().map_err(|e| e.to_string())?;
+                undo.remove(&media_id);
+                if outcome.can_undo {
+                    if let Some(snap) = snapshot {
+                        undo.insert(media_id, snap);
+                    }
+                }
+            }
+            return Ok(outcome);
+        }
+        conn.execute(
+            "UPDATE media_items SET tier = ?1, updated_at = ?2, sync_dirty = 1 WHERE id = ?3",
+            params![norm_tier, now, media_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(TrackStatusOutcome {
+            previous_status: prev_status.clone(),
+            status: prev_status,
+            added_episodes: Vec::new(),
+            can_undo: false,
+        })
     }
 
     // --- Playback progress: resume points (plan §1.8) ---
@@ -6282,8 +6360,9 @@ impl Database {
 
         // Sync entry → media_items (Musubi rule: rating with no status implies completed)
         // Sync entry -> media_items (Musubi rule: a rating/tier with no status
-        // implies Completed for an Untracked title). Every change of status
-        // goes through the shared helper; a plain log (no status, or "none")
+        // implies Completed for any title not already Completed; an explicit
+        // status in the same entry always wins). Every change of status goes
+        // through the shared helper; a plain log (no status and no tier)
         // changes nothing about the title's status, ticks, files or bookmarks.
         let (prev_status, prev_want): (String, i64) = conn
             .query_row(
@@ -6294,7 +6373,8 @@ impl Database {
             .map_err(|e| e.to_string())?;
 
         let requested_status = status.filter(|s| *s != "none");
-        let implies_completed = requested_status.is_none() && tier.is_some() && prev_status == "none";
+        let implies_completed =
+            requested_status.is_none() && tier.is_some() && prev_status != "completed";
         let target_status = requested_status.or(if implies_completed {
             Some("completed")
         } else {
@@ -9471,15 +9551,37 @@ mod tests {
         assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
         assert_eq!(bookmark(&db, 1, 1, 2).unwrap().position_ms, 300_000);
 
-        // Status "none" with a tier only applies the tier.
+        // Status "none" with a tier implies Completed on an in-progress show:
+        // the remaining episodes tick, the bookmark on the newly ticked episode
+        // is cleared and Undo restores the in-progress state (tier included).
         let result = db
             .save_entry(&entry_input(Some("none"), Some("liked"), None), &seeds)
             .unwrap();
-        assert_eq!(result.outcome.status, "in_progress");
-        assert!(!result.outcome.can_undo);
+        assert_eq!(result.outcome.previous_status, "in_progress");
+        assert_eq!(result.outcome.status, "completed");
+        assert!(result.outcome.can_undo);
+        assert_eq!(result.outcome.added_episodes.len(), 3);
         let item = item_row(&db, 1);
-        assert_eq!(item.0, "in_progress");
+        assert_eq!(item.0, "completed");
         assert_eq!(item.7.as_deref(), Some("liked"));
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1), (1, 2), (1, 3), (2, 1)]);
+        assert!(bookmark(&db, 1, 1, 2).is_none());
+        db.undo_manual_completion(1).unwrap();
+        assert_eq!(item_row(&db, 1), item_before);
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
+        assert_eq!(bookmark(&db, 1, 1, 2).unwrap().position_ms, 300_000);
+
+        // An explicit non-Completed status in the entry still wins over the tier.
+        let result = db
+            .save_entry(&entry_input(Some("on_hold"), Some("loved"), None), &seeds)
+            .unwrap();
+        assert_eq!(result.outcome.previous_status, "in_progress");
+        assert_eq!(result.outcome.status, "on_hold");
+        assert!(!result.outcome.can_undo);
+        assert!(result.outcome.added_episodes.is_empty());
+        let item = item_row(&db, 1);
+        assert_eq!(item.0, "on_hold");
+        assert_eq!(item.7.as_deref(), Some("loved"));
         assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
 
         // Untracked show: a tier with no status implies Completed for a TV
@@ -9519,6 +9621,131 @@ mod tests {
             vec![0, 0]
         );
 
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn set_media_tier_implies_completed_and_clearing_or_rating_completed_only_changes_tier() {
+        let (db, path) = test_show_db("tier_complete");
+        let seeds = show_seeds();
+
+        // In-progress show (planned priority still set) rated Loved: Completed,
+        // want-to-watch and priority cleared, every episode ticked, files
+        // watched, Undo offered.
+        db.set_media_status(1, "planned", None, Some("high"), &[])
+            .unwrap();
+        db.mark_episode_watched(1, 1, 1, Some("One"), Some(40))
+            .unwrap();
+        db.save_playback_progress(1, 1, 2, 300_000, Some(2_520_000), 9)
+            .unwrap();
+        let item_before = item_row(&db, 1);
+        assert_eq!(item_before.0, "in_progress");
+        assert_eq!(item_before.1, 1);
+        assert_eq!(item_before.2.as_deref(), Some("high"));
+
+        let outcome = db.set_media_tier(1, Some("loved"), &seeds).unwrap();
+        assert_eq!(outcome.previous_status, "in_progress");
+        assert_eq!(outcome.status, "completed");
+        assert!(outcome.can_undo);
+        assert_eq!(outcome.added_episodes.len(), 3);
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1), (1, 2), (1, 3), (2, 1)]);
+        let item = item_row(&db, 1);
+        assert_eq!(item.0, "completed");
+        assert_eq!(item.1, 0);
+        assert_eq!(item.2, None);
+        assert!(item.3.is_some());
+        assert_eq!(item.7.as_deref(), Some("loved"));
+        assert!(bookmark(&db, 1, 1, 2).is_none());
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, _)| *w)
+                .collect::<Vec<_>>(),
+            vec![1, 1]
+        );
+
+        // Undo restores the in-progress show, priority, previous tier, ticks
+        // and bookmark.
+        db.undo_manual_completion(1).unwrap();
+        assert_eq!(item_row(&db, 1), item_before);
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1)]);
+        assert_eq!(bookmark(&db, 1, 1, 2).unwrap().position_ms, 300_000);
+
+        // Rating again completes; explicitly setting another status afterward
+        // sticks and keeps the tier.
+        db.set_media_tier(1, Some("liked"), &seeds).unwrap();
+        db.set_media_status(1, "on_hold", None, None, &[])
+            .unwrap();
+        let item = item_row(&db, 1);
+        assert_eq!(item.0, "on_hold");
+        assert_eq!(item.7.as_deref(), Some("liked"));
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1), (1, 2), (1, 3), (2, 1)]);
+
+        // Clearing the tier never touches status, ticks or files.
+        let outcome = db.set_media_tier(1, None, &[]).unwrap();
+        assert_eq!(outcome.previous_status, "on_hold");
+        assert_eq!(outcome.status, "on_hold");
+        assert!(!outcome.can_undo);
+        let item = item_row(&db, 1);
+        assert_eq!(item.0, "on_hold");
+        assert_eq!(item.7, None);
+        assert_eq!(watched_pairs(&db, 1), vec![(1, 1), (1, 2), (1, 3), (2, 1)]);
+
+        // Rating an On Hold show whose episodes are all ticked still marks it
+        // Completed, with nothing new to tick and nothing to undo.
+        let outcome = db.set_media_tier(1, Some("favorite"), &seeds).unwrap();
+        assert_eq!(outcome.previous_status, "on_hold");
+        assert_eq!(outcome.status, "completed");
+        assert!(outcome.added_episodes.is_empty());
+        assert!(!outcome.can_undo);
+
+        // Rating an already-Completed title only changes the tier.
+        let before = item_row(&db, 1);
+        let watched_before = watched_pairs(&db, 1);
+        let outcome = db.set_media_tier(1, Some("mixed"), &seeds).unwrap();
+        assert_eq!(outcome.previous_status, "completed");
+        assert_eq!(outcome.status, "completed");
+        assert!(outcome.added_episodes.is_empty());
+        assert!(!outcome.can_undo);
+        let after = item_row(&db, 1);
+        assert_eq!(after.0, "completed");
+        assert_eq!(after.7.as_deref(), Some("mixed"));
+        assert_eq!(after.3, before.3);
+        assert_eq!(after.4, before.4);
+        assert_eq!(watched_pairs(&db, 1), watched_before);
+
+        // Clearing the tier on a Completed title keeps it Completed.
+        let outcome = db.set_media_tier(1, None, &[]).unwrap();
+        assert_eq!(outcome.status, "completed");
+        assert!(!outcome.can_undo);
+        let after = item_row(&db, 1);
+        assert_eq!(after.0, "completed");
+        assert_eq!(after.7, None);
+
+        // Invalid tier is rejected.
+        assert!(db.set_media_tier(1, Some("bogus"), &[]).is_err());
+
+        drop(db);
+        remove_db_files(&path);
+
+        // Movie: rating a planned movie marks it Completed and watches its file.
+        let (db, path) = test_movie_db("tier_movie");
+        db.set_media_status(1, "planned", None, None, &[]).unwrap();
+        let outcome = db.set_media_tier(1, Some("liked"), &[]).unwrap();
+        assert_eq!(outcome.previous_status, "planned");
+        assert_eq!(outcome.status, "completed");
+        assert!(!outcome.can_undo);
+        let item = item_row(&db, 1);
+        assert_eq!(item.0, "completed");
+        assert_eq!(item.7.as_deref(), Some("liked"));
+        assert_eq!(
+            file_rows(&db, 1)
+                .iter()
+                .map(|(_, w, _)| *w)
+                .collect::<Vec<_>>(),
+            vec![1]
+        );
         drop(db);
         remove_db_files(&path);
     }
