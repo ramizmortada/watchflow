@@ -18,7 +18,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { ActiveStreamSession } from "@/lib/useStreamSession";
 import type {
   TorrentItem,
   UnifiedTorrentOption,
@@ -30,6 +29,14 @@ import {
   providerLabel,
 } from "./helpers";
 import { DOWNLOAD_SORT_OPTIONS, type DownloadSortOption } from "./downloadOptionsRules";
+import {
+  optionRowKey,
+  optionRowStartKeys,
+  optionStreamKey,
+  streamRowState,
+  type DownloadOptionsStreamActions,
+  type StreamRowContext,
+} from "./streamRows";
 
 export interface DownloadOptionsTabProps {
   availableProviders: string[];
@@ -38,9 +45,6 @@ export interface DownloadOptionsTabProps {
   downloadSortBy: DownloadSortOption;
   episodeTorrentCounts: Map<number, number>;
   filteredOptions: UnifiedTorrentOption[];
-  handleCancelStreamFor: (key: string, starting: boolean) => void;
-  handleStreamActiveTorrent: (torrent?: TorrentItem) => void;
-  handleStreamOption: (opt: UnifiedTorrentOption, key: string) => void;
   handleToggleActiveTorrent: (torrent?: TorrentItem) => void;
   hasActiveTorrentFilters: boolean;
   hasSeasonPacks: boolean;
@@ -52,7 +56,6 @@ export interface DownloadOptionsTabProps {
   qualityCounts: [string, number][];
   qualitySelectOptions: { value: string; count: number }[];
   refetchTorrents: () => void;
-  reopenLaunchedStream: () => void;
   seasonTorrentCounts: Map<number, number>;
   selectedOption: UnifiedTorrentOption | null;
   selectedProvider: string;
@@ -69,10 +72,9 @@ export interface DownloadOptionsTabProps {
   setTorrentEpisodeFilter: Dispatch<SetStateAction<string>>;
   setTorrentSeasonFilter: Dispatch<SetStateAction<string>>;
   shouldFetchTorrents: boolean;
-  startingStreamKey: string | null;
+  streamActions: DownloadOptionsStreamActions;
   streamError: string | null;
-  streamLaunchedHash: string | null;
-  streamSession: ActiveStreamSession | null;
+  streamRows: StreamRowContext;
   targetSeasonNum: number | null;
   title: string;
   togglingTorrents: Record<string, "pausing" | "resuming">;
@@ -91,9 +93,6 @@ export function DownloadOptionsTab({
   downloadSortBy,
   episodeTorrentCounts,
   filteredOptions,
-  handleCancelStreamFor,
-  handleStreamActiveTorrent,
-  handleStreamOption,
   handleToggleActiveTorrent,
   hasActiveTorrentFilters,
   hasSeasonPacks,
@@ -105,7 +104,6 @@ export function DownloadOptionsTab({
   qualityCounts,
   qualitySelectOptions,
   refetchTorrents,
-  reopenLaunchedStream,
   seasonTorrentCounts,
   selectedOption,
   selectedProvider,
@@ -122,10 +120,9 @@ export function DownloadOptionsTab({
   setTorrentEpisodeFilter,
   setTorrentSeasonFilter,
   shouldFetchTorrents,
-  startingStreamKey,
+  streamActions,
   streamError,
-  streamLaunchedHash,
-  streamSession,
+  streamRows,
   targetSeasonNum,
   title,
   togglingTorrents,
@@ -406,22 +403,11 @@ export function DownloadOptionsTab({
                         matchedTorrent.state.toLowerCase(),
                       )
                     : false;
-                  const rowKey = `${opt.source}-${opt.hash || (opt.direct_url ? `url:${opt.direct_url}` : idx)}-${opt.title}`;
-                  const optionStreamKey = matchedTorrent
-                    ? `qbt-${matchedTorrent.hash}`
-                    : rowKey;
-                  const isStreamingOption = streamSession?.key === optionStreamKey;
-                  const isStartingOption =
-                    startingStreamKey === rowKey ||
-                    (matchedTorrent
-                      ? startingStreamKey === `qbt-${matchedTorrent.hash}`
-                      : false);
-                  const optionStreamLaunched =
-                    isStreamingOption && streamSession
-                      ? streamLaunchedHash === streamSession.session.hash
-                      : false;
-                  const optionStreamBusy =
-                    isStartingOption || (isStreamingOption && !optionStreamLaunched);
+                  const rowKey = optionRowKey(opt, idx);
+                  const optionStream = streamRowState(streamRows, {
+                    key: optionStreamKey(rowKey, matchedTorrent),
+                    startKeys: optionRowStartKeys(rowKey, matchedTorrent),
+                  });
                   return (
                     <div
                       key={rowKey}
@@ -499,24 +485,24 @@ export function DownloadOptionsTab({
                           type="button"
                           size="sm"
                           variant="outline"
-                          disabled={isStartingOption}
+                          disabled={optionStream.isStarting}
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (isStreamingOption) {
-                              if (optionStreamLaunched) reopenLaunchedStream();
-                              return;
-                            }
-                            if (matchedTorrent) {
-                              handleStreamActiveTorrent(matchedTorrent);
-                            } else {
-                              handleStreamOption(opt, rowKey);
+                            if (optionStream.action === "reopen") {
+                              streamActions.reopenLaunched();
+                            } else if (optionStream.action === "start") {
+                              if (matchedTorrent) {
+                                streamActions.streamActiveTorrent(matchedTorrent);
+                              } else {
+                                streamActions.streamOption(opt, rowKey);
+                              }
                             }
                           }}
                         >
-                          {optionStreamBusy ? (
+                          {optionStream.busy ? (
                             <>
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              {optionStreamLaunched ? "Streaming" : "Buffering"}
+                              {optionStream.isLaunched ? "Streaming" : "Buffering"}
                             </>
                           ) : (
                             <>
@@ -524,7 +510,7 @@ export function DownloadOptionsTab({
                             </>
                           )}
                         </Button>
-                        {optionStreamBusy && (
+                        {optionStream.busy && (
                           <Tooltip content="Cancel stream" side="top">
                             <Button
                               type="button"
@@ -533,7 +519,10 @@ export function DownloadOptionsTab({
                               className="h-7 px-2 text-red-400 hover:text-red-300"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleCancelStreamFor(optionStreamKey, isStartingOption);
+                                streamActions.cancel(
+                                  optionStream.key,
+                                  optionStream.isStarting,
+                                );
                               }}
                             >
                               <X className="h-3.5 w-3.5" />

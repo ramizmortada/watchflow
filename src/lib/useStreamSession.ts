@@ -7,7 +7,7 @@ import type { ToastContent } from "@/components/ui/toast";
 export interface ActiveStreamSession {
   session: StreamSession;
   title: string;
-  /** Row key that started this session (e.g. an option row or `qbt-<hash>`). */
+  /** Row key that started this session (built by `media-detail/streamRows.ts`). */
   key?: string;
   /** Library context for movie streams (null / undefined = untracked). */
   playback?: PlaybackMeta | null;
@@ -15,6 +15,7 @@ export interface ActiveStreamSession {
 
 export interface BeginStreamInfo {
   title: string;
+  /** Same row key as `ActiveStreamSession.key` (see `media-detail/streamRows.ts`). */
   key?: string;
   playback?: PlaybackMeta | null;
   /** Re-run the action that started this session (used by the Retry button). */

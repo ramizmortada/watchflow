@@ -22,6 +22,7 @@
     "check:screenshots": "node --experimental-strip-types scripts/check-screenshots.mjs",
     "check:title-lifecycle": "node --experimental-strip-types scripts/check-title-lifecycle.mjs",
     "check:downloads-overlay": "node --experimental-strip-types scripts/check-downloads-overlay.mjs",
+    "check:stream-rows": "node --experimental-strip-types scripts/check-stream-rows.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

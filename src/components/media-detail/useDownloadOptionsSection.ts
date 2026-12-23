@@ -4,7 +4,7 @@ import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import { api } from "@/lib/api";
-import { withStreamTimeout, type ActiveStreamSession } from "@/lib/useStreamSession";
+import { withStreamTimeout } from "@/lib/useStreamSession";
 import type { ToastContent } from "@/components/ui/toast";
 import type {
   MediaFile,
@@ -17,6 +17,10 @@ import type {
 } from "@/types";
 import type { TitleSectionTab } from "./helpers";
 import type { DownloadOptionsTabProps } from "./DownloadOptionsTab";
+import type {
+  DownloadOptionsStreamActions,
+  StreamRowContext,
+} from "./streamRows";
 import {
   availableProvidersFor,
   episodeTorrentCountsFor,
@@ -44,16 +48,11 @@ import { markTitleAvailableIfNeeded } from "./titleLifecycle";
 
 /** Stream/query collaborators the section tab calls back into. */
 export interface DownloadOptionsStreamOutcomes {
-  handleCancelStreamFor: (key: string, starting: boolean) => void;
-  handleStreamActiveTorrent: (torrent?: TorrentItem) => void;
-  handleStreamOption: (opt: UnifiedTorrentOption, key: string) => void;
+  actions: DownloadOptionsStreamActions;
   handleToggleActiveTorrent: (torrent?: TorrentItem) => void;
-  reopenLaunchedStream: () => void;
+  rows: StreamRowContext;
   setStreamError: Dispatch<SetStateAction<string | null>>;
-  startingStreamKey: string | null;
   streamError: string | null;
-  streamLaunchedHash: string | null;
-  streamSession: ActiveStreamSession | null;
   togglingTorrents: Record<string, "pausing" | "resuming">;
 }
 
@@ -558,9 +557,6 @@ export function useDownloadOptionsSection(
     downloadSortBy,
     episodeTorrentCounts,
     filteredOptions,
-    handleCancelStreamFor: stream.handleCancelStreamFor,
-    handleStreamActiveTorrent: stream.handleStreamActiveTorrent,
-    handleStreamOption: stream.handleStreamOption,
     handleToggleActiveTorrent: stream.handleToggleActiveTorrent,
     hasActiveTorrentFilters,
     hasSeasonPacks,
@@ -572,7 +568,6 @@ export function useDownloadOptionsSection(
     qualityCounts,
     qualitySelectOptions,
     refetchTorrents,
-    reopenLaunchedStream: stream.reopenLaunchedStream,
     seasonTorrentCounts,
     selectedOption,
     selectedProvider,
@@ -589,10 +584,9 @@ export function useDownloadOptionsSection(
     setTorrentEpisodeFilter,
     setTorrentSeasonFilter,
     shouldFetchTorrents,
-    startingStreamKey: stream.startingStreamKey,
+    streamActions: stream.actions,
     streamError: stream.streamError,
-    streamLaunchedHash: stream.streamLaunchedHash,
-    streamSession: stream.streamSession,
+    streamRows: stream.rows,
     targetSeasonNum,
     title,
     togglingTorrents: stream.togglingTorrents,

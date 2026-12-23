@@ -41,6 +41,11 @@ import { EpisodesTab } from "./media-detail/EpisodesTab";
 import { ActiveDownloadsTab } from "./media-detail/ActiveDownloadsTab";
 import { DownloadOptionsTab } from "./media-detail/DownloadOptionsTab";
 import { createTitleLifecycle } from "./media-detail/titleLifecycle";
+import {
+  createStreamRowContext,
+  qbtStreamKey,
+  type DownloadOptionsStreamActions,
+} from "./media-detail/streamRows";
 import { SubtitlesTab } from "./media-detail/SubtitlesTab";
 import { DetailDialogs } from "./media-detail/DetailDialogs";
 import { EntryComposerDialog } from "@/components/EntryComposerDialog";
@@ -624,7 +629,7 @@ export function MediaDetailView({
   async function handleStreamActiveTorrent(torrent = activeTorrent) {
     if (!torrent) return;
     setStreamError(null);
-    const key = `qbt-${torrent.hash}`;
+    const key = qbtStreamKey(torrent.hash);
     const ticket = nextStartTicket();
     setStartingStreamKey(key);
     try {
@@ -853,6 +858,18 @@ export function MediaDetailView({
   );
 
   const downloadOptionsResetKey = `${effectiveMediaId ?? ""}|${discoverTarget?.tmdbId ?? ""}|${discoverTarget?.mediaType ?? ""}|${targetLogId ?? ""}`;
+  const streamRows = createStreamRowContext({
+    startingKey: startingStreamKey,
+    session: streamSession,
+    launchedHash: streamLaunchedHash,
+    status: streamStatus,
+  });
+  const streamActions: DownloadOptionsStreamActions = {
+    cancel: handleCancelStreamFor,
+    reopenLaunched: reopenLaunchedStream,
+    streamActiveTorrent: handleStreamActiveTorrent,
+    streamOption: handleStreamOption,
+  };
   const downloadOptions = useDownloadOptionsSection({
     activeSectionTab,
     currentSeason,
@@ -874,16 +891,11 @@ export function MediaDetailView({
     seasons,
     showToast,
     stream: {
-      handleCancelStreamFor,
-      handleStreamActiveTorrent,
-      handleStreamOption,
+      actions: streamActions,
       handleToggleActiveTorrent,
-      reopenLaunchedStream,
+      rows: streamRows,
       setStreamError,
-      startingStreamKey,
       streamError,
-      streamLaunchedHash,
-      streamSession,
       togglingTorrents,
     },
     title,
@@ -1472,12 +1484,9 @@ export function MediaDetailView({
           activeTorrentSeasons={activeTorrentSeasons}
           effectiveMediaId={effectiveMediaId}
           filteredInProgressTorrents={filteredInProgressTorrents}
-          handleCancelStreamFor={handleCancelStreamFor}
-          handleStreamActiveTorrent={handleStreamActiveTorrent}
           handleToggleActiveTorrent={handleToggleActiveTorrent}
           inProgressTorrents={inProgressTorrents}
           mediaType={mediaType}
-          reopenLaunchedStream={reopenLaunchedStream}
           runtime={runtime}
           setActiveSearchQuery={setActiveSearchQuery}
           setActiveSeasonFilter={setActiveSeasonFilter}
@@ -1486,10 +1495,8 @@ export function MediaDetailView({
           setDeleteTorrentTarget={setDeleteTorrentTarget}
           setShowSubtitlesPicker={setShowSubtitlesPicker}
           setSubtitleTarget={setSubtitleTarget}
-          startingStreamKey={startingStreamKey}
-          streamLaunchedHash={streamLaunchedHash}
-          streamSession={streamSession}
-          streamStatus={streamStatus}
+          streamActions={streamActions}
+          streamRows={streamRows}
           title={title}
           togglingTorrents={togglingTorrents}
           userPickedTabRef={userPickedTabRef}

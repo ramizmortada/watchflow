@@ -10,7 +10,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { ActiveStreamSession } from "@/lib/useStreamSession";
 import { api } from "@/lib/api";
 import { cn, formatBytes, formatDuration } from "@/lib/utils";
 import { isTorrentPaused } from "@/components/downloads/torrentState";
@@ -19,8 +18,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { StreamBufferStatus, TorrentItem } from "@/types";
+import type { TorrentItem } from "@/types";
 import { parseTorrentSeasonEpisode, saveRememberedTitleTab, type TitleSectionTab } from "./helpers";
+import {
+  qbtStreamKey,
+  streamRowState,
+  type ActiveDownloadsStreamActions,
+  type StreamRowContext,
+} from "./streamRows";
 import type { SubtitleTarget } from "../MediaDetailView";
 
 export interface ActiveDownloadsTabProps {
@@ -30,12 +35,9 @@ export interface ActiveDownloadsTabProps {
   activeTorrentSeasons: number[];
   effectiveMediaId: number | null;
   filteredInProgressTorrents: TorrentItem[];
-  handleCancelStreamFor: (key: string, starting: boolean) => void;
-  handleStreamActiveTorrent: (torrent?: TorrentItem) => void;
   handleToggleActiveTorrent: (torrent?: TorrentItem) => void;
   inProgressTorrents: TorrentItem[];
   mediaType: "movie" | "tv";
-  reopenLaunchedStream: () => void;
   runtime: number | null;
   setActiveSearchQuery: Dispatch<SetStateAction<string>>;
   setActiveSeasonFilter: Dispatch<SetStateAction<string>>;
@@ -44,10 +46,8 @@ export interface ActiveDownloadsTabProps {
   setDeleteTorrentTarget: Dispatch<SetStateAction<TorrentItem | null>>;
   setShowSubtitlesPicker: Dispatch<SetStateAction<boolean>>;
   setSubtitleTarget: Dispatch<SetStateAction<SubtitleTarget | null>>;
-  startingStreamKey: string | null;
-  streamLaunchedHash: string | null;
-  streamSession: ActiveStreamSession | null;
-  streamStatus: StreamBufferStatus | null;
+  streamActions: ActiveDownloadsStreamActions;
+  streamRows: StreamRowContext;
   title: string;
   togglingTorrents: Record<string, "pausing" | "resuming">;
   userPickedTabRef: RefObject<boolean>;
@@ -60,12 +60,9 @@ export function ActiveDownloadsTab({
   activeTorrentSeasons,
   effectiveMediaId,
   filteredInProgressTorrents,
-  handleCancelStreamFor,
-  handleStreamActiveTorrent,
   handleToggleActiveTorrent,
   inProgressTorrents,
   mediaType,
-  reopenLaunchedStream,
   runtime,
   setActiveSearchQuery,
   setActiveSeasonFilter,
@@ -74,10 +71,8 @@ export function ActiveDownloadsTab({
   setDeleteTorrentTarget,
   setShowSubtitlesPicker,
   setSubtitleTarget,
-  startingStreamKey,
-  streamLaunchedHash,
-  streamSession,
-  streamStatus,
+  streamActions,
+  streamRows,
   title,
   togglingTorrents,
   userPickedTabRef,
@@ -159,12 +154,9 @@ export function ActiveDownloadsTab({
                   filteredInProgressTorrents.map((t) => {
                     const pct = Math.round(t.progress * 100);
                     const isPaused = isTorrentPaused(t.state);
-                    const isStreamingThis = streamSession?.key === `qbt-${t.hash}`;
-                    const isStartingThis = startingStreamKey === `qbt-${t.hash}`;
-                    const streamLaunchedThis =
-                      isStreamingThis && streamSession
-                        ? streamLaunchedHash === streamSession.session.hash
-                        : false;
+                    const stream = streamRowState(streamRows, {
+                      key: qbtStreamKey(t.hash),
+                    });
                     const fileTarget = t.content_path || t.save_path;
                     const { season, episode } = parseTorrentSeasonEpisode(t.name);
                     const epBadge =
@@ -240,30 +232,28 @@ export function ActiveDownloadsTab({
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center justify-end gap-1.5">
-                            <Tooltip content={isStreamingThis ? "Open Stream Player" : "Stream"} side="top">
+                            <Tooltip content={stream.isStreaming ? "Open Stream Player" : "Stream"} side="top">
                               <Button
                                 type="button"
                                 size="sm"
-                                disabled={isStartingThis}
+                                disabled={stream.isStarting}
                                 onClick={() => {
-                                  if (isStreamingThis && streamLaunchedThis) {
-                                    reopenLaunchedStream();
-                                  } else if (!isStreamingThis) {
-                                    handleStreamActiveTorrent(t);
+                                  if (stream.action === "reopen") {
+                                    streamActions.reopenLaunched();
+                                  } else if (stream.action === "start") {
+                                    streamActions.streamActiveTorrent(t);
                                   }
                                 }}
                               >
-                                {isStartingThis || (isStreamingThis && !streamLaunchedThis) ? (
+                                {stream.busy ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                 ) : (
                                   <Radio className="h-3.5 w-3.5" />
                                 )}
-                                {isStreamingThis && !streamLaunchedThis && streamStatus
-                                  ? `${Math.round(streamStatus.progress_pct)}%`
-                                  : "Stream"}
+                                {stream.progressPct !== null ? `${stream.progressPct}%` : "Stream"}
                               </Button>
                             </Tooltip>
-                            {(isStartingThis || (isStreamingThis && !streamLaunchedThis)) && (
+                            {stream.busy && (
                               <Tooltip content="Cancel stream" side="top">
                                 <Button
                                   type="button"
@@ -271,7 +261,7 @@ export function ActiveDownloadsTab({
                                   variant="ghost"
                                   className="h-7 px-2 text-red-400 hover:text-red-300"
                                   onClick={() =>
-                                    handleCancelStreamFor(`qbt-${t.hash}`, isStartingThis)
+                                    streamActions.cancel(stream.key, stream.isStarting)
                                   }
                                 >
                                   <X className="h-3.5 w-3.5" />
