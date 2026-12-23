@@ -20,6 +20,7 @@
     "check:settings": "node --experimental-strip-types scripts/check-settings-draft.mjs",
     "check:download-options": "node --experimental-strip-types scripts/check-download-options.mjs",
     "check:screenshots": "node --experimental-strip-types scripts/check-screenshots.mjs",
+    "check:title-lifecycle": "node --experimental-strip-types scripts/check-title-lifecycle.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

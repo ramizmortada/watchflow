@@ -40,6 +40,7 @@ import {
   type DownloadSortOption,
   type SavedDownloadOptionPrefs,
 } from "./downloadOptionsRules";
+import { markTitleAvailableIfNeeded } from "./titleLifecycle";
 
 /** Stream/query collaborators the section tab calls back into. */
 export interface DownloadOptionsStreamOutcomes {
@@ -427,11 +428,7 @@ export function useDownloadOptionsSection(
   });
   useEffect(() => {
     if (!shouldMarkAvailable || tmdbId === null) return;
-    const key = ["title-availability", mediaType, tmdbId] as const;
-    if (queryClient.getQueryData<boolean>(key) !== true) {
-      queryClient.setQueryData(key, true);
-    }
-    void api.markTitleAvailable(mediaType, tmdbId).catch(() => {});
+    markTitleAvailableIfNeeded(queryClient, api, mediaType, tmdbId);
   }, [shouldMarkAvailable, tmdbId, mediaType, queryClient]);
 
   // ----- actions -------------------------------------------------------------

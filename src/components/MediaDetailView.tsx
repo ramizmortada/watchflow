@@ -33,13 +33,14 @@ import { MediaLogsSection } from "@/components/MediaLogsSection";
 import { MediaDetailSkeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
-import { Toast, useToast } from "@/components/ui/toast";
+import { showAppToast, Toast, useToast } from "@/components/ui/toast";
 import { cn, resumeLabel } from "@/lib/utils";
 import { isTorrentPaused } from "@/components/downloads/torrentState";
 import { HeroSection } from "./media-detail/HeroSection";
 import { EpisodesTab } from "./media-detail/EpisodesTab";
 import { ActiveDownloadsTab } from "./media-detail/ActiveDownloadsTab";
 import { DownloadOptionsTab } from "./media-detail/DownloadOptionsTab";
+import { createTitleLifecycle } from "./media-detail/titleLifecycle";
 import { SubtitlesTab } from "./media-detail/SubtitlesTab";
 import { DetailDialogs } from "./media-detail/DetailDialogs";
 import { EntryComposerDialog } from "@/components/EntryComposerDialog";
@@ -471,6 +472,20 @@ export function MediaDetailView({
       wishlist.some((w) => w.tmdb_id === tmdbId && w.media_type === mediaType),
     [wishlist, tmdbId, mediaType],
   );
+
+  const titleLifecycle = createTitleLifecycle({
+    api,
+    queryClient,
+    showToast,
+    showAppToast,
+    clearStream,
+    getStreamHash: () => streamSession?.session.hash,
+    getEffectiveMediaId: () => effectiveMediaId,
+    isInWishlist,
+    onBack,
+    setTrackedLibraryId,
+    getDiscoverIdentity: () => ({ tmdbId, imdbId, mediaType, title, year, overview }),
+  });
 
   // Same storage-state badge shown on cards, so the detail page reports the
   // same Available / Notifying / On disk / Upcoming / Check availability state.
@@ -1000,28 +1015,11 @@ export function MediaDetailView({
   }
 
   async function refresh() {
-    if (effectiveMediaId !== null) {
-      await queryClient.invalidateQueries({ queryKey: ["media-detail", effectiveMediaId] });
-      await queryClient.invalidateQueries({ queryKey: ["watched-episodes", effectiveMediaId] });
-    }
-    await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-    await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+    await titleLifecycle.refresh();
   }
 
   async function ensureTrackedMediaId(): Promise<number | null> {
-    if (effectiveMediaId !== null) return effectiveMediaId;
-    if ((tmdbId === null || tmdbId <= 0) && !imdbId) return null;
-    const id = await api.trackDiscoverTitle({
-      tmdbId,
-      imdbId,
-      mediaType,
-      title,
-      year,
-      overview,
-    });
-    await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-    await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
-    return id;
+    return titleLifecycle.ensureTrackedMediaId();
   }
 
   async function handleToggleShowEpisode(
@@ -1238,28 +1236,7 @@ export function MediaDetailView({
     if (!tmdbId) return;
     setTogglingNotify(true);
     try {
-      if (isInWishlist) {
-        await api.removeWantToDownload(tmdbId, mediaType);
-        showToast("Removed from Notifying");
-      } else {
-        await api.addWantToDownload({
-          tmdbId,
-          mediaType,
-          title,
-          year,
-          overview,
-        });
-        showToast(
-          mediaType === "tv"
-            ? "Added to Notifying — you will be notified for new episodes"
-            : "Added to Notifying — you will be notified when available",
-        );
-      }
-      await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
-      await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
-      await queryClient.invalidateQueries({ queryKey: ["discover-media"] });
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
+      await titleLifecycle.toggleNotify();
     } finally {
       setTogglingNotify(false);
     }
@@ -1330,20 +1307,17 @@ export function MediaDetailView({
         effectiveMediaId={effectiveMediaId}
         genres={genres}
         handleToggleNotify={handleToggleNotify}
-        imdbId={imdbId}
         isInLibrary={isInLibrary}
         isInWishlist={isInWishlist}
         item={item}
+        lifecycle={titleLifecycle}
         mediaType={mediaType}
-        onBack={onBack}
         onFilterByDirector={onFilterByDirector}
         onFilterByGenre={onFilterByGenre}
         overview={overview}
         playTarget={playTarget}
         posterUrl={posterUrl}
-        queryClient={queryClient}
         rating={rating}
-        refresh={refresh}
         runtime={runtime}
         setActiveSectionTab={setActiveSectionTab}
         setAddToListOpen={setAddToListOpen}
@@ -1355,9 +1329,7 @@ export function MediaDetailView({
         setShowDownloadOptions={downloadOptions.setShowDownloadOptions}
         setShowSubtitlesPicker={setShowSubtitlesPicker}
         setSubtitleTarget={setSubtitleTarget}
-        setTrackedLibraryId={setTrackedLibraryId}
         showSubtitlesPicker={showSubtitlesPicker}
-        showToast={showToast}
         title={title}
         tmdbId={tmdbId}
         togglingNotify={togglingNotify}
@@ -1562,7 +1534,6 @@ export function MediaDetailView({
       <DetailDialogs
         {...downloadOptions.addDialog}
         changePosterOpen={changePosterOpen}
-        clearStream={clearStream}
         deleteLibraryOpen={deleteLibraryOpen}
         deleteTorrentTarget={deleteTorrentTarget}
         deletingLibrary={deletingLibrary}
@@ -1571,18 +1542,14 @@ export function MediaDetailView({
         fixMatchOpen={fixMatchOpen}
         folders={folders}
         item={item}
+        lifecycle={titleLifecycle}
         matchingTorrents={matchingTorrents}
-        onBack={onBack}
-        queryClient={queryClient}
-        refresh={refresh}
         setChangePosterOpen={setChangePosterOpen}
         setDeleteLibraryOpen={setDeleteLibraryOpen}
         setDeleteTorrentTarget={setDeleteTorrentTarget}
         setDeletingLibrary={setDeletingLibrary}
         setDeletingTorrent={setDeletingTorrent}
         setFixMatchOpen={setFixMatchOpen}
-        showToast={showToast}
-        streamSession={streamSession}
         title={title}
       />
 

@@ -1,13 +1,9 @@
-import type { QueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/utils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 import { AddDownloadDialog } from "@/components/AddDownloadDialog";
 import type { Dispatch, SetStateAction } from "react";
-import { showAppToast, type ToastContent } from "@/components/ui/toast";
-import type { ActiveStreamSession } from "@/lib/useStreamSession";
 import type {
   MediaItem,
   TorrentItem,
@@ -16,11 +12,11 @@ import type {
   WatchedFolder,
 } from "@/types";
 import { getOptionDisplayName, providerLabel } from "./helpers";
+import type { DetailDialogsLifecycle } from "./titleLifecycle";
 
 export interface DetailDialogsProps {
   addError: string | null;
   changePosterOpen: boolean;
-  clearStream: () => void;
   deleteLibraryOpen: boolean;
   deleteTorrentTarget: TorrentItem | null;
   deletingLibrary: boolean;
@@ -31,12 +27,10 @@ export interface DetailDialogsProps {
   handleAddTorrent: (paused: boolean) => void;
   handleBrowseFolder: () => void;
   item: MediaItem | null;
+  lifecycle: DetailDialogsLifecycle;
   matchingTorrents: TorrentItem[];
-  onBack: () => void;
   optionPreview: TorrentMetadataPreview | null;
   optionPreviewLoading: boolean;
-  queryClient: QueryClient;
-  refresh: () => Promise<void>;
   savePath: string;
   selectedFileIndices: number[] | null;
   selectedOption: UnifiedTorrentOption | null;
@@ -49,15 +43,12 @@ export interface DetailDialogsProps {
   setSavePath: Dispatch<SetStateAction<string>>;
   setSelectedFileIndices: Dispatch<SetStateAction<number[] | null>>;
   setSelectedOption: Dispatch<SetStateAction<UnifiedTorrentOption | null>>;
-  showToast: (input: ToastContent) => void;
-  streamSession: ActiveStreamSession | null;
   title: string;
 }
 
 export function DetailDialogs({
   addError,
   changePosterOpen,
-  clearStream,
   deleteLibraryOpen,
   deleteTorrentTarget,
   deletingLibrary,
@@ -68,12 +59,10 @@ export function DetailDialogs({
   handleAddTorrent,
   handleBrowseFolder,
   item,
+  lifecycle,
   matchingTorrents,
-  onBack,
   optionPreview,
   optionPreviewLoading,
-  queryClient,
-  refresh,
   savePath,
   selectedFileIndices,
   selectedOption,
@@ -86,10 +75,20 @@ export function DetailDialogs({
   setSavePath,
   setSelectedFileIndices,
   setSelectedOption,
-  showToast,
-  streamSession,
   title,
 }: DetailDialogsProps) {
+  async function handleRemoveTorrent(deleteFiles: boolean) {
+    if (!deleteTorrentTarget) return;
+    setDeletingTorrent(true);
+    try {
+      await lifecycle.removeTorrent(deleteTorrentTarget, deleteFiles, () =>
+        setDeleteTorrentTarget(null),
+      );
+    } finally {
+      setDeletingTorrent(false);
+    }
+  }
+
   return (
     <>
       {item && (
@@ -101,13 +100,13 @@ export function DetailDialogs({
             initialTitle={item.title}
             initialType={item.media_type}
             initialYear={item.year}
-            onMatched={refresh}
+            onMatched={lifecycle.refresh}
           />
           <ChangePosterDialog
             item={item}
             open={changePosterOpen}
             onOpenChange={setChangePosterOpen}
-            onUpdated={refresh}
+            onUpdated={lifecycle.refresh}
           />
         </>
       )}
@@ -120,40 +119,8 @@ export function DetailDialogs({
         keepFilesLabel="Remove from Downloads Only (Keep Files)"
         deleteFilesLabel="Delete Torrent & Files from Disk"
         onOpenChange={(o) => !o && setDeleteTorrentTarget(null)}
-        onKeepFiles={async () => {
-          if (!deleteTorrentTarget) return;
-          setDeletingTorrent(true);
-          try {
-            await api.qbtDeleteTorrents([deleteTorrentTarget.hash], false);
-            if (streamSession?.session.hash === deleteTorrentTarget.hash.toLowerCase()) {
-              clearStream();
-            }
-            setDeleteTorrentTarget(null);
-            queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-            showToast("Removed from Downloads (files kept)");
-          } catch (err) {
-            showToast(err instanceof Error ? err.message : String(err));
-          } finally {
-            setDeletingTorrent(false);
-          }
-        }}
-        onDeleteFiles={async () => {
-          if (!deleteTorrentTarget) return;
-          setDeletingTorrent(true);
-          try {
-            await api.qbtDeleteTorrents([deleteTorrentTarget.hash], true);
-            if (streamSession?.session.hash === deleteTorrentTarget.hash.toLowerCase()) {
-              clearStream();
-            }
-            setDeleteTorrentTarget(null);
-            queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-            showToast("Deleted torrent and downloaded files");
-          } catch (err) {
-            showToast(err instanceof Error ? err.message : String(err));
-          } finally {
-            setDeletingTorrent(false);
-          }
-        }}
+        onKeepFiles={() => handleRemoveTorrent(false)}
+        onDeleteFiles={() => handleRemoveTorrent(true)}
       />
 
       <DeleteConfirmDialog
@@ -178,22 +145,9 @@ export function DetailDialogs({
           if (!item) return;
           setDeletingLibrary(true);
           try {
-            await api.clearMediaTracking(item.id);
-            const stillExists = await api
-              .getMediaDetail(item.id)
-              .then(() => true)
-              .catch(() => false);
-            setDeleteLibraryOpen(false);
-            showAppToast("Tracking cleared");
-            if (!stillExists) {
-              await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-              await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
-              onBack();
-            } else {
-              await refresh();
-            }
-          } catch (err) {
-            showToast(err instanceof Error ? err.message : String(err));
+            await lifecycle.clearTrackingFromDialog(item.id, () =>
+              setDeleteLibraryOpen(false),
+            );
           } finally {
             setDeletingLibrary(false);
           }
@@ -204,51 +158,11 @@ export function DetailDialogs({
                 if (!item) return;
                 setDeletingLibrary(true);
                 try {
-                  if (matchingTorrents.length > 0) {
-                    await api.qbtDeleteTorrents(
-                      matchingTorrents.map((t) => t.hash),
-                      true,
-                    );
-                  }
-                  const result = await api.deleteMediaFromDisk([item.id]);
-                  await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-                  await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
-                  await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-                  await queryClient.invalidateQueries({
-                    queryKey: ["media-detail", item.id],
-                  });
-                  await queryClient.invalidateQueries({ queryKey: ["diary"] });
-                  await queryClient.invalidateQueries({ queryKey: ["entries"] });
-                  await queryClient.invalidateQueries({ queryKey: ["unified-diary"] });
-                  await queryClient.invalidateQueries({ queryKey: ["all-entries"] });
-                  setDeleteLibraryOpen(false);
-                  if (result.failed.length > 0) {
-                    showAppToast({
-                      message: `Deleted files from disk, but ${result.failed.length} file(s) could not be deleted: ${result.failed[0]}`,
-                      variant: "error",
-                      durationMs: 8000,
-                    });
-                  } else {
-                    showAppToast(
-                      `Deleted ${result.deleted_files} file${
-                        result.deleted_files === 1 ? "" : "s"
-                      } from disk`,
-                    );
-                  }
-                  // Delete from Disk is files-only: the title and its tracking
-                  // stay unless it had nothing else on it.
-                  const stillExists = await api
-                    .getMediaDetail(item.id)
-                    .then(() => true)
-                    .catch(() => false);
-                  if (!stillExists) {
-                    await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-                    onBack();
-                  } else {
-                    await refresh();
-                  }
-                } catch (err) {
-                  showToast(err instanceof Error ? err.message : String(err));
+                  await lifecycle.deleteFromDisk(
+                    item.id,
+                    matchingTorrents,
+                    () => setDeleteLibraryOpen(false),
+                  );
                 } finally {
                   setDeletingLibrary(false);
                 }

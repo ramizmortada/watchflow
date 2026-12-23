@@ -1,4 +1,3 @@
-import type { QueryClient } from "@tanstack/react-query";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import {
   Bell,
@@ -25,7 +24,6 @@ import {
   Wrench,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { TIER_CONFIG } from "@/lib/tiers";
 import { cn, formatDuration } from "@/lib/utils";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import {
@@ -35,17 +33,14 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
-import { showAppToast, type ToastContent } from "@/components/ui/toast";
 import { PlannedPriorityMenu, StatusMenu, TierMenu } from "@/components/ui/tier-badge";
 import type {
   AppSettings,
   MediaItem,
-  PlannedPriority,
-  Tier,
   TorrentItem,
-  TrackStatus,
 } from "@/types";
 import { DETAIL_MOOD_TABS, saveRememberedTitleTab, type TitleSectionTab } from "./helpers";
+import type { HeroTitleLifecycle } from "./titleLifecycle";
 import type { SubtitleTarget } from "../MediaDetailView";
 
 export interface HeroSectionProps {
@@ -63,20 +58,17 @@ export interface HeroSectionProps {
   effectiveMediaId: number | null;
   genres: string[];
   handleToggleNotify: () => void;
-  imdbId: string | null;
   isInLibrary: boolean;
   isInWishlist: boolean;
   item: MediaItem | null;
+  lifecycle: HeroTitleLifecycle;
   mediaType: "movie" | "tv";
-  onBack: () => void;
   onFilterByDirector: (director: string) => void;
   onFilterByGenre: (genre: string) => void;
   overview: string | null;
   playTarget: string | null;
   posterUrl: string | null;
-  queryClient: QueryClient;
   rating: number | null;
-  refresh: () => Promise<void>;
   runtime: number | null;
   setActiveSectionTab: Dispatch<SetStateAction<TitleSectionTab>>;
   setAddToListOpen: Dispatch<SetStateAction<boolean>>;
@@ -88,9 +80,7 @@ export interface HeroSectionProps {
   setShowDownloadOptions: Dispatch<SetStateAction<boolean>>;
   setShowSubtitlesPicker: Dispatch<SetStateAction<boolean>>;
   setSubtitleTarget: Dispatch<SetStateAction<SubtitleTarget | null>>;
-  setTrackedLibraryId: Dispatch<SetStateAction<number | null>>;
   showSubtitlesPicker: boolean;
-  showToast: (input: ToastContent) => void;
   title: string;
   tmdbId: number | null;
   togglingNotify: boolean;
@@ -113,20 +103,17 @@ export function HeroSection({
   effectiveMediaId,
   genres,
   handleToggleNotify,
-  imdbId,
   isInLibrary,
   isInWishlist,
   item,
+  lifecycle,
   mediaType,
-  onBack,
   onFilterByDirector,
   onFilterByGenre,
   overview,
   playTarget,
   posterUrl,
-  queryClient,
   rating,
-  refresh,
   runtime,
   setActiveSectionTab,
   setAddToListOpen,
@@ -138,9 +125,7 @@ export function HeroSection({
   setShowDownloadOptions,
   setShowSubtitlesPicker,
   setSubtitleTarget,
-  setTrackedLibraryId,
   showSubtitlesPicker,
-  showToast,
   title,
   tmdbId,
   togglingNotify,
@@ -429,127 +414,23 @@ export function HeroSection({
                             item.planned_priority,
                         )}
                         inProgressLabel="Watching"
-                        onChange={async (
-                          next: TrackStatus,
-                          options?: { wantToWatch?: boolean },
-                        ) => {
-                          try {
-                            if (next === "none") {
-                              // "Clear Tracking" is the full untrack reset:
-                              // status, want-to-watch, priority, favorite,
-                              // tier, ticks, file flags and resume progress.
-                              // Diary entries stay as snapshots.
-                              await api.clearMediaTracking(item.id);
-                              showAppToast("Tracking cleared");
-                              const stillExists = await api
-                                .getMediaDetail(item.id)
-                                .then(() => true)
-                                .catch(() => false);
-                              if (!stillExists) {
-                                await queryClient.invalidateQueries({
-                                  queryKey: ["media-list"],
-                                });
-                                await queryClient.invalidateQueries({
-                                  queryKey: ["filter-options"],
-                                });
-                                onBack();
-                                return;
-                              }
-                              await refresh();
-                              return;
-                            }
-                            if (next === "completed") {
-                              // User-initiated Completed ticks the remaining
-                              // episodes of a TV show and offers Undo.
-                              const outcome = await api.completeTitleManually(
-                                item.id,
-                                options,
-                              );
-                              await refresh();
-                              if (outcome.can_undo) {
-                                const count = outcome.added_episodes.length;
-                                showToast({
-                                  message: `Marked Completed — ${count} ${
-                                    count === 1 ? "episode" : "episodes"
-                                  } ticked`,
-                                  actionLabel: "Undo",
-                                  durationMs: 8000,
-                                  onAction: async () => {
-                                    try {
-                                      await api.undoManualCompletion(item.id);
-                                      await refresh();
-                                    } catch (err) {
-                                      showToast(
-                                        err instanceof Error
-                                          ? err.message
-                                          : String(err),
-                                      );
-                                    }
-                                  },
-                                });
-                              }
-                            } else {
-                              await api.setMediaStatus(item.id, next, options);
-                              await refresh();
-                            }
-                          } catch (err) {
-                            showToast(
-                              err instanceof Error ? err.message : String(err),
-                            );
-                          }
+                        onChange={(next, options) => {
+                          void lifecycle.setTitleStatus(item.id, next, options);
                         }}
                       />
 
                       <PlannedPriorityMenu
                         isPlanned={Boolean(item.want_to_watch || item.track_status === "planned")}
                         priority={item.planned_priority}
-                        onSelect={async (prio: PlannedPriority | null) => {
-                          if (prio === null) {
-                            await api.toggleWantToWatch(item.id, null);
-                          } else {
-                            await api.setPlannedPriority(item.id, prio);
-                          }
-                          await refresh();
+                        onSelect={(prio) => {
+                          void lifecycle.setPlannedPriority(item.id, prio);
                         }}
                       />
 
                       <TierMenu
                         value={item.tier ?? null}
-                        onChange={async (next: Tier | null) => {
-                          try {
-                            // Rating a title implies Completed; a TV show
-                            // ticks its remaining episodes and offers Undo.
-                            const outcome = await api.setMediaTier(item.id, next);
-                            await refresh();
-                            if (outcome.can_undo && next) {
-                              const count = outcome.added_episodes.length;
-                              showToast({
-                                message: `Rated ${
-                                  TIER_CONFIG[next].label
-                                } - Marked Completed, ${count} ${
-                                  count === 1 ? "episode" : "episodes"
-                                } ticked`,
-                                actionLabel: "Undo",
-                                durationMs: 8000,
-                                onAction: async () => {
-                                  try {
-                                    await api.undoManualCompletion(item.id);
-                                    await refresh();
-                                  } catch (err) {
-                                    showToast(
-                                      err instanceof Error
-                                        ? err.message
-                                        : String(err),
-                                    );
-                                  }
-                                },
-                              });
-                            }
-                          } catch (err) {
-                            showToast(
-                              err instanceof Error ? err.message : String(err),
-                            );
-                          }
+                        onChange={(next) => {
+                          void lifecycle.setTier(item.id, next);
                         }}
                       />
 
@@ -578,9 +459,7 @@ export function HeroSection({
                           value={item.mood}
                           onChange={async (e) => {
                             const next = e.target.value;
-                            if (next === item.mood) return;
-                            await api.setMood(item.id, next);
-                            await refresh();
+                            await lifecycle.setMood(item.id, item.mood, next);
                           }}
                           className="w-44"
                           icons={{
@@ -606,69 +485,23 @@ export function HeroSection({
                           value="none"
                           mediaType={mediaType}
                           inProgressLabel="Watching"
-                          onChange={async (
-                            next: TrackStatus,
-                            options?: { wantToWatch?: boolean },
-                          ) => {
-                            if (next === "none") return;
-                            const newId = await api.trackDiscoverTitle({
-                              tmdbId,
-                              imdbId,
-                              mediaType,
-                              title,
-                              year,
-                              overview,
-                              status: next,
-                              wantToWatch: options?.wantToWatch ?? false,
-                            });
-                            setTrackedLibraryId(newId);
-                            await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-                            await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
-                            await queryClient.invalidateQueries({ queryKey: ["media-detail", newId] });
+                          onChange={(next, options) => {
+                            void lifecycle.trackDiscoverStatus(next, options);
                           }}
                         />
 
                         <PlannedPriorityMenu
                           isPlanned={false}
                           priority={null}
-                          onSelect={async (prio: PlannedPriority | null) => {
-                            if (prio === null) return;
-                            const newId = await api.trackDiscoverTitle({
-                              tmdbId,
-                              imdbId,
-                              mediaType,
-                              title,
-                              year,
-                              overview,
-                              wantToWatch: true,
-                              status: "planned",
-                              plannedPriority: prio,
-                            });
-                            setTrackedLibraryId(newId);
-                            await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-                            await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
-                            await queryClient.invalidateQueries({ queryKey: ["media-detail", newId] });
+                          onSelect={(prio) => {
+                            void lifecycle.trackDiscoverPlanned(prio);
                           }}
                         />
 
                         <TierMenu
                           value={null}
-                          onChange={async (next: Tier | null) => {
-                            if (next === null) return;
-                            const newId = await api.trackDiscoverTitle({
-                              tmdbId,
-                              imdbId,
-                              mediaType,
-                              title,
-                              year,
-                              overview,
-                              status: "completed",
-                              tier: next,
-                            });
-                            setTrackedLibraryId(newId);
-                            await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-                            await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
-                            await queryClient.invalidateQueries({ queryKey: ["media-detail", newId] });
+                          onChange={(next) => {
+                            void lifecycle.trackDiscoverTier(next);
                           }}
                         />
 
