@@ -1,7 +1,7 @@
 {
   "name": "watchflow",
   "private": true,
-  "version": "0.2.19",
+  "version": "0.2.20",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "check:shortcuts": "node --experimental-strip-types scripts/check-player-shortcuts.mjs",
     "check:d3": "node --experimental-strip-types scripts/check-player-d3.mjs",
     "check:d4": "node --experimental-strip-types scripts/check-player-d4.mjs",
+    "check:fuzzy": "node --experimental-strip-types scripts/check-fuzzy.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

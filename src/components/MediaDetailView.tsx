@@ -41,6 +41,7 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { rankByQuery } from "@/lib/fuzzy";
 import { openInPlayer, type PlaybackMeta } from "@/lib/playback";
 import { useTitleAvailability } from "@/lib/useTitleAvailability";
 import {
@@ -1334,8 +1335,7 @@ export function MediaDetailView({
   }, [inProgressTorrents]);
 
   const filteredInProgressTorrents = useMemo(() => {
-    const q = activeSearchQuery.trim().toLowerCase();
-    return inProgressTorrents.filter((t) => {
+    const base = inProgressTorrents.filter((t) => {
       const paused = isTorrentPaused(t.state);
       if (activeStatusFilter === "downloading" && paused) return false;
       if (activeStatusFilter === "paused" && !paused) return false;
@@ -1343,9 +1343,13 @@ export function MediaDetailView({
         const { season } = parseTorrentSeasonEpisode(t.name);
         if (String(season ?? "") !== activeSeasonFilter) return false;
       }
-      if (q && !t.name.toLowerCase().includes(q)) return false;
       return true;
     });
+    if (!activeSearchQuery.trim()) return base;
+    return rankByQuery(base, activeSearchQuery, (t) => ({
+      title: t.name,
+      altTitles: t.title && t.title !== t.name ? [t.title] : [],
+    })).map((r) => r.item);
   }, [inProgressTorrents, activeStatusFilter, activeSeasonFilter, activeSearchQuery]);
 
   const activeTorrent = useMemo(

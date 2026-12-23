@@ -56,6 +56,7 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { AddTitlesToListDialog } from "@/components/AddTitlesToListDialog";
 import { AddToListDialog } from "@/components/AddToListDialog";
 import { api, localImageUrl } from "@/lib/api";
+import { rankByQuery } from "@/lib/fuzzy";
 import type { QuickPlayContext } from "@/lib/playback";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import type {
@@ -466,7 +467,6 @@ export function ListDetailView({
     sortBy !== "order";
 
   const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
     const listCopy = items.filter((item) => {
       if (mediaType !== "all" && item.media.media_type !== mediaType) {
         return false;
@@ -477,11 +477,6 @@ export function ListDetailView({
         !selectedGenres.some((g) => item.media.genres.includes(g))
       ) {
         return false;
-      }
-      if (q) {
-        const titleMatch = item.media.title.toLowerCase().includes(q);
-        const noteMatch = (item.notes ?? "").toLowerCase().includes(q);
-        if (!titleMatch && !noteMatch) return false;
       }
       return true;
     });
@@ -501,22 +496,22 @@ export function ListDetailView({
       }
     });
 
-    return listCopy;
+    if (!search.trim()) return listCopy;
+    // Relevance first; the selected sort stays as the tie-break.
+    return rankByQuery(listCopy, search, (item) => ({
+      title: item.media.title,
+      altTitles: item.media.original_title ? [item.media.original_title] : [],
+      notes: item.notes ? [item.notes] : [],
+    })).map((r) => r.item);
   }, [items, search, mediaType, statusFilter, selectedGenres, sortBy, sortOrder]);
 
   const filteredPeople = useMemo(() => {
-    const q = search.trim().toLowerCase();
     const listCopy = people.filter((p) => {
       if (
         departmentFilter !== "all" &&
         formatProfession(p.department) !== departmentFilter
       ) {
         return false;
-      }
-      if (q) {
-        const nameMatch = p.name.toLowerCase().includes(q);
-        const noteMatch = (p.notes ?? "").toLowerCase().includes(q);
-        if (!nameMatch && !noteMatch) return false;
       }
       return true;
     });
@@ -538,7 +533,12 @@ export function ListDetailView({
       }
     });
 
-    return listCopy;
+    if (!search.trim()) return listCopy;
+    // Relevance first; the selected sort stays as the tie-break.
+    return rankByQuery(listCopy, search, (p) => ({
+      title: p.name,
+      notes: p.notes ? [p.notes] : [],
+    })).map((r) => r.item);
   }, [people, search, departmentFilter, sortBy, sortOrder]);
 
   const invalidateList = async () => {

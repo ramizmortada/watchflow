@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCheck,
@@ -17,7 +17,9 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { rankByQuery } from "@/lib/fuzzy";
 import { getStatusLabel } from "@/lib/mediaStatus";
+import { entryFuzzyFields } from "@/lib/search";
 import type { DiaryEntryItem, Entry, Tier, TrackStatus } from "@/types";
 import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { Button } from "@/components/ui/button";
@@ -96,8 +98,10 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
   const [deleteTarget, setDeleteTarget] = useState<DiaryEntryItem | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Search runs client-side over the fetched entries (title + body, fuzzy), so
+  // typing never re-queries the backend.
   const { data: entries = [], isLoading } = useQuery({
-    queryKey: ["entries", mediaType, entryType, statusFilter, tierFilter, sortBy, search],
+    queryKey: ["entries", mediaType, entryType, statusFilter, tierFilter, sortBy],
     queryFn: () =>
       api.listAllEntries({
         media_type: mediaType,
@@ -105,9 +109,17 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
         status: statusFilter !== "all" ? statusFilter : undefined,
         tier: tierFilter,
         sort_by: sortBy,
-        search: search.trim() || undefined,
       }),
   });
+
+  const searchActive = search.trim().length > 0;
+  const visibleEntries = useMemo(
+    () =>
+      searchActive
+        ? rankByQuery(entries, search, entryFuzzyFields).map((r) => r.item)
+        : entries,
+    [entries, search, searchActive],
+  );
 
   async function confirmDelete() {
     if (!deleteTarget) return;
@@ -202,19 +214,27 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
             <Loader2 className="h-4 w-4 animate-spin" />
             Loading entries...
           </div>
-        ) : entries.length === 0 ? (
+        ) : visibleEntries.length === 0 ? (
           <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[hsl(var(--border))] text-center">
             <LayoutList className="h-8 w-8 text-[hsl(var(--muted-foreground))]/60" />
             <p className="text-sm font-medium text-[hsl(var(--foreground))]">
-              No entries yet
+              {entries.length === 0
+                ? "No entries yet"
+                : searchActive
+                  ? `No entries match “${search.trim()}”`
+                  : "No entries for these filters"}
             </p>
             <p className="max-w-sm text-xs text-[hsl(var(--muted-foreground))]">
-              Save a review, note, or watch log — even without a date — to see it here.
+              {entries.length === 0
+                ? "Save a review, note, or watch log — even without a date — to see it here."
+                : searchActive
+                  ? "Try a different spelling or clear the search."
+                  : "Try clearing a filter to see more entries."}
             </p>
           </div>
         ) : (
           <div className="columns-1 gap-4 space-y-4 pb-8 md:columns-2 xl:columns-3">
-            {entries.map((item) => {
+            {visibleEntries.map((item) => {
               const posterUrl = localImageUrl(item.poster_local_path);
               const hasBody = Boolean(item.body && item.body.trim().length > 0);
               return (

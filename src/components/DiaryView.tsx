@@ -13,6 +13,8 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { rankByQuery } from "@/lib/fuzzy";
+import { entryFuzzyFields } from "@/lib/search";
 import type { DiaryEntryItem, Entry, Tier } from "@/types";
 import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { Button } from "@/components/ui/button";
@@ -92,8 +94,10 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
   const [deleteTarget, setDeleteTarget] = useState<DiaryEntryItem | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Search runs client-side over the fetched diary (title + body, fuzzy), so
+  // typing never re-queries the backend.
   const { data: diary, isLoading } = useQuery({
-    queryKey: ["diary", mediaType, entryType, tierFilter, selectedMonth, rewatchesOnly, search],
+    queryKey: ["diary", mediaType, entryType, tierFilter, selectedMonth, rewatchesOnly],
     queryFn: () =>
       api.getUnifiedDiary({
         media_type: mediaType,
@@ -101,12 +105,19 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
         tier: tierFilter,
         month: selectedMonth !== "all" ? selectedMonth : undefined,
         rewatches_only: rewatchesOnly,
-        search: search.trim() || undefined,
       }),
   });
 
+  const searchActive = search.trim().length > 0;
   const grouped = useMemo(() => {
     const items = diary?.items ?? [];
+    if (searchActive) {
+      // Relevance first, shown as one flat "Search results" group.
+      const ranked = rankByQuery(items, search, entryFuzzyFields).map((r) => r.item);
+      return ranked.length > 0
+        ? [{ key: "search", label: "Search results", items: ranked }]
+        : [];
+    }
     const groups: { key: string; label: string; items: DiaryEntryItem[] }[] = [];
     const map = new Map<string, DiaryEntryItem[]>();
     for (const item of items) {
@@ -118,7 +129,7 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
       map.get(ym)!.push(item);
     }
     return groups;
-  }, [diary]);
+  }, [diary, search, searchActive]);
 
   async function confirmDelete() {
     if (!deleteTarget) return;
@@ -234,10 +245,18 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
           <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[hsl(var(--border))] text-center">
             <Calendar className="h-8 w-8 text-[hsl(var(--muted-foreground))]/60" />
             <p className="text-sm font-medium text-[hsl(var(--foreground))]">
-              No diary entries yet
+              {searchActive
+                ? `No diary entries match “${search.trim()}”`
+                : "No diary entries yet"}
             </p>
             <p className="max-w-sm text-xs text-[hsl(var(--muted-foreground))]">
-              Click <span className="text-[hsl(var(--primary))]">New Entry</span> or right-click any movie or show to log it.
+              {searchActive ? (
+                "Try a different spelling or clear the search."
+              ) : (
+                <>
+                  Click <span className="text-[hsl(var(--primary))]">New Entry</span> or right-click any movie or show to log it.
+                </>
+              )}
             </p>
           </div>
         ) : (

@@ -1217,11 +1217,14 @@ pub async fn discover_search(
     sort_by: Option<&str>,
     language: Option<&str>,
     country: Option<&str>,
+    limit: Option<u32>,
 ) -> Result<crate::models::DiscoverResponse, String> {
     let client = http_client()?;
     let trimmed = query.trim();
     let page_num = page.unwrap_or(1).max(1);
-    const TARGET_PAGE_SIZE: u32 = 36;
+    // Callers that only show a handful of rows (command search) can request a
+    // smaller page so a single TMDB page is fetched instead of 2–3.
+    let page_size: u32 = limit.unwrap_or(36).clamp(1, 48);
     let has_filters = year
         .map(|y| !y.trim().is_empty() && y != "all")
         .unwrap_or(false)
@@ -1247,9 +1250,9 @@ pub async fn discover_search(
             "tv" => "search/tv",
             _ => "search/multi",
         };
-        let start_idx = (page_num - 1) * TARGET_PAGE_SIZE;
+        let start_idx = (page_num - 1) * page_size;
         let start_tmdb_page = (start_idx / 20) + 1;
-        let end_tmdb_page = ((start_idx + TARGET_PAGE_SIZE - 1) / 20) + 1;
+        let end_tmdb_page = ((start_idx + page_size - 1) / 20) + 1;
         let offset = (start_idx % 20) as usize;
 
         let mut join_set = tokio::task::JoinSet::new();
@@ -1292,13 +1295,13 @@ pub async fn discover_search(
             total_results = first.total_results.unwrap_or(first.results.len() as u32);
             let max_tmdb_items = first.total_pages.unwrap_or(1).min(500) * 20;
             let capped = total_results.min(max_tmdb_items);
-            total_pages = ((capped + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE).max(1);
+            total_pages = ((capped + page_size - 1) / page_size).max(1);
         }
         let flat: Vec<MultiSearchItem> = pages_data
             .into_iter()
             .flat_map(|(_, p)| p.results.into_iter())
             .collect();
-        for item in flat.into_iter().skip(offset).take(TARGET_PAGE_SIZE as usize) {
+        for item in flat.into_iter().skip(offset).take(page_size as usize) {
             raw_results.push((item, None));
         }
     } else if has_filters || media_type == "movie" || media_type == "tv" {
@@ -1308,9 +1311,9 @@ pub async fn discover_search(
             } else {
                 "discover/movie"
             };
-            let start_idx = (page_num - 1) * TARGET_PAGE_SIZE;
+            let start_idx = (page_num - 1) * page_size;
             let start_tmdb_page = (start_idx / 20) + 1;
-            let end_tmdb_page = ((start_idx + TARGET_PAGE_SIZE - 1) / 20) + 1;
+            let end_tmdb_page = ((start_idx + page_size - 1) / 20) + 1;
             let offset = (start_idx % 20) as usize;
             let forced_mt = if media_type == "tv" { "tv" } else { "movie" };
 
@@ -1356,18 +1359,18 @@ pub async fn discover_search(
                 total_results = first.total_results.unwrap_or(first.results.len() as u32);
                 let max_tmdb_items = first.total_pages.unwrap_or(1).min(500) * 20;
                 let capped = total_results.min(max_tmdb_items);
-                total_pages = ((capped + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE).max(1);
+                total_pages = ((capped + page_size - 1) / page_size).max(1);
             }
             let flat: Vec<MultiSearchItem> = pages_data
                 .into_iter()
                 .flat_map(|(_, p)| p.results.into_iter())
                 .collect();
-            for item in flat.into_iter().skip(offset).take(TARGET_PAGE_SIZE as usize) {
+            for item in flat.into_iter().skip(offset).take(page_size as usize) {
                 raw_results.push((item, Some(forced_mt)));
             }
         } else {
             // "all" with filters: 24 movies + 24 tv shows per page
-            let half = TARGET_PAGE_SIZE / 2;
+            let half = page_size / 2;
             let start_idx = (page_num - 1) * half;
             let start_tp = (start_idx / 20) + 1;
             let end_tp = ((start_idx + half - 1) / 20) + 1;
@@ -1454,9 +1457,9 @@ pub async fn discover_search(
             }
         }
     } else {
-        let start_idx = (page_num - 1) * TARGET_PAGE_SIZE;
+        let start_idx = (page_num - 1) * page_size;
         let start_tmdb_page = (start_idx / 20) + 1;
-        let end_tmdb_page = ((start_idx + TARGET_PAGE_SIZE - 1) / 20) + 1;
+        let end_tmdb_page = ((start_idx + page_size - 1) / 20) + 1;
         let offset = (start_idx % 20) as usize;
 
         let mut join_set = tokio::task::JoinSet::new();
@@ -1487,19 +1490,19 @@ pub async fn discover_search(
             total_results = first.total_results.unwrap_or(first.results.len() as u32);
             let max_tmdb_items = first.total_pages.unwrap_or(1).min(500) * 20;
             let capped = total_results.min(max_tmdb_items);
-            total_pages = ((capped + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE).max(1);
+            total_pages = ((capped + page_size - 1) / page_size).max(1);
         }
         let flat: Vec<MultiSearchItem> = pages_data
             .into_iter()
             .flat_map(|(_, p)| p.results.into_iter())
             .collect();
-        for item in flat.into_iter().skip(offset).take(TARGET_PAGE_SIZE as usize) {
+        for item in flat.into_iter().skip(offset).take(page_size as usize) {
             raw_results.push((item, None));
         }
     }
 
     let mut out = Vec::new();
-    for (item, forced_mt) in raw_results.into_iter().take(TARGET_PAGE_SIZE as usize) {
+    for (item, forced_mt) in raw_results.into_iter().take(page_size as usize) {
         let mt = if let Some(fmt) = forced_mt {
             fmt
         } else {
@@ -1876,15 +1879,18 @@ pub async fn search_tmdb_people(
     api_key: &str,
     query: &str,
     page: Option<u32>,
+    limit: Option<u32>,
 ) -> Result<crate::models::TmdbPeopleResponse, String> {
     let trimmed = query.trim();
     let page_num = page.unwrap_or(1).max(1);
-    const TARGET_PAGE_SIZE: u32 = 48;
+    // A small limit (command search shows ≤ 8 people) means one TMDB page
+    // instead of the default three.
+    let page_size: u32 = limit.unwrap_or(48).clamp(1, 48);
     let client = http_client()?;
 
-    let start_idx = (page_num - 1) * TARGET_PAGE_SIZE;
+    let start_idx = (page_num - 1) * page_size;
     let start_tp = (start_idx / 20) + 1;
-    let end_tp = ((start_idx + TARGET_PAGE_SIZE - 1) / 20) + 1;
+    let end_tp = ((start_idx + page_size - 1) / 20) + 1;
     let offset = (start_idx % 20) as usize;
 
     let mut join_set = tokio::task::JoinSet::new();
@@ -1922,14 +1928,14 @@ pub async fn search_tmdb_people(
         total_results = first.total_results.unwrap_or(first.results.len() as u32);
         let max_tmdb_items = first.total_pages.unwrap_or(1).min(500) * 20;
         let capped = total_results.min(max_tmdb_items);
-        total_pages = ((capped + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE).max(1);
+        total_pages = ((capped + page_size - 1) / page_size).max(1);
     }
 
     let items = pages_data
         .into_iter()
         .flat_map(|(_, p)| p.results.into_iter())
         .skip(offset)
-        .take(TARGET_PAGE_SIZE as usize)
+        .take(page_size as usize)
         .map(|p| crate::models::TmdbPersonSearchItem {
             tmdb_id: p.id,
             name: p.name,

@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { CreateListDialog } from "@/components/CreateListDialog";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { api, localImageUrl } from "@/lib/api";
+import { rankByQuery } from "@/lib/fuzzy";
 import type { CustomListSummary, ListMode, ListType } from "@/types";
 import { cn } from "@/lib/utils";
 
@@ -61,17 +62,17 @@ export function ListsView({
   });
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return lists.filter((l) => {
+    const base = lists.filter((l) => {
       if (filter === "media" && l.list_type !== "media") return false;
       if (filter === "person" && l.list_type !== "person") return false;
       if (filter === "ranked" && l.list_mode !== "ranked") return false;
-      if (!q) return true;
-      return (
-        l.name.toLowerCase().includes(q) ||
-        (l.description ?? "").toLowerCase().includes(q)
-      );
+      return true;
     });
+    if (!search.trim()) return base;
+    return rankByQuery(base, search, (l) => ({
+      title: l.name,
+      notes: l.description ? [l.description] : [],
+    })).map((r) => r.item);
   }, [lists, search, filter]);
 
   const handleCreate = async (params: {

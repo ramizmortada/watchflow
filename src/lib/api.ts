@@ -552,6 +552,8 @@ export const api = {
       sortBy?: string;
       language?: string;
       country?: string;
+      /** Page size; omit for the default (36). */
+      limit?: number;
     },
   ) =>
     invoke<DiscoverResponse>("discover_media", {
@@ -563,11 +565,13 @@ export const api = {
       sortBy: options?.sortBy ?? null,
       language: options?.language ?? null,
       country: options?.country ?? null,
+      limit: options?.limit ?? null,
     }),
-  searchTmdbPeople: (query: string, page?: number) =>
+  searchTmdbPeople: (query: string, page?: number, limit?: number) =>
     invoke<TmdbPeopleResponse>("search_tmdb_people", {
       query,
       page: page ?? null,
+      limit: limit ?? null,
     }),
   listWantToDownload: () =>
     invoke<WantToDownloadItem[]>("list_want_to_download"),

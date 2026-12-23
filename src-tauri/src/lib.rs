@@ -2776,6 +2776,7 @@ async fn discover_media(
     sort_by: Option<String>,
     language: Option<String>,
     country: Option<String>,
+    limit: Option<u32>,
 ) -> Result<DiscoverResponse, String> {
     let settings = state.db.get_settings()?;
     if metadata::service::is_tmdb_byok_active(&settings) {
@@ -2790,6 +2791,7 @@ async fn discover_media(
             sort_by.as_deref(),
             language.as_deref(),
             country.as_deref(),
+            limit,
         )
         .await;
     }
@@ -2815,6 +2817,7 @@ async fn search_tmdb_people(
     state: State<'_, AppState>,
     query: String,
     page: Option<u32>,
+    limit: Option<u32>,
 ) -> Result<TmdbPeopleResponse, String> {
     let settings = state.db.get_settings()?;
     if !metadata::service::is_tmdb_byok_active(&settings) {
@@ -2825,7 +2828,7 @@ async fn search_tmdb_people(
             total_results: 0,
         });
     }
-    tmdb::search_tmdb_people(settings.effective_tmdb_api_key(), &query, page).await
+    tmdb::search_tmdb_people(settings.effective_tmdb_api_key(), &query, page, limit).await
 }
 
 #[tauri::command]

@@ -86,6 +86,8 @@ import {
 } from "@/lib/mediaStatus";
 import { PlannedPriorityIcon, TierFilterSelect, TierIcon } from "@/components/ui/tier-badge";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
+import { scoreFields } from "@/lib/fuzzy";
+import { mediaFuzzyFields } from "@/lib/search";
 import {
   GITHUB_RELEASES_URL,
   getGitHubDownloadStats,
@@ -999,6 +1001,17 @@ export function App() {
   const searchableItems = useMemo(() => {
     if (incompleteTorrentPrefixes.length === 0) return allItems;
     return allItems.filter((item) => {
+      // A title with its own tracking/watched state is a real library entry,
+      // even if its torrent is still under 100% (e.g. seeding a partial
+      // selection). Only hide untracked rows that come from an incomplete
+      // torrent's files.
+      const hasTracking =
+        (item.track_status != null && item.track_status !== "none") ||
+        item.watch_status !== "untracked" ||
+        Boolean(item.is_favorite) ||
+        Boolean(item.want_to_watch) ||
+        item.tier != null;
+      if (hasTracking) return true;
       const p = item.primary_file_path?.toLowerCase().replace(/[\\/]+$/, "");
       if (!p) return true;
       return !incompleteTorrentPrefixes.some(
@@ -1038,8 +1051,19 @@ export function App() {
     setOnboardingOpen(true);
   }, [activeProfile, isLoading, foldersLoaded, folders.length, allItems.length]);
 
+  // Fuzzy relevance scores for the active search, computed once and shared by
+  // the list filter, the facet pool and the relevance sort.
+  const searchScoreById = useMemo(() => {
+    const searchQuery = activeQuery.search?.trim() ?? "";
+    if (!searchQuery) return null;
+    const scores = new Map<number, number>();
+    for (const item of allItems) {
+      scores.set(item.id, scoreFields(searchQuery, mediaFuzzyFields(item)));
+    }
+    return scores;
+  }, [allItems, activeQuery.search]);
+
   const filteredItems = useMemo(() => {
-    const searchLc = activeQuery.search?.trim().toLowerCase();
     // Priority views (Up Next / High / Someday) include completed titles queued
     // for a revisit, matching the sidebar priority counts.
     const includeRevisitInPlanned = Boolean(
@@ -1104,16 +1128,12 @@ export function App() {
       ) {
         return false;
       }
-      if (searchLc) {
-        const inTitle = item.title.toLowerCase().includes(searchLc);
-        const inOrig = item.original_title?.toLowerCase().includes(searchLc) ?? false;
-        const inDir = item.director?.toLowerCase().includes(searchLc) ?? false;
-        const inCast = item.cast_members.some((c) => c.toLowerCase().includes(searchLc));
-        if (!inTitle && !inOrig && !inDir && !inCast) return false;
+      if (searchScoreById && (searchScoreById.get(item.id) ?? 0) <= 0) {
+        return false;
       }
       return true;
     });
-  }, [allItems, activeQuery]);
+  }, [allItems, activeQuery, searchScoreById]);
 
   const presenceFilteredItems = useMemo(() => {
     if (libraryPresence === "downloads") {
@@ -1129,10 +1149,16 @@ export function App() {
     return filteredItems;
   }, [filteredItems, libraryPresence, qbtTorrents, wishlistKeySet]);
 
-  const sortedItems = useMemo(
-    () => sortMediaItems(presenceFilteredItems, sortField, sortDir),
-    [presenceFilteredItems, sortField, sortDir],
-  );
+  const sortedItems = useMemo(() => {
+    // The user's chosen sort always builds the base order; an active search
+    // then ranks by relevance with that order as the stable tie-breaker.
+    const base = sortMediaItems(presenceFilteredItems, sortField, sortDir);
+    if (!searchScoreById) return base;
+    return base
+      .map((item) => ({ item, score: searchScoreById.get(item.id) ?? 0 }))
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.item);
+  }, [presenceFilteredItems, sortField, sortDir, searchScoreById]);
 
   const [page, setPage] = useState(1);
   const pageSize = 36;
@@ -1150,7 +1176,6 @@ export function App() {
 
   // Faceted filter options: only show values available in the current view & active filters
   const filterOptions = useMemo(() => {
-    const searchLc = search.trim().toLowerCase();
     const basePool = allItems.filter((item) => {
       if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
         return false;
@@ -1201,16 +1226,8 @@ export function App() {
       ) {
         return false;
       }
-      if (searchLc) {
-        const inTitle = item.title.toLowerCase().includes(searchLc);
-        const inDir = item.director?.toLowerCase().includes(searchLc) ?? false;
-        const inCast = item.cast_members.some((c) =>
-          c.toLowerCase().includes(searchLc),
-        );
-        const inGenre = item.genres.some((g) =>
-          g.toLowerCase().includes(searchLc),
-        );
-        if (!inTitle && !inDir && !inCast && !inGenre) return false;
+      if (searchScoreById && (searchScoreById.get(item.id) ?? 0) <= 0) {
+        return false;
       }
       return true;
     });
@@ -1262,7 +1279,7 @@ export function App() {
         .sort((a, b) => a.name.localeCompare(b.name)),
       years: Array.from(yearSet).sort((a, b) => b - a),
     };
-  }, [allItems, libraryMediaTypeFilter, activeQuery, mood, search, genres, year, languageFilter, countryFilter]);
+  }, [allItems, libraryMediaTypeFilter, activeQuery, mood, searchScoreById, genres, year, languageFilter, countryFilter]);
 
   // Listen for external magnet: links or .torrent files (cold start & warm launch)
   useEffect(() => {
@@ -2179,10 +2196,23 @@ export function App() {
 
   function openDiscoverDetail(target: DiscoverDetailTarget) {
     setTargetLogId(null);
+    const resolvedLibraryId =
+      target.inLibraryId ??
+      allItems.find(
+        (i) =>
+          i.media_type === target.mediaType &&
+          ((target.tmdbId > 0 && i.tmdb_id === target.tmdbId) ||
+            (Boolean(target.imdbId) &&
+              i.imdb_id?.toLowerCase() === target.imdbId?.toLowerCase())),
+      )?.id ??
+      null;
     pushNav({
       tab,
       selectedId: null,
-      discoverDetailTarget: target,
+      discoverDetailTarget:
+        resolvedLibraryId !== null && target.inLibraryId == null
+          ? { ...target, inLibraryId: resolvedLibraryId }
+          : target,
       directorTarget: null,
     });
     requestAnimationFrame(() => {

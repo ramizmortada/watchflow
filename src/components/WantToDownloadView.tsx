@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "../lib/api";
+import { rankByQuery } from "../lib/fuzzy";
 import type {
   AppSettings,
   DiscoverDetailTarget,
@@ -117,9 +118,8 @@ export function WantToDownloadView({
   };
 
   const filteredItems = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
     const effectiveType = mediaType !== "all" ? mediaType : typeFilter;
-    return items.filter((item) => {
+    const base = items.filter((item) => {
       if (effectiveType !== "all" && item.media_type !== effectiveType) return false;
       if (availabilityFilter === "available" && !item.is_available) return false;
       if (availabilityFilter === "waiting" && item.is_available) return false;
@@ -136,9 +136,12 @@ export function WantToDownloadView({
         if (qualityFilter === "1080p" && !label.includes("1080")) return false;
         if (qualityFilter === "720p" && !label.includes("720")) return false;
       }
-      if (q && !item.title.toLowerCase().includes(q)) return false;
       return true;
     });
+    if (!searchText.trim()) return base;
+    return rankByQuery(base, searchText, (item) => ({ title: item.title })).map(
+      (r) => r.item,
+    );
   }, [items, mediaType, typeFilter, availabilityFilter, qualityFilter, searchText]);
 
   const availableCount = useMemo(

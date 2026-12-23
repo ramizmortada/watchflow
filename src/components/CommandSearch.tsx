@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Command } from "cmdk";
 import {
   Bookmark,
@@ -30,6 +30,23 @@ import { Select } from "@/components/ui/select";
 import { PlannedPriorityIcon, TierIcon } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
+import { rankByQuery, rerankByQuery } from "@/lib/fuzzy";
+import {
+  fetchDiscoverSearch,
+  fetchPeopleSearch,
+} from "@/lib/searchRecovery";
+import { SearchCorrectionNote } from "@/components/SearchCorrectionNote";
+import {
+  COMMAND_MEDIA_LIMIT,
+  COMMAND_PEOPLE_LIMIT,
+  TMDB_PEOPLE_ALL_MIN_LENGTH,
+  TMDB_SEARCH_MIN_LENGTH,
+  TMDB_SEARCH_QUERY_OPTIONS,
+  discoverMediaQueryKey,
+  mediaFuzzyFields,
+  normalizeSearchText,
+  tmdbPeopleQueryKey,
+} from "@/lib/search";
 import type {
   DiscoverDetailTarget,
   DiscoverItem,
@@ -315,10 +332,13 @@ export function CommandSearch({
     }
   }, [activeTab]);
   const [query, setQuery] = useState("");
-  const [tmdbItems, setTmdbItems] = useState<DiscoverItem[]>([]);
-  const [tmdbPeople, setTmdbPeople] = useState<TmdbPersonSearchItem[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  // Set when the user clicks "Search ... instead" on a corrected remote
+  // section: that section then shows TMDB's raw result for the original text.
+  const [bypassCorrection, setBypassCorrection] = useState<{
+    query: string;
+    scope: "media" | "people";
+  } | null>(null);
   const [composerTarget, setComposerTarget] = useState<EntryComposerTarget | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [recentSearches, setRecentSearches] = useState<RecentSearch[]>(loadRecentSearches);
@@ -397,25 +417,14 @@ export function CommandSearch({
     return map;
   }, [items]);
 
-  const filteredLibraryItems = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return items.slice(0, 40);
-    const out: MediaItem[] = [];
-    for (const item of items) {
-      const hay = `${item.title} ${item.director ?? ""} ${item.year ?? ""}`.toLowerCase();
-      if (hay.includes(q)) {
-        out.push(item);
-        if (out.length >= 40) break;
-      }
-    }
-    return out;
-  }, [items, query]);
+  const filteredLibraryItems = useMemo(
+    () => rankByQuery(items, query, mediaFuzzyFields).slice(0, 40).map((r) => r.item),
+    [items, query],
+  );
 
   useEffect(() => {
     if (!open) {
       setQuery("");
-      setTmdbItems([]);
-      setTmdbPeople([]);
     }
   }, [open]);
 
@@ -425,55 +434,149 @@ export function CommandSearch({
     }
   }, [activeTab, query]);
 
+  // Remote TMDB search goes through TanStack Query under shared, normalized
+  // keys (docs/fuzzy-search-plan.md §6): cached results are reused across
+  // palette reopen / tab switches, identical requests are deduped, and
+  // trailing-space or case-only edits reuse the same cache entry. A trailing
+  // 260 ms debounce sits in front of the remote queries; local ranking below
+  // stays instant per keystroke.
+  const trimmedQuery = useMemo(() => query.trim(), [query]);
+  const normalizedQuery = useMemo(() => normalizeSearchText(query), [query]);
+  const [debouncedNormalizedQuery, setDebouncedNormalizedQuery] = useState("");
   useEffect(() => {
-    if (!open) return;
-    const trimmed = query.trim();
-    if (activeTab === "library" || !trimmed) {
-      setTmdbItems([]);
-      setTmdbPeople([]);
-      setIsSearching(false);
+    if (!open) {
+      setDebouncedNormalizedQuery("");
       return;
     }
+    const timer = window.setTimeout(
+      () => setDebouncedNormalizedQuery(normalizedQuery),
+      260,
+    );
+    return () => window.clearTimeout(timer);
+  }, [normalizedQuery, open]);
 
-    let cancelled = false;
-    setIsSearching(true);
-    // Clear the previous results so the loading state shows instead of stale
-    // rows for an older query.
-    setTmdbItems([]);
-    setTmdbPeople([]);
-    const timer = setTimeout(async () => {
-      try {
-        if (activeTab === "person") {
-          const res = await api.searchTmdbPeople(trimmed, 1);
-          if (!cancelled) setTmdbPeople(res.items);
-        } else if (activeTab === "all") {
-          const [mediaRes, peopleRes] = await Promise.allSettled([
-            api.discoverMedia(trimmed, "all", { page: 1 }),
-            api.searchTmdbPeople(trimmed, 1),
-          ]);
-          if (!cancelled) {
-            setTmdbItems(mediaRes.status === "fulfilled" ? mediaRes.value.items : []);
-            setTmdbPeople(peopleRes.status === "fulfilled" ? peopleRes.value.items : []);
-          }
-        } else {
-          const res = await api.discoverMedia(trimmed, activeTab, { page: 1 });
-          if (!cancelled) setTmdbItems(res.items);
-        }
-      } catch {
-        if (!cancelled) {
-          setTmdbItems([]);
-          setTmdbPeople([]);
-        }
-      } finally {
-        if (!cancelled) setIsSearching(false);
-      }
-    }, 260);
+  const debouncePending =
+    open && normalizedQuery !== debouncedNormalizedQuery;
+  const remoteQueryReady =
+    debouncedNormalizedQuery.length >= TMDB_SEARCH_MIN_LENGTH;
+  const mediaTypeParam: "all" | "movie" | "tv" | null =
+    activeTab === "all"
+      ? "all"
+      : activeTab === "movie" || activeTab === "tv"
+        ? activeTab
+        : null;
+  const mediaEnabled = open && remoteQueryReady && mediaTypeParam !== null;
+  const peopleEnabled =
+    open &&
+    remoteQueryReady &&
+    (activeTab === "person" ||
+      (activeTab === "all" &&
+        debouncedNormalizedQuery.length >= TMDB_PEOPLE_ALL_MIN_LENGTH));
 
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [open, activeTab, query]);
+  useEffect(() => {
+    setBypassCorrection(null);
+  }, [normalizedQuery, open]);
+
+  const mediaBypass =
+    bypassCorrection?.scope === "media" &&
+    bypassCorrection.query === debouncedNormalizedQuery;
+  const peopleBypass =
+    bypassCorrection?.scope === "people" &&
+    bypassCorrection.query === debouncedNormalizedQuery;
+
+  // Library titles/directors/cast already in memory seed typo correction.
+  const libraryVocabulary = useMemo(() => {
+    const out: string[] = [];
+    for (const item of items) {
+      out.push(item.title);
+      if (item.original_title) out.push(item.original_title);
+      if (item.director) out.push(item.director);
+      for (const name of item.cast_members ?? []) out.push(name);
+    }
+    return out;
+  }, [items]);
+
+  const mediaSearchQuery = useQuery({
+    queryKey: discoverMediaQueryKey(
+      debouncedNormalizedQuery,
+      mediaTypeParam ?? "all",
+      { page: 1, limit: COMMAND_MEDIA_LIMIT },
+      { bypassCorrection: mediaBypass },
+    ),
+    queryFn: () =>
+      fetchDiscoverSearch(
+        queryClient,
+        debouncedNormalizedQuery,
+        mediaTypeParam ?? "all",
+        { page: 1, limit: COMMAND_MEDIA_LIMIT },
+        () => libraryVocabulary,
+        { bypassCorrection: mediaBypass },
+      ),
+    enabled: mediaEnabled,
+    ...TMDB_SEARCH_QUERY_OPTIONS,
+  });
+
+  const peopleSearchQuery = useQuery({
+    queryKey: tmdbPeopleQueryKey(
+      debouncedNormalizedQuery,
+      1,
+      COMMAND_PEOPLE_LIMIT,
+      { bypassCorrection: peopleBypass },
+    ),
+    queryFn: () =>
+      fetchPeopleSearch(
+        queryClient,
+        debouncedNormalizedQuery,
+        1,
+        COMMAND_PEOPLE_LIMIT,
+        () => libraryVocabulary,
+        { bypassCorrection: peopleBypass },
+      ),
+    enabled: peopleEnabled,
+    ...TMDB_SEARCH_QUERY_OPTIONS,
+  });
+
+  const mediaCorrectedQuery =
+    mediaEnabled && !debouncePending
+      ? (mediaSearchQuery.data?.correctedQuery ?? null)
+      : null;
+  const peopleCorrectedQuery =
+    peopleEnabled && !debouncePending
+      ? (peopleSearchQuery.data?.correctedQuery ?? null)
+      : null;
+
+  // Rank TMDB rows by local relevance before they are sliced for display;
+  // non-matching rows stay at the end in TMDB's original order. Hide the
+  // previous query's rows while the debounce is still settling.
+  const tmdbItems =
+    mediaEnabled && !debouncePending
+      ? rerankByQuery(
+          mediaSearchQuery.data?.items ?? [],
+          mediaCorrectedQuery ?? debouncedNormalizedQuery,
+          (item) => ({
+            title: item.title,
+            director: item.director,
+            genres: item.genres,
+            year: item.year,
+          }),
+        )
+      : [];
+  const tmdbPeople =
+    peopleEnabled && !debouncePending
+      ? rerankByQuery(
+          peopleSearchQuery.data?.items ?? [],
+          peopleCorrectedQuery ?? debouncedNormalizedQuery,
+          (person) => ({ title: person.name }),
+        )
+      : [];
+  const isSearching =
+    debouncePending ||
+    (mediaEnabled && !debouncePending && mediaSearchQuery.isFetching) ||
+    (peopleEnabled && !debouncePending && peopleSearchQuery.isFetching);
+  const remoteQueryTooShort =
+    trimmedQuery.length > 0 &&
+    normalizedQuery.length < TMDB_SEARCH_MIN_LENGTH &&
+    activeTab !== "library";
 
   useEffect(() => {
     if (!open) return;
@@ -999,7 +1102,6 @@ export function CommandSearch({
 
   if (!open) return null;
 
-  const trimmedQuery = query.trim();
   const allLibraryItems = filteredLibraryItems.slice(0, ALL_LIBRARY_LIMIT);
   const allTmdbItems = tmdbItems.slice(0, ALL_TMDB_LIMIT);
   const allTmdbPeople = tmdbPeople.slice(0, ALL_PEOPLE_LIMIT);
@@ -1195,6 +1297,13 @@ export function CommandSearch({
                 tmdbItems.length === 0 &&
                 tmdbPeople.length === 0 ? (
                 renderLoadingRows("Searching your library, TMDB, and people...")
+              ) : remoteQueryTooShort &&
+                filteredLibraryItems.length === 0 &&
+                tmdbItems.length === 0 &&
+                tmdbPeople.length === 0 ? (
+                <div className="py-10 text-center text-sm text-[hsl(var(--muted-foreground))]">
+                  Keep typing to search TMDB...
+                </div>
               ) : !isSearching &&
                 filteredLibraryItems.length === 0 &&
                 tmdbItems.length === 0 &&
@@ -1217,6 +1326,20 @@ export function CommandSearch({
                       <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
                         Movies &amp; Shows
                       </div>
+                      {mediaCorrectedQuery && (
+                        <SearchCorrectionNote
+                          correctedQuery={mediaCorrectedQuery}
+                          originalQuery={trimmedQuery}
+                          onSearchOriginal={() => {
+                            setQuery(trimmedQuery);
+                            setBypassCorrection({
+                              query: debouncedNormalizedQuery,
+                              scope: "media",
+                            });
+                          }}
+                          className="px-3 pb-1.5"
+                        />
+                      )}
                       {allTmdbItems.map((item) => renderTmdbRow(item))}
                     </div>
                   )}
@@ -1231,6 +1354,20 @@ export function CommandSearch({
                       <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
                         People
                       </div>
+                      {peopleCorrectedQuery && (
+                        <SearchCorrectionNote
+                          correctedQuery={peopleCorrectedQuery}
+                          originalQuery={trimmedQuery}
+                          onSearchOriginal={() => {
+                            setQuery(trimmedQuery);
+                            setBypassCorrection({
+                              query: debouncedNormalizedQuery,
+                              scope: "people",
+                            });
+                          }}
+                          className="px-3 pb-1.5"
+                        />
+                      )}
                       {allTmdbPeople.map((person) => renderPersonRow(person))}
                     </div>
                   )}
@@ -1250,6 +1387,10 @@ export function CommandSearch({
             <>
               {!trimmedQuery ? (
                 renderEmptyQueryLibrary()
+              ) : remoteQueryTooShort ? (
+                <div className="py-10 text-center text-sm text-[hsl(var(--muted-foreground))]">
+                  Keep typing to search TMDB...
+                </div>
               ) : isSearching ? (
                 renderLoadingRows(
                   `Searching TMDB ${activeTab === "movie" ? "movies" : "shows"}...`,
@@ -1259,7 +1400,23 @@ export function CommandSearch({
                   No TMDB {activeTab === "movie" ? "movies" : "shows"} found for "{trimmedQuery}"
                 </div>
               ) : (
-                tmdbItems.map((item) => renderTmdbRow(item))
+                <>
+                  {mediaCorrectedQuery && (
+                    <SearchCorrectionNote
+                      correctedQuery={mediaCorrectedQuery}
+                      originalQuery={trimmedQuery}
+                      onSearchOriginal={() => {
+                        setQuery(trimmedQuery);
+                        setBypassCorrection({
+                          query: debouncedNormalizedQuery,
+                          scope: "media",
+                        });
+                      }}
+                      className="px-3 pb-2"
+                    />
+                  )}
+                  {tmdbItems.map((item) => renderTmdbRow(item))}
+                </>
               )}
             </>
           )}
@@ -1268,6 +1425,10 @@ export function CommandSearch({
             <>
               {!trimmedQuery ? (
                 renderEmptyQueryLibrary()
+              ) : remoteQueryTooShort ? (
+                <div className="py-10 text-center text-sm text-[hsl(var(--muted-foreground))]">
+                  Keep typing to search people...
+                </div>
               ) : isSearching ? (
                 renderLoadingRows("Searching people...")
               ) : tmdbPeople.length === 0 ? (
@@ -1275,7 +1436,23 @@ export function CommandSearch({
                   No people found for "{trimmedQuery}"
                 </div>
               ) : (
-                tmdbPeople.map((person) => renderPersonRow(person))
+                <>
+                  {peopleCorrectedQuery && (
+                    <SearchCorrectionNote
+                      correctedQuery={peopleCorrectedQuery}
+                      originalQuery={trimmedQuery}
+                      onSearchOriginal={() => {
+                        setQuery(trimmedQuery);
+                        setBypassCorrection({
+                          query: debouncedNormalizedQuery,
+                          scope: "people",
+                        });
+                      }}
+                      className="px-3 pb-2"
+                    />
+                  )}
+                  {tmdbPeople.map((person) => renderPersonRow(person))}
+                </>
               )}
             </>
           )}

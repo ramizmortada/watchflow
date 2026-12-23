@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { rankByQuery } from "@/lib/fuzzy";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
 import { MediaDetailSkeleton } from "@/components/ui/skeleton";
@@ -191,10 +192,6 @@ export function DirectorView({
 
       if (!matchesStatusFilter(i, trackStatusFilter)) return false;
 
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        if (!i.title.toLowerCase().includes(q)) return false;
-      }
       if (selectedGenres.length > 0 && !selectedGenres.every((g) => i.genres.includes(g))) {
         return false;
       }
@@ -209,7 +206,7 @@ export function DirectorView({
       return true;
     });
 
-    return [...list].sort((a, b) => {
+    const sorted = [...list].sort((a, b) => {
       switch (sortBy) {
         case "year_asc":
           return (a.year ?? 0) - (b.year ?? 0) || a.title.localeCompare(b.title);
@@ -228,6 +225,11 @@ export function DirectorView({
           return (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title);
       }
     });
+    if (!searchQuery.trim()) return sorted;
+    // Relevance first; the selected sort stays as the tie-break.
+    return rankByQuery(sorted, searchQuery, (i) => ({ title: i.title })).map(
+      (r) => r.item,
+    );
   }, [
     items,
     qbtTorrents,

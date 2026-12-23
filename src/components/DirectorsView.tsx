@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  TMDB_SEARCH_MIN_LENGTH,
+  TMDB_SEARCH_QUERY_OPTIONS,
+  normalizeSearchText,
+  tmdbPeopleQueryKey,
+} from "@/lib/search";
+import { fetchPeopleSearch } from "@/lib/searchRecovery";
+import { rankByQuery, rerankByQuery } from "@/lib/fuzzy";
 import {
   ArrowUpDown,
   Search,
@@ -32,6 +40,7 @@ export function DirectorsView({
   mediaType = "all",
   onOpenDirector,
 }: DirectorsViewProps) {
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<DirectorSort>("count_desc");
   const [page, setPage] = useState(1);
@@ -64,20 +73,17 @@ export function DirectorsView({
   }, [items, mediaType]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const base = q
-      ? directors.filter(
-          (d) =>
-            d.name.toLowerCase().includes(q) ||
-            d.items.some((i) => i.title.toLowerCase().includes(q)),
-        )
-      : directors;
-
-    return [...base].sort((a, b) => {
+    const base = [...directors].sort((a, b) => {
       if (sortBy === "name_asc") return a.name.localeCompare(b.name);
       if (sortBy === "name_desc") return b.name.localeCompare(a.name);
       return b.items.length - a.items.length || a.name.localeCompare(b.name);
     });
+    if (!search.trim()) return base;
+    // Relevance first; the selected sort stays as the tie-break.
+    return rankByQuery(base, search, (d) => ({
+      title: d.name,
+      altTitles: d.items.map((i) => i.title),
+    })).map((r) => r.item);
   }, [directors, search, sortBy]);
 
   useEffect(() => {
@@ -105,20 +111,20 @@ export function DirectorsView({
 
   const [debouncedSearch, setDebouncedSearch] = useState("");
   useEffect(() => {
-    const trimmed = search.trim();
-    if (trimmed.length < 2) {
+    const normalized = normalizeSearchText(search);
+    if (normalized.length < TMDB_SEARCH_MIN_LENGTH) {
       setDebouncedSearch("");
       return;
     }
-    const timer = setTimeout(() => setDebouncedSearch(trimmed), 300);
+    const timer = setTimeout(() => setDebouncedSearch(normalized), 300);
     return () => clearTimeout(timer);
   }, [search]);
 
   const { data: tmdbPeopleRes, isFetching: searchingPeople } = useQuery({
-    queryKey: ["tmdb-people-search", debouncedSearch],
-    queryFn: () => api.searchTmdbPeople(debouncedSearch, 1),
-    enabled: debouncedSearch.length >= 2,
-    staleTime: 10 * 60 * 1000,
+    queryKey: tmdbPeopleQueryKey(debouncedSearch, 1),
+    queryFn: () => fetchPeopleSearch(queryClient, debouncedSearch, 1),
+    enabled: debouncedSearch.length >= TMDB_SEARCH_MIN_LENGTH,
+    ...TMDB_SEARCH_QUERY_OPTIONS,
   });
   const tmdbPeople = tmdbPeopleRes?.items ?? [];
 
@@ -127,8 +133,11 @@ export function DirectorsView({
     [directors],
   );
   const externalPeople = useMemo(
-    () => tmdbPeople.filter((p) => !libraryDirectorNameSet.has(p.name.toLowerCase())),
-    [tmdbPeople, libraryDirectorNameSet],
+    () =>
+      rerankByQuery(tmdbPeople, debouncedSearch, (p) => ({ title: p.name })).filter(
+        (p) => !libraryDirectorNameSet.has(p.name.toLowerCase()),
+      ),
+    [tmdbPeople, debouncedSearch, libraryDirectorNameSet],
   );
 
   return (

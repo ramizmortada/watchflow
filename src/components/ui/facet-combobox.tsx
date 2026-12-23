@@ -2,6 +2,7 @@ import * as React from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { CountryFlag } from "@/components/ui/country-flag";
 import type { FacetOption } from "@/lib/tmdbFacets";
+import { rankByQuery } from "@/lib/fuzzy";
 import { cn } from "@/lib/utils";
 
 export interface FacetComboboxProps {
@@ -47,13 +48,11 @@ export function FacetCombobox({
   );
 
   const filteredOptions = React.useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return allOptions;
-    return allOptions.filter(
-      (o) =>
-        o.label.toLowerCase().includes(q) ||
-        o.value.toLowerCase().includes(q),
-    );
+    if (!query.trim()) return allOptions;
+    return rankByQuery(allOptions, query, (o) => ({
+      title: o.label,
+      altTitles: [o.value],
+    })).map((r) => r.item);
   }, [allOptions, query]);
 
   const selected =

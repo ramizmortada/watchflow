@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, localImageUrl } from "@/lib/api";
+import { rankByQuery } from "@/lib/fuzzy";
 import type {
   DiscoverItem,
   ListMediaInput,
@@ -19,6 +20,17 @@ import type {
   Tier,
 } from "@/types";
 import { cn, formatProfession } from "@/lib/utils";
+import {
+  TMDB_SEARCH_QUERY_OPTIONS,
+  discoverMediaQueryKey,
+  mediaFuzzyFields,
+  normalizeSearchText,
+  tmdbPeopleQueryKey,
+} from "@/lib/search";
+import {
+  fetchDiscoverSearch,
+  fetchPeopleSearch,
+} from "@/lib/searchRecovery";
 
 interface AddTitlesToListDialogProps {
   open: boolean;
@@ -60,7 +72,10 @@ export function AddTitlesToListDialog({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    const t = window.setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    const t = window.setTimeout(
+      () => setDebouncedSearch(normalizeSearchText(search)),
+      250,
+    );
     return () => window.clearTimeout(t);
   }, [search]);
 
@@ -74,26 +89,37 @@ export function AddTitlesToListDialog({
     }
   }, [open]);
 
-  const { data: libraryItems = [], isLoading: loadingLibrary } = useQuery({
-    queryKey: ["add-to-list-library", debouncedSearch],
-    queryFn: () =>
-      api.listMedia({
-        search: debouncedSearch || undefined,
-        sort_by: "added_desc",
-      }),
+  // The library tab loads the (shared, cached) library once and ranks it
+  // locally, so typing never hits the backend.
+  const { data: libraryAll = [], isLoading: loadingLibrary } = useQuery({
+    queryKey: ["media-list", "all-unfiltered"],
+    queryFn: () => api.listMedia({ sort_by: "added_desc" }),
     enabled: open && !isPersonList && source === "library",
+    staleTime: 2 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
   });
+
+  const libraryItems = useMemo(() => {
+    if (!search.trim()) return libraryAll;
+    return rankByQuery(libraryAll, search, mediaFuzzyFields).map((r) => r.item);
+  }, [libraryAll, search]);
 
   const { data: tmdbRes, isLoading: loadingTmdb } = useQuery({
-    queryKey: ["add-to-list-tmdb", debouncedSearch, tmdbType],
-    queryFn: () => api.discoverMedia(debouncedSearch, tmdbType, { page: 1 }),
+    queryKey: discoverMediaQueryKey(debouncedSearch, tmdbType, { page: 1 }),
+    queryFn: () =>
+      fetchDiscoverSearch(queryClient, debouncedSearch, tmdbType, { page: 1 }),
     enabled: open && !isPersonList && source === "tmdb",
+    ...TMDB_SEARCH_QUERY_OPTIONS,
   });
 
+  const peopleQuery = debouncedSearch || "popular";
   const { data: peopleRes, isLoading: loadingPeople } = useQuery({
-    queryKey: ["add-to-list-people", debouncedSearch],
-    queryFn: () => api.searchTmdbPeople(debouncedSearch || "popular", 1),
+    queryKey: tmdbPeopleQueryKey(peopleQuery, 1),
+    queryFn: () => fetchPeopleSearch(queryClient, peopleQuery, 1),
     enabled: open && isPersonList,
+    ...TMDB_SEARCH_QUERY_OPTIONS,
   });
 
   const toggleMedia = (key: string, input: ListMediaInput) => {
@@ -321,7 +347,9 @@ export function AddTitlesToListDialog({
                 </div>
               ) : libraryItems.length === 0 ? (
                 <p className="py-10 text-center text-xs text-[hsl(var(--muted-foreground))]">
-                  No library titles found.
+                  {libraryAll.length === 0
+                    ? "No library titles found."
+                    : "No library titles match your search."}
                 </p>
               ) : (
                 libraryItems.slice(0, 80).map((item: MediaItem) => {

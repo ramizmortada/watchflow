@@ -46,6 +46,7 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { rankByQuery, scoreFields } from "@/lib/fuzzy";
 import { openInPlayer } from "@/lib/playback";
 import { useStreamSession, withStreamTimeout } from "@/lib/useStreamSession";
 import type { DiscoverDetailTarget, MediaItem, TorrentItem, TmdbSearchCandidate } from "@/types";
@@ -107,6 +108,14 @@ function torrentTitleKey(t: TorrentItem): string | null {
   if (t.media_item_id != null) return `media:${t.media_item_id}`;
   if (t.is_media && t.tmdb_id != null) return `tmdb:${t.media_type}:${t.tmdb_id}`;
   return null;
+}
+
+/** Fields a torrent row is searched on: display title, with the raw name as fallback. */
+function torrentFuzzyFields(t: TorrentItem) {
+  return {
+    title: t.title || t.name,
+    altTitles: t.title && t.name && t.name !== t.title ? [t.name] : [],
+  };
 }
 
 function normalizeTableColumns(raw: unknown): TableSortCol[] {
@@ -1197,11 +1206,8 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
         return false;
       }
     }
-    if (searchText.trim()) {
-      const q = searchText.toLowerCase();
-      if (!t.title.toLowerCase().includes(q) && !t.name.toLowerCase().includes(q)) {
-        return false;
-      }
+    if (searchText.trim() && scoreFields(searchText, torrentFuzzyFields(t)) <= 0) {
+      return false;
     }
     return true;
   }
@@ -1266,7 +1272,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
     return 3;
   }
 
-  const sortedTorrents = [...filteredTorrents].sort((a, b) => {
+  const baseSortedTorrents = [...filteredTorrents].sort((a, b) => {
     if (viewMode === "table" && tableSort) {
       const mul = tableSort.dir === "asc" ? 1 : -1;
       switch (tableSort.col) {
@@ -1309,6 +1315,11 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
         return b.added_on - a.added_on;
     }
   });
+
+  // While searching, relevance wins and the chosen sort stays as the tie-break.
+  const sortedTorrents = searchText.trim()
+    ? rankByQuery(baseSortedTorrents, searchText, torrentFuzzyFields).map((r) => r.item)
+    : baseSortedTorrents;
 
   const [page, setPage] = useState(1);
   const pageSize = 36;

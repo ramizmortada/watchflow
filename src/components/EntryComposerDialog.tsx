@@ -16,6 +16,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { rankByQuery } from "@/lib/fuzzy";
 import { getMediaTypeLabel, getStatusLabel } from "@/lib/mediaStatus";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import type {
@@ -91,9 +92,11 @@ export function EntryComposerDialog({
 
   const searchResults = useMemo(() => {
     if (target) return [];
-    const q = titleSearch.trim().toLowerCase();
-    const list = q
-      ? allMedia.filter((m) => m.title.toLowerCase().includes(q))
+    const list = titleSearch.trim()
+      ? rankByQuery(allMedia, titleSearch, (m) => ({
+          title: m.title,
+          altTitles: m.original_title ? [m.original_title] : [],
+        })).map((r) => r.item)
       : allMedia;
     return list.slice(0, 8);
   }, [allMedia, target, titleSearch]);

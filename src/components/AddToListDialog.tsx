@@ -19,6 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { rankByQuery } from "@/lib/fuzzy";
 import type { ListMediaInput, ListMembershipInfo } from "@/types";
 import { cn } from "@/lib/utils";
 
@@ -72,9 +73,10 @@ export function AddToListDialog({
   });
 
   const filteredLists = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return lists;
-    return lists.filter((l) => l.name.toLowerCase().includes(q));
+    if (!searchQuery.trim()) return lists;
+    return rankByQuery(lists, searchQuery, (l) => ({ title: l.name })).map(
+      (r) => r.item,
+    );
   }, [lists, searchQuery]);
 
   const invalidateAll = async (listId: number) => {

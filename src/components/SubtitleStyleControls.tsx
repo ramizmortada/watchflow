@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Check, ChevronDown, Italic, RotateCcw, Search } from "lucide-react";
 import { api } from "@/lib/api";
+import { rankTextOptions } from "@/lib/fuzzy";
 import { cn } from "@/lib/utils";
 import {
   SUBTITLE_STYLE_DEFAULTS,
@@ -97,9 +98,8 @@ function FontPicker({ value, fonts, fontsLoading, fontsFailed, onChange }: FontP
 
   const trimmedQuery = query.trim();
   const filtered = useMemo(() => {
-    const q = trimmedQuery.toLowerCase();
-    if (!q) return fonts;
-    return fonts.filter((name) => name.toLowerCase().includes(q));
+    if (!trimmedQuery) return fonts;
+    return rankTextOptions(fonts, trimmedQuery, (name) => name);
   }, [fonts, trimmedQuery]);
   const exactMatch = filtered.some((name) => name.toLowerCase() === trimmedQuery.toLowerCase());
   const canUseCustom = trimmedQuery.length > 0 && !exactMatch;

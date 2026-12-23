@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpDown, Search, Settings, X } from "lucide-react";
 import { api } from "@/lib/api";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
@@ -23,6 +23,14 @@ import { PaginationBar } from "@/components/ui/pagination-bar";
 import { cn } from "@/lib/utils";
 import { TMDB_COUNTRY_OPTIONS, TMDB_LANGUAGE_OPTIONS } from "@/lib/tmdbFacets";
 import { matchesStatusFilter } from "@/lib/mediaStatus";
+import {
+  TMDB_SEARCH_QUERY_OPTIONS,
+  discoverMediaQueryKey,
+  normalizeSearchText,
+} from "@/lib/search";
+import { rerankByQuery } from "@/lib/fuzzy";
+import { fetchDiscoverSearch } from "@/lib/searchRecovery";
+import { SearchCorrectionNote } from "@/components/SearchCorrectionNote";
 
 interface DiscoverViewProps {
   mediaType: "all" | "movie" | "tv";
@@ -141,9 +149,15 @@ export function DiscoverView({
   const [selectedLanguage, setSelectedLanguage] = useState<string>(initialFilters.language);
   const [selectedCountry, setSelectedCountry] = useState<string>(initialFilters.country);
   const [page, setPage] = useState(1);
+  // Set when the user clicks "Search ... instead" on a corrected search: the
+  // next query for this text skips auto-correction and shows TMDB's raw result.
+  const [bypassCorrectionFor, setBypassCorrectionFor] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     setPage(1);
+    setBypassCorrectionFor(null);
   }, [submittedQuery, mediaType, selectedYear, selectedGenres, sortBy, selectedLanguage, selectedCountry]);
 
   useEffect(() => {
@@ -185,36 +199,57 @@ export function DiscoverView({
     });
   };
 
+  // Normalize once so case/whitespace-only differences hit the same cache
+  // entry and never trigger a new TMDB request.
+  const normalizedSubmittedQuery = normalizeSearchText(submittedQuery);
+  const discoverParams = {
+    page,
+    year: selectedYear !== "all" ? selectedYear : undefined,
+    genres: selectedGenres.length > 0 ? selectedGenres : undefined,
+    sortBy: !normalizedSubmittedQuery ? sortBy : undefined,
+    language:
+      !normalizedSubmittedQuery && selectedLanguage !== "all"
+        ? selectedLanguage
+        : undefined,
+    country:
+      !normalizedSubmittedQuery && selectedCountry !== "all"
+        ? selectedCountry
+        : undefined,
+  };
+
+  const bypassCorrection =
+    normalizedSubmittedQuery.length > 0 &&
+    bypassCorrectionFor === normalizedSubmittedQuery;
+
   const {
     data: discoverData,
     isLoading,
     error,
   } = useQuery({
-    queryKey: [
-      "discover-media",
-      submittedQuery,
+    queryKey: discoverMediaQueryKey(
+      normalizedSubmittedQuery,
       mediaType,
-      page,
-      selectedYear,
-      selectedGenres,
-      sortBy,
-      selectedLanguage,
-      selectedCountry,
-    ],
+      discoverParams,
+      { bypassCorrection },
+    ),
     queryFn: () =>
-      api.discoverMedia(submittedQuery, mediaType, {
-        page,
-        year: selectedYear !== "all" ? selectedYear : undefined,
-        genres: selectedGenres.length > 0 ? selectedGenres : undefined,
-        sortBy: !submittedQuery.trim() ? sortBy : undefined,
-        language: !submittedQuery.trim() && selectedLanguage !== "all" ? selectedLanguage : undefined,
-        country: !submittedQuery.trim() && selectedCountry !== "all" ? selectedCountry : undefined,
-      }),
+      fetchDiscoverSearch(
+        queryClient,
+        normalizedSubmittedQuery,
+        mediaType,
+        discoverParams,
+        undefined,
+        { bypassCorrection },
+      ),
+    ...TMDB_SEARCH_QUERY_OPTIONS,
     staleTime: 15 * 60 * 1000,
-    retry: false,
+    // Keep the previous page visible while a new one loads (no skeleton flash,
+    // no extra request triggered by layout changes).
+    placeholderData: keepPreviousData,
   });
 
   const items = discoverData?.items ?? [];
+  const correctedQuery = discoverData?.correctedQuery ?? null;
   const totalPages = Math.max(1, discoverData?.total_pages ?? 1);
   const totalResults = discoverData?.total_results ?? 0;
   const safePage = Math.min(page, totalPages);
@@ -276,6 +311,18 @@ export function DiscoverView({
     }
     return true;
   });
+
+  // When a search is active, rerank the returned page by local relevance
+  // (TMDB's order is the tie-break). Non-matching rows are kept at the end.
+  const rankingQuery = correctedQuery ?? normalizedSubmittedQuery;
+  const rankedItems = rankingQuery
+    ? rerankByQuery(filteredItems, rankingQuery, (item) => ({
+        title: item.title,
+        director: item.director,
+        genres: item.genres,
+        year: item.year,
+      }))
+    : filteredItems;
 
   const trimmedSubmittedQuery = submittedQuery.trim();
   const hasActiveFilters =
@@ -452,6 +499,19 @@ export function DiscoverView({
         </div>
       </div>
 
+      {correctedQuery && trimmedSubmittedQuery && rankedItems.length > 0 && (
+        <SearchCorrectionNote
+          correctedQuery={correctedQuery}
+          originalQuery={trimmedSubmittedQuery}
+          onSearchOriginal={() => {
+            // Re-run the user's text without auto-correction (the automatic
+            // retry was already used for this query).
+            onQueryChange(trimmedSubmittedQuery);
+            setBypassCorrectionFor(normalizedSubmittedQuery);
+          }}
+        />
+      )}
+
       {error ? (
         <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-8 text-center space-y-3">
           <p className="text-sm text-red-300">{String(error)}</p>
@@ -461,7 +521,7 @@ export function DiscoverView({
         </div>
       ) : isLoading ? (
         <MediaGridSkeleton count={18} />
-      ) : filteredItems.length === 0 ? (
+      ) : rankedItems.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-10 text-center space-y-3">
           {trimmedSubmittedQuery ? (
             <>
@@ -491,7 +551,7 @@ export function DiscoverView({
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-          {filteredItems.map((item, idx) => {
+          {rankedItems.map((item, idx) => {
             const key = `${item.media_type}-${item.imdb_id ?? item.tmdb_id}-${idx}`;
             return (
               <MediaCard
