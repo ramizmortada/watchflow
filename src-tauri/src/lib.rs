@@ -3695,12 +3695,38 @@ async fn download_subtitle(
     language: String,
     season: Option<i32>,
     episode: Option<i32>,
+    title: Option<String>,
 ) -> Result<String, String> {
-    let saved_path =
-        subtitles::download_subdl_subtitle(&download_url, &file_path, &language, season, episode)
-            .await?;
-    if let Some(mid) = media_id {
-        let _ = state.db.mark_file_has_subtitles(mid, &file_path);
+    let trimmed = file_path.trim();
+    // A stream without a local video file (HLS / untracked stream) has no
+    // folder to save next to: keep the subtitle in the app cache so the
+    // player can `sub-add` it for this session.
+    let has_local_file = !trimmed.is_empty() && !player::is_stream_url(trimmed);
+    let saved_path = if has_local_file {
+        subtitles::download_subdl_subtitle(&download_url, trimmed, &language, season, episode)
+            .await?
+    } else {
+        let dir = state.cache_dir.join("subtitles").join("streams");
+        // Prefer the library title; streams without a library item fall back
+        // to the player's title so subtitles of different shows do not share
+        // one cache filename.
+        let stream_title = media_id
+            .and_then(|mid| state.db.get_media_detail(mid).ok())
+            .map(|detail| detail.item.title)
+            .or_else(|| {
+                title
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+            })
+            .unwrap_or_default();
+        let stem = subtitles::stream_subtitle_stem(&stream_title, season, episode);
+        subtitles::download_subdl_subtitle_for_stream(
+            &download_url, &dir, &stem, &language, season, episode,
+        )
+        .await?
+    };
+    if let (Some(mid), true) = (media_id, has_local_file) {
+        let _ = state.db.mark_file_has_subtitles(mid, trimmed);
     }
     Ok(saved_path)
 }
@@ -4499,6 +4525,13 @@ async fn resolve_playable_subtitles(
                     tmdb_id = detail.item.tmdb_id;
                     media_type = Some(detail.item.media_type);
                 }
+            }
+            // Streams without a library item carry their TMDB context directly.
+            if tmdb_id.is_none() {
+                tmdb_id = m.tmdb_id;
+            }
+            if media_type.is_none() {
+                media_type = m.media_type.clone();
             }
         }
         if tmdb_id.is_none() || media_type.is_none() {

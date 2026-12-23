@@ -2849,7 +2849,7 @@ mod tests {
         assert_eq!(commands[6], json!(["set_property", "sub-pos", 100]));
         assert_eq!(commands[7], json!(["set_property", "sub-bold", false]));
         assert_eq!(commands[8], json!(["set_property", "sub-italic", false]));
-        assert_eq!(commands[9], json!(["set_property", "sub-ass-override", "scale"]));
+        assert_eq!(commands[9], json!(["set_property", "sub-ass-override", "force"]));
 
         settings.subtitle_font = "Cairo".into();
         settings.subtitle_font_size = 64;
@@ -2861,7 +2861,7 @@ mod tests {
         settings.subtitle_position = 85;
         settings.subtitle_bold = true;
         settings.subtitle_italic = true;
-        settings.subtitle_ass_override = "force".into();
+        settings.subtitle_ass_override = "scale".into();
         let commands = subtitle_style_commands(&settings);
         assert_eq!(commands[0], json!(["set_property", "sub-font", "Cairo"]));
         assert_eq!(commands[1], json!(["set_property", "sub-font-size", 64]));
@@ -2873,7 +2873,7 @@ mod tests {
         assert_eq!(commands[6], json!(["set_property", "sub-pos", 85]));
         assert_eq!(commands[7], json!(["set_property", "sub-bold", true]));
         assert_eq!(commands[8], json!(["set_property", "sub-italic", true]));
-        assert_eq!(commands[9], json!(["set_property", "sub-ass-override", "force"]));
+        assert_eq!(commands[9], json!(["set_property", "sub-ass-override", "scale"]));
     }
 
     #[test]
@@ -2901,7 +2901,7 @@ mod tests {
         assert_eq!(commands[4], json!(["set_property", "sub-border-color", "#FF000000"]));
         assert_eq!(commands[5], json!(["set_property", "sub-back-color", "#FF000000"]));
         assert_eq!(commands[6], json!(["set_property", "sub-pos", 100]));
-        assert_eq!(commands[9], json!(["set_property", "sub-ass-override", "scale"]));
+        assert_eq!(commands[9], json!(["set_property", "sub-ass-override", "force"]));
     }
 
     #[test]

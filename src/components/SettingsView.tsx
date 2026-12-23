@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
+import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -113,6 +114,26 @@ export function SettingsView({
     queryKey: ["settings"],
     queryFn: api.getSettings,
   });
+
+  // The built-in player also saves settings (subtitle style) from its own
+  // window. Refresh this page when that happens so the controls show the
+  // latest values and a later edit here cannot write an older style back.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    listen("settings-changed", () => {
+      if (!disposed) void queryClient.invalidateQueries({ queryKey: ["settings"] });
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [queryClient]);
 
   const { data: folders = [] } = useQuery({
     queryKey: ["folders"],
@@ -258,10 +279,10 @@ export function SettingsView({
         italic: Boolean(settings.subtitle_italic),
         assOverride:
           settings.subtitle_ass_override === "no" ||
-          settings.subtitle_ass_override === "force" ||
+          settings.subtitle_ass_override === "scale" ||
           settings.subtitle_ass_override === "strip"
             ? settings.subtitle_ass_override
-            : "scale",
+            : "force",
       };
       setSubtitleStyle(nextStyle);
       const nq =

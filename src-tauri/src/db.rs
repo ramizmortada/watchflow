@@ -2245,7 +2245,7 @@ impl Database {
             .map(|v| v.trim() == "true")
             .unwrap_or(false);
         let subtitle_ass_override =
-            read_setting("subtitle_ass_override")?.unwrap_or_else(|| "scale".to_string());
+            read_setting("subtitle_ass_override")?.unwrap_or_else(|| "force".to_string());
 
         // Built-in player shortcut overrides (D1); a missing/corrupt value means "all defaults".
         let player_shortcuts: std::collections::BTreeMap<String, String> = read_setting("player_shortcuts")?
@@ -8628,7 +8628,7 @@ mod tests {
             assert_eq!(defaults.subtitle_position, 100);
             assert!(!defaults.subtitle_bold);
             assert!(!defaults.subtitle_italic);
-            assert_eq!(defaults.subtitle_ass_override, "scale");
+            assert_eq!(defaults.subtitle_ass_override, "force");
 
             let mut settings = defaults.clone();
             settings.subtitle_font = "  Cairo  ".into();
@@ -8673,7 +8673,7 @@ mod tests {
             assert_eq!(clamped.subtitle_outline_size, 1.65);
             assert_eq!(clamped.subtitle_background_opacity, 100);
             assert_eq!(clamped.subtitle_position, 100);
-            assert_eq!(clamped.subtitle_ass_override, "scale");
+            assert_eq!(clamped.subtitle_ass_override, "force");
         }
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));

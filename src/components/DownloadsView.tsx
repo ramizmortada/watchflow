@@ -121,6 +121,17 @@ function normalizeTableColumns(raw: unknown): TableSortCol[] {
   return deduped;
 }
 
+/** Best-effort SxxEyy / NxNN parse from a torrent name (for episode subtitle search). */
+function seasonEpisodeFromName(name: string): { season?: number; episode?: number } {
+  const match = /\bs(\d{1,2})[\s._-]?e(\d{1,3})\b/i.exec(name)
+    ?? /\b(\d{1,2})x(\d{1,3})\b/i.exec(name);
+  if (!match) return {};
+  const season = Number(match[1]);
+  const episode = Number(match[2]);
+  if (!Number.isFinite(season) || !Number.isFinite(episode)) return {};
+  return { season, episode };
+}
+
 // Track torrents seen below 100% so we only auto-scan when an active download finishes
 const inProgressHashes = new Set<string>();
 const autoScannedCompletedHashes = new Set<string>();
@@ -494,7 +505,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
         url: streamSession.session.stream_url,
         filePath: streamStatus?.file_path ?? null,
       },
-      { title: streamSession.title },
+      { title: streamSession.title, ...(streamSession.playback ?? {}) },
     ).catch((e) => {
       const msg = e instanceof Error ? e.message : String(e);
       setStreamError(msg);
@@ -526,6 +537,14 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
       beginStream(session, {
         title: item.title || item.name,
         key: `qbt-${hash}`,
+        // Untracked for resume/completion (no mediaItemId) but carries the
+        // TMDB context so SubDL subtitle search works while streaming.
+        playback: {
+          title: item.title || item.name,
+          tmdbId: item.tmdb_id ?? null,
+          mediaType: item.media_type,
+          ...seasonEpisodeFromName(item.name),
+        },
         retry: () => {
           void handleStreamCard(item);
         },
@@ -3076,7 +3095,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
                       url: streamSession.session.stream_url,
                       filePath: streamStatus.file_path,
                     },
-                    { title: streamSession.title },
+                    { title: streamSession.title, ...(streamSession.playback ?? {}) },
                   ).catch((e) =>
                     setToast(e instanceof Error ? e.message : String(e)),
                   );

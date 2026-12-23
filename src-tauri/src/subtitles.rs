@@ -203,13 +203,11 @@ pub async fn search_subdl(
     Ok(out)
 }
 
-pub async fn download_subdl_subtitle(
+async fn fetch_subdl_archive(
     download_url: &str,
-    video_file_path: &str,
-    language: &str,
     season: Option<i32>,
     episode: Option<i32>,
-) -> Result<String, String> {
+) -> Result<(String, Vec<u8>), String> {
     let client = crate::shared_http_client();
 
     let resp = client
@@ -276,15 +274,80 @@ pub async fn download_subdl_subtitle(
         entry.read_to_end(&mut sub_bytes).map_err(|e| e.to_string())?;
     }
 
-    write_subtitle_next_to_video(video_file_path, language, &chosen_ext, &sub_bytes)
+    Ok((chosen_ext, sub_bytes))
+}
+
+pub async fn download_subdl_subtitle(
+    download_url: &str,
+    video_file_path: &str,
+    language: &str,
+    season: Option<i32>,
+    episode: Option<i32>,
+) -> Result<String, String> {
+    let (ext, bytes) = fetch_subdl_archive(download_url, season, episode).await?;
+    write_subtitle_next_to_video(video_file_path, language, &ext, &bytes)
+}
+
+/// Saves a SubDL subtitle for a stream that has no local video file into
+/// `dir` (the app cache) under `stem`; the returned path is passed to mpv's
+/// `sub-add` for the current session.
+pub async fn download_subdl_subtitle_for_stream(
+    download_url: &str,
+    dir: &Path,
+    stem: &str,
+    language: &str,
+    season: Option<i32>,
+    episode: Option<i32>,
+) -> Result<String, String> {
+    let (ext, bytes) = fetch_subdl_archive(download_url, season, episode).await?;
+    write_subtitle_to_dir(dir, stem, language, &ext, &bytes)
+}
+
+/// File-system-safe stem for a cached stream subtitle: the title (when known)
+/// plus `SxxEyy` for episodes; `"stream"` when there is nothing else.
+pub fn stream_subtitle_stem(title: &str, season: Option<i32>, episode: Option<i32>) -> String {
+    let cleaned: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let mut stem = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if stem.is_empty() {
+        stem = "stream".to_string();
+    }
+    if stem.chars().count() > 80 {
+        stem = stem.chars().take(80).collect();
+    }
+    match (season, episode) {
+        (Some(s), Some(e)) if s > 0 && e > 0 => format!("{} S{:02}E{:02}", stem, s, e),
+        _ => stem,
+    }
+}
+
+/// Strips an ASCII suffix (case-insensitive) from a path string.
+fn strip_suffix_ci<'a>(value: &'a str, suffix: &str) -> &'a str {
+    let bytes = value.as_bytes();
+    let suffix = suffix.as_bytes();
+    if bytes.len() >= suffix.len()
+        && bytes[bytes.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+    {
+        &value[..bytes.len() - suffix.len()]
+    } else {
+        value
+    }
 }
 
 fn clean_video_path_str(video_file_path: &str) -> &str {
-    if video_file_path.to_lowercase().ends_with(".!qb") && video_file_path.len() > 4 {
-        &video_file_path[..video_file_path.len() - 4]
-    } else {
-        video_file_path
-    }
+    // qBittorrent's `.!qB` and the direct downloader's `.part` are temporary
+    // suffixes: subtitles belong next to the final video file name so they
+    // are picked up automatically after the download finishes.
+    let cleaned = strip_suffix_ci(video_file_path, ".!qb");
+    strip_suffix_ci(cleaned, ".part")
 }
 
 fn is_video_file(path: &Path) -> bool {
@@ -366,11 +429,21 @@ fn write_subtitle_next_to_video(
         .and_then(|s| s.to_str())
         .ok_or_else(|| "Invalid video filename".to_string())?;
 
+    write_subtitle_to_dir(parent, stem, language, ext, bytes)
+}
+
+fn write_subtitle_to_dir(
+    dir: &Path,
+    stem: &str,
+    language: &str,
+    ext: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
     let code = lang_code(language);
     let out_name = format!("{}.{}.{}", stem, code, ext);
-    let out_path = parent.join(out_name);
+    let out_path = dir.join(out_name);
 
-    let _ = std::fs::create_dir_all(parent);
+    let _ = std::fs::create_dir_all(dir);
     std::fs::write(&out_path, bytes)
         .map_err(|e| format!("Failed to write subtitle file: {}", e))?;
 
@@ -711,5 +784,28 @@ mod tests {
             "generic file comes last: {ranked:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stream_part_paths_and_subtitle_stems_are_cleaned() {
+        assert_eq!(clean_video_path_str("D:\\Movies\\Film.mkv.part"), "D:\\Movies\\Film.mkv");
+        assert_eq!(clean_video_path_str("D:\\Movies\\Film.mkv.!qB"), "D:\\Movies\\Film.mkv");
+        assert_eq!(clean_video_path_str("D:\\Movies\\Film.mkv"), "D:\\Movies\\Film.mkv");
+        let resolved = resolve_video_file_path("D:\\Movies\\Film.mkv.part");
+        assert_eq!(
+            resolved.file_stem().and_then(|s| s.to_str()),
+            Some("Film"),
+            "subtitle saved next to the final video name"
+        );
+
+        assert_eq!(
+            stream_subtitle_stem("Dune: Part Two", None, None),
+            "Dune_ Part Two"
+        );
+        assert_eq!(
+            stream_subtitle_stem("Show", Some(1), Some(2)),
+            "Show S01E02"
+        );
+        assert_eq!(stream_subtitle_stem("", None, None), "stream");
     }
 }

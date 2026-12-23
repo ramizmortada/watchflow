@@ -22,6 +22,9 @@ export interface PlaybackMeta {
   fileId?: number | null;
   episodeTitle?: string | null;
   runtime?: number | null;
+  /** TMDB context for streams without a library item (subtitle search). */
+  tmdbId?: number | null;
+  mediaType?: string | null;
 }
 
 /** Minimal library context passed by quick-play buttons (card / table / list). */
@@ -93,15 +96,30 @@ function toPlaybackContext(
   meta: PlaybackMeta | undefined,
   source: PlaybackSource,
 ): PlaybackContext | null {
-  if (meta?.mediaItemId == null) return null;
+  const filePath = source.kind === "stream" ? (source.filePath ?? null) : null;
+  const tmdbId = meta?.tmdbId ?? null;
+  const mediaType = meta?.mediaType ?? null;
+  // Streams without a library item still carry a file path / TMDB context so
+  // the player can search and download subtitles while streaming; tracking
+  // stays gated on `mediaItemId`.
+  if (
+    meta?.mediaItemId == null &&
+    tmdbId == null &&
+    mediaType == null &&
+    !filePath
+  ) {
+    return null;
+  }
   return {
-    mediaItemId: meta.mediaItemId,
-    season: meta.season ?? 0,
-    episode: meta.episode ?? 0,
-    fileId: meta.fileId ?? null,
-    episodeTitle: meta.episodeTitle ?? null,
-    runtime: meta.runtime ?? null,
-    filePath: source.kind === "stream" ? (source.filePath ?? null) : null,
+    mediaItemId: meta?.mediaItemId ?? null,
+    season: meta?.season ?? 0,
+    episode: meta?.episode ?? 0,
+    fileId: meta?.fileId ?? null,
+    episodeTitle: meta?.episodeTitle ?? null,
+    runtime: meta?.runtime ?? null,
+    filePath,
+    tmdbId,
+    mediaType,
   };
 }
 
@@ -151,7 +169,10 @@ function samePlaybackContext(
     (a.mediaItemId ?? null) === (b.mediaItemId ?? null) &&
     (a.season ?? 0) === (b.season ?? 0) &&
     (a.episode ?? 0) === (b.episode ?? 0) &&
-    (a.fileId ?? null) === (b.fileId ?? null)
+    (a.fileId ?? null) === (b.fileId ?? null) &&
+    (a.tmdbId ?? null) === (b.tmdbId ?? null) &&
+    (a.mediaType ?? null) === (b.mediaType ?? null) &&
+    (a.filePath ?? null) === (b.filePath ?? null)
   );
 }
 

@@ -1004,7 +1004,7 @@ export function MediaDetailView({
     setStreamError(null);
     const ticket = nextStartTicket();
     setStartingStreamKey(key);
-    const playback = streamPlaybackMeta();
+    const playback = streamPlaybackMeta(opt);
     try {
       if (opt.direct_url) {
         const session = await withStreamTimeout(
@@ -1455,7 +1455,7 @@ export function MediaDetailView({
       beginStream(session, {
         title: torrent.title || torrent.name,
         key,
-        playback: streamPlaybackMeta(),
+        playback: streamPlaybackMeta(seasonEpisodeFromName(torrent.name)),
         retry: () => {
           void handleStreamActiveTorrent(torrent);
         },
@@ -2206,16 +2206,50 @@ export function MediaDetailView({
     };
   }
 
-  /** Movie streams are tracked by media item; TV streams stay untracked for now. */
-  function streamPlaybackMeta(): PlaybackMeta | undefined {
-    if (!item || item.media_type !== "movie") return undefined;
+  /** Best-effort SxxEyy / NxNN parse from a torrent name (for episode subtitle search). */
+  function seasonEpisodeFromName(name: string): { season?: number; episode?: number } {
+    const match = /\bs(\d{1,2})[\s._-]?e(\d{1,3})\b/i.exec(name)
+      ?? /\b(\d{1,2})x(\d{1,3})\b/i.exec(name);
+    if (!match) return {};
+    const season = Number(match[1]);
+    const episode = Number(match[2]);
+    if (!Number.isFinite(season) || !Number.isFinite(episode)) return {};
+    return { season, episode };
+  }
+
+  /**
+   * Context passed to the player for a stream: movie library streams stay
+   * tracked by media item; TV / discover streams stay untracked (no
+   * `mediaItemId`) but still carry TMDB context for SubDL subtitle search.
+   */
+  function streamPlaybackMeta(
+    opt?: { season?: number | null; episode?: number | null },
+  ): PlaybackMeta | undefined {
+    if (!item && !discoverTarget) return undefined;
+    const displayTitle = item?.title ?? title ?? null;
+    if (mediaType === "movie") {
+      return {
+        title: displayTitle,
+        mediaItemId: item?.id ?? null,
+        season: 0,
+        episode: 0,
+        fileId: null,
+        runtime: item?.runtime ?? runtime ?? null,
+        tmdbId: tmdbId ?? null,
+        mediaType: "movie",
+      };
+    }
+    const season = opt?.season ?? currentSeason;
+    const episode = opt?.episode ?? null;
     return {
-      title: item.title,
-      mediaItemId: item.id,
-      season: 0,
-      episode: 0,
+      title: displayTitle,
+      mediaItemId: null,
+      season,
+      episode,
       fileId: null,
-      runtime: item.runtime ?? runtime ?? null,
+      runtime: null,
+      tmdbId: tmdbId ?? null,
+      mediaType: "tv",
     };
   }
 

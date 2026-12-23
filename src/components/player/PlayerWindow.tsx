@@ -28,7 +28,6 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "@/lib/api";
 import type {
-  AppSettings,
   MediaDetail,
   SubtitleOption,
   TmdbTvEpisode,
@@ -371,8 +370,6 @@ export default function PlayerWindow() {
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle | null>(null);
   const subtitleStyleRef = useRef<SubtitleStyle | null>(null);
   subtitleStyleRef.current = subtitleStyle;
-  /** Latest full AppSettings with the style fields kept up to date. */
-  const subSettingsRef = useRef<AppSettings | null>(null);
   const [subLanguageSetting, setSubLanguageSetting] = useState("Arabic,English");
   /** Pending debounced save of a style change made in the player panel. */
   const styleSaveTimerRef = useRef<number | null>(null);
@@ -417,9 +414,9 @@ export default function PlayerWindow() {
   const appWindow = useMemo(() => getCurrentWindow(), []);
 
   /**
-   * Loads the global settings that carry the subtitle style. Skipped while a
-   * style change from this panel is still waiting to be saved, so an incoming
-   * "settings-changed" event cannot undo the user's newest adjustments.
+   * Loads the global settings that carry the subtitle style. The style is
+   * kept local while a change from this panel is still waiting to be saved,
+   * so an incoming "settings-changed" event cannot undo the newest adjustment.
    */
   const refreshSubtitleStyle = useCallback(async () => {
     try {
@@ -428,24 +425,26 @@ export default function PlayerWindow() {
       // they can always be refreshed from the latest settings (D1, E1).
       setShortcutOverrides(settings.player_shortcuts ?? {});
       setMouseKeymap(resolveMouseKeymap(settings.player_mouse_buttons));
-      if (styleSaveTimerRef.current !== null) {
-        // A style change from this panel is still waiting to be saved: keep
-        // its style fields, but carry the newer shortcut / mouse overrides
-        // along so the pending save does not write stale bindings back.
-        if (subSettingsRef.current) {
-          subSettingsRef.current = {
-            ...subSettingsRef.current,
-            player_shortcuts: settings.player_shortcuts ?? {},
-            player_mouse_buttons: settings.player_mouse_buttons ?? {},
-          };
-        }
-        return;
-      }
-      subSettingsRef.current = settings;
+      if (styleSaveTimerRef.current !== null) return;
       setSubLanguageSetting(settings.subtitle_language || "Arabic,English");
       setSubtitleStyle(subtitleStyleFromSettings(settings));
     } catch {
       // Keep whatever style we already have (the panel shows a loading note).
+    }
+  }, []);
+
+  /**
+   * Saves a style change made in the player. Reads the latest settings first
+   * and replaces only the style fields, so edits made in the Settings page
+   * (API keys, folders, shortcuts, ...) are never overwritten by a stale copy.
+   * The last change (from either window) therefore always wins.
+   */
+  const persistSubtitleStyle = useCallback(async (style: SubtitleStyle) => {
+    try {
+      const latest = await api.getSettings();
+      await api.saveSettings(applySubtitleStyleToSettings(latest, style));
+    } catch {
+      // Keep the local style applied; the next change retries the save.
     }
   }, []);
 
@@ -466,6 +465,15 @@ export default function PlayerWindow() {
   // streams, derived from the path otherwise) and it survives EOF / errors.
   const title =
     snap?.title?.trim() || (currentPath ? fileName(currentPath) : "Watchflow Player");
+  // The header shows the exact name of the video file being played (episode
+  // files of one show differ), while `title` stays the caller / library title
+  // used for screenshots, tracking and the title-page link. Streams with no
+  // local video file (HLS / proxy) keep the caller title as fallback.
+  const playedFilePath =
+    snap?.playback?.filePath?.trim() ||
+    (snap?.path && !isHttpUrl(snap.path) ? snap.path.trim() : "") ||
+    (currentPath && !isHttpUrl(currentPath) ? currentPath.trim() : "");
+  const headerTitle = playedFilePath ? fileName(playedFilePath) : title;
   const titleRef = useRef("");
   titleRef.current = title;
   // Round 5: in fullscreen the header / footer cannot be DOM over the native
@@ -754,11 +762,11 @@ export default function PlayerWindow() {
       if (styleSaveTimerRef.current !== null) {
         window.clearTimeout(styleSaveTimerRef.current);
         styleSaveTimerRef.current = null;
-        const latest = subSettingsRef.current;
-        if (latest) void api.saveSettings(latest).catch(() => {});
+        const latest = subtitleStyleRef.current;
+        if (latest) void persistSubtitleStyle(latest);
       }
     },
-    [],
+    [persistSubtitleStyle],
   );
 
   // Close any open panel when the stage it covers is needed again. The
@@ -1487,20 +1495,16 @@ export default function PlayerWindow() {
       for (const command of subtitleStyleCommands(nextStyle)) {
         void runCommandQuiet(command);
       }
-      const base = subSettingsRef.current;
-      if (!base) return;
-      const nextSettings = applySubtitleStyleToSettings(base, nextStyle);
-      subSettingsRef.current = nextSettings;
       if (styleSaveTimerRef.current !== null) {
         window.clearTimeout(styleSaveTimerRef.current);
       }
       styleSaveTimerRef.current = window.setTimeout(() => {
         styleSaveTimerRef.current = null;
-        const latest = subSettingsRef.current;
-        if (latest) void api.saveSettings(latest).catch(() => {});
+        const latest = subtitleStyleRef.current;
+        if (latest) void persistSubtitleStyle(latest);
       }, 350);
     },
-    [runCommandQuiet],
+    [persistSubtitleStyle, runCommandQuiet],
   );
 
   const handleStyleReset = useCallback(
@@ -1509,7 +1513,7 @@ export default function PlayerWindow() {
   );
 
   // ----- Subtitles: add / find (C3) -----------------------------------------
-  /** Local video file used for SubDL search + download (streams carry the torrent's file in playback.filePath). */
+  /** Local video file used for SubDL search + download (streams carry the torrent's / direct download's file in playback.filePath). */
   const playableSearchPath = useMemo(() => {
     const playbackFile = snap?.playback?.filePath ?? null;
     if (playbackFile) return playbackFile;
@@ -1517,7 +1521,17 @@ export default function PlayerWindow() {
     if (local && !isHttpUrl(local)) return local;
     return null;
   }, [snap?.playback?.filePath, snap?.path, currentPath]);
-  const searchDisabledReason = playableSearchPath
+  /** Search/download target: streams without a local file send "" and rely on TMDB context. */
+  const subtitleSearchFile = useMemo(
+    () => (playableSearchPath ? playableSearchPath.replace(/\.part$/i, "") : ""),
+    [playableSearchPath],
+  );
+  const subtitlePlayback = snap?.playback ?? null;
+  const subtitleSearchEnabled =
+    !!playableSearchPath ||
+    subtitlePlayback?.mediaItemId != null ||
+    subtitlePlayback?.tmdbId != null;
+  const searchDisabledReason = subtitleSearchEnabled
     ? null
     : "Subtitle search is not available for this stream.";
 
@@ -1574,36 +1588,43 @@ export default function PlayerWindow() {
 
   const handleSearchSubtitles = useCallback(
     async (forceRefresh: boolean): Promise<SubtitleOption[]> => {
-      if (!playableSearchPath) throw new Error("Subtitle search is not available for this stream.");
       const playback = snapRef.current?.playback ?? null;
+      if (!subtitleSearchFile && playback?.mediaItemId == null && playback?.tmdbId == null) {
+        throw new Error("Subtitle search is not available for this stream.");
+      }
       return api.searchSubtitles({
         mediaId: playback?.mediaItemId ?? null,
-        filePath: playableSearchPath,
+        tmdbId: playback?.tmdbId ?? null,
+        mediaType: playback?.mediaType ?? null,
+        filePath: subtitleSearchFile,
         season: playback?.season || null,
         episode: playback?.episode || null,
         forceRefresh,
       });
     },
-    [playableSearchPath],
+    [subtitleSearchFile],
   );
 
   const handleDownloadSubtitle = useCallback(
     async (option: SubtitleOption): Promise<void> => {
-      if (!playableSearchPath) throw new Error("Subtitle search is not available for this stream.");
       const playback = snapRef.current?.playback ?? null;
+      if (!subtitleSearchFile && playback?.mediaItemId == null && playback?.tmdbId == null) {
+        throw new Error("Subtitle search is not available for this stream.");
+      }
       const saved = await api.downloadSubtitle({
         mediaId: playback?.mediaItemId ?? null,
-        filePath: playableSearchPath,
+        filePath: subtitleSearchFile,
         downloadUrl: option.download_url,
         language: option.language,
         season: playback?.season || null,
         episode: playback?.episode || null,
+        title: snapRef.current?.title ?? null,
       });
       const added = await addSubtitleFile(saved, true);
       showNotice(added ? `Subtitles: ${fileName(saved)}` : "Could not add the subtitle file");
       void emit("player://library-changed").catch(() => {});
     },
-    [addSubtitleFile, playableSearchPath, showNotice],
+    [addSubtitleFile, subtitleSearchFile, showNotice],
   );
 
   // ----- File drops (C3) ------------------------------------------------------
@@ -2273,6 +2294,8 @@ export default function PlayerWindow() {
         episodeTitle: target.episodeTitle ?? target.name,
         runtime: target.runtime,
         filePath: null,
+        tmdbId: ctx.tmdbId ?? null,
+        mediaType: ctx.mediaType ?? null,
       };
       if (osdText) showOsd(osdText);
       void trackerRef.current?.flush();
@@ -2667,10 +2690,10 @@ export default function PlayerWindow() {
   useEffect(() => {
     if (!fullscreenOverlay) return;
     void emit("player://chrome-header", {
-      title,
+      title: headerTitle,
       canOpenTitle: titleMediaItemId != null,
     }).catch(() => {});
-  }, [fullscreenOverlay, title, titleMediaItemId, chromeReadyTick]);
+  }, [fullscreenOverlay, headerTitle, titleMediaItemId, chromeReadyTick]);
 
   useEffect(() => {
     if (!fullscreenOverlay || !chromeFooterState) return;
@@ -2988,14 +3011,14 @@ export default function PlayerWindow() {
                   title="Open title page"
                   className="min-w-0 cursor-pointer truncate rounded text-left text-[13px] font-medium tracking-tight text-zinc-200 transition-colors hover:text-white hover:underline hover:underline-offset-2 focus-visible:outline-none"
                 >
-                  {title}
+                  {headerTitle}
                 </button>
               ) : (
                 <span
                   data-tauri-drag-region
                   className="truncate text-[13px] font-medium tracking-tight text-zinc-200"
                 >
-                  {title}
+                  {headerTitle}
                 </span>
               )}
             </div>
@@ -3120,7 +3143,7 @@ export default function PlayerWindow() {
               data-tauri-drag-region
               className="min-w-0 flex-1 truncate text-[11px] font-medium text-zinc-300"
             >
-              {title}
+              {headerTitle}
             </span>
           )}
           <button

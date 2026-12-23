@@ -40,7 +40,7 @@ export const SUBTITLE_STYLE_DEFAULTS: SubtitleStyle = {
   position: 100,
   bold: false,
   italic: false,
-  assOverride: "scale",
+  assOverride: "force",
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -57,7 +57,7 @@ function hexOr(value: string | undefined, fallback: string): string {
 }
 
 function normalizeAssOverride(value: string | undefined): SubtitleAssOverride {
-  return value === "no" || value === "force" || value === "strip" ? value : "scale";
+  return value === "no" || value === "scale" || value === "strip" ? value : "force";
 }
 
 export function subtitleStyleFromSettings(settings: AppSettings): SubtitleStyle {

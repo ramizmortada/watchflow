@@ -247,9 +247,9 @@ impl AppSettings {
         self.subtitle_position = self.subtitle_position.min(100);
         self.subtitle_ass_override = match self.subtitle_ass_override.trim().to_ascii_lowercase().as_str() {
             "no" => "no".to_string(),
-            "force" => "force".to_string(),
+            "scale" => "scale".to_string(),
             "strip" => "strip".to_string(),
-            _ => "scale".to_string(),
+            _ => "force".to_string(),
         };
     }
 
@@ -414,8 +414,10 @@ fn default_subtitle_position() -> u32 {
     100
 }
 
+/// Apply the Settings subtitle style to ASS/SSA tracks too (positions kept),
+/// so embedded and external ASS subtitles look like SRT ones out of the box.
 fn default_subtitle_ass_override() -> String {
-    "scale".to_string()
+    "force".to_string()
 }
 
 /// Normalises a `#rgb` / `#rrggbb` colour to lowercase `#rrggbb`; anything
@@ -704,6 +706,10 @@ pub struct PlaybackMeta {
     /// Local video file behind the playable when it differs from the loaded
     /// source (torrent streams): used for subtitle lookup and downloads.
     pub file_path: Option<String>,
+    /// TMDB id / media type for streams without a library item (torrent /
+    /// direct / discover streams): lets SubDL search run while streaming.
+    pub tmdb_id: Option<i64>,
+    pub media_type: Option<String>,
 }
 
 /// One video screenshot taken in the built-in player (D6). `media_item_id`

@@ -581,8 +581,8 @@ export function SubtitleStyleControls({
           }
           className={compact ? "w-full" : "w-56"}
         >
-          <option value="scale">Scale (default)</option>
-          <option value="force">Force</option>
+          <option value="force">Force (default)</option>
+          <option value="scale">Scale</option>
           <option value="strip">Strip</option>
           <option value="no">None</option>
         </Select>

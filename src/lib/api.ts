@@ -670,6 +670,8 @@ export const api = {
     language: string;
     season?: number | null;
     episode?: number | null;
+    /** Fallback title for cached stream subtitles when there is no library item. */
+    title?: string | null;
   }) =>
     invoke<string>("download_subtitle", {
       mediaId: params.mediaId ?? null,
@@ -678,6 +680,7 @@ export const api = {
       language: params.language,
       season: params.season ?? null,
       episode: params.episode ?? null,
+      title: params.title ?? null,
     }),
   resolveTmdbMovieByImdb: (params: {
     imdbId: string;
