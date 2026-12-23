@@ -128,6 +128,73 @@ pub fn sanitize_file_name(raw: &str) -> String {
     }
 }
 
+/// Decodes `%XX` escapes in a URL path segment (`+` stays literal, as it
+/// should in a path).
+fn percent_decode_segment(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Splits `name.ext` into (`name`, `ext` without the dot; `ext` is empty when
+/// there is no extension).
+fn split_file_name(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(i) if i > 0 && i + 1 < name.len() => (&name[..i], &name[i + 1..]),
+        _ => (name, ""),
+    }
+}
+
+/// The source file's own name from a direct URL (last path segment, percent
+/// decoded and sanitized), so downloads keep the original file name instead of
+/// being renamed to the title. HLS playlists get a `.mp4` name (the final
+/// container may still become `.ts`). Returns `None` when the URL has no
+/// usable file name, so the caller can fall back to the title.
+fn original_file_name(raw_url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(raw_url.trim()).ok()?;
+    // The last segment must itself be the file name — a trailing slash means
+    // a directory, not a file.
+    let seg = parsed.path_segments()?.next_back()?;
+    if seg.is_empty() {
+        return None;
+    }
+    let decoded = percent_decode_segment(seg);
+    let cleaned = sanitize_file_name(decoded.trim());
+    if cleaned == "video" && decoded.trim().is_empty() {
+        return None;
+    }
+    let lower = cleaned.to_ascii_lowercase();
+    if lower.ends_with(".m3u8") {
+        let stem = cleaned[..cleaned.len() - 5].trim_end_matches('.').trim();
+        if stem.is_empty() {
+            return None;
+        }
+        return Some(format!("{}.mp4", stem));
+    }
+    if !cleaned.contains('.') || cleaned.ends_with('.') {
+        let stem = cleaned.trim_end_matches('.').trim();
+        if stem.is_empty() {
+            return None;
+        }
+        return Some(format!("{}.mp4", stem));
+    }
+    Some(cleaned)
+}
+
 fn same_path(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| {
         p.to_string_lossy()
@@ -713,7 +780,9 @@ struct Runtime {
 
 pub struct DirectEntry {
     pub hash: String,
-    pub url: String,
+    /// Current source URL. Akwam's `/download/<ts>/<token>/…` links expire, so
+    /// this can be replaced with a freshly resolved link (see `set_url`).
+    pub url: Mutex<String>,
     pub headers: HashMap<String, String>,
     pub title: String,
     pub year: Option<i32>,
@@ -754,6 +823,54 @@ impl DirectEntry {
         }
     }
 
+    fn url(&self) -> String {
+        self.url
+            .lock()
+            .map(|u| u.clone())
+            .unwrap_or_else(|p| p.into_inner().clone())
+    }
+
+    /// Replaces the source URL with a freshly resolved link (e.g. after the
+    /// saved Akwam token expired) and keeps the listed item in sync.
+    fn set_url(&self, fresh: &str) {
+        let fresh = fresh.trim();
+        if fresh.is_empty() {
+            return;
+        }
+        let changed = match self.url.lock() {
+            Ok(mut u) => {
+                if canonical_url(&u) == canonical_url(fresh) {
+                    false
+                } else {
+                    *u = fresh.to_string();
+                    true
+                }
+            }
+            Err(p) => {
+                let mut u = p.into_inner();
+                if canonical_url(&u) == canonical_url(fresh) {
+                    false
+                } else {
+                    *u = fresh.to_string();
+                    true
+                }
+            }
+        };
+        if changed {
+            if let Ok(mut item) = self.item.lock() {
+                item.url = Some(fresh.to_string());
+            }
+        }
+    }
+
+    /// Watch page the link came from (Akwam options store it as `Referer`).
+    fn source_page_url(&self) -> Option<String> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("referer"))
+            .map(|(_, v)| v.clone())
+    }
+
     fn total_size(&self) -> u64 {
         if self.is_hls {
             0
@@ -784,7 +901,7 @@ impl DirectEntry {
             };
             PartState {
                 mode: "hls".to_string(),
-                url: self.url.clone(),
+                url: self.url(),
                 total_size: 0,
                 chunk_size: 0,
                 chunks: Vec::new(),
@@ -805,7 +922,7 @@ impl DirectEntry {
             let written = self.shared.written_snapshot();
             PartState {
                 mode: "http".to_string(),
-                url: self.url.clone(),
+                url: self.url(),
                 total_size: self.shared.total_size(),
                 chunk_size: self.chunk_size.load(Ordering::Acquire),
                 chunks: layout,
@@ -857,7 +974,7 @@ impl DirectEntry {
         let headers_json = serde_json::to_string(&self.headers).unwrap_or_else(|_| "{}".to_string());
         crate::db::DirectDownloadRecord {
             hash: self.hash.clone(),
-            url: self.url.clone(),
+            url: self.url(),
             headers_json,
             title: self.title.clone(),
             year: self.year,
@@ -1022,7 +1139,15 @@ impl DirectDownloadManager {
         } else {
             sanitize_file_name(&title)
         };
-        let mut out_path = PathBuf::from(&base_dir).join(format!("{}.mp4", base_name));
+        // Direct downloads live in a folder named after the title (the same
+        // shape as a torrent's folder) and keep the source file's own name
+        // inside it — only fall back to the title name when the URL has none.
+        let title_folder = sanitize_file_name(&title);
+        let target_dir = PathBuf::from(&base_dir).join(&title_folder);
+        std::fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+        let file_name = original_file_name(&url).unwrap_or_else(|| format!("{}.mp4", base_name));
+        let (file_stem, file_ext) = split_file_name(&file_name);
+        let mut out_path = target_dir.join(&file_name);
         let canon = canonical_url(&url);
         let is_hls = url.to_ascii_lowercase().contains(".m3u8");
 
@@ -1039,7 +1164,7 @@ impl DirectDownloadManager {
                 if st == "error" {
                     continue;
                 }
-                if canonical_url(&e.url) == canon {
+                if canonical_url(&e.url()) == canon {
                     by_url = Some(e.clone());
                     break;
                 }
@@ -1065,7 +1190,11 @@ impl DirectDownloadManager {
         if out_path.exists() {
             let mut found = None;
             for n in 2..1000 {
-                let cand = PathBuf::from(&base_dir).join(format!("{} ({}).mp4", base_name, n));
+                let cand = if file_ext.is_empty() {
+                    target_dir.join(format!("{} ({})", file_stem, n))
+                } else {
+                    target_dir.join(format!("{} ({}).{}", file_stem, n, file_ext))
+                };
                 if !cand.exists() {
                     found = Some(cand);
                     break;
@@ -1121,7 +1250,7 @@ impl DirectDownloadManager {
 
         let item = TorrentItem {
             hash: hash.clone(),
-            name: base_name.clone(),
+            name: file_name.clone(),
             size: total_known as i64,
             progress,
             dlspeed: 0,
@@ -1146,11 +1275,12 @@ impl DirectDownloadManager {
             resolution: None,
             is_media: true,
             media_item_id: None,
+            url: Some(url.clone()),
         };
 
         let entry = Arc::new(DirectEntry {
             hash: hash.clone(),
-            url: url.clone(),
+            url: Mutex::new(url.clone()),
             headers: headers.unwrap_or_default(),
             title,
             year,
@@ -1400,6 +1530,16 @@ impl DirectDownloadManager {
                 if !cp.is_empty() && Path::new(&cp) != entry.out_path {
                     let _ = std::fs::remove_file(cp);
                 }
+                // Remove the per-title folder we created if it is now empty.
+                if let Some(parent) = entry.out_path.parent() {
+                    let is_title_folder = parent
+                        .file_name()
+                        .map(|n| n.to_string_lossy() == sanitize_file_name(&entry.title))
+                        .unwrap_or(false);
+                    if is_title_folder {
+                        let _ = std::fs::remove_dir(parent);
+                    }
+                }
             }
         }
         Ok(())
@@ -1584,10 +1724,11 @@ impl DirectDownloadManager {
                 resolution: None,
                 is_media: true,
                 media_item_id: None,
+                url: Some(rec.url.clone()),
             };
             let entry = Arc::new(DirectEntry {
                 hash: key.clone(),
-                url: rec.url.clone(),
+                url: Mutex::new(rec.url.clone()),
                 headers,
                 title: rec.title.clone(),
                 year: rec.year,
@@ -2103,9 +2244,10 @@ async fn probe_http(
                 _ = tokio::time::sleep(Duration::from_millis(600 * attempt as u64)) => {}
             }
         }
+        let entry_url = entry.url();
         match send_request(
             client,
-            &entry.url,
+            &entry_url,
             &entry.headers,
             Some("bytes=0-".to_string()),
             Some(cancel),
@@ -2281,15 +2423,18 @@ async fn run_worker(mut p: WorkerParams) -> ChunkOutcome {
             None
         };
         let use_first = attempt == 0 && have == 0;
+        // Read the URL per attempt: a refreshed Akwam link replaces the
+        // expired one in place, and retries pick it up.
+        let entry_url = p.entry.url();
         let resp_res: Result<reqwest::Response, String> = if use_first {
             if let Some(r) = p.first.take() {
                 Ok(r)
             } else {
-                send_request(&p.mgr.client, &p.entry.url, &p.entry.headers, range, Some(&p.cancel))
+                send_request(&p.mgr.client, &entry_url, &p.entry.headers, range, Some(&p.cancel))
                     .await
             }
         } else {
-            send_request(&p.mgr.client, &p.entry.url, &p.entry.headers, range, Some(&p.cancel))
+            send_request(&p.mgr.client, &entry_url, &p.entry.headers, range, Some(&p.cancel))
                 .await
         };
         let mut resp = match resp_res {
@@ -2407,6 +2552,189 @@ async fn run_worker(mut p: WorkerParams) -> ChunkOutcome {
     ChunkOutcome::Failed(last_err)
 }
 
+enum ResumeValidation {
+    Unchanged,
+    /// The remote file (size, validators, range support) changed → restart from 0.
+    Changed,
+    Cancelled,
+    /// Transient failure (network, 5xx, 429): keep the saved state and try.
+    Unknown(String),
+    /// Permanent remote rejection (403/404/410): fail the resume right away.
+    Rejected(String),
+}
+
+/// Compares saved progress metadata against what the server reports now.
+/// Any mismatch means old and new bytes must not be mixed.
+fn resume_mismatch(
+    stored_total: u64,
+    stored_chunked: bool,
+    stored_etag: Option<&str>,
+    stored_last_modified: Option<&str>,
+    remote_total: u64,
+    remote_ranged: bool,
+    remote_etag: Option<&str>,
+    remote_last_modified: Option<&str>,
+) -> bool {
+    if stored_total > 0 && remote_total > 0 && stored_total != remote_total {
+        return true;
+    }
+    if stored_chunked && !remote_ranged {
+        return true;
+    }
+    if let (Some(a), Some(b)) = (stored_etag, remote_etag) {
+        if a != b {
+            return true;
+        }
+    }
+    if let (Some(a), Some(b)) = (stored_last_modified, remote_last_modified) {
+        if a != b {
+            return true;
+        }
+    }
+    false
+}
+
+/// Before resuming, ask the server for one byte (headers only) and check the
+/// saved layout is still valid for the remote file.
+async fn validate_remote(
+    client: &reqwest::Client,
+    entry: &DirectEntry,
+    cancel: &watch::Receiver<bool>,
+) -> ResumeValidation {
+    let entry_url = entry.url();
+    let resp = match send_request(
+        client,
+        &entry_url,
+        &entry.headers,
+        Some("bytes=0-0".to_string()),
+        Some(cancel),
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(e) if e == CANCELLED_ERR => return ResumeValidation::Cancelled,
+        Err(e) => return ResumeValidation::Unknown(e),
+    };
+    let status = resp.status();
+    if status.as_u16() == 429 || status.as_u16() == 503 {
+        return ResumeValidation::Unknown(format!("Server busy (HTTP {})", status.as_u16()));
+    }
+    if !status.is_success() {
+        let msg = format!("HTTP {}", status);
+        return if status.is_client_error() {
+            ResumeValidation::Rejected(msg)
+        } else {
+            ResumeValidation::Unknown(msg)
+        };
+    }
+    let (remote_total, remote_ranged) = if status.as_u16() == 206 {
+        match parse_content_range(header_string(resp.headers(), "content-range").as_deref()) {
+            Some((_, _, total)) if total > 0 => (total, true),
+            _ => (resp.content_length().unwrap_or(0), true),
+        }
+    } else {
+        (resp.content_length().unwrap_or(0), false)
+    };
+    let remote_etag = header_string(resp.headers(), "etag");
+    let remote_lm = header_string(resp.headers(), "last-modified");
+    let stored_etag = entry.etag.lock().ok().and_then(|g| g.clone());
+    let stored_lm = entry.last_modified.lock().ok().and_then(|g| g.clone());
+    let changed = resume_mismatch(
+        entry.shared.total_size(),
+        entry.chunk_size.load(Ordering::Acquire) > 0,
+        stored_etag.as_deref(),
+        stored_lm.as_deref(),
+        remote_total,
+        remote_ranged,
+        remote_etag.as_deref(),
+        remote_lm.as_deref(),
+    );
+    if changed {
+        return ResumeValidation::Changed;
+    }
+    // Remember validators the saved state didn't have so a later resume can
+    // still detect a changed file.
+    if stored_etag.is_none() && remote_etag.is_some() {
+        if let Ok(mut e) = entry.etag.lock() {
+            *e = remote_etag;
+        }
+    }
+    if stored_lm.is_none() && remote_lm.is_some() {
+        if let Ok(mut l) = entry.last_modified.lock() {
+            *l = remote_lm;
+        }
+    }
+    ResumeValidation::Unchanged
+}
+
+/// Akwam `/download/<ts>/<token>/…` links expire. Re-fetch the watch page saved
+/// as the download's `Referer` and, when it lists a fresh link for the same
+/// file, adopt it on the entry. Returns the new URL when refreshed.
+async fn refresh_expired_url(client: &reqwest::Client, entry: &DirectEntry) -> Option<String> {
+    let referer = entry.source_page_url()?;
+    let old = entry.url();
+    let fresh = crate::akwam::refresh_expired_source_url(client, &referer, &old).await?;
+    if canonical_url(&fresh) == canonical_url(&old) {
+        return None;
+    }
+    entry.set_url(&fresh);
+    Some(fresh)
+}
+
+enum ValidationAction {
+    Proceed { start_fresh: bool },
+    Stop(RunOutcome),
+}
+
+fn interpret_validation(entry: &DirectEntry, validation: ResumeValidation) -> ValidationAction {
+    match validation {
+        ResumeValidation::Unchanged => ValidationAction::Proceed { start_fresh: false },
+        ResumeValidation::Changed => {
+            eprintln!(
+                "[direct-dl] {} remote file changed since it was saved; restarting from 0",
+                entry.hash
+            );
+            ValidationAction::Proceed { start_fresh: true }
+        }
+        ResumeValidation::Cancelled => ValidationAction::Stop(RunOutcome::Paused),
+        ResumeValidation::Rejected(e) => ValidationAction::Stop(RunOutcome::Failed(e)),
+        ResumeValidation::Unknown(e) => {
+            eprintln!(
+                "[direct-dl] {} could not verify saved progress ({}); continuing with saved state",
+                entry.hash, e
+            );
+            ValidationAction::Proceed { start_fresh: false }
+        }
+    }
+}
+
+fn is_rejected_status(err: &str) -> bool {
+    err.starts_with("HTTP 4") && !err.starts_with("HTTP 429")
+}
+
+/// Probes the URL for a fresh start; if the server rejects it (expired token),
+/// tries a refreshed link from the source page once before giving up.
+async fn probe_with_refresh(
+    entry: &Arc<DirectEntry>,
+    mgr: &Arc<DirectDownloadManager>,
+    cancel: &watch::Receiver<bool>,
+) -> Result<Probe, String> {
+    match probe_http(&mgr.client, entry, cancel).await {
+        Ok(p) => Ok(p),
+        Err(e) if e == CANCELLED_ERR => Err(e),
+        Err(e) if is_rejected_status(&e) && refresh_expired_url(&mgr.client, entry).await.is_some() => {
+            eprintln!(
+                "[direct-dl] {} source link rejected ({}); refreshed it from the source page",
+                entry.hash, e
+            );
+            entry.save_part_state(&mgr.db);
+            entry.persist(&mgr.db);
+            probe_http(&mgr.client, entry, cancel).await
+        }
+        Err(e) => Err(e),
+    }
+}
+
 async fn run_http(
     entry: &Arc<DirectEntry>,
     mgr: &Arc<DirectDownloadManager>,
@@ -2416,9 +2744,37 @@ async fn run_http(
     let resuming = shared.has_chunks() && entry.part_path.exists() && !shared.is_final();
     let mut ranged;
     let mut probe_resp: Option<reqwest::Response> = None;
+    let mut start_fresh = !resuming;
 
-    if !resuming {
-        let probe = match probe_http(&mgr.client, entry, &cancel_rx).await {
+    if resuming {
+        let first = validate_remote(&mgr.client, entry, &cancel_rx).await;
+        let first = match first {
+            // Expired Akwam token: ask the watch page for a fresh link to the
+            // same file, then validate again against the new URL.
+            ResumeValidation::Rejected(e)
+                if refresh_expired_url(&mgr.client, entry).await.is_some() =>
+            {
+                eprintln!(
+                    "[direct-dl] {} source link rejected ({}); refreshed it from the source page",
+                    entry.hash, e
+                );
+                entry.save_part_state(&mgr.db);
+                entry.persist(&mgr.db);
+                validate_remote(&mgr.client, entry, &cancel_rx).await
+            }
+            other => other,
+        };
+        match interpret_validation(entry, first) {
+            ValidationAction::Proceed { start_fresh: fresh } => start_fresh = fresh,
+            ValidationAction::Stop(outcome) => return outcome,
+        }
+        if entry.paused.load(Ordering::SeqCst) || is_cancelled(&cancel_rx) {
+            return RunOutcome::Paused;
+        }
+    }
+
+    if start_fresh {
+        let probe = match probe_with_refresh(entry, mgr, &cancel_rx).await {
             Ok(p) => p,
             Err(e) if e == CANCELLED_ERR => return RunOutcome::Paused,
             Err(e) => {
@@ -2831,7 +3187,8 @@ async fn resolve_media_playlist(
     entry: &DirectEntry,
     cancel: &watch::Receiver<bool>,
 ) -> Result<MediaPlaylist, String> {
-    let (mut text, mut base) = fetch_text(client, &entry.url, &entry.headers, cancel).await?;
+    let entry_url = entry.url();
+    let (mut text, mut base) = fetch_text(client, &entry_url, &entry.headers, cancel).await?;
     for _ in 0..3 {
         if is_cancelled(cancel) {
             return Err(CANCELLED_ERR.to_string());
@@ -2962,17 +3319,150 @@ async fn fetch_bytes_to_file(
     Err(last_err)
 }
 
+/// Resolves the media playlist; if the server rejects the URL (expired
+/// token), refreshes the entry URL from the source page once and retries.
+async fn resolve_playlist_with_refresh(
+    entry: &Arc<DirectEntry>,
+    mgr: &Arc<DirectDownloadManager>,
+    cancel: &watch::Receiver<bool>,
+) -> Result<MediaPlaylist, String> {
+    match resolve_media_playlist(&mgr.client, entry, cancel).await {
+        Ok(p) => Ok(p),
+        Err(e) if e == CANCELLED_ERR => Err(e),
+        Err(e) if is_rejected_status(&e) && refresh_expired_url(&mgr.client, entry).await.is_some() => {
+            eprintln!(
+                "[direct-dl] {} playlist link rejected ({}); refreshed it from the source page",
+                entry.hash, e
+            );
+            entry.save_part_state(&mgr.db);
+            entry.persist(&mgr.db);
+            resolve_media_playlist(&mgr.client, entry, cancel).await
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Merges a freshly resolved playlist into a saved HLS plan. Same segment
+/// count keeps the completed flags (only the URLs changed); a different
+/// count means the playlist itself changed, so the plan restarts (second
+/// return value `true` — caller deletes the stale segment files).
+fn hls_media_name(raw: &str) -> String {
+    if let Ok(u) = reqwest::Url::parse(raw) {
+        if let Some(seg) = u.path_segments().and_then(|mut s| s.next_back()) {
+            return seg.to_ascii_lowercase();
+        }
+    }
+    raw.split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn reconcile_hls_plan(old: &HlsPlan, fresh: &MediaPlaylist) -> (HlsPlan, bool) {
+    let same_count = old.segments.len() == fresh.segments.len();
+    // A rotated token (path prefix or query) keeps the segment file names;
+    // a regenerated playlist usually renames them, so treat that as a
+    // different layout rather than mixing old and new media.
+    let same_layout = same_count
+        && fresh.segments.first().is_some_and(|first| {
+            hls_media_name(&old.segments[0]) == hls_media_name(first)
+                && old
+                    .segments
+                    .last()
+                    .zip(fresh.segments.last())
+                    .map(|(a, b)| hls_media_name(a) == hls_media_name(b))
+                    .unwrap_or(true)
+        });
+    let reset = !same_layout;
+    let mut completed = if reset {
+        Vec::new()
+    } else {
+        old.completed.clone()
+    };
+    completed.resize(fresh.segments.len(), false);
+    (
+        HlsPlan {
+            segments: fresh.segments.clone(),
+            init_url: fresh.init_url.clone(),
+            ext: fresh.ext.clone(),
+            completed,
+            bytes: if reset { 0 } else { old.bytes },
+        },
+        reset,
+    )
+}
+
+/// Re-fetches the playlist (refreshing the entry URL first if it was
+/// rejected) and reconciles it with the saved plan. Returns `true` when the
+/// plan actually changed and the missing segments should be retried.
+async fn refresh_hls_plan(
+    entry: &Arc<DirectEntry>,
+    mgr: &Arc<DirectDownloadManager>,
+    cancel: &watch::Receiver<bool>,
+) -> bool {
+    let playlist = match resolve_playlist_with_refresh(entry, mgr, cancel).await {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    let old = match entry
+        .hls
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|p| p.clone_hls()))
+    {
+        Some(p) => p,
+        None => return false,
+    };
+    let (new_plan, reset) = reconcile_hls_plan(&old, &playlist);
+    let init_changed = match (&old.init_url, &new_plan.init_url) {
+        (Some(a), Some(b)) => canonical_url(a) != canonical_url(b),
+        (None, None) => false,
+        _ => true,
+    };
+    if !reset && !init_changed && new_plan.segments == old.segments {
+        return false;
+    }
+    let segs_dir = segments_dir_for(&entry.out_path);
+    let _ = std::fs::create_dir_all(&segs_dir);
+    if reset {
+        for i in 0..old.segments.len() {
+            let _ = std::fs::remove_file(seg_path(&entry.out_path, i));
+        }
+        let _ = std::fs::remove_file(init_seg_path(&entry.out_path));
+    } else if init_changed {
+        let _ = std::fs::remove_file(init_seg_path(&entry.out_path));
+    }
+    if let Ok(mut g) = entry.hls.lock() {
+        *g = Some(new_plan);
+    }
+    entry.save_part_state(&mgr.db);
+    entry.persist(&mgr.db);
+    true
+}
+
+fn error_has_rejected_status(err: &str) -> bool {
+    let tail = err.rsplit(": ").next().unwrap_or(err);
+    is_rejected_status(tail)
+}
+
 async fn run_hls(
     entry: &Arc<DirectEntry>,
     mgr: &Arc<DirectDownloadManager>,
-    cancel_rx: watch::Receiver<bool>,
+    mut cancel_rx: watch::Receiver<bool>,
 ) -> RunOutcome {
+    // One refresh attempt per run; a second rejection means the source is
+    // genuinely unavailable, so fail visibly rather than loop.
+    let mut refresh_used = false;
+    loop {
     // Ensure we have a plan (fresh or resumed).
     let existing = entry.hls.lock().ok().and_then(|g| g.as_ref().map(|p| p.clone_hls()));
     let plan = match existing {
         Some(p) if !p.segments.is_empty() => p,
         _ => {
-            let playlist = match resolve_media_playlist(&mgr.client, entry, &cancel_rx).await {
+            let playlist = match resolve_playlist_with_refresh(entry, mgr, &cancel_rx).await {
                 Ok(p) => p,
                 Err(e) => {
                     if e == CANCELLED_ERR
@@ -3061,27 +3551,33 @@ async fn run_hls(
 
     // Init segment (fMP4) downloaded first, best-effort alongside segments.
     let init_dest = init_seg_path(&entry.out_path);
-    let init_ok = if let Some(ref iu) = init_url {
-        if init_dest.exists() {
-            true
-        } else {
+    let mut init_error: Option<String> = None;
+    if let Some(ref iu) = init_url {
+        if !init_dest.exists() {
             let dest = init_dest.clone();
             let client = mgr.client.clone();
             let headers = entry.headers.clone();
             let limiter = mgr.limiter.clone();
             let cancel = cancel_rx.clone();
             match fetch_bytes_to_file(&client, iu, &headers, &dest, &limiter, &cancel).await {
-                Ok(_) => true,
+                Ok(_) => {}
                 Err(e) if e == CANCELLED_ERR => return RunOutcome::Paused,
                 Err(e) => {
-                    return RunOutcome::Failed(format!("Failed to download HLS init segment: {}", e));
+                    init_error = Some(format!("Failed to download HLS init segment: {}", e));
                 }
             }
         }
-    } else {
-        true
-    };
-    let _ = init_ok;
+    }
+    if let Some(err) = init_error {
+        tasks.abort_all();
+        if !entry.paused.load(Ordering::SeqCst)
+            && error_has_rejected_status(&err)
+            && try_refresh_hls(entry, mgr, &mut refresh_used, &mut cancel_rx).await
+        {
+            continue;
+        }
+        return RunOutcome::Failed(err);
+    }
 
     let mut first_error: Option<String> = None;
     let mut cancelled = is_cancelled(&cancel_rx) || entry.paused.load(Ordering::SeqCst);
@@ -3169,6 +3665,14 @@ async fn run_hls(
         if entry.paused.load(Ordering::SeqCst) {
             return RunOutcome::Paused;
         }
+        // Expired segment/playlist links: re-resolve the playlist once and
+        // retry the missing segments (saved segments are kept when the
+        // playlist layout is unchanged).
+        if error_has_rejected_status(&err)
+            && try_refresh_hls(entry, mgr, &mut refresh_used, &mut cancel_rx).await
+        {
+            continue;
+        }
         return RunOutcome::Failed(err);
     }
     if entry.paused.load(Ordering::SeqCst) || cancelled {
@@ -3226,7 +3730,35 @@ async fn run_hls(
         }
     }
     let _ = entry.save_part_state(&mgr.db);
-    RunOutcome::Complete
+    return RunOutcome::Complete;
+    }
+}
+
+/// Tries to refresh the HLS plan once: re-resolves the playlist with a fresh
+/// (uncancelled) channel, installs that channel so pause still works on the
+/// retry, and reports whether the run should retry the missing segments.
+async fn try_refresh_hls(
+    entry: &Arc<DirectEntry>,
+    mgr: &Arc<DirectDownloadManager>,
+    refresh_used: &mut bool,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> bool {
+    if *refresh_used {
+        return false;
+    }
+    let (tx, rx) = watch::channel(false);
+    if !refresh_hls_plan(entry, mgr, &rx).await {
+        return false;
+    }
+    if entry.paused.load(Ordering::SeqCst) {
+        return false;
+    }
+    *refresh_used = true;
+    if let Ok(mut rt) = entry.runtime.lock() {
+        rt.cancel = Some(tx);
+    }
+    *cancel_rx = rx;
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -3420,4 +3952,197 @@ mod tests {
         assert!(ok);
     }
 
+    #[test]
+    fn resume_mismatch_detects_remote_changes() {
+        // Same file → resume is safe.
+        assert!(!resume_mismatch(
+            1000,
+            true,
+            Some("\"abc\""),
+            Some("Mon, 01 Jan 2026 00:00:00 GMT"),
+            1000,
+            true,
+            Some("\"abc\""),
+            Some("Mon, 01 Jan 2026 00:00:00 GMT"),
+        ));
+        // Total size changed → restart.
+        assert!(resume_mismatch(
+            1000,
+            true,
+            Some("\"abc\""),
+            None,
+            2000,
+            true,
+            Some("\"abc\""),
+            None,
+        ));
+        // ETag changed (same size) → restart.
+        assert!(resume_mismatch(
+            1000,
+            true,
+            Some("\"abc\""),
+            None,
+            1000,
+            true,
+            Some("\"def\""),
+            None,
+        ));
+        // Only Last-Modified available and it changed → restart.
+        assert!(resume_mismatch(
+            1000,
+            true,
+            None,
+            Some("Mon, 01 Jan 2026 00:00:00 GMT"),
+            1000,
+            true,
+            None,
+            Some("Tue, 02 Jan 2026 00:00:00 GMT"),
+        ));
+        // Server stopped honoring ranges → the chunked layout is unusable.
+        assert!(resume_mismatch(1000, true, None, None, 1000, false, None, None));
+        // No validators on either side and same size → keep saved progress.
+        assert!(!resume_mismatch(1000, true, None, None, 1000, true, None, None));
+        // Missing remote info (0 / None) must not trigger a false restart.
+        assert!(!resume_mismatch(
+            1000,
+            true,
+            Some("\"abc\""),
+            None,
+            0,
+            true,
+            None,
+            None,
+        ));
+    }
+
+    fn hls_playlist(segments: &[&str], init_url: Option<&str>) -> MediaPlaylist {
+        MediaPlaylist {
+            segments: segments.iter().map(|s| s.to_string()).collect(),
+            init_url: init_url.map(|s| s.to_string()),
+            ext: if init_url.is_some() { "mp4" } else { "ts" }.to_string(),
+            encrypted: false,
+        }
+    }
+
+    #[test]
+    fn reconcile_hls_plan_keeps_completed_when_layout_matches() {
+        let old = HlsPlan {
+            segments: vec![
+                "https://c.dl365s.com/hls/1/tok1/seg-0.ts".to_string(),
+                "https://c.dl365s.com/hls/1/tok1/seg-1.ts".to_string(),
+                "https://c.dl365s.com/hls/1/tok1/seg-2.ts".to_string(),
+            ],
+            init_url: None,
+            ext: "ts".to_string(),
+            completed: vec![true, false, true],
+            bytes: 4096,
+        };
+        // Same layout, only the token in the path changed → keep progress.
+        let fresh = hls_playlist(
+            &[
+                "https://c.dl365s.com/hls/2/tok2/seg-0.ts",
+                "https://c.dl365s.com/hls/2/tok2/seg-1.ts",
+                "https://c.dl365s.com/hls/2/tok2/seg-2.ts",
+            ],
+            None,
+        );
+        let (merged, reset) = reconcile_hls_plan(&old, &fresh);
+        assert!(!reset);
+        assert_eq!(merged.completed, vec![true, false, true]);
+        assert_eq!(merged.bytes, 4096);
+        assert_eq!(merged.segments, fresh.segments);
+
+        // Token moved to the query string → still the same layout.
+        let query = hls_playlist(
+            &[
+                "https://c.dl365s.com/hls/seg-0.ts?t=2",
+                "https://c.dl365s.com/hls/seg-1.ts?t=2",
+                "https://c.dl365s.com/hls/seg-2.ts?t=2",
+            ],
+            None,
+        );
+        assert!(!reconcile_hls_plan(&old, &query).1);
+
+        // Different segment count → restart from 0.
+        let fewer = hls_playlist(
+            &[
+                "https://c.dl365s.com/hls/2/tok2/seg-0.ts",
+                "https://c.dl365s.com/hls/2/tok2/seg-1.ts",
+            ],
+            None,
+        );
+        let (merged, reset) = reconcile_hls_plan(&old, &fewer);
+        assert!(reset);
+        assert_eq!(merged.completed, vec![false, false]);
+        assert_eq!(merged.bytes, 0);
+
+        // Same count but different files → do not mix old and new content.
+        let other = hls_playlist(
+            &[
+                "https://c.dl365s.com/hls/2/tok2/part-a.ts",
+                "https://c.dl365s.com/hls/2/tok2/part-b.ts",
+                "https://c.dl365s.com/hls/2/tok2/part-c.ts",
+            ],
+            None,
+        );
+        let (merged, reset) = reconcile_hls_plan(&old, &other);
+        assert!(reset);
+        assert_eq!(merged.completed, vec![false, false, false]);
+    }
+
+    #[test]
+    fn reconcile_hls_plan_detects_rejected_errors() {
+        assert!(error_has_rejected_status("HTTP 403 Forbidden"));
+        assert!(error_has_rejected_status("HTTP 410 Gone"));
+        assert!(error_has_rejected_status(
+            "Failed to download HLS init segment: HTTP 403 Forbidden"
+        ));
+        assert!(is_rejected_status("HTTP 403 Forbidden for playlist"));
+        assert!(!error_has_rejected_status("HTTP 429 Too Many Requests"));
+        assert!(!error_has_rejected_status("HTTP 503 Service Unavailable"));
+        assert!(!error_has_rejected_status("Network error: timed out"));
+    }
+
+    #[test]
+    fn original_file_name_keeps_source_name() {
+        // Akwam's real link shape: `/download/<ts>/<token>/<release>.mp4`.
+        assert_eq!(
+            original_file_name(
+                "https://s303d1.dl365s.com/download/1798074857/6b2b206944815/The.Last.of.the.Mohicans.DC.1992.720p.WEB-DL.AKWAM.mp4"
+            )
+            .as_deref(),
+            Some("The.Last.of.the.Mohicans.DC.1992.720p.WEB-DL.AKWAM.mp4")
+        );
+        // Percent-encoded names (spaces, Arabic) are decoded.
+        assert_eq!(
+            original_file_name("https://cdn.example/a/%D9%81%D9%8A%D9%84%D9%85%20(2005).mp4")
+                .as_deref(),
+            Some("فيلم (2005).mp4")
+        );
+        // HLS playlists become `.mp4` output names.
+        assert_eq!(
+            original_file_name("https://cdn.example/hls/720p/master.m3u8").as_deref(),
+            Some("master.mp4")
+        );
+        // Extension-less names get `.mp4`; trailing slash / empty path → None.
+        assert_eq!(
+            original_file_name("https://cdn.example/files/movie_720p").as_deref(),
+            Some("movie_720p.mp4")
+        );
+        assert_eq!(original_file_name("https://cdn.example/download/"), None);
+        assert_eq!(original_file_name("not a url"), None);
+        // Illegal path characters are sanitized.
+        assert_eq!(
+            original_file_name("https://cdn.example/a/Film%3A%20Part%201.mp4").as_deref(),
+            Some("Film_ Part 1.mp4")
+        );
+    }
+
+    #[test]
+    fn split_file_name_handles_missing_extensions() {
+        assert_eq!(split_file_name("a.b.mp4"), ("a.b", "mp4"));
+        assert_eq!(split_file_name("movie"), ("movie", ""));
+        assert_eq!(split_file_name(".hidden"), (".hidden", ""));
+        assert_eq!(split_file_name("trailing."), ("trailing.", ""));
+    }
 }

@@ -457,6 +457,123 @@ function providerLabel(source: string) {
   return source.toUpperCase();
 }
 
+/**
+ * Mirrors the backend `canonical_url` so a direct option row can be matched to
+ * its active download even when the link came from another Akwam mirror or
+ * carries different tracking params.
+ */
+function canonicalDirectUrl(raw: string): string {
+  const trimmed = raw.trim();
+  try {
+    const u = new URL(trimmed);
+    const params: [string, string][] = [];
+    u.searchParams.forEach((value, key) => {
+      const k = key.toLowerCase();
+      if (k.startsWith("utm_") || k === "fbclid" || k === "gclid" || k === "ref" || k === "spm") {
+        return;
+      }
+      params.push([key, value]);
+    });
+    params.sort(([ak, av], [bk, bv]) =>
+      ak < bk ? -1 : ak > bk ? 1 : av < bv ? -1 : av > bv ? 1 : 0,
+    );
+    const query = params.map(([k, v]) => `${k}=${v}`).join("&");
+    // URL already lowercases the scheme/host and drops default ports.
+    return `${u.protocol}//${u.host}${u.pathname}${query ? `?${query}` : ""}`;
+  } catch {
+    return trimmed.toLowerCase();
+  }
+}
+
+/** Mirrors the backend `sanitize_file_name` for direct download output names. */
+function sanitizeDirectName(raw: string): string {
+  const cleaned = raw.replace(/[<>:"/\\|?*]/g, "_").trim();
+  return cleaned || "video";
+}
+
+function directDownloadFileName(item: TorrentItem): string {
+  const path = item.content_path || item.name || "";
+  const parts = path.split(/[\\/]/);
+  return (parts[parts.length - 1] || "").toLowerCase();
+}
+
+function splitDirectFileName(name: string): [string, string] {
+  const i = name.lastIndexOf(".");
+  if (i <= 0 || i === name.length - 1) return [name, ""];
+  return [name.slice(0, i), name.slice(i + 1)];
+}
+
+/**
+ * Mirrors the backend `original_file_name`: the source file's own name from a
+ * direct URL (last path segment, percent decoded, sanitized; HLS playlists
+ * become `.mp4`). Options of different qualities have different file names,
+ * so matching on it keeps 480p/720p rows apart.
+ */
+function optionSourceFileName(raw: string): string {
+  const trimmed = raw.trim();
+  let pathname = trimmed;
+  try {
+    pathname = new URL(trimmed).pathname;
+  } catch {
+    pathname = trimmed.split(/[?#]/)[0] || "";
+  }
+  const segs = pathname.split("/");
+  // A trailing slash means a directory, not a file.
+  const last = segs[segs.length - 1] || "";
+  if (!last) return "";
+  let decoded = last;
+  try {
+    decoded = decodeURIComponent(last);
+  } catch {
+    // keep the encoded segment
+  }
+  const cleaned = sanitizeDirectName(decoded.trim());
+  if (cleaned.toLowerCase().endsWith(".m3u8")) {
+    const stem = cleaned.slice(0, -5).replace(/\.+$/, "").trim();
+    return stem ? `${stem}.mp4`.toLowerCase() : "";
+  }
+  if (!cleaned.includes(".") || cleaned.endsWith(".")) {
+    const stem = cleaned.replace(/\.+$/, "").trim();
+    return stem ? `${stem}.mp4`.toLowerCase() : "";
+  }
+  return cleaned.toLowerCase();
+}
+
+/**
+ * Akwam direct options have no hash, so resolve the active/paused/finished
+ * download row by canonical URL, falling back to the source file name the
+ * download was saved under (covers re-resolved mirror links).
+ */
+function findDirectDownload(
+  opt: UnifiedTorrentOption,
+  torrents: readonly TorrentItem[],
+  mediaType: string,
+): TorrentItem | undefined {
+  if (!opt.direct_url) return undefined;
+  const directs = torrents.filter(
+    (t) => t.hash.toLowerCase().startsWith("direct-") && t.media_type === mediaType,
+  );
+  if (directs.length === 0) return undefined;
+  const wanted = canonicalDirectUrl(opt.direct_url);
+  const byUrl = directs.find((t) => t.url && canonicalDirectUrl(t.url) === wanted);
+  if (byUrl) return byUrl;
+  const wantedFile = optionSourceFileName(opt.direct_url);
+  if (!wantedFile) return undefined;
+  const [wantStem, wantExt] = splitDirectFileName(wantedFile);
+  const extMatches = (ext: string) =>
+    ext === wantExt || (wantExt === "mp4" && ext === "ts");
+  return directs.find((t) => {
+    const file = directDownloadFileName(t);
+    const [stem, ext] = splitDirectFileName(file);
+    if (!extMatches(ext)) return false;
+    if (stem === wantStem) return true;
+    // Duplicate names are saved as "<stem> (2).ext", "<stem> (3).ext", …
+    if (!stem.startsWith(`${wantStem} (`) || !stem.endsWith(")")) return false;
+    const middle = stem.slice(wantStem.length + 2, -1);
+    return middle.length > 0 && /^\d+$/.test(middle);
+  });
+}
+
 function FileThumbnail({
   fileId,
   filePath,
@@ -4052,7 +4169,9 @@ export function MediaDetailView({
                     ? qbtTorrents.find(
                         (t) => t.hash.toLowerCase() === opt.hash.toLowerCase(),
                       )
-                    : undefined;
+                    : opt.direct_url
+                      ? findDirectDownload(opt, qbtTorrents, mediaType)
+                      : undefined;
                   const matchedPaused = matchedTorrent
                     ? ["pauseddl", "pausedup", "stoppeddl", "stoppedup"].includes(
                         matchedTorrent.state.toLowerCase(),

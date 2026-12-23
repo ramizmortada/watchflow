@@ -831,6 +831,76 @@ fn normalized_url_path(raw: &str) -> String {
     }
 }
 
+/// Last non-empty path segment of a URL (percent-encoded, lowercased). Akwam's
+/// direct links are `/download/<timestamp>/<token>/<filename>`, so the file
+/// name stays stable while timestamp and token change.
+fn media_file_name(raw: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(raw.trim()).ok()?;
+    let last = parsed.path_segments()?.filter(|s| !s.is_empty()).next_back()?;
+    Some(last.to_ascii_lowercase())
+}
+
+/// Picks a fresh source URL from a re-fetched watch page for the same file as
+/// `old_media_url`. Prefers a link with the same file name; refuses to guess
+/// when the page lists several different files and none matches.
+fn pick_refreshed_source_url(html: &str, watch_url: &str, old_media_url: &str) -> Option<String> {
+    let wanted = media_file_name(old_media_url)?;
+    let old_canon = crate::direct_download::canonical_url(old_media_url);
+    let mut matching: Vec<String> = Vec::new();
+    let mut others: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for (raw_url, _quality) in parse_source_entries(html) {
+        let decoded = decode_html_entities(raw_url.trim());
+        if decoded.is_empty() {
+            continue;
+        }
+        let absolute = fix_url(watch_url, &decoded);
+        let lower = absolute.to_ascii_lowercase();
+        if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+            continue;
+        }
+        let media_url = encoded_url(&absolute);
+        if crate::direct_download::canonical_url(&media_url) == old_canon {
+            // Unchanged link: not fresher than what we already have.
+            continue;
+        }
+        let key = crate::direct_download::canonical_url(&media_url);
+        if !seen.insert(key) {
+            continue;
+        }
+        if media_file_name(&media_url).as_deref() == Some(wanted.as_str()) {
+            matching.push(media_url);
+        } else {
+            others.push(media_url);
+        }
+    }
+    if let Some(fresh) = matching.into_iter().next() {
+        return Some(fresh);
+    }
+    if others.len() == 1 {
+        return others.into_iter().next();
+    }
+    None
+}
+
+/// Akwam direct links expire. Re-fetches the watch page saved as the download's
+/// `Referer` and returns a fresh link for the same file, if one is listed.
+pub async fn refresh_expired_source_url(
+    client: &reqwest::Client,
+    watch_url: &str,
+    old_media_url: &str,
+) -> Option<String> {
+    let watch = watch_url.trim();
+    let lower = watch.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://"))
+        || !(lower.contains("/watch/") || lower.contains("/episode/"))
+    {
+        return None;
+    }
+    let html = fetch_page(client, watch, watch).await.ok()?;
+    pick_refreshed_source_url(&html, watch, old_media_url)
+}
+
 /// Searches Akwam for a movie or a specific series episode and returns direct
 /// HTTP / HLS options that carry the `Referer` + `User-Agent` needed to stream them.
 pub async fn search(
@@ -1085,6 +1155,36 @@ mod tests {
         assert_eq!(quality_rank(""), 0);
         assert!(parse_size_label("1.50 GB").unwrap() > parse_size_label("900.0 MB").unwrap());
         assert_eq!(parse_size_label(""), None);
+    }
+
+    #[test]
+    fn refresh_picks_fresh_source_with_same_file_name() {
+        let watch = "https://akwam.ss/watch/170498/10739/film";
+        let old = "https://s303d1.dl365s.com/download/1798074857/6b2b206944815/The.Film.1992.720p.AKWAM.mp4";
+        let html = r#"
+            <source src="https://s101.dl365s.com/download/1800000000/aaaa/The.Film.1992.720p.AKWAM.mp4" size="720" />
+            <source src="https://s202.dl365s.com/download/1800000000/bbbb/The.Film.1992.1080p.AKWAM.mp4" size="1080" />
+        "#;
+        let picked = pick_refreshed_source_url(html, watch, old).expect("fresh link");
+        assert!(picked.contains("/aaaa/The.Film.1992.720p.AKWAM.mp4"));
+
+        // The same token is not a fresh link.
+        let unchanged = r#"<source src="https://s303d1.dl365s.com/download/1798074857/6b2b206944815/The.Film.1992.720p.AKWAM.mp4" />"#;
+        assert_eq!(pick_refreshed_source_url(unchanged, watch, old), None);
+
+        // Ambiguous page (several different files, none matches) → refuse to guess.
+        let ambiguous = r#"
+            <source src="https://a.dl365s.com/download/1/x/Other.720p.mp4" />
+            <source src="https://b.dl365s.com/download/1/y/Other.1080p.mp4" />
+        "#;
+        assert_eq!(pick_refreshed_source_url(ambiguous, watch, old), None);
+
+        // A single renamed source is unambiguous.
+        let renamed = r#"<source src="https://a.dl365s.com/download/1/x/Renamed.mp4" />"#;
+        assert_eq!(
+            pick_refreshed_source_url(renamed, watch, old).as_deref(),
+            Some("https://a.dl365s.com/download/1/x/Renamed.mp4")
+        );
     }
 
     #[test]

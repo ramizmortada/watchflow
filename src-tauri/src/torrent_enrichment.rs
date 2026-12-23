@@ -439,6 +439,7 @@ pub async fn enrich_torrents(
             resolution: matched.resolution,
             is_media: matched.is_media,
             media_item_id: matched.media_item_id,
+            url: None,
         });
     }
 

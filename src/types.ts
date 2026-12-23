@@ -651,6 +651,8 @@ export interface TorrentItem {
   resolution: string | null;
   is_media: boolean;
   media_item_id: number | null;
+  /** Source URL for direct downloads (`direct-…` hashes); absent for torrents. */
+  url?: string | null;
 }
 
 export interface YtsTorrentVariant {

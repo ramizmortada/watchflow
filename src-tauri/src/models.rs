@@ -1026,6 +1026,10 @@ pub struct TorrentItem {
     pub resolution: Option<String>,
     pub is_media: bool,
     pub media_item_id: Option<i64>,
+    /// Source URL for direct downloads (`direct-…` hashes); `None` for torrents.
+    /// Lets the UI match Akwam direct option rows to an active download.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
