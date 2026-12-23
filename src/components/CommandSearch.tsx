@@ -68,7 +68,20 @@ interface RecentSearch {
 }
 
 const RECENT_SEARCHES_KEY = "watchflow_cmd_recent_searches";
+const ACTIVE_TAB_KEY = "watchflow_cmd_active_tab";
 const MAX_RECENT_SEARCHES = 6;
+
+function loadSavedTab(): SearchTab {
+  try {
+    const raw = localStorage.getItem(ACTIVE_TAB_KEY);
+    if (raw && (SEARCH_TABS as string[]).includes(raw)) {
+      return raw as SearchTab;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "all";
+}
 
 const SEARCH_TAB_LABELS: Record<SearchTab, string> = {
   all: "All",
@@ -194,6 +207,7 @@ function libraryTargetFromItem(item: MediaItem): RecentTarget {
 function toDiscoverTarget(item: DiscoverItem): DiscoverDetailTarget {
   return {
     tmdbId: item.tmdb_id,
+    imdbId: item.imdb_id ?? null,
     mediaType: item.media_type,
     title: item.title,
     year: item.year,
@@ -269,6 +283,7 @@ interface QuickActionTarget {
   key: string;
   libraryId: number | null;
   tmdbId: number | null;
+  imdbId?: string | null;
   mediaType: "movie" | "tv";
   title: string;
   year: number | null;
@@ -290,7 +305,15 @@ export function CommandSearch({
 }: CommandSearchProps) {
   const queryClient = useQueryClient();
   const listRef = useRef<HTMLDivElement>(null);
-  const [activeTab, setActiveTab] = useState<SearchTab>("library");
+  const [activeTab, setActiveTab] = useState<SearchTab>(loadSavedTab);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ACTIVE_TAB_KEY, activeTab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTab]);
   const [query, setQuery] = useState("");
   const [tmdbItems, setTmdbItems] = useState<DiscoverItem[]>([]);
   const [tmdbPeople, setTmdbPeople] = useState<TmdbPersonSearchItem[]>([]);
@@ -318,6 +341,14 @@ export function CommandSearch({
   function clearRecent() {
     setRecentSearches([]);
     saveRecentSearches([]);
+  }
+
+  function removeRecent(key: string) {
+    setRecentSearches((prev) => {
+      const next = prev.filter((r) => recentKey(r) !== key);
+      saveRecentSearches(next);
+      return next;
+    });
   }
 
   function openRecent(recent: RecentSearch) {
@@ -465,11 +496,12 @@ export function CommandSearch({
     wantToWatch?: boolean,
   ): Promise<number> {
     if (target.libraryId != null) return target.libraryId;
-    if (target.tmdbId == null) {
-      throw new Error("Missing TMDB ID");
+    if ((target.tmdbId == null || target.tmdbId <= 0) && !target.imdbId) {
+      throw new Error("Missing metadata ID");
     }
     const newId = await api.trackDiscoverTitle({
       tmdbId: target.tmdbId,
+      imdbId: target.imdbId,
       mediaType: target.mediaType,
       title: target.title,
       year: target.year,
@@ -710,7 +742,14 @@ export function CommandSearch({
       (item.in_library_id != null
         ? items.find((i) => i.id === item.in_library_id)
         : undefined) ??
-      libraryByTmdbKey.get(`${item.media_type}:${item.tmdb_id}`)
+      (item.imdb_id
+        ? items.find(
+            (i) => i.imdb_id === item.imdb_id && i.media_type === item.media_type,
+          )
+        : undefined) ??
+      (item.tmdb_id > 0
+        ? libraryByTmdbKey.get(`${item.media_type}:${item.tmdb_id}`)
+        : undefined)
     );
   }
 
@@ -818,10 +857,11 @@ export function CommandSearch({
 
   function renderTmdbRow(item: DiscoverItem) {
     const matchedLib = matchedLibraryItem(item);
+    const rowId = `tmdb-${item.media_type}-${item.imdb_id ?? item.tmdb_id}-${item.title}`;
     return (
       <Command.Item
-        key={`tmdb-${item.media_type}-${item.tmdb_id}`}
-        value={`tmdb-${item.media_type}-${item.tmdb_id}`}
+        key={rowId}
+        value={rowId}
         onSelect={() => selectTmdbItem(item)}
         className="flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm aria-selected:bg-[hsl(var(--accent))] cursor-pointer"
       >
@@ -831,6 +871,9 @@ export function CommandSearch({
               <img
                 src={item.poster_url}
                 alt={item.title}
+                onError={(e) => {
+                  e.currentTarget.style.display = "none";
+                }}
                 className="h-full w-full object-cover"
               />
             ) : item.media_type === "tv" ? (
@@ -1106,11 +1149,25 @@ export function CommandSearch({
                         </div>
                       </div>
                     </div>
-                    {recent.tab !== activeTab && (
-                      <span className="shrink-0 rounded border border-[hsl(var(--border))] px-1.5 py-0.5 text-[10px] text-[hsl(var(--muted-foreground))]">
-                        {SEARCH_TAB_LABELS[recent.tab]}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {recent.tab !== activeTab && (
+                        <span className="shrink-0 rounded border border-[hsl(var(--border))] px-1.5 py-0.5 text-[10px] text-[hsl(var(--muted-foreground))]">
+                          {SEARCH_TAB_LABELS[recent.tab]}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${info.title} from recent searches`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeRecent(key);
+                        }}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className="rounded p-1 text-[hsl(var(--muted-foreground))] opacity-60 transition hover:bg-white/10 hover:text-[hsl(var(--foreground))] hover:opacity-100 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </Command.Item>
                 );
               })}

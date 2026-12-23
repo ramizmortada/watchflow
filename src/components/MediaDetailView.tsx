@@ -434,11 +434,7 @@ function parseTorrentSeasonEpisode(name: string): { season: number | null; episo
 
 function providerBadge(source: string) {
   const s = source.toLowerCase();
-  if (s === "yts") return "border-emerald-500/30 bg-emerald-500/15 text-emerald-300";
-  if (s === "eztv") return "border-sky-500/30 bg-sky-500/15 text-sky-300";
-  if (s === "apibay") return "border-cyan-500/30 bg-cyan-500/15 text-cyan-300";
   if (s === "torznab") return "border-violet-500/30 bg-violet-500/15 text-violet-300";
-  if (s === "akwam") return "border-orange-500/30 bg-orange-500/15 text-orange-300";
   if (s === "stremio" || s.startsWith("stremio:")) return "border-fuchsia-500/30 bg-fuchsia-500/15 text-fuchsia-300";
   return "border-amber-500/30 bg-amber-500/15 text-amber-300";
 }
@@ -448,11 +444,7 @@ function providerLabel(source: string) {
     return source.slice("stremio:".length).trim() || "Stremio";
   }
   const s = source.toLowerCase();
-  if (s === "yts") return "YTS";
-  if (s === "eztv") return "EZTV";
-  if (s === "apibay") return "APIBay";
   if (s === "torznab") return "Torznab";
-  if (s === "akwam") return "Akwam";
   if (s === "stremio") return "Stremio";
   if (s === "qbt") return "qBittorrent";
   return source.toUpperCase();
@@ -939,30 +931,7 @@ export function MediaDetailView({
   useEffect(() => {
     setOptionPreview(null);
     setSelectedFileIndices(null);
-    const url = selectedOption?.torrent_url?.trim();
-    if (!selectedOption || !url) {
-      setOptionPreviewLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setOptionPreviewLoading(true);
-    api
-      .ytsPreviewTorrent(url)
-      .then((res) => {
-        if (!cancelled) {
-          setOptionPreview(res);
-          setSelectedFileIndices(res.files.map((_, i) => i));
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setOptionPreview(null);
-      })
-      .finally(() => {
-        if (!cancelled) setOptionPreviewLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+    setOptionPreviewLoading(false);
   }, [selectedOption]);
   const [savePath, setSavePath] = useState("");
   const [addError, setAddError] = useState<string | null>(null);
@@ -1138,11 +1107,19 @@ export function MediaDetailView({
     | "movie"
     | "tv";
   const tmdbId = item?.tmdb_id ?? discoverTarget?.tmdbId ?? null;
+  const imdbId = item?.imdb_id ?? discoverTarget?.imdbId ?? null;
 
   const { data: tmdbDetail } = useQuery({
-    queryKey: ["tmdb-title-detail", tmdbId, mediaType],
-    queryFn: () => api.getTmdbTitleDetail(tmdbId!, mediaType),
-    enabled: !isInLibrary && tmdbId !== null && tmdbId > 0,
+    queryKey: ["metadata-title-detail", imdbId, tmdbId, mediaType],
+    queryFn: () =>
+      api.getMetadataTitleDetail(
+        imdbId,
+        tmdbId !== null && tmdbId > 0 ? tmdbId : null,
+        mediaType,
+      ),
+    enabled:
+      !isInLibrary &&
+      (Boolean(imdbId) || (tmdbId !== null && tmdbId > 0)),
     staleTime: 10 * 60 * 1000,
   });
 
@@ -1686,6 +1663,7 @@ export function MediaDetailView({
     queryKey: [
       "torrent-search-detail",
       tmdbId ?? 0,
+      imdbId ?? "",
       mediaType,
       title,
       year,
@@ -1694,6 +1672,7 @@ export function MediaDetailView({
     queryFn: () =>
       api.searchTorrentsForTitle({
         tmdbId: tmdbId ?? 0,
+        imdbId,
         mediaType,
         title,
         year,
@@ -1731,6 +1710,7 @@ export function MediaDetailView({
     queryFn: () =>
       api.searchTorrentsForTitle({
         tmdbId: tmdbId ?? 0,
+        imdbId,
         mediaType,
         title,
         year,
@@ -2117,9 +2097,10 @@ export function MediaDetailView({
 
   async function ensureTrackedMediaId(): Promise<number | null> {
     if (effectiveMediaId !== null) return effectiveMediaId;
-    if (tmdbId === null) return null;
+    if ((tmdbId === null || tmdbId <= 0) && !imdbId) return null;
     const id = await api.trackDiscoverTitle({
       tmdbId,
+      imdbId,
       mediaType,
       title,
       year,
@@ -2568,6 +2549,9 @@ export function MediaDetailView({
             <img
               src={backdropUrl}
               alt=""
+              onError={(e) => {
+                e.currentTarget.style.display = "none";
+              }}
               className={cn(
                 "absolute inset-0 h-full w-full object-cover",
                 item?.backdrop_local_path ? "opacity-25 blur-[2px]" : "opacity-20 blur-md scale-105",
@@ -2585,6 +2569,9 @@ export function MediaDetailView({
                 <img
                   src={posterUrl}
                   alt={title}
+                  onError={(e) => {
+                    e.currentTarget.style.display = "none";
+                  }}
                   className="h-full w-full object-cover"
                 />
               ) : (
@@ -3019,6 +3006,7 @@ export function MediaDetailView({
                             if (next === "none") return;
                             const newId = await api.trackDiscoverTitle({
                               tmdbId,
+                              imdbId,
                               mediaType,
                               title,
                               year,
@@ -3040,6 +3028,7 @@ export function MediaDetailView({
                             if (prio === null) return;
                             const newId = await api.trackDiscoverTitle({
                               tmdbId,
+                              imdbId,
                               mediaType,
                               title,
                               year,
@@ -3061,6 +3050,7 @@ export function MediaDetailView({
                             if (next === null) return;
                             const newId = await api.trackDiscoverTitle({
                               tmdbId,
+                              imdbId,
                               mediaType,
                               title,
                               year,
@@ -4224,7 +4214,7 @@ export function MediaDetailView({
             {loadingTorrents ? (
               <div className="flex items-center justify-center gap-2 py-12 text-sm text-[hsl(var(--muted-foreground))]">
                 <Loader2 className="h-4 w-4 animate-spin text-[hsl(var(--primary))]" />
-                Searching YTS, EZTV, and qBittorrent plugins...
+                Searching add-ons &amp; indexers...
               </div>
             ) : torrentError ? (
               <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">

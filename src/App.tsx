@@ -115,6 +115,7 @@ import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ToastHost, showAppToast } from "@/components/ui/toast";
 import { collectVisibleAvailabilityTargets } from "@/lib/visibleAvailability";
+import { runPageAvailabilityRecheck } from "@/lib/useTitleAvailability";
 import { isKeyCaptureActive } from "@/lib/ui/keyCapture";
 import { PaginationBar } from "@/components/ui/pagination-bar";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
@@ -148,6 +149,7 @@ import { MediaContextMenu } from "@/components/MediaContextMenu";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { AddTitleFolderDialog } from "@/components/AddTitleFolderDialog";
 import { AddProfileDialog } from "@/components/AddProfileDialog";
+import { OnboardingDialog } from "@/components/OnboardingDialog";
 import { AddExternalTorrentDialog } from "@/components/AddExternalTorrentDialog";
 import { ListsView } from "@/components/ListsView";
 import { ListDetailView } from "@/components/ListDetailView";
@@ -432,6 +434,7 @@ export function App() {
   const notifRef = useRef<HTMLDivElement>(null);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [addProfileOpen, setAddProfileOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [switchingProfile, setSwitchingProfile] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -1004,7 +1007,7 @@ export function App() {
     });
   }, [allItems, incompleteTorrentPrefixes]);
 
-  const { data: folders = [] } = useQuery({
+  const { data: folders = [], isSuccess: foldersLoaded } = useQuery({
     queryKey: ["folders"],
     queryFn: api.listFolders,
   });
@@ -1013,6 +1016,27 @@ export function App() {
     queryKey: ["settings"],
     queryFn: api.getSettings,
   });
+
+  function markOnboardingCompleted(profileId: string) {
+    try {
+      localStorage.setItem(`watchflow_onboarding_done_${profileId}`, "1");
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  useEffect(() => {
+    if (!activeProfile || isLoading || !foldersLoaded) return;
+    if (folders.length > 0 || allItems.length > 0) return;
+    try {
+      if (localStorage.getItem(`watchflow_onboarding_done_${activeProfile.id}`) === "1") {
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setOnboardingOpen(true);
+  }, [activeProfile, isLoading, foldersLoaded, folders.length, allItems.length]);
 
   const filteredItems = useMemo(() => {
     const searchLc = activeQuery.search?.trim().toLowerCase();
@@ -2049,6 +2073,7 @@ export function App() {
         cur.selectedId === next.selectedId &&
         cur.directorTarget === next.directorTarget &&
         cur.discoverDetailTarget?.tmdbId === next.discoverDetailTarget?.tmdbId &&
+        cur.discoverDetailTarget?.imdbId === next.discoverDetailTarget?.imdbId &&
         cur.discoverDetailTarget?.mediaType === next.discoverDetailTarget?.mediaType
       ) {
         return prev;
@@ -2296,31 +2321,19 @@ export function App() {
 
 
   /**
-   * The toolbar Refresh button force-rechecks every visible card that
-   * currently shows "Check availability", then performs the exact same full
-   * page reload as Ctrl+R / right-click > Reload so every page, component and
-   * cached query starts fresh.
+   * Queues an availability recheck for every card on the active page that
+   * currently needs checking (skipping cards already on disk, available,
+   * notifying, or downloading) and updates badges live without reloading.
    */
   async function handleRefreshPage() {
     if (refreshingPage) return;
-    setRefreshingPage(true);
-    // Collect targets before the reload clears the badges.
     const targets = collectVisibleAvailabilityTargets();
+    if (targets.length === 0) return;
+    setRefreshingPage(true);
     try {
-      const batchSize = 4;
-      for (let i = 0; i < targets.length; i += batchSize) {
-        const batch = targets.slice(i, i + batchSize);
-        try {
-          await api.recheckDiscoverAvailability(batch);
-        } catch {
-          // A failed batch shouldn't stop the page reload.
-        }
-      }
+      await runPageAvailabilityRecheck(targets, queryClient);
     } finally {
       setRefreshingPage(false);
-      // Full webview reload: refreshes data, images, local component state
-      // and stale caches just like the browser/context-menu Reload action.
-      window.location.reload();
     }
   }
 
@@ -2594,7 +2607,7 @@ export function App() {
           </div>
 
           {/* Utility Icon Row: Home, Discover, Notifying, Downloads, Settings */}
-          <div className="grid shrink-0 grid-cols-5 gap-1.5 border-b border-[hsl(var(--border))] px-3 py-2">
+          <div className="grid h-16 shrink-0 grid-cols-5 items-center gap-1.5 border-b border-[hsl(var(--border))] px-3">
             {(
               [
                 {
@@ -3035,7 +3048,7 @@ export function App() {
                 </Button>
               </Tooltip>
               <Tooltip
-                content="Refresh page and recheck visible titles that say Check availability"
+                content="Check availability for unchecked titles on this page"
                 side="bottom"
               >
                 <Button
@@ -3044,7 +3057,7 @@ export function App() {
                   size="icon"
                   disabled={refreshingPage}
                   onClick={handleRefreshPage}
-                  aria-label="Refresh current page and check availability for visible titles"
+                  aria-label="Check availability for unchecked titles on this page"
                 >
                   <RefreshCw
                     className={cn("h-4 w-4", refreshingPage && "animate-spin")}
@@ -3447,7 +3460,7 @@ export function App() {
                                 setNotifOpen(false);
                                 if (!item.notified_read) {
                                   await api.markWishlistNotificationRead(
-                                    item.tmdb_id,
+                                    item.tmdb_id ?? undefined,
                                     item.media_type,
                                   );
                                   queryClient.invalidateQueries({
@@ -3455,7 +3468,8 @@ export function App() {
                                   });
                                 }
                                 openDiscoverDetail({
-                                  tmdbId: item.tmdb_id,
+                                  tmdbId: item.tmdb_id ?? 0,
+                                  imdbId: item.imdb_id ?? null,
                                   mediaType: item.media_type === "tv" ? "tv" : "movie",
                                   title: item.title,
                                   year: item.year,
@@ -3505,7 +3519,7 @@ export function App() {
                                 onClick={async (e) => {
                                   e.stopPropagation();
                                   await api.clearWishlistNotification(
-                                    item.tmdb_id,
+                                    item.tmdb_id ?? undefined,
                                     item.media_type,
                                   );
                                   await queryClient.invalidateQueries({
@@ -3714,6 +3728,7 @@ export function App() {
               onFocusedSection={() => setSettingsSection(null)}
               onProfileChanged={runProfileTransition}
               onOpenAddProfile={() => setAddProfileOpen(true)}
+              onOpenOnboarding={() => setOnboardingOpen(true)}
             />
           ) : tab === "directors" ? (
             <DirectorsView
@@ -3779,30 +3794,24 @@ export function App() {
 
                     <div className="flex items-start justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
                       <div className="flex items-start gap-3">
-                        {settings?.tmdb_api_key ? (
-                          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#4cc38a]" strokeWidth={1.5} />
-                        ) : (
-                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--border))] font-mono text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                            2
-                          </span>
-                        )}
+                        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#4cc38a]" strokeWidth={1.5} />
                         <div>
                           <div className="text-sm font-medium">
-                            Add a TMDB API key{" "}
+                            Metadata ready{" "}
                             <span className="text-xs font-normal text-[hsl(var(--muted-foreground))]">
-                              (Recommended)
+                              (Optional: Add TMDB key)
                             </span>
                           </div>
                           <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                            Fetches posters, ratings, cast, and summaries.{" "}
+                            Posters, ratings, cast, and summaries work out of the box via Cinemeta.{" "}
                             <button
                               type="button"
                               onClick={() => openUrl("https://www.themoviedb.org/settings/api")}
                               className="text-[hsl(var(--primary))] hover:underline cursor-pointer"
                             >
-                              Get a free key at TMDB
+                              Optionally get a free TMDB key
                             </button>
-                            {" "}(Settings â†’ API â†’ v3 auth).
+                            {" "}for extra facets and keywords.
                           </p>
                         </div>
                       </div>
@@ -3811,7 +3820,7 @@ export function App() {
                         variant="outline"
                         onClick={() => setTab("settings")}
                       >
-                        {settings?.tmdb_api_key ? "Configured" : "Set Key"}
+                        {settings?.tmdb_api_key && settings?.use_custom_tmdb_key ? "TMDB Active" : "Optional"}
                       </Button>
                     </div>
 
@@ -3974,7 +3983,7 @@ export function App() {
             >
               <div
                 className={cn(
-                  "flex flex-nowrap items-center justify-between gap-2 -mx-6 -mt-6 border-b border-[hsl(var(--border))] px-6 py-3",
+                  "flex h-16 flex-nowrap items-center justify-between gap-2 -mx-6 -mt-6 border-b border-[hsl(var(--border))] px-6",
                   viewMode === "table"
                     ? "shrink-0 bg-[hsl(var(--background))]"
                     : "sticky -top-6 z-30 bg-[hsl(var(--background))]/95 backdrop-blur-md",
@@ -4779,6 +4788,16 @@ export function App() {
         onOpenChange={setAddProfileOpen}
         activeProfileName={activeProfile?.name}
         onCreate={handleCreateProfile}
+      />
+
+      <OnboardingDialog
+        open={onboardingOpen}
+        onOpenChange={setOnboardingOpen}
+        activeProfile={activeProfile}
+        settings={settings ?? null}
+        folders={folders}
+        onStartScan={handleScan}
+        onMarkCompleted={markOnboardingCompleted}
       />
 
       {switchingProfile && (

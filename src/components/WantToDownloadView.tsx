@@ -42,7 +42,8 @@ interface WantToDownloadViewProps {
 
 function toDetailTarget(item: WantToDownloadItem): DiscoverDetailTarget {
   return {
-    tmdbId: item.tmdb_id,
+    tmdbId: item.tmdb_id ?? 0,
+    imdbId: item.imdb_id ?? null,
     mediaType: item.media_type === "tv" ? "tv" : "movie",
     title: item.title,
     year: item.year,
@@ -164,10 +165,12 @@ export function WantToDownloadView({
   };
 
   const handleRemove = async (item: WantToDownloadItem) => {
-    const key = `${item.tmdb_id}-${item.media_type}`;
+    const key = `${item.tmdb_id ?? item.external_key ?? item.id}-${item.media_type}`;
     setRemovingKey(key);
     try {
-      await api.removeWantToDownload(item.tmdb_id, item.media_type);
+      if (item.tmdb_id != null) {
+        await api.removeWantToDownload(item.tmdb_id, item.media_type);
+      }
       await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
       await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
       showToast(`Removed "${item.title}" from Notifying`);
@@ -183,7 +186,7 @@ export function WantToDownloadView({
   return (
     <div className="space-y-5 pb-12">
       {/* Filter Toolbar */}
-      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex h-16 flex-nowrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 backdrop-blur-md">
         <div className="relative w-64">
           <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
           <Input
@@ -346,7 +349,7 @@ export function WantToDownloadView({
                 onSelect={() => onOpenDiscoverDetail(toDetailTarget(item))}
                 onSelectDirector={onOpenDirector}
                 onContextMenu={(e) => {
-                  if (onLibraryContextMenu?.(e, item.tmdb_id, item.media_type)) {
+                  if (item.tmdb_id != null && onLibraryContextMenu?.(e, item.tmdb_id, item.media_type)) {
                     return;
                   }
                   setContextMenu({ x: e.clientX, y: e.clientY, item });

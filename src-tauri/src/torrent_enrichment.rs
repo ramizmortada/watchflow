@@ -357,6 +357,7 @@ pub async fn enrich_torrents(
                 TorrentMatch {
                     hash: raw.hash.clone(),
                     tmdb_id: None,
+                    imdb_id: None,
                     media_type: if non_media {
                         classify_non_media_type(&raw.name, &raw.category).to_string()
                     } else {
@@ -393,6 +394,7 @@ pub async fn enrich_torrents(
             TorrentMatch {
                 hash: raw.hash.clone(),
                 tmdb_id: None,
+                imdb_id: None,
                 media_type: if non_media {
                     classify_non_media_type(&raw.name, &raw.category).to_string()
                 } else {
@@ -507,6 +509,7 @@ pub async fn enrich_torrents(
                         let m = TorrentMatch {
                             hash: job.hash,
                             tmdb_id: None,
+                            imdb_id: None,
                             media_type: classify_non_media_type(&job.name, &job.category)
                                 .to_string(),
                             title: job.parsed_title,
@@ -525,18 +528,31 @@ pub async fn enrich_torrents(
                         return;
                     }
 
-                    match tmdb::fetch_torrent_tmdb_match(
-                        s.effective_tmdb_api_key(),
-                        &cd,
-                        &job.hash,
-                        &job.parsed_title,
-                        &job.parsed_media_type,
-                        job.parsed_year,
-                        job.parsed_resolution.clone(),
-                        None,
-                    )
-                    .await
-                    {
+                    let match_res = if crate::metadata::service::is_tmdb_byok_active(&s) {
+                        tmdb::fetch_torrent_tmdb_match(
+                            s.effective_tmdb_api_key(),
+                            &cd,
+                            &job.hash,
+                            &job.parsed_title,
+                            &job.parsed_media_type,
+                            job.parsed_year,
+                            job.parsed_resolution.clone(),
+                            None,
+                        )
+                        .await
+                    } else {
+                        crate::metadata::service::match_torrent_via_cinemeta(
+                            &cd,
+                            &job.hash,
+                            &job.parsed_title,
+                            &job.parsed_media_type,
+                            job.parsed_year,
+                            job.parsed_resolution.clone(),
+                        )
+                        .await
+                    };
+
+                    match match_res {
                         Ok(m) => {
                             let _ = d.upsert_torrent_match(&m);
                         }
@@ -544,6 +560,7 @@ pub async fn enrich_torrents(
                             let fallback = TorrentMatch {
                                 hash: job.hash,
                                 tmdb_id: None,
+                                imdb_id: None,
                                 media_type: job.parsed_media_type,
                                 title: job.parsed_title,
                                 year: job.parsed_year,

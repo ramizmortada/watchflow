@@ -1,9 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { StorageAvailability } from "@/components/ui/storage-state-badge";
 
 interface AvailabilityCheckInput {
   tmdb_id: number;
+  imdb_id?: string | null;
   media_type: "movie" | "tv";
   title: string;
   year: number | null;
@@ -18,6 +20,77 @@ interface PendingCheck {
 
 let pendingQueue: PendingCheck[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Tracks keys currently being force-rechecked from the header button so cards
+// immediately render the "Checking..." animation while queued.
+const forceCheckingKeys = new Set<string>();
+const checkingListeners = new Set<() => void>();
+let checkingSnapshot = 0;
+
+function emitCheckingChange() {
+  checkingSnapshot += 1;
+  for (const listener of checkingListeners) {
+    listener();
+  }
+}
+
+function subscribeChecking(listener: () => void) {
+  checkingListeners.add(listener);
+  return () => {
+    checkingListeners.delete(listener);
+  };
+}
+
+function useIsForceChecking(key: string): boolean {
+  useSyncExternalStore(subscribeChecking, () => checkingSnapshot);
+  return forceCheckingKeys.has(key);
+}
+
+/**
+ * Queues a batch recheck for all unchecked cards on the active page without
+ * reloading the webview. Each card shows "Checking..." immediately and updates
+ * live as its batch completes.
+ */
+export async function runPageAvailabilityRecheck(
+  targets: AvailabilityCheckInput[],
+  queryClient: QueryClient,
+): Promise<void> {
+  if (targets.length === 0) return;
+
+  for (const t of targets) {
+    forceCheckingKeys.add(`${t.media_type}-${t.tmdb_id}`);
+  }
+  emitCheckingChange();
+
+  const batchSize = 6;
+  try {
+    for (let i = 0; i < targets.length; i += batchSize) {
+      const batch = targets.slice(i, i + batchSize);
+      try {
+        const result = await api.recheckDiscoverAvailability(batch);
+        for (const item of batch) {
+          const key = `${item.media_type}-${item.tmdb_id}`;
+          queryClient.setQueryData(
+            ["title-availability", item.media_type, item.tmdb_id],
+            result[key] === true,
+          );
+        }
+      } catch {
+        // Keep moving through remaining batches if one fails.
+      } finally {
+        for (const item of batch) {
+          forceCheckingKeys.delete(`${item.media_type}-${item.tmdb_id}`);
+        }
+        emitCheckingChange();
+      }
+    }
+  } finally {
+    for (const t of targets) {
+      forceCheckingKeys.delete(`${t.media_type}-${t.tmdb_id}`);
+    }
+    emitCheckingChange();
+  }
+}
 
 function enqueueAvailabilityCheck(input: AvailabilityCheckInput): Promise<boolean> {
   const key = `${input.media_type}-${input.tmdb_id}`;
@@ -56,6 +129,7 @@ async function flushAvailabilityQueue() {
 
 export interface TitleAvailabilityOptions {
   tmdbId: number | null;
+  imdbId?: string | null;
   mediaType: "movie" | "tv";
   title: string;
   year: number | null;
@@ -71,11 +145,10 @@ export interface TitleAvailabilityOptions {
  * everywhere: Available > Checking > Upcoming (future release year) >
  * Check availability. A cached miss (data === false) is still shown as the
  * uncertain "Check availability" badge, because sources can add matches later.
- * Returns undefined when availability is unknown (no TMDB id or the check
- * failed), so callers fall back to "Not on disk".
  */
 export function useTitleAvailability({
   tmdbId,
+  imdbId,
   mediaType,
   title,
   year,
@@ -83,12 +156,15 @@ export function useTitleAvailability({
   override,
 }: TitleAvailabilityOptions): StorageAvailability | undefined {
   const shouldQuery = enabled && override === undefined && tmdbId != null;
+  const key = `${mediaType}-${tmdbId ?? "none"}`;
+  const isForceChecking = useIsForceChecking(key);
 
   const query = useQuery({
     queryKey: ["title-availability", mediaType, tmdbId],
     queryFn: () =>
       enqueueAvailabilityCheck({
         tmdb_id: tmdbId as number,
+        imdb_id: imdbId ?? null,
         media_type: mediaType,
         title,
         year,
@@ -107,11 +183,10 @@ export function useTitleAvailability({
     year !== null && year > new Date().getFullYear();
 
   if (!shouldQuery) return futureRelease ? "upcoming" : undefined;
+  if (isForceChecking || query.isLoading || query.isFetching) return "checking";
   if (query.data === true) return "available";
-  if (query.isLoading) return "checking";
   if (query.data === false) {
     return futureRelease ? "upcoming" : "not_available";
   }
-  // Unknown/error: never claim a title is unavailable without a definitive answer.
   return futureRelease ? "upcoming" : undefined;
 }

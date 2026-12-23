@@ -457,24 +457,30 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
                   ? parseInt(rawId.trim(), 10)
                   : undefined;
 
-            const customExternalId =
+            let customExternalId =
               !tmdbId && typeof rawId === "string" && rawId.trim().length > 0
                 ? rawId.trim()
                 : null;
 
             if (!tmdbId && !customExternalId) {
-              const candidates = await api.searchTmdb(
+              const candidates = await api.searchMetadataCandidates(
                 item.title,
                 item.mediaType as "movie" | "tv",
                 item.year ?? null
               );
-              const best = pickBestTmdbMatch(candidates, item.year);
-              tmdbId = best?.tmdb_id;
+              const best =
+                (item.year != null
+                  ? candidates.find((c) => c.year === item.year)
+                  : undefined) ?? candidates[0];
+              tmdbId = best?.tmdb_id ?? undefined;
+              if (!tmdbId && best?.imdb_id) {
+                customExternalId = best.imdb_id;
+              }
             }
 
             if (!tmdbId && !customExternalId) {
               failed++;
-              errors.push(`No TMDB match: ${item.title}`);
+              errors.push(`No metadata match: ${item.title}`);
               return;
             }
 
@@ -602,23 +608,36 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
                     ? parseInt(rawId.trim(), 10)
                     : undefined;
 
-              if (!tmdbId) {
-                const candidates = await api.searchTmdb(
+              let externalId: string | null =
+                typeof rawId === "string" && rawId.trim().startsWith("tt")
+                  ? rawId.trim()
+                  : null;
+
+              if (!tmdbId && !externalId) {
+                const candidates = await api.searchMetadataCandidates(
                   item.title,
                   item.mediaType as "movie" | "tv",
                   item.year ?? null
                 );
-                tmdbId = pickBestTmdbMatch(candidates, item.year)?.tmdb_id;
+                const best =
+                  (item.year != null
+                    ? candidates.find((c) => c.year === item.year)
+                    : undefined) ?? candidates[0];
+                tmdbId = best?.tmdb_id ?? undefined;
+                if (!tmdbId && best?.imdb_id) {
+                  externalId = best.imdb_id;
+                }
               }
 
-              if (!tmdbId) {
+              if (!tmdbId && !externalId) {
                 failed++;
-                errors.push(`No TMDB match: ${item.title}`);
+                errors.push(`No metadata match: ${item.title}`);
                 return;
               }
 
               const [mediaItemId] = await api.importTrackerItem({
-                tmdbId,
+                tmdbId: tmdbId ?? null,
+                externalId,
                 mediaType: item.mediaType as "movie" | "tv",
                 title: item.title,
                 year: item.year ?? null,

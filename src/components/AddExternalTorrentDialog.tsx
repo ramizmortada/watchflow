@@ -65,29 +65,7 @@ export function AddExternalTorrentDialog({
       .getDefaultDownloadDir()
       .then((dir) => setSavePath(dir || ""))
       .catch(() => setSavePath(""));
-
-    const lower = source.trim().toLowerCase();
-    if (!lower.startsWith("magnet:?")) {
-      let cancelled = false;
-      setPreviewLoading(true);
-      api
-        .ytsPreviewTorrent(source)
-        .then((res) => {
-          if (!cancelled) {
-            setPreview(res);
-            setSelectedFileIndices(res.files.map((_, i) => i));
-          }
-        })
-        .catch(() => {
-          if (!cancelled) setPreview(null);
-        })
-        .finally(() => {
-          if (!cancelled) setPreviewLoading(false);
-        });
-      return () => {
-        cancelled = true;
-      };
-    }
+    setPreviewLoading(false);
   }, [source]);
 
   if (!source) return null;

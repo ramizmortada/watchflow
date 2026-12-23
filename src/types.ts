@@ -31,10 +31,6 @@ export interface AppSettings {
   qbt_url: string;
   qbt_username: string;
   qbt_password: string;
-  yts_base_url: string;
-  tv_search_source: "both" | "eztv" | "qbt_plugins";
-  eztv_base_url: string;
-  akwam_base_url: string;
   subtitle_language: string;
   auto_download_subtitles: boolean;
   subtitle_download_mode: "both" | "fallback";
@@ -479,9 +475,61 @@ export interface EntriesQuery {
   search?: string;
 }
 
+export interface MetaCandidate {
+  imdb_id: string | null;
+  tmdb_id: number | null;
+  media_type: "movie" | "tv";
+  title: string;
+  year: number | null;
+  overview: string | null;
+  poster_url: string | null;
+  genres: string[];
+  rating: number | null;
+  source: string;
+}
+
+export interface MetaEpisodeInfo {
+  season_number: number;
+  episode_number: number;
+  name: string;
+  overview: string | null;
+  air_date: string | null;
+  still_url: string | null;
+  runtime: number | null;
+}
+
+export interface MetaSeasonInfo {
+  season_number: number;
+  name: string;
+  episode_count: number;
+  episodes: MetaEpisodeInfo[];
+}
+
+export interface MetaTitleDetail {
+  imdb_id: string | null;
+  tmdb_id: number | null;
+  media_type: "movie" | "tv";
+  title: string;
+  original_title: string | null;
+  year: number | null;
+  overview: string | null;
+  director: string | null;
+  genres: string[];
+  cast_members: string[];
+  rating: number | null;
+  runtime: number | null;
+  poster_url: string | null;
+  backdrop_url: string | null;
+  total_seasons: number | null;
+  total_episodes: number | null;
+  seasons: MetaSeasonInfo[];
+  source: string;
+}
+
 export interface MediaItem {
   id: number;
   tmdb_id: number | null;
+  imdb_id?: string | null;
   media_type: "movie" | "tv";
   title: string;
   original_title: string | null;
@@ -693,7 +741,9 @@ export interface TorrentMetadataPreview {
 
 export interface WantToDownloadItem {
   id: number;
-  tmdb_id: number;
+  tmdb_id: number | null;
+  imdb_id?: string | null;
+  external_key?: string | null;
   media_type: "movie" | "tv";
   title: string;
   year: number | null;
@@ -829,8 +879,26 @@ export interface TmdbPersonProfile {
   acted_keys: string[];
 }
 
+export interface AkwamCatalogItem {
+  title: string;
+  url: string;
+  is_series: boolean;
+}
+
+export interface AkwamDetailResult {
+  title: string;
+  url: string;
+  is_series: boolean;
+  seasons: number[];
+  episodes: number[];
+  selected_season: number | null;
+  selected_episode: number | null;
+  options: UnifiedTorrentOption[];
+}
+
 export interface DiscoverDetailTarget {
   tmdbId: number;
+  imdbId?: string | null;
   mediaType: "movie" | "tv";
   title: string;
   year: number | null;

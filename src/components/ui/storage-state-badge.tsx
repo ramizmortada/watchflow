@@ -169,7 +169,7 @@ export function StorageStateBadge({
   if (availability === "not_available") {
     return (
       <Tooltip
-        content="Not confirmed yet - open the title to check all sources, or use Notify Me to be alerted when a release appears"
+        content="Click refresh or open title to check sources"
         side="top"
       >
         <span

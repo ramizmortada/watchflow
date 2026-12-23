@@ -2673,15 +2673,8 @@ async fn validate_remote(
 /// Akwam `/download/<ts>/<token>/…` links expire. Re-fetch the watch page saved
 /// as the download's `Referer` and, when it lists a fresh link for the same
 /// file, adopt it on the entry. Returns the new URL when refreshed.
-async fn refresh_expired_url(client: &reqwest::Client, entry: &DirectEntry) -> Option<String> {
-    let referer = entry.source_page_url()?;
-    let old = entry.url();
-    let fresh = crate::akwam::refresh_expired_source_url(client, &referer, &old).await?;
-    if canonical_url(&fresh) == canonical_url(&old) {
-        return None;
-    }
-    entry.set_url(&fresh);
-    Some(fresh)
+async fn refresh_expired_url(_client: &reqwest::Client, _entry: &DirectEntry) -> Option<String> {
+    None
 }
 
 enum ValidationAction {

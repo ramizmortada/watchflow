@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Loader2, Search } from "lucide-react";
 import { api } from "@/lib/api";
-import type { TmdbSearchCandidate } from "@/types";
+import type { MetaCandidate } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -35,9 +35,9 @@ export function FixMatchDialog({
   const [query, setQuery] = useState(initialTitle);
   const [mediaType, setMediaType] = useState<"movie" | "tv">(initialType);
   const [year, setYear] = useState(initialYear ? String(initialYear) : "");
-  const [results, setResults] = useState<TmdbSearchCandidate[]>([]);
+  const [results, setResults] = useState<MetaCandidate[]>([]);
   const [loading, setLoading] = useState(false);
-  const [applyingId, setApplyingId] = useState<number | null>(null);
+  const [applyingKey, setApplyingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function handleSearch(e: React.FormEvent) {
@@ -46,7 +46,7 @@ export function FixMatchDialog({
     setError(null);
     try {
       const parsedYear = year.trim() ? Number(year.trim()) : null;
-      const list = await api.searchTmdb(query, mediaType, parsedYear);
+      const list = await api.searchMetadataCandidates(query, mediaType, parsedYear);
       setResults(list);
     } catch (err) {
       setError(String(err));
@@ -55,17 +55,23 @@ export function FixMatchDialog({
     }
   }
 
-  async function handleApply(candidate: TmdbSearchCandidate) {
-    setApplyingId(candidate.tmdb_id);
+  async function handleApply(candidate: MetaCandidate) {
+    const key = candidate.imdb_id ?? String(candidate.tmdb_id ?? candidate.title);
+    setApplyingKey(key);
     setError(null);
     try {
-      await api.fixTmdbMatch(mediaId, candidate.tmdb_id, candidate.media_type);
+      await api.applyMetadataMatch(
+        mediaId,
+        candidate.imdb_id,
+        candidate.tmdb_id,
+        candidate.media_type,
+      );
       onMatched();
       onOpenChange(false);
     } catch (err) {
       setError(String(err));
     } finally {
-      setApplyingId(null);
+      setApplyingKey(null);
     }
   }
 
@@ -73,9 +79,9 @@ export function FixMatchDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent onClose={() => onOpenChange(false)} className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Fix TMDB Match</DialogTitle>
+          <DialogTitle>Fix Metadata Match</DialogTitle>
           <DialogDescription>
-            Search by title, or paste a TMDB ID / URL (e.g. for generic titles like &quot;Days&quot;).
+            Search by title (Cinemeta by default, or TMDB if enabled in Settings).
           </DialogDescription>
         </DialogHeader>
 
@@ -116,9 +122,12 @@ export function FixMatchDialog({
         )}
 
         <div className="mt-4 max-h-80 space-y-2 overflow-y-auto pr-1">
-          {results.map((c) => (
+          {results.map((c) => {
+            const key = `${c.media_type}-${c.imdb_id ?? c.tmdb_id ?? c.title}`;
+            const applyKey = c.imdb_id ?? String(c.tmdb_id ?? c.title);
+            return (
             <div
-              key={`${c.media_type}-${c.tmdb_id}`}
+              key={key}
               className="flex items-center justify-between gap-3 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-2.5"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -148,17 +157,18 @@ export function FixMatchDialog({
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={applyingId !== null}
+                disabled={applyingKey !== null}
                 onClick={() => handleApply(c)}
               >
-                {applyingId === c.tmdb_id ? (
+                {applyingKey === applyKey ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   "Select"
                 )}
               </Button>
             </div>
-          ))}
+            );
+          })}
         </div>
       </DialogContent>
     </Dialog>
