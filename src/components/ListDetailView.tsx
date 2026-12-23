@@ -66,12 +66,9 @@ import type {
 } from "@/types";
 import { matchesStatusFilter } from "@/lib/mediaStatus";
 import { cn, formatProfession } from "@/lib/utils";
-import {
-  TIER_BUCKET_KEYS,
-  centerPosterOnCursor,
-  loadListPrefs,
-  type SavedListPrefs,
-} from "./list-detail/helpers";
+import { TIER_BUCKET_KEYS, centerPosterOnCursor } from "./list-detail/helpers";
+import type { ListSortBy } from "./list-detail/listPrefs";
+import { useListPrefs } from "./list-detail/useListPrefs";
 import {
   ArtistListCard,
   DroppableTierBucket,
@@ -106,47 +103,8 @@ export function ListDetailView({
   onNotify,
 }: ListDetailViewProps) {
   const queryClient = useQueryClient();
-  const initialPrefs = useMemo(() => loadListPrefs(listId), [listId]);
-  const [search, setSearch] = useState(initialPrefs.search ?? "");
-  const [statusFilter, setStatusFilter] = useState<string>(initialPrefs.statusFilter ?? "all");
-  const [selectedGenres, setSelectedGenres] = useState<string[]>(initialPrefs.selectedGenres ?? []);
-  const [departmentFilter, setDepartmentFilter] = useState<string>(initialPrefs.departmentFilter ?? "all");
-  const [sortBy, setSortBy] = useState<"order" | "rating" | "release" | "title" | "department">(initialPrefs.sortBy ?? "order");
-  const [sortOrder, setSortOrder] = useState<"asc" | "desc">(initialPrefs.sortOrder ?? "asc");
-  const [groupBy, setGroupBy] = useState<ListGroupBy>(initialPrefs.groupBy ?? "none");
-  const [viewMode, setViewMode] = useState<"grid" | "notes">(initialPrefs.viewMode ?? "grid");
-  const [reorderMode, setReorderMode] = useState(false);
-
-  useEffect(() => {
-    const p = loadListPrefs(listId);
-    setSearch(p.search ?? "");
-    setStatusFilter(p.statusFilter ?? "all");
-    setSelectedGenres(p.selectedGenres ?? []);
-    setDepartmentFilter(p.departmentFilter ?? "all");
-    setSortBy(p.sortBy ?? "order");
-    setSortOrder(p.sortOrder ?? "asc");
-    setGroupBy(p.groupBy ?? "none");
-    setViewMode(p.viewMode ?? "grid");
-  }, [listId]);
-
-  useEffect(() => {
-    try {
-      const payload: SavedListPrefs = {
-        search,
-        statusFilter,
-        selectedGenres,
-        departmentFilter,
-        sortBy,
-        sortOrder,
-        groupBy,
-        viewMode,
-      };
-      localStorage.setItem(`watchflow_list_prefs_${listId}`, JSON.stringify(payload));
-    } catch {
-      // ignore storage errors
-    }
-  }, [
-    listId,
+  const { prefs, updatePrefs, resetFilters } = useListPrefs(listId);
+  const {
     search,
     statusFilter,
     selectedGenres,
@@ -155,7 +113,8 @@ export function ListDetailView({
     sortOrder,
     groupBy,
     viewMode,
-  ]);
+  } = prefs;
+  const [reorderMode, setReorderMode] = useState(false);
 
   // Dialog states
   const [editOpen, setEditOpen] = useState(false);
@@ -1097,7 +1056,7 @@ export function ListDetailView({
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
           <Input
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => updatePrefs({ search: e.target.value })}
             placeholder={
               isPersonList ? "Filter artists or notes..." : "Filter titles or notes..."
             }
@@ -1111,7 +1070,7 @@ export function ListDetailView({
               <Select
                 size="sm"
                 value={departmentFilter}
-                onChange={(e) => setDepartmentFilter(e.target.value)}
+                onChange={(e) => updatePrefs({ departmentFilter: e.target.value })}
               >
                 <option value="all">All Professions</option>
                 {availableDepartments.map((d) => (
@@ -1126,13 +1085,13 @@ export function ListDetailView({
           <>
             <StatusFilterSelect
               value={statusFilter}
-              onChange={setStatusFilter}
+              onChange={(value) => updatePrefs({ statusFilter: value })}
               mediaType={mediaType}
             />
 
             <GenreMultiSelect
               selected={selectedGenres}
-              onChange={setSelectedGenres}
+              onChange={(genres) => updatePrefs({ selectedGenres: genres })}
               options={availableGenreOptions}
               align="left"
             />
@@ -1143,16 +1102,7 @@ export function ListDetailView({
           <Select
             size="sm"
             value={sortBy}
-            onChange={(e) =>
-              setSortBy(
-                e.target.value as
-                  | "order"
-                  | "rating"
-                  | "release"
-                  | "title"
-                  | "department",
-              )
-            }
+            onChange={(e) => updatePrefs({ sortBy: e.target.value as ListSortBy })}
           >
             <option value="order">Custom Order</option>
             {isPersonList ? (
@@ -1179,7 +1129,9 @@ export function ListDetailView({
             size="icon"
             variant="outline"
             className="h-8 w-8"
-            onClick={() => setSortOrder((p) => (p === "asc" ? "desc" : "asc"))}
+            onClick={() =>
+              updatePrefs((p) => ({ ...p, sortOrder: p.sortOrder === "asc" ? "desc" : "asc" }))
+            }
           >
             {sortOrder === "asc" ? (
               <ArrowUp className="h-3.5 w-3.5" />
@@ -1193,7 +1145,7 @@ export function ListDetailView({
           <Select
             size="sm"
             value={groupBy}
-            onChange={(e) => setGroupBy(e.target.value as ListGroupBy)}
+            onChange={(e) => updatePrefs({ groupBy: e.target.value as ListGroupBy })}
           >
             <option value="none">Group: None</option>
             <option value="curator_tier">Group: Tier</option>
@@ -1213,7 +1165,7 @@ export function ListDetailView({
           <Tooltip content="Grid View" side="top">
             <button
               type="button"
-              onClick={() => setViewMode("grid")}
+              onClick={() => updatePrefs({ viewMode: "grid" })}
               className={cn(
                 "flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
                 viewMode === "grid"
@@ -1227,7 +1179,7 @@ export function ListDetailView({
           <Tooltip content="Notes View" side="top">
             <button
               type="button"
-              onClick={() => setViewMode("notes")}
+              onClick={() => updatePrefs({ viewMode: "notes" })}
               className={cn(
                 "flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
                 viewMode === "notes"
@@ -1287,14 +1239,7 @@ export function ListDetailView({
               size="icon"
               variant="ghost"
               className="h-8 w-8"
-              onClick={() => {
-                setSearch("");
-                setStatusFilter("all");
-                setSelectedGenres([]);
-                setDepartmentFilter("all");
-                setSortBy("order");
-                setSortOrder("asc");
-              }}
+              onClick={resetFilters}
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </Button>
