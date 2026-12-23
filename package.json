@@ -14,6 +14,7 @@
     "check:fuzzy": "node --experimental-strip-types scripts/check-fuzzy.mjs",
     "check:recents": "node --experimental-strip-types scripts/check-command-recents.mjs",
     "check:filters": "node --experimental-strip-types scripts/check-downloads-filters.mjs",
+    "check:downloads": "node --experimental-strip-types scripts/check-downloads-selector.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

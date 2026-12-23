@@ -63,11 +63,6 @@ export function formatBytes(bytes: number): string {
   return `${val.toFixed(i >= 2 ? 1 : 0)} ${units[i]}`;
 }
 
-export function isTorrentPaused(state: string): boolean {
-  const s = state.toLowerCase();
-  return s === "pauseddl" || s === "pausedup" || s === "stoppeddl" || s === "stoppedup";
-}
-
 export function formatProfession(department?: string | null): string | null {
   if (!department) return null;
   const d = department.trim().toLowerCase();

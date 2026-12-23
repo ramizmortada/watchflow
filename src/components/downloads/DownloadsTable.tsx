@@ -24,13 +24,8 @@ import { cn, formatBytes } from "@/lib/utils";
 import type { TorrentItem } from "@/types";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { TableSortCol } from "./downloadsFilters";
-import {
-  formatEta,
-  formatSpeed,
-  isCheckingState,
-  isPausedState,
-  stateLabel,
-} from "./downloadsViewHelpers";
+import { formatEta, formatSpeed, stateLabel } from "./downloadsViewHelpers";
+import { isCheckingState, isPausedState } from "./torrentState";
 
 export interface DownloadsTableProps {
   dragCol: TableSortCol | null;

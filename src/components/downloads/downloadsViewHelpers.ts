@@ -1,5 +1,7 @@
 import type { DiscoverDetailTarget, TorrentItem } from "@/types";
-import { formatBytes, isTorrentPaused } from "@/lib/utils";
+import { formatBytes } from "@/lib/utils";
+import type { MediaTypeFilter } from "./downloadsFilters";
+import { isCheckingState, isNotStarted, isPausedState } from "./torrentState";
 
 export interface DownloadsViewProps {
   mediaType?: "all" | "movie" | "tv";
@@ -15,21 +17,11 @@ export interface DownloadsViewProps {
   onOpenDirector?: (director: string) => void;
 }
 
-import type { MediaTypeFilter } from "./downloadsFilters";
-
 /** Canonical title key shared by multiple torrent versions of the same title. */
 export function torrentTitleKey(t: TorrentItem): string | null {
   if (t.media_item_id != null) return `media:${t.media_item_id}`;
   if (t.is_media && t.tmdb_id != null) return `tmdb:${t.media_type}:${t.tmdb_id}`;
   return null;
-}
-
-/** Fields a torrent row is searched on: display title, with the raw name as fallback. */
-export function torrentFuzzyFields(t: TorrentItem) {
-  return {
-    title: t.title || t.name,
-    altTitles: t.title && t.name && t.name !== t.title ? [t.name] : [],
-  };
 }
 
 /** Best-effort SxxEyy / NxNN parse from a torrent name (for episode subtitle search). */
@@ -59,36 +51,6 @@ export function formatEta(secs: number): string {
   const h = Math.floor(secs / 3600);
   const m = Math.floor((secs % 3600) / 60);
   return `${h}h ${m}m`;
-}
-
-export const isPausedState = isTorrentPaused;
-
-export function isDownloadingState(state: string): boolean {
-  return (
-    state === "downloading" ||
-    state === "metaDL" ||
-    state === "forcedDL" ||
-    state === "stalledDL" ||
-    state === "queuedDL" ||
-    state === "checkingDL" ||
-    state === "allocating"
-  );
-}
-
-export function isNotStarted(item: TorrentItem): boolean {
-  return item.progress === 0 && isPausedState(item.state);
-}
-
-export function isResumablePaused(item: TorrentItem): boolean {
-  return item.progress > 0 && item.progress < 1 && isPausedState(item.state);
-}
-
-export function isCheckingState(state: string): boolean {
-  return (
-    state === "checkingDL" ||
-    state === "checkingUP" ||
-    state === "checkingResumeData"
-  );
 }
 
 export function stateLabel(item: TorrentItem): { text: string; tone: string } {

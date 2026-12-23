@@ -12,7 +12,8 @@ import {
 } from "lucide-react";
 import type { ActiveStreamSession } from "@/lib/useStreamSession";
 import { api } from "@/lib/api";
-import { cn, formatBytes, formatDuration, isTorrentPaused } from "@/lib/utils";
+import { cn, formatBytes, formatDuration } from "@/lib/utils";
+import { isTorrentPaused } from "@/components/downloads/torrentState";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

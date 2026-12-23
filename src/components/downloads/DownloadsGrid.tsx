@@ -31,14 +31,8 @@ import type {
   TorrentItem,
 } from "@/types";
 import type { ActiveStreamSession } from "@/lib/useStreamSession";
-import {
-  formatEta,
-  formatSpeed,
-  isCheckingState,
-  isNotStarted,
-  isPausedState,
-  stateLabel,
-} from "./downloadsViewHelpers";
+import { formatEta, formatSpeed, stateLabel } from "./downloadsViewHelpers";
+import { isCheckingState, isNotStarted, isPausedState } from "./torrentState";
 
 export interface DownloadsGridProps {
   handleCancelStreamFor: (item: TorrentItem, starting: boolean) => void;

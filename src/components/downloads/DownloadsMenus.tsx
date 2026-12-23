@@ -25,7 +25,7 @@ import type { StreamBufferStatus, TorrentItem } from "@/types";
 import type { ActiveStreamSession } from "@/lib/useStreamSession";
 import type { ToastContent } from "@/components/ui/toast";
 import { DEFAULT_TABLE_COLUMNS, type TableSortCol } from "./downloadsFilters";
-import { isNotStarted, isPausedState } from "./downloadsViewHelpers";
+import { isNotStarted, isPausedState } from "./torrentState";
 
 export interface DownloadsContextMenuProps {
   ctxBulk: boolean;

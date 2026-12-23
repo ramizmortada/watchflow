@@ -10,7 +10,6 @@ import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Download, Film, Loader2, X } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import { rankByQuery, scoreFields } from "@/lib/fuzzy";
 import { openInPlayer } from "@/lib/playback";
 import { useStreamSession, withStreamTimeout } from "@/lib/useStreamSession";
 import type { MediaItem, TorrentItem, TmdbSearchCandidate } from "@/types";
@@ -21,16 +20,12 @@ import { DownloadsErrorBoundary } from "./downloads/DownloadsErrorBoundary";
 import {
   autoScannedCompletedHashes,
   inProgressHashes,
-  isDownloadingState,
-  isNotStarted,
-  isPausedState,
-  isResumablePaused,
   seasonEpisodeFromName,
-  torrentFuzzyFields,
   torrentTitleKey,
   type DownloadsViewProps,
 } from "./downloads/downloadsViewHelpers";
-import { type MediaTypeFilter, type StateFilter } from "./downloads/downloadsFilters";
+import { isPausedState } from "./downloads/torrentState";
+import { DOWNLOADS_PAGE_SIZE, paginateDownloads, selectDownloads } from "./downloads/downloadsSelector";
 import { useDownloadsFilters } from "./downloads/useDownloadsFilters";
 import { useDownloadsTableColumns } from "./downloads/useDownloadsTableColumns";
 import DownloadsSelectionBar from "./downloads/DownloadsSelectionBar";
@@ -827,85 +822,17 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
     }
   }
 
-  function matchesType(t: TorrentItem, filter: MediaTypeFilter): boolean {
-    if (filter === "movie") return t.is_media && t.media_type !== "tv";
-    if (filter === "tv") return t.is_media && t.media_type === "tv";
-    if (filter === "game") return !t.is_media && t.media_type === "game";
-    if (filter === "program") return !t.is_media && t.media_type !== "game" && t.media_type !== "other";
-    if (filter === "other") return !t.is_media && t.media_type === "other";
-    return true;
-  }
-
-  function matchesStatus(t: TorrentItem, filter: StateFilter): boolean {
-    if (filter === "downloading") return t.progress < 1 && isDownloadingState(t.state);
-    if (filter === "paused") return isResumablePaused(t);
-    if (filter === "queued") return isNotStarted(t);
-    if (filter === "completed") return t.progress >= 1;
-    return true;
-  }
-
-  function matchesFacetFilters(
-    t: TorrentItem,
-    exclude: "type" | "status" | "genre" | "none",
-  ): boolean {
-    if (exclude !== "type" && !matchesType(t, mediaTypeFilter)) return false;
-    if (exclude !== "status" && !matchesStatus(t, stateFilter)) return false;
-    if (
-      exclude !== "genre" &&
-      selectedGenres.length > 0 &&
-      !selectedGenres.every((g) => t.genres.includes(g))
-    ) {
-      return false;
-    }
-    if (selectedYear !== "all") {
-      if (/^\d{4}s$/.test(selectedYear)) {
-        const dec = Number(selectedYear.slice(0, 4));
-        if (t.year === null || t.year < dec || t.year > dec + 9) return false;
-      } else if (t.year !== Number(selectedYear)) {
-        return false;
-      }
-    }
-    if (searchText.trim() && scoreFields(searchText, torrentFuzzyFields(t)) <= 0) {
-      return false;
-    }
-    return true;
-  }
-
-  const statusPool = torrents.filter((t) => matchesFacetFilters(t, "status"));
-  const statusCounts = {
-    all: statusPool.length,
-    downloading: statusPool.filter((t) => matchesStatus(t, "downloading")).length,
-    paused: statusPool.filter((t) => matchesStatus(t, "paused")).length,
-    queued: statusPool.filter((t) => matchesStatus(t, "queued")).length,
-    completed: statusPool.filter((t) => matchesStatus(t, "completed")).length,
-  };
-
-  const genrePool = torrents.filter((t) => matchesFacetFilters(t, "genre"));
-  const genreOptions = Array.from(
-    genrePool
-      .flatMap((t) => t.genres)
-      .reduce((acc, g) => acc.set(g, (acc.get(g) ?? 0) + 1), new Map<string, number>()),
-  )
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-
-  const availableYears = Array.from(
-    new Set(
-      torrents
-        .filter((t) => matchesFacetFilters(t, "none"))
-        .map((t) => t.year)
-        .filter((y): y is number => y !== null && y > 0),
-    ),
-  ).sort((a, b) => b - a);
-
-  const filteredTorrents = torrents.filter((t) => matchesFacetFilters(t, "none"));
-
-  const hasActiveFilters =
-    stateFilter !== "all" ||
-    mediaTypeFilter !== "everything" ||
-    selectedGenres.length > 0 ||
-    selectedYear !== "all" ||
-    searchText.trim().length > 0;
+  const {
+    statusCounts,
+    genreOptions,
+    availableYears,
+    sortedTorrents,
+    hasActiveFilters,
+  } = selectDownloads(
+    torrents,
+    { mediaTypeFilter, stateFilter, selectedGenres, selectedYear, searchText },
+    { sortBy, tableSort, viewMode },
+  );
 
   function clearFilters() {
     setStateFilter("all");
@@ -916,81 +843,12 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
     onSearchChange?.("");
   }
 
-  function statusOrder(item: TorrentItem): number {
-    if (item.progress < 1 && isDownloadingState(item.state)) return 0;
-    if (isResumablePaused(item)) return 1;
-    if (isNotStarted(item)) return 2;
-    if (item.progress >= 1) return 3;
-    return 4;
-  }
-
-  function typeOrder(item: TorrentItem): number {
-    if (item.is_media && item.media_type !== "tv") return 0;
-    if (item.is_media && item.media_type === "tv") return 1;
-    if (!item.is_media && item.media_type === "game") return 2;
-    return 3;
-  }
-
-  const baseSortedTorrents = [...filteredTorrents].sort((a, b) => {
-    if (viewMode === "table" && tableSort) {
-      const mul = tableSort.dir === "asc" ? 1 : -1;
-      switch (tableSort.col) {
-        case "title":
-          return mul * (a.title || a.name).localeCompare(b.title || b.name);
-        case "type":
-          return mul * (typeOrder(a) - typeOrder(b)) || (a.title || a.name).localeCompare(b.title || b.name);
-        case "status":
-          return mul * (statusOrder(a) - statusOrder(b)) || b.added_on - a.added_on;
-        case "progress":
-          return mul * (a.progress - b.progress);
-        case "size":
-          return mul * (a.size - b.size);
-        case "speed":
-          return mul * (a.dlspeed - b.dlspeed);
-        case "eta": {
-          const ae = a.eta >= 0 && a.eta < 8_640_000 ? a.eta : Number.MAX_SAFE_INTEGER;
-          const be = b.eta >= 0 && b.eta < 8_640_000 ? b.eta : Number.MAX_SAFE_INTEGER;
-          return mul * (ae - be);
-        }
-        case "seeds":
-          return mul * (a.num_seeds - b.num_seeds);
-        case "peers":
-          return mul * (a.num_leechs - b.num_leechs);
-      }
-    }
-    switch (sortBy) {
-      case "status":
-        return statusOrder(a) - statusOrder(b) || b.added_on - a.added_on;
-      case "type":
-        return typeOrder(a) - typeOrder(b) || a.title.localeCompare(b.title);
-      case "progress_desc":
-        return b.progress - a.progress || b.added_on - a.added_on;
-      case "size_desc":
-        return b.size - a.size;
-      case "title_asc":
-        return a.title.localeCompare(b.title);
-      case "added_desc":
-      default:
-        return b.added_on - a.added_on;
-    }
-  });
-
-  // While searching, relevance wins and the chosen sort stays as the tie-break.
-  const sortedTorrents = searchText.trim()
-    ? rankByQuery(baseSortedTorrents, searchText, torrentFuzzyFields).map((r) => r.item)
-    : baseSortedTorrents;
-
   const [page, setPage] = useState(1);
-  const pageSize = 36;
+  const pageSize = DOWNLOADS_PAGE_SIZE;
   useEffect(() => {
     setPage(1);
   }, [searchText, stateFilter, mediaTypeFilter, selectedGenres, selectedYear, sortBy, tableSort]);
-  const totalPages = Math.max(1, Math.ceil(sortedTorrents.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const paginatedTorrents = sortedTorrents.slice(
-    (safePage - 1) * pageSize,
-    safePage * pageSize,
-  );
+  const { totalPages, safePage, items: paginatedTorrents } = paginateDownloads(sortedTorrents, page);
 
   const ctxBulk =
     ctxMenu !== null &&
