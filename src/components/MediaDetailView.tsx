@@ -43,6 +43,10 @@ import {
 import { api, localImageUrl } from "@/lib/api";
 import { openInPlayer, type PlaybackMeta } from "@/lib/playback";
 import { useTitleAvailability } from "@/lib/useTitleAvailability";
+import {
+  useStreamSession,
+  withStreamTimeout,
+} from "@/lib/useStreamSession";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import {
   StorageStateBadge,
@@ -54,8 +58,6 @@ import type {
   PlaybackProgress,
   PlannedPriority,
   Screenshot,
-  StreamBufferStatus,
-  StreamSession,
   SubtitleOption,
   Tier,
   TmdbTvEpisode,
@@ -846,20 +848,10 @@ export function MediaDetailView({
   }, [selectedOption]);
   const [savePath, setSavePath] = useState("");
   const [addError, setAddError] = useState<string | null>(null);
-  const [streamSession, setStreamSession] = useState<{
-    session: StreamSession;
-    title: string;
-    key: string;
-    /** Library context for movie streams (null / undefined = untracked). */
-    playback?: PlaybackMeta | null;
-  } | null>(null);
-  const [streamStatus, setStreamStatus] = useState<StreamBufferStatus | null>(null);
   const [startingStreamKey, setStartingStreamKey] = useState<string | null>(null);
   const [togglingTorrents, setTogglingTorrents] = useState<
     Record<string, "pausing" | "resuming">
   >({});
-  const [streamError, setStreamError] = useState<string | null>(null);
-  const streamLaunchedRef = useRef<string | null>(null);
   const [deleteTorrentTarget, setDeleteTorrentTarget] = useState<TorrentItem | null>(null);
   const [deletingTorrent, setDeletingTorrent] = useState(false);
   const [deleteLibraryOpen, setDeleteLibraryOpen] = useState(false);
@@ -870,105 +862,101 @@ export function MediaDetailView({
     y: number;
     file: MediaFile;
   } | null>(null);
-  const { toast: toastMessage, showToast } = useToast(3000);
-
-  useEffect(() => {
-    if (!streamSession) return;
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const st = await api.getStreamBufferStatus(streamSession.session.hash);
-        if (cancelled) return;
-        setStreamStatus(st);
-        if (st.ready && streamLaunchedRef.current !== streamSession.session.hash) {
-          streamLaunchedRef.current = streamSession.session.hash;
-          try {
-            await openInPlayer(
-              {
-                kind: "stream",
-                url: streamSession.session.stream_url,
-                filePath: st.file_path,
-              },
-              {
-                title: streamSession.title,
-                ...(streamSession.playback ?? {}),
-              },
-            );
-            showToast("Stream ready — launched player");
-          } catch (e) {
-            setStreamError(e instanceof Error ? e.message : String(e));
-          }
-        }
-      } catch (e) {
-        if (!cancelled) {
-          setStreamError(e instanceof Error ? e.message : String(e));
-        }
-      }
-    };
-    poll();
-    const timer = setInterval(poll, 1000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [streamSession]);
+  const { toast: toastMessage, showToast, dismissToast } = useToast(3000);
+  const {
+    streamSession,
+    streamStatus,
+    streamError,
+    setStreamError,
+    launchedHash: streamLaunchedHash,
+    beginStream,
+    cancelStream,
+    clearStream,
+    nextStartTicket,
+    isStartCurrent,
+    abandonStart,
+  } = useStreamSession({
+    showToast,
+    dismissToast,
+    onLaunched: () => {
+      queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+    },
+  });
 
   async function handleStreamOption(opt: UnifiedTorrentOption, key: string) {
     setStreamError(null);
+    const ticket = nextStartTicket();
     setStartingStreamKey(key);
+    const playback = streamPlaybackMeta();
     try {
       if (opt.direct_url) {
-        const session = await api.startDirectStream({
-          directUrl: opt.direct_url,
-          headers: opt.headers ?? null,
-          savePath: savePath.trim() ? savePath.trim() : null,
-          title: title || opt.title,
-          year,
-          mediaType,
-        });
+        const session = await withStreamTimeout(
+          api.startDirectStream({
+            directUrl: opt.direct_url,
+            headers: opt.headers ?? null,
+            savePath: savePath.trim() ? savePath.trim() : null,
+            title: title || opt.title,
+            year,
+            mediaType,
+            tmdbId,
+          }),
+        );
+        if (!isStartCurrent(ticket)) {
+          if (session.hash) void api.cancelStream(session.hash).catch(() => {});
+          return;
+        }
         if (!session.hash) {
           await openInPlayer(
             { kind: "stream", url: session.stream_url, filePath: null },
-            { title: title || opt.title, ...(streamPlaybackMeta() ?? {}) },
+            { title: title || opt.title, ...(playback ?? {}) },
           );
-          showToast("Stream ready - launched player");
+          showToast({ message: "Stream ready - launched player", variant: "success" });
           return;
         }
-        streamLaunchedRef.current = null;
-        setStreamStatus(null);
-        setStreamSession({
-          session,
+        beginStream(session, {
           title: opt.title,
           key,
-          playback: streamPlaybackMeta(),
+          playback,
+          retry: () => {
+            void handleStreamOption(opt, key);
+          },
         });
         queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
         return;
       }
-      const session = await api.startTorrentStream({
-        magnet: opt.magnet,
-        savePath: savePath.trim() ? savePath.trim() : null,
-        torrentUrl: opt.torrent_url,
-        hash: opt.hash,
-        title: title || opt.title,
-        year,
-        resolution: opt.quality || null,
-        tmdbId,
-        mediaType,
-      });
-      streamLaunchedRef.current = null;
-      setStreamStatus(null);
-      setStreamSession({
-        session,
+      const session = await withStreamTimeout(
+        api.startTorrentStream({
+          magnet: opt.magnet,
+          savePath: savePath.trim() ? savePath.trim() : null,
+          torrentUrl: opt.torrent_url,
+          hash: opt.hash,
+          title: title || opt.title,
+          year,
+          resolution: opt.quality || null,
+          tmdbId,
+          mediaType,
+        }),
+      );
+      if (!isStartCurrent(ticket)) {
+        if (session.hash) void api.cancelStream(session.hash).catch(() => {});
+        return;
+      }
+      beginStream(session, {
         title: opt.title,
         key,
-        playback: streamPlaybackMeta(),
+        playback,
+        retry: () => {
+          void handleStreamOption(opt, key);
+        },
       });
       queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
     } catch (e) {
-      setStreamError(e instanceof Error ? e.message : String(e));
+      if (!isStartCurrent(ticket)) return;
+      const msg = e instanceof Error ? e.message : String(e);
+      setStreamError(msg);
+      showToast({ message: msg, variant: "error", dismissible: true });
     } finally {
-      setStartingStreamKey(null);
+      if (isStartCurrent(ticket)) setStartingStreamKey(null);
     }
   }
 
@@ -1333,27 +1321,61 @@ export function MediaDetailView({
     if (!torrent) return;
     setStreamError(null);
     const key = `qbt-${torrent.hash}`;
+    const ticket = nextStartTicket();
     setStartingStreamKey(key);
     try {
-      const session = await api.streamExistingTorrent(
-        torrent.hash,
-        tmdbId ?? torrent.tmdb_id,
-        mediaType,
+      const session = await withStreamTimeout(
+        api.streamExistingTorrent(
+          torrent.hash,
+          tmdbId ?? torrent.tmdb_id,
+          mediaType,
+        ),
       );
-      streamLaunchedRef.current = null;
-      setStreamStatus(null);
-      setStreamSession({
-        session,
+      if (!isStartCurrent(ticket)) {
+        if (session.hash) void api.cancelStream(session.hash).catch(() => {});
+        return;
+      }
+      beginStream(session, {
         title: torrent.title || torrent.name,
         key,
         playback: streamPlaybackMeta(),
+        retry: () => {
+          void handleStreamActiveTorrent(torrent);
+        },
       });
       queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
     } catch (e) {
-      setStreamError(e instanceof Error ? e.message : String(e));
+      if (!isStartCurrent(ticket)) return;
+      const msg = e instanceof Error ? e.message : String(e);
+      setStreamError(msg);
+      showToast({ message: msg, variant: "error", dismissible: true });
     } finally {
-      setStartingStreamKey(null);
+      if (isStartCurrent(ticket)) setStartingStreamKey(null);
     }
+  }
+
+  /** Cancel a pending start or a buffering session for one row. */
+  function handleCancelStreamFor(key: string, starting: boolean) {
+    if (starting) {
+      abandonStart();
+      setStartingStreamKey(null);
+      showToast({ message: "Stopped waiting for stream", variant: "info", durationMs: 2500 });
+      return;
+    }
+    if (streamSession?.key === key) void cancelStream();
+  }
+
+  /** Re-open the player for a stream that was already launched. */
+  function reopenLaunchedStream() {
+    if (!streamSession) return;
+    void openInPlayer(
+      {
+        kind: "stream",
+        url: streamSession.session.stream_url,
+        filePath: streamStatus?.file_path ?? null,
+      },
+      { title: streamSession.title, ...(streamSession.playback ?? {}) },
+    ).catch((e) => setStreamError(e instanceof Error ? e.message : String(e)));
   }
 
   const configuredSubLanguages = useMemo(() => {
@@ -1608,10 +1630,31 @@ export function MediaDetailView({
   });
 
   const options = useMemo(() => {
+    // Direct links from Akwam carry no hash: dedupe them by source, quality,
+    // size and a host-independent URL path so mirror copies collapse into one
+    // row instead of offering the same file twice.
+    const optionKey = (o: UnifiedTorrentOption) => {
+      if (o.direct_url) {
+        let path = o.direct_url.toLowerCase();
+        try {
+          path = new URL(o.direct_url).pathname.replace(/^\/+|\/+$/g, "");
+        } catch {
+          // keep the raw URL as the path
+        }
+        return [
+          "direct",
+          o.source,
+          (o.quality || "").trim().toLowerCase(),
+          (o.size || "").trim().toLowerCase(),
+          path,
+        ].join("|");
+      }
+      return o.hash || o.magnet || o.torrent_url || o.title;
+    };
     const merged = [...baseOptions];
-    const seen = new Set(merged.map((o) => o.hash || o.magnet || o.direct_url || o.title));
+    const seen = new Set(merged.map(optionKey));
     for (const o of targetedOptions) {
-      const k = o.hash || o.magnet || o.direct_url || o.title;
+      const k = optionKey(o);
       if (!seen.has(k)) {
         seen.add(k);
         merged.push(o);
@@ -2221,14 +2264,17 @@ export function MediaDetailView({
       setSelectedOption(null);
       setAddError(null);
       try {
-        const outPath = await api.downloadDirectMedia({
-          directUrl: option.direct_url,
-          headers: option.headers ?? null,
-          savePath: targetSavePath ?? null,
-          title: title || option.title,
-          year,
-          mediaType,
-        });
+        const outPath = await withStreamTimeout(
+          api.downloadDirectMedia({
+            directUrl: option.direct_url,
+            headers: option.headers ?? null,
+            savePath: targetSavePath ?? null,
+            title: title || option.title,
+            year,
+            mediaType,
+            tmdbId,
+          }),
+        );
         queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
         showToast(`Downloading to ${outPath}`);
       } catch (e) {
@@ -3546,6 +3592,10 @@ export function MediaDetailView({
                     const isPaused = isTorrentPaused(t.state);
                     const isStreamingThis = streamSession?.key === `qbt-${t.hash}`;
                     const isStartingThis = startingStreamKey === `qbt-${t.hash}`;
+                    const streamLaunchedThis =
+                      isStreamingThis && streamSession
+                        ? streamLaunchedHash === streamSession.session.hash
+                        : false;
                     const fileTarget = t.content_path || t.save_path;
                     const { season, episode } = parseTorrentSeasonEpisode(t.name);
                     const epBadge =
@@ -3627,35 +3677,38 @@ export function MediaDetailView({
                                 size="sm"
                                 disabled={isStartingThis}
                                 onClick={() => {
-                                  if (isStreamingThis && streamStatus?.ready && streamSession) {
-                                    openInPlayer(
-                                      {
-                                        kind: "stream",
-                                        url: streamSession.session.stream_url,
-                                        filePath: streamStatus.file_path,
-                                      },
-                                      {
-                                        title: streamSession.title,
-                                        ...(streamSession.playback ?? {}),
-                                      },
-                                    ).catch((e) =>
-                                      setStreamError(e instanceof Error ? e.message : String(e)),
-                                    );
-                                  } else {
+                                  if (isStreamingThis && streamLaunchedThis) {
+                                    reopenLaunchedStream();
+                                  } else if (!isStreamingThis) {
                                     handleStreamActiveTorrent(t);
                                   }
                                 }}
                               >
-                                {isStartingThis || (isStreamingThis && !streamStatus?.ready) ? (
+                                {isStartingThis || (isStreamingThis && !streamLaunchedThis) ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                 ) : (
                                   <Radio className="h-3.5 w-3.5" />
                                 )}
-                                {isStreamingThis && !streamStatus?.ready && streamStatus
+                                {isStreamingThis && !streamLaunchedThis && streamStatus
                                   ? `${Math.round(streamStatus.progress_pct)}%`
                                   : "Stream"}
                               </Button>
                             </Tooltip>
+                            {(isStartingThis || (isStreamingThis && !streamLaunchedThis)) && (
+                              <Tooltip content="Cancel stream" side="top">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-7 px-2 text-red-400 hover:text-red-300"
+                                  onClick={() =>
+                                    handleCancelStreamFor(`qbt-${t.hash}`, isStartingThis)
+                                  }
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </Button>
+                              </Tooltip>
+                            )}
                             <Button
                               type="button"
                               size="sm"
@@ -4005,7 +4058,22 @@ export function MediaDetailView({
                         matchedTorrent.state.toLowerCase(),
                       )
                     : false;
-                  const rowKey = `${opt.source}-${opt.hash ?? idx}-${opt.title}`;
+                  const rowKey = `${opt.source}-${opt.hash || (opt.direct_url ? `url:${opt.direct_url}` : idx)}-${opt.title}`;
+                  const optionStreamKey = matchedTorrent
+                    ? `qbt-${matchedTorrent.hash}`
+                    : rowKey;
+                  const isStreamingOption = streamSession?.key === optionStreamKey;
+                  const isStartingOption =
+                    startingStreamKey === rowKey ||
+                    (matchedTorrent
+                      ? startingStreamKey === `qbt-${matchedTorrent.hash}`
+                      : false);
+                  const optionStreamLaunched =
+                    isStreamingOption && streamSession
+                      ? streamLaunchedHash === streamSession.session.hash
+                      : false;
+                  const optionStreamBusy =
+                    isStartingOption || (isStreamingOption && !optionStreamLaunched);
                   return (
                     <div
                       key={rowKey}
@@ -4083,9 +4151,13 @@ export function MediaDetailView({
                           type="button"
                           size="sm"
                           variant="outline"
-                          disabled={startingStreamKey === rowKey}
+                          disabled={isStartingOption}
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (isStreamingOption) {
+                              if (optionStreamLaunched) reopenLaunchedStream();
+                              return;
+                            }
                             if (matchedTorrent) {
                               handleStreamActiveTorrent(matchedTorrent);
                             } else {
@@ -4093,16 +4165,10 @@ export function MediaDetailView({
                             }
                           }}
                         >
-                          {startingStreamKey === rowKey ||
-                          streamSession?.key === rowKey ||
-                          (matchedTorrent &&
-                            streamSession?.key === `qbt-${matchedTorrent.hash}`) ? (
+                          {optionStreamBusy ? (
                             <>
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              {streamLaunchedRef.current ===
-                              streamSession?.session.hash
-                                ? "Streaming"
-                                : "Buffering"}
+                              {optionStreamLaunched ? "Streaming" : "Buffering"}
                             </>
                           ) : (
                             <>
@@ -4110,6 +4176,22 @@ export function MediaDetailView({
                             </>
                           )}
                         </Button>
+                        {optionStreamBusy && (
+                          <Tooltip content="Cancel stream" side="top">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-red-400 hover:text-red-300"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCancelStreamFor(optionStreamKey, isStartingOption);
+                              }}
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </Button>
+                          </Tooltip>
+                        )}
                         {matchedTorrent ? (
                           matchedTorrent.progress < 1 ? (
                             <Button
@@ -4443,8 +4525,7 @@ export function MediaDetailView({
           try {
             await api.qbtDeleteTorrents([deleteTorrentTarget.hash], false);
             if (streamSession?.session.hash === deleteTorrentTarget.hash.toLowerCase()) {
-              setStreamSession(null);
-              setStreamStatus(null);
+              clearStream();
             }
             setDeleteTorrentTarget(null);
             queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
@@ -4461,8 +4542,7 @@ export function MediaDetailView({
           try {
             await api.qbtDeleteTorrents([deleteTorrentTarget.hash], true);
             if (streamSession?.session.hash === deleteTorrentTarget.hash.toLowerCase()) {
-              setStreamSession(null);
-              setStreamStatus(null);
+              clearStream();
             }
             setDeleteTorrentTarget(null);
             queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });

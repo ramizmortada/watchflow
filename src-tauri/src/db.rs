@@ -659,6 +659,28 @@ enum PlaybackUndoRecord {
     Title(Box<ManualCompletionSnapshot>),
 }
 
+#[derive(Debug, Clone)]
+pub struct DirectDownloadRecord {
+    pub hash: String,
+    pub url: String,
+    pub headers_json: String,
+    pub title: String,
+    pub year: Option<i32>,
+    pub media_type: String,
+    pub tmdb_id: Option<i64>,
+    pub save_path: String,
+    pub out_path: String,
+    pub total_size: i64,
+    pub downloaded: i64,
+    pub state: String,
+    pub chunk_size: i64,
+    pub completed_json: String,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    pub added_on: i64,
+    pub updated_at: i64,
+}
+
 pub struct Database {
     pub conn: Mutex<Connection>,
     pub shared_keys_path: Option<PathBuf>,
@@ -1402,6 +1424,27 @@ impl Database {
                 notified_read INTEGER NOT NULL DEFAULT 0,
                 notified_cleared INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(tmdb_id, media_type)
+            );
+
+            CREATE TABLE IF NOT EXISTS direct_downloads (
+                hash TEXT PRIMARY KEY,
+                url TEXT NOT NULL,
+                headers_json TEXT NOT NULL DEFAULT '{}',
+                title TEXT NOT NULL,
+                year INTEGER,
+                media_type TEXT NOT NULL DEFAULT 'movie',
+                tmdb_id INTEGER,
+                save_path TEXT NOT NULL,
+                out_path TEXT NOT NULL,
+                total_size INTEGER NOT NULL DEFAULT 0,
+                downloaded INTEGER NOT NULL DEFAULT 0,
+                state TEXT NOT NULL DEFAULT 'pausedDL',
+                chunk_size INTEGER NOT NULL DEFAULT 0,
+                completed_json TEXT NOT NULL DEFAULT '[]',
+                etag TEXT,
+                last_modified TEXT,
+                added_on INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
             );
             ",
         )
@@ -2658,6 +2701,105 @@ impl Database {
                 if m.files_checked { 1 } else { 0 },
                 now
             ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn upsert_direct_download(&self, r: &DirectDownloadRecord) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO direct_downloads (hash, url, headers_json, title, year, media_type, tmdb_id, save_path, out_path, total_size, downloaded, state, chunk_size, completed_json, etag, last_modified, added_on, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+             ON CONFLICT(hash) DO UPDATE SET
+               url = excluded.url,
+               headers_json = excluded.headers_json,
+               title = excluded.title,
+               year = excluded.year,
+               media_type = excluded.media_type,
+               tmdb_id = excluded.tmdb_id,
+               save_path = excluded.save_path,
+               out_path = excluded.out_path,
+               total_size = excluded.total_size,
+               downloaded = excluded.downloaded,
+               state = excluded.state,
+               chunk_size = excluded.chunk_size,
+               completed_json = excluded.completed_json,
+               etag = excluded.etag,
+               last_modified = excluded.last_modified,
+               added_on = excluded.added_on,
+               updated_at = excluded.updated_at",
+            params![
+                r.hash,
+                r.url,
+                r.headers_json,
+                r.title,
+                r.year,
+                r.media_type,
+                r.tmdb_id,
+                r.save_path,
+                r.out_path,
+                r.total_size,
+                r.downloaded,
+                r.state,
+                r.chunk_size,
+                r.completed_json,
+                r.etag,
+                r.last_modified,
+                r.added_on,
+                r.updated_at,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_direct_downloads(&self) -> Result<Vec<DirectDownloadRecord>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT hash, url, headers_json, title, year, media_type, tmdb_id, save_path, out_path,
+                        total_size, downloaded, state, chunk_size, completed_json, etag, last_modified,
+                        added_on, updated_at
+                 FROM direct_downloads ORDER BY added_on DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(DirectDownloadRecord {
+                    hash: row.get(0)?,
+                    url: row.get(1)?,
+                    headers_json: row.get(2)?,
+                    title: row.get(3)?,
+                    year: row.get(4)?,
+                    media_type: row.get(5)?,
+                    tmdb_id: row.get(6)?,
+                    save_path: row.get(7)?,
+                    out_path: row.get(8)?,
+                    total_size: row.get(9)?,
+                    downloaded: row.get(10)?,
+                    state: row.get(11)?,
+                    chunk_size: row.get(12)?,
+                    completed_json: row.get(13)?,
+                    etag: row.get(14)?,
+                    last_modified: row.get(15)?,
+                    added_on: row.get(16)?,
+                    updated_at: row.get(17)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_direct_download(&self, hash: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM direct_downloads WHERE hash = ?1",
+            params![hash],
         )
         .map_err(|e| e.to_string())?;
         Ok(())

@@ -720,6 +720,7 @@ export const api = {
     title?: string | null;
     year?: number | null;
     mediaType?: string | null;
+    tmdbId?: number | null;
   }) =>
     invoke<StreamSession>("start_direct_stream", {
       directUrl: params.directUrl,
@@ -728,6 +729,7 @@ export const api = {
       title: params.title ?? null,
       year: params.year ?? null,
       mediaType: params.mediaType ?? null,
+      tmdbId: params.tmdbId ?? null,
     }),
   downloadDirectMedia: (params: {
     directUrl: string;
@@ -736,6 +738,7 @@ export const api = {
     title: string;
     year?: number | null;
     mediaType?: string | null;
+    tmdbId?: number | null;
   }) =>
     invoke<string>("download_direct_media", {
       directUrl: params.directUrl,
@@ -744,9 +747,11 @@ export const api = {
       title: params.title,
       year: params.year ?? null,
       mediaType: params.mediaType ?? null,
+      tmdbId: params.tmdbId ?? null,
     }),
   getStreamBufferStatus: (hash: string) =>
     invoke<StreamBufferStatus>("get_stream_buffer_status", { hash }),
+  cancelStream: (hash: string) => invoke<void>("cancel_stream", { hash }),
   streamExistingTorrent: (
     hash: string,
     tmdbId?: number | null,

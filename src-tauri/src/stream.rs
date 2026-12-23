@@ -6,25 +6,6 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 #[derive(Clone)]
-pub struct DirectFileStreamInfo {
-    pub file_path: PathBuf,
-    pub total_size: u64,
-    pub done: bool,
-}
-
-static DIRECT_FILE_STREAMS: OnceLock<Mutex<HashMap<String, DirectFileStreamInfo>>> = OnceLock::new();
-
-fn direct_file_streams() -> &'static Mutex<HashMap<String, DirectFileStreamInfo>> {
-    DIRECT_FILE_STREAMS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub fn update_direct_file_stream(hash: &str, info: DirectFileStreamInfo) {
-    if let Ok(mut guard) = direct_file_streams().lock() {
-        guard.insert(hash.to_lowercase(), info);
-    }
-}
-
-#[derive(Clone)]
 struct DirectProxyTarget {
     url: String,
     headers: HashMap<String, String>,
@@ -686,41 +667,39 @@ async fn handle_direct_file_stream(
     hash: &str,
     range_hdr: Option<String>,
 ) -> Result<(), String> {
-    let mut info = None;
-    for _ in 0..40 {
-        let found = direct_file_streams()
-            .lock()
-            .ok()
-            .and_then(|g| g.get(hash).cloned());
-        if let Some(ref f) = found {
-            if f.total_size > 0 || f.done {
-                info = found;
+    use crate::direct_download::get_stream_shared;
+
+    // Wait for the manager to register the entry and learn the file size (or
+    // reach a terminal state: paused, failed or finished).
+    let mut shared = None;
+    for _ in 0..60 {
+        if let Some(s) = get_stream_shared(hash) {
+            if s.total_size() > 0 || s.is_final() || s.is_stopped() {
+                shared = Some(s);
                 break;
             }
         }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
 
-    let Some(info) = info else {
+    let Some(shared) = shared else {
         let _ = stream
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await;
         return Ok(());
     };
 
-    let disk_len = tokio::fs::metadata(&info.file_path)
-        .await
-        .map(|m| m.len())
-        .unwrap_or(0);
-    let file_size = if info.total_size > 0 {
-        info.total_size
-    } else {
-        disk_len
-    };
+    // Keep the downloader focused on the head chunks while this client reads.
+    let _client_guard = shared.client_guard();
+
+    let file_size = shared.total_size();
     if file_size == 0 {
-        let _ = stream
-            .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            .await;
+        let status = if shared.is_stopped() {
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        } else {
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        };
+        let _ = stream.write_all(status.as_bytes()).await;
         return Ok(());
     }
 
@@ -759,33 +738,68 @@ async fn handle_direct_file_stream(
         return Ok(());
     }
 
-    let mut file = tokio::fs::File::open(&info.file_path)
-        .await
-        .map_err(|e| e.to_string())?;
-    if start > 0 {
-        file.seek(std::io::SeekFrom::Start(start))
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-
+    let mut file: Option<tokio::fs::File> = None;
+    let mut file_is_final = false;
     let mut pos = start;
     let mut chunk_buf = vec![0u8; 256 * 1024];
-    while pos <= end {
-        let to_read = ((end - pos + 1) as usize).min(chunk_buf.len());
-        let read_n = file
-            .read(&mut chunk_buf[..to_read])
-            .await
-            .map_err(|e| e.to_string())?;
-        if read_n == 0 {
-            let is_done = direct_file_streams()
-                .lock()
-                .ok()
-                .and_then(|g| g.get(hash).map(|f| f.done))
-                .unwrap_or(true);
-            if is_done {
+    while pos <= end && pos < file_size {
+        let want_final = shared.is_final();
+        if file.is_none() || want_final != file_is_final {
+            let path = shared.current_path();
+            match tokio::fs::File::open(&path).await {
+                Ok(mut f) => {
+                    if pos > 0 {
+                        if f.seek(std::io::SeekFrom::Start(pos)).await.is_err() {
+                            break;
+                        }
+                    }
+                    file = Some(f);
+                    file_is_final = want_final;
+                }
+                Err(_) => {
+                    if file.is_some() {
+                        // The `.part` was renamed while we hold a handle; on
+                        // Windows/NTFS that handle follows the renamed file.
+                        file_is_final = want_final;
+                    } else if shared.is_stopped() {
+                        break;
+                    } else {
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // A preallocated `.part` has zeros beyond the downloaded region, so
+        // only serve bytes the downloader has actually written.
+        let avail = shared.available_end(pos);
+        if avail <= pos {
+            if shared.is_final() {
+                // Complete: if our position is valid, keep going; otherwise stop.
+                if pos >= file_size {
+                    break;
+                }
+                file = None;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                continue;
+            }
+            if shared.is_stopped() {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            continue;
+        }
+
+        let to_read = ((end - pos + 1).min(avail - pos) as usize).min(chunk_buf.len());
+        let read_n = match file.as_mut().unwrap().read(&mut chunk_buf[..to_read]).await {
+            Ok(n) => n,
+            Err(_) => break,
+        };
+        if read_n == 0 {
+            // Probably renamed underneath the handle; reopen and retry.
+            file = None;
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             continue;
         }
         if stream.write_all(&chunk_buf[..read_n]).await.is_err() {

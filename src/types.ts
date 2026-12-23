@@ -839,6 +839,7 @@ export interface StreamBufferStatus {
   target_buffer_bytes: number;
   download_speed: number;
   file_path: string | null;
+  error_message?: string | null;
 }
 
 export interface TmdbTitleDetail {

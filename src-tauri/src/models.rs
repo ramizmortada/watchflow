@@ -1228,6 +1228,8 @@ pub struct StreamBufferStatus {
     pub target_buffer_bytes: u64,
     pub download_speed: u64,
     pub file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -47,7 +47,8 @@ import {
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
 import { openInPlayer } from "@/lib/playback";
-import type { DiscoverDetailTarget, MediaItem, StreamBufferStatus, StreamSession, TorrentItem, TmdbSearchCandidate } from "@/types";
+import { useStreamSession, withStreamTimeout } from "@/lib/useStreamSession";
+import type { DiscoverDetailTarget, MediaItem, TorrentItem, TmdbSearchCandidate } from "@/types";
 import { Button } from "@/components/ui/button";
 import { CardBadge } from "@/components/ui/card-badge";
 import { Input } from "@/components/ui/input";
@@ -445,12 +446,7 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
     }
   }, [stateFilter, mediaTypeFilter, selectedGenres, selectedYear, sortBy, tableSort, tableColumns, hiddenTableColumns]);
   const [actionError, setActionError] = useState<string | null>(null);
-  const { toast, showToast, setToast } = useToast(3500);
-  const [streamSession, setStreamSession] = useState<{
-    session: StreamSession;
-    title: string;
-  } | null>(null);
-  const [streamStatus, setStreamStatus] = useState<StreamBufferStatus | null>(null);
+  const { toast, showToast, setToast, dismissToast } = useToast(3500);
   const [startingStreamHash, setStartingStreamHash] = useState<string | null>(null);
   const [togglingTorrents, setTogglingTorrents] = useState<
     Record<string, "pausing" | "resuming">
@@ -459,7 +455,21 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
   const [selectedHashes, setSelectedHashes] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
-  const streamLaunchedRef = useRef<string | null>(null);
+  const {
+    streamSession,
+    streamStatus,
+    setStreamError,
+    launchedHash: streamLaunchedHash,
+    beginStream,
+    cancelStream,
+    clearStream,
+    nextStartTicket,
+    isStartCurrent,
+    abandonStart,
+  } = useStreamSession({
+    showToast,
+    dismissToast,
+  });
 
   function clearSelection() {
     setSelectionMode(false);
@@ -476,62 +486,69 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
     if (!selectionMode) setSelectionMode(true);
   }
 
-  useEffect(() => {
+  function reopenLaunchedStream() {
     if (!streamSession) return;
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const st = await api.getStreamBufferStatus(streamSession.session.hash);
-        if (cancelled) return;
-        setStreamStatus(st);
-        if (st.ready && streamLaunchedRef.current !== streamSession.session.hash) {
-          streamLaunchedRef.current = streamSession.session.hash;
-          try {
-            await openInPlayer(
-              {
-                kind: "stream",
-                url: streamSession.session.stream_url,
-                filePath: st.file_path,
-              },
-              { title: streamSession.title },
-            );
-            setToast("Stream ready — launched player");
-          } catch (e) {
-            setToast(e instanceof Error ? e.message : String(e));
-          }
-        }
-      } catch (e) {
-        if (!cancelled) {
-          setToast(e instanceof Error ? e.message : String(e));
-        }
-      }
-    };
-    poll();
-    const timer = setInterval(poll, 1000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [streamSession]);
+    void openInPlayer(
+      {
+        kind: "stream",
+        url: streamSession.session.stream_url,
+        filePath: streamStatus?.file_path ?? null,
+      },
+      { title: streamSession.title },
+    ).catch((e) => {
+      const msg = e instanceof Error ? e.message : String(e);
+      setStreamError(msg);
+      showToast({ message: msg, variant: "error", dismissible: true });
+    });
+  }
 
   async function handleStreamCard(item: TorrentItem) {
+    const hash = item.hash.toLowerCase();
+    const isActive = streamSession?.session.hash === hash;
+    if (isActive && streamLaunchedHash === hash) {
+      reopenLaunchedStream();
+      return;
+    }
+    if (isActive) {
+      // Already buffering: the X button beside the row cancels it.
+      return;
+    }
+    const ticket = nextStartTicket();
     setStartingStreamHash(item.hash);
     try {
-      const session = await api.streamExistingTorrent(
-        item.hash,
-        item.tmdb_id,
-        item.media_type,
+      const session = await withStreamTimeout(
+        api.streamExistingTorrent(item.hash, item.tmdb_id, item.media_type),
       );
-      streamLaunchedRef.current = null;
-      setStreamStatus(null);
-      setStreamSession({ session, title: item.title || item.name });
-      setToast(`Buffering stream for "${item.title || item.name}"...`);
+      if (!isStartCurrent(ticket)) {
+        if (session.hash) void api.cancelStream(session.hash).catch(() => {});
+        return;
+      }
+      beginStream(session, {
+        title: item.title || item.name,
+        key: `qbt-${hash}`,
+        retry: () => {
+          void handleStreamCard(item);
+        },
+      });
       refetchTorrents();
     } catch (e) {
-      setToast(e instanceof Error ? e.message : String(e));
+      if (!isStartCurrent(ticket)) return;
+      const msg = e instanceof Error ? e.message : String(e);
+      showToast({ message: msg, variant: "error", dismissible: true });
     } finally {
-      setStartingStreamHash(null);
+      if (isStartCurrent(ticket)) setStartingStreamHash(null);
     }
+  }
+
+  /** Cancel a pending start or a buffering session for one download row. */
+  function handleCancelStreamFor(item: TorrentItem, starting: boolean) {
+    if (starting) {
+      abandonStart();
+      setStartingStreamHash(null);
+      showToast({ message: "Stopped waiting for stream", variant: "info", durationMs: 2500 });
+      return;
+    }
+    if (streamSession?.session.hash === item.hash.toLowerCase()) void cancelStream();
   }
 
   function openTorrentTitlePage(item: TorrentItem) {
@@ -931,10 +948,14 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
         }
       }
       if (removeFromQbt) {
+        const deletingHashes = activeDeleteTargets.map((t) => t.hash.toLowerCase());
         await api.qbtDeleteTorrents(
           activeDeleteTargets.map((t) => t.hash),
           deleteFiles,
         );
+        if (streamSession && deletingHashes.includes(streamSession.session.hash)) {
+          clearStream();
+        }
       }
       const removedCount = activeDeleteTargets.length;
       const wasBulk = bulkDeleteOpen;
@@ -2298,65 +2319,75 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
                             )}
                           </Button>
                         </Tooltip>
-                        {item.is_media && item.progress < 1 && (
-                          <Tooltip
-                            content={
-                              streamSession?.session.hash === item.hash.toLowerCase()
-                                ? streamLaunchedRef.current === streamSession.session.hash
-                                  ? "Open Player Again"
-                                  : `Buffering (${Math.round(streamStatus?.progress_pct ?? 0)}%)`
-                                : "Stream in Player"
-                            }
-                            side="top"
-                          >
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant={
-                                streamSession?.session.hash === item.hash.toLowerCase()
-                                  ? "secondary"
-                                  : "ghost"
-                              }
-                              className="h-7 gap-1 px-2 text-sky-400 hover:text-sky-300"
-                              disabled={startingStreamHash === item.hash}
-                              onClick={() => {
-                                if (
-                                  streamSession?.session.hash === item.hash.toLowerCase() &&
-                                  streamStatus?.ready
-                                ) {
-                                  void openInPlayer(
-                                    {
-                                      kind: "stream",
-                                      url: streamSession.session.stream_url,
-                                      filePath: streamStatus.file_path,
-                                    },
-                                    { title: streamSession.title },
-                                  ).catch((e) =>
-                                    setToast(e instanceof Error ? e.message : String(e)),
-                                  );
-                                } else {
-                                  handleStreamCard(item);
+                        {item.is_media && item.progress < 1 && (() => {
+                          const itemHash = item.hash.toLowerCase();
+                          const isThisStreaming =
+                            streamSession?.session.hash === itemHash;
+                          const launchedThis =
+                            isThisStreaming && streamSession
+                              ? streamLaunchedHash === streamSession.session.hash
+                              : false;
+                          const isStartingThis = startingStreamHash === item.hash;
+                          const busyThis =
+                            isStartingThis || (isThisStreaming && !launchedThis);
+                          return (
+                            <>
+                              <Tooltip
+                                content={
+                                  isThisStreaming
+                                    ? launchedThis
+                                      ? "Open Player Again"
+                                      : `Buffering (${Math.round((isStartingThis ? 0 : streamStatus?.progress_pct) ?? 0)}%)`
+                                    : "Stream in Player"
                                 }
-                              }}
-                            >
-                              {startingStreamHash === item.hash ||
-                              (streamSession?.session.hash === item.hash.toLowerCase() &&
-                                !streamStatus?.ready) ? (
-                                <>
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                  {streamSession?.session.hash === item.hash.toLowerCase() &&
-                                    streamStatus && (
-                                      <span className="font-mono text-[10px] tabular-nums">
-                                        {Math.round(streamStatus.progress_pct)}%
-                                      </span>
-                                    )}
-                                </>
-                              ) : (
-                                <Radio className="h-3.5 w-3.5" />
+                                side="top"
+                              >
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant={isThisStreaming ? "secondary" : "ghost"}
+                                  className="h-7 gap-1 px-2 text-sky-400 hover:text-sky-300"
+                                  disabled={isStartingThis}
+                                  onClick={() => {
+                                    if (isThisStreaming && launchedThis) {
+                                      reopenLaunchedStream();
+                                    } else if (!isThisStreaming) {
+                                      void handleStreamCard(item);
+                                    }
+                                  }}
+                                >
+                                  {busyThis ? (
+                                    <>
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      {isThisStreaming && streamStatus && (
+                                        <span className="font-mono text-[10px] tabular-nums">
+                                          {Math.round(streamStatus.progress_pct)}%
+                                        </span>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <Radio className="h-3.5 w-3.5" />
+                                  )}
+                                </Button>
+                              </Tooltip>
+                              {busyThis && (
+                                <Tooltip content="Cancel stream" side="top">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 px-2 text-red-400 hover:text-red-300"
+                                    onClick={() =>
+                                      handleCancelStreamFor(item, isStartingThis)
+                                    }
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </Button>
+                                </Tooltip>
                               )}
-                            </Button>
-                          </Tooltip>
-                        )}
+                            </>
+                          );
+                        })()}
                         <Tooltip content="Open Folder" side="top">
                           <Button
                             type="button"

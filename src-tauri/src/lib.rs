@@ -2,6 +2,7 @@ mod akwam;
 mod apibay;
 mod builtin_torrent;
 mod db;
+mod direct_download;
 mod folder_icon;
 mod gemini;
 mod models;
@@ -92,7 +93,7 @@ pub struct AppState {
     pub stream_port: u16,
     pub pending_external: Mutex<Vec<String>>,
     pub is_quitting: AtomicBool,
-    pub direct_downloads: Arc<Mutex<std::collections::HashMap<String, TorrentItem>>>,
+    pub direct_downloads: Arc<direct_download::DirectDownloadManager>,
 }
 
 struct ScanGuard<'a>(&'a AtomicBool);
@@ -2218,12 +2219,10 @@ async fn qbt_list_torrents(
         &state.qbt_matching,
     )
     .await?;
-    if let Ok(guard) = state.direct_downloads.lock() {
-        for item in guard.values() {
-            items.push(item.clone());
-        }
-        items.sort_by(|a, b| b.added_on.cmp(&a.added_on));
-    }
+    let (dl_limit, _) = settings.active_speed_limits();
+    state.direct_downloads.set_speed_limit_kbps(dl_limit);
+    items.extend(state.direct_downloads.list());
+    items.sort_by(|a, b| b.added_on.cmp(&a.added_on));
     Ok(items)
 }
 
@@ -2232,12 +2231,21 @@ async fn qbt_pause_torrents(
     state: State<'_, AppState>,
     hashes: Vec<String>,
 ) -> Result<(), String> {
+    let (direct, rest): (Vec<String>, Vec<String>) = hashes
+        .into_iter()
+        .partition(|h| direct_download::DirectDownloadManager::is_direct_hash(h));
+    if !direct.is_empty() {
+        state.direct_downloads.pause(&direct).await?;
+    }
+    if rest.is_empty() {
+        return Ok(());
+    }
     let settings = state.db.get_settings()?;
     torrent_engine::pause_torrents(
         &state.qbt_client,
         Some(&state.builtin_torrent),
         &settings,
-        &hashes,
+        &rest,
     )
     .await
 }
@@ -2253,12 +2261,21 @@ async fn qbt_resume_torrents(
             let _ = state.db.unignore_path_prefix(&p);
         }
     }
+    let (direct, rest): (Vec<String>, Vec<String>) = hashes
+        .into_iter()
+        .partition(|h| direct_download::DirectDownloadManager::is_direct_hash(h));
+    if !direct.is_empty() {
+        state.direct_downloads.resume(&direct).await?;
+    }
+    if rest.is_empty() {
+        return Ok(());
+    }
     let settings = state.db.get_settings()?;
     torrent_engine::resume_torrents(
         &state.qbt_client,
         Some(&state.builtin_torrent),
         &settings,
-        &hashes,
+        &rest,
     )
     .await
 }
@@ -2269,19 +2286,11 @@ async fn qbt_delete_torrents(
     hashes: Vec<String>,
     delete_files: bool,
 ) -> Result<(), String> {
-    let mut remaining = Vec::new();
-    for h in hashes {
-        if h.starts_with("direct-") {
-            if let Ok(mut guard) = state.direct_downloads.lock() {
-                if let Some(removed) = guard.remove(&h) {
-                    if delete_files && !removed.content_path.is_empty() {
-                        let _ = std::fs::remove_file(&removed.content_path);
-                    }
-                }
-            }
-        } else {
-            remaining.push(h);
-        }
+    let (direct, remaining): (Vec<String>, Vec<String>) = hashes
+        .into_iter()
+        .partition(|h| direct_download::DirectDownloadManager::is_direct_hash(h));
+    if !direct.is_empty() {
+        state.direct_downloads.delete(&direct, delete_files).await?;
     }
     if remaining.is_empty() {
         return Ok(());
@@ -4139,6 +4148,7 @@ async fn start_direct_stream(
     title: Option<String>,
     year: Option<i32>,
     media_type: Option<String>,
+    tmdb_id: Option<i64>,
 ) -> Result<StreamSession, String> {
     let trimmed = direct_url.trim().to_string();
     if trimmed.is_empty() {
@@ -4159,37 +4169,24 @@ async fn start_direct_stream(
         });
     }
 
-    let (dl_hash, _out_path) = start_direct_download_inner(
-        &state,
-        trimmed,
-        headers,
-        save_path,
-        title.unwrap_or_else(|| "Direct Stream".to_string()),
-        year,
-        media_type,
-    )
-    .await?;
+    let (dl_hash, _out_path) = state
+        .direct_downloads
+        .start(
+            trimmed,
+            headers,
+            save_path,
+            title.unwrap_or_else(|| "Direct Stream".to_string()),
+            year,
+            media_type,
+            tmdb_id,
+        )
+        .await?;
+    state.direct_downloads.request_stream(&dl_hash);
 
     Ok(StreamSession {
         stream_url: format!("http://127.0.0.1:{}/stream/{}", state.stream_port, dl_hash),
         hash: dl_hash,
     })
-}
-
-fn sanitize_media_filename(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
-            _ => c,
-        })
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        "video".to_string()
-    } else {
-        trimmed.to_string()
-    }
 }
 
 #[tauri::command]
@@ -4201,274 +4198,25 @@ async fn download_direct_media(
     title: String,
     year: Option<i32>,
     media_type: Option<String>,
+    tmdb_id: Option<i64>,
 ) -> Result<String, String> {
-    let (_hash, out_path) = start_direct_download_inner(
-        &state,
-        direct_url,
-        headers,
-        save_path,
-        title,
-        year,
-        media_type,
-    )
-    .await?;
+    let (_hash, out_path) = state
+        .direct_downloads
+        .start(direct_url, headers, save_path, title, year, media_type, tmdb_id)
+        .await?;
     Ok(out_path)
 }
 
-async fn start_direct_download_inner(
-    state: &AppState,
-    direct_url: String,
-    headers: Option<std::collections::HashMap<String, String>>,
-    save_path: Option<String>,
-    title: String,
-    year: Option<i32>,
-    media_type: Option<String>,
-) -> Result<(String, String), String> {
-    let url = direct_url.trim().to_string();
-    if url.is_empty() {
-        return Err("Direct download URL is empty".to_string());
+/// Cancel an in-flight stream wait. For direct links this pauses the
+/// underlying download (keeping the `.part` file so it can be resumed).
+#[tauri::command]
+async fn cancel_stream(state: State<'_, AppState>, hash: String) -> Result<(), String> {
+    let key = hash.trim().to_ascii_lowercase();
+    if direct_download::DirectDownloadManager::is_direct_hash(&key) {
+        state.direct_downloads.pause(&[key]).await?;
     }
-    let settings = state.db.get_settings()?;
-    let mt = media_type.as_deref().unwrap_or("movie");
-
-    let base_dir = save_path
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            let d = settings.default_download_dir.trim();
-            if d.is_empty() { None } else { Some(d.to_string()) }
-        })
-        .or_else(|| {
-            state
-                .db
-                .list_folders()
-                .ok()?
-                .into_iter()
-                .find(|f| f.media_hint == mt)
-                .map(|f| f.path)
-        })
-        .ok_or_else(|| "No download folder configured. Set a default download folder or add a watched folder.".to_string())?;
-
-    std::fs::create_dir_all(&base_dir).map_err(|e| e.to_string())?;
-
-    let base_name = if let Some(y) = year {
-        format!("{} ({})", sanitize_media_filename(&title), y)
-    } else {
-        sanitize_media_filename(&title)
-    };
-    let out_path = std::path::PathBuf::from(&base_dir).join(format!("{}.mp4", base_name));
-    let out_str = out_path.to_string_lossy().to_string();
-    let is_hls = url.to_lowercase().contains(".m3u8");
-    let now_unix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let dl_hash = format!(
-        "direct-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    );
-
-    if let Ok(mut guard) = state.direct_downloads.lock() {
-        guard.insert(
-            dl_hash.clone(),
-            TorrentItem {
-                hash: dl_hash.clone(),
-                name: base_name.clone(),
-                size: 0,
-                progress: 0.0,
-                dlspeed: 0,
-                upspeed: 0,
-                eta: 0,
-                state: "downloading".to_string(),
-                num_seeds: 0,
-                num_leechs: 0,
-                save_path: base_dir.clone(),
-                content_path: out_str.clone(),
-                added_on: now_unix,
-                category: if mt == "tv" { "tv" } else { "movies" }.to_string(),
-                title: title.clone(),
-                year,
-                director: None,
-                genres: vec![],
-                media_type: mt.to_string(),
-                tmdb_id: None,
-                poster_local_path: None,
-                rating: None,
-                runtime: None,
-                resolution: None,
-                is_media: true,
-                media_item_id: None,
-            },
-        );
-    }
-
-    let direct_map = state.direct_downloads.clone();
-    let dl_hash_task = dl_hash.clone();
-    let out_str_task = out_str.clone();
-    stream::update_direct_file_stream(
-        &dl_hash,
-        stream::DirectFileStreamInfo {
-            file_path: std::path::PathBuf::from(&out_str),
-            total_size: 0,
-            done: false,
-        },
-    );
-    tauri::async_runtime::spawn(async move {
-        if is_hls {
-            let mut cmd = std::process::Command::new("ffmpeg");
-            #[cfg(target_os = "windows")]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x08000000);
-            }
-            if let Some(ref hdrs) = headers {
-                let mut hdr_str = String::new();
-                for (k, v) in hdrs {
-                    hdr_str.push_str(&format!("{}: {}\r\n", k, v));
-                }
-                if !hdr_str.is_empty() {
-                    cmd.args(["-headers", &hdr_str]);
-                }
-            }
-            let ok = cmd
-                .args(["-y", "-i", &url, "-c", "copy", &out_str_task])
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-            if let Ok(mut guard) = direct_map.lock() {
-                if let Some(entry) = guard.get_mut(&dl_hash_task) {
-                    if ok {
-                        entry.progress = 1.0;
-                        entry.state = "pausedUP".to_string();
-                        if let Ok(meta) = std::fs::metadata(&out_str_task) {
-                            entry.size = meta.len() as i64;
-                        }
-                    } else {
-                        entry.state = "error".to_string();
-                    }
-                    entry.dlspeed = 0;
-                }
-            }
-        } else {
-            let client = reqwest::Client::builder()
-                .danger_accept_invalid_certs(true)
-                .connect_timeout(std::time::Duration::from_secs(20))
-                .build()
-                .unwrap_or_else(|_| reqwest::Client::new());
-            let build_req = |u: &str| {
-                let mut r = client.get(u);
-                if let Some(ref hdrs) = headers {
-                    for (k, v) in hdrs {
-                        r = r.header(k.as_str(), v.as_str());
-                    }
-                }
-                r
-            };
-            let mut succeeded = false;
-            let resp_res = match build_req(&url).send().await {
-                Ok(r) => Ok(r),
-                Err(e) => {
-                    if let Some(http_url) = url.strip_prefix("https://").map(|rest| format!("http://{}", rest)) {
-                        eprintln!("[direct-dl] HTTPS failed ({}), retrying HTTP: {}", e, http_url);
-                        build_req(&http_url).send().await
-                    } else {
-                        Err(e)
-                    }
-                }
-            };
-            match resp_res {
-                Ok(mut resp) => {
-                if resp.status().is_success() {
-                    let total = resp.content_length().unwrap_or(0) as i64;
-                    stream::update_direct_file_stream(
-                        &dl_hash_task,
-                        stream::DirectFileStreamInfo {
-                            file_path: std::path::PathBuf::from(&out_str_task),
-                            total_size: total.max(0) as u64,
-                            done: false,
-                        },
-                    );
-                    if let Ok(mut guard) = direct_map.lock() {
-                        if let Some(entry) = guard.get_mut(&dl_hash_task) {
-                            entry.size = total;
-                        }
-                    }
-                    if let Ok(mut file) = tokio::fs::File::create(&out_str_task).await {
-                        use tokio::io::AsyncWriteExt;
-                        let mut downloaded: u64 = 0;
-                        let mut last_tick = std::time::Instant::now();
-                        let mut last_bytes: u64 = 0;
-                        let mut write_ok = true;
-                        while let Ok(Some(chunk)) = resp.chunk().await {
-                            if file.write_all(&chunk).await.is_err() {
-                                write_ok = false;
-                                break;
-                            }
-                            downloaded += chunk.len() as u64;
-                            let elapsed = last_tick.elapsed().as_secs_f64();
-                            if elapsed >= 0.5 {
-                                let speed = ((downloaded - last_bytes) as f64 / elapsed) as i64;
-                                last_tick = std::time::Instant::now();
-                                last_bytes = downloaded;
-                                if let Ok(mut guard) = direct_map.lock() {
-                                    if let Some(entry) = guard.get_mut(&dl_hash_task) {
-                                        entry.dlspeed = speed;
-                                        if total > 0 {
-                                            entry.progress = (downloaded as f64 / total as f64).min(0.99);
-                                            if speed > 0 {
-                                                entry.eta = (total - downloaded as i64).max(0) / speed;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if write_ok && file.flush().await.is_ok() {
-                            succeeded = true;
-                        }
-                    }
-                } else {
-                    eprintln!("[direct-dl] HTTP {} for {}", resp.status(), url);
-                }
-                }
-                Err(e) => {
-                    eprintln!("[direct-dl] request error for {}: {}", url, e);
-                }
-            }
-            if let Ok(mut guard) = direct_map.lock() {
-                if let Some(entry) = guard.get_mut(&dl_hash_task) {
-                    entry.dlspeed = 0;
-                    entry.eta = 0;
-                    if succeeded {
-                        entry.progress = 1.0;
-                        entry.state = "pausedUP".to_string();
-                        if entry.size == 0 {
-                            if let Ok(meta) = std::fs::metadata(&out_str_task) {
-                                entry.size = meta.len() as i64;
-                            }
-                        }
-                    } else {
-                        entry.state = "error".to_string();
-                    }
-                    stream::update_direct_file_stream(
-                        &dl_hash_task,
-                        stream::DirectFileStreamInfo {
-                            file_path: std::path::PathBuf::from(&out_str_task),
-                            total_size: entry.size.max(0) as u64,
-                            done: true,
-                        },
-                    );
-                }
-            }
-        }
-    });
-
-    Ok((dl_hash, out_path.to_string_lossy().to_string()))
+    Ok(())
 }
-
 #[tauri::command]
 async fn start_torrent_stream(
     state: State<'_, AppState>,
@@ -4553,6 +4301,19 @@ async fn stream_existing_torrent(
     let settings = state.db.get_settings()?;
     let hash_lc = hash.trim().to_lowercase();
     if hash_lc.starts_with("direct-") {
+        let Some(item) = state.direct_downloads.get_item(&hash_lc) else {
+            return Err("This download no longer exists.".to_string());
+        };
+        let st = item.state.to_ascii_lowercase();
+        // Prioritize the head chunks before (re)starting workers so playback
+        // starts quickly instead of buffering behind far-ahead chunks.
+        state.direct_downloads.request_stream(&hash_lc);
+        if st == "pauseddl" || st == "error" {
+            // Streaming a paused/failed direct download resumes it so the
+            // local stream proxy has data to serve.
+            state.direct_downloads.resume(&[hash_lc.clone()]).await?;
+            state.direct_downloads.request_stream(&hash_lc);
+        }
         return Ok(StreamSession {
             stream_url: format!("http://127.0.0.1:{}/stream/{}", state.stream_port, hash_lc),
             hash: hash_lc,
@@ -4597,42 +4358,7 @@ async fn get_stream_buffer_status(
     let settings = state.db.get_settings()?;
     let hash_lc = hash.trim().to_lowercase();
     if hash_lc.starts_with("direct-") {
-        let item = state
-            .direct_downloads
-            .lock()
-            .ok()
-            .and_then(|g| g.get(&hash_lc).cloned());
-        let Some(item) = item else {
-            return Ok(StreamBufferStatus {
-                ready: false,
-                state: "connecting".to_string(),
-                progress_pct: 0.0,
-                downloaded_bytes: 0,
-                target_buffer_bytes: 2 * 1024 * 1024,
-                download_speed: 0,
-                file_path: None,
-            });
-        };
-        let disk_bytes = std::fs::metadata(&item.content_path)
-            .map(|m| m.len())
-            .unwrap_or(0);
-        let total = item.size.max(0) as u64;
-        let target_buffer_bytes = if total > 0 {
-            (2 * 1024 * 1024).min(total)
-        } else {
-            2 * 1024 * 1024
-        };
-        let ready = item.state == "pausedUP"
-            || (disk_bytes >= target_buffer_bytes && disk_bytes > 0);
-        return Ok(StreamBufferStatus {
-            ready,
-            state: item.state.clone(),
-            progress_pct: (item.progress * 100.0).clamp(0.0, 100.0),
-            downloaded_bytes: disk_bytes,
-            target_buffer_bytes,
-            download_speed: item.dlspeed.max(0) as u64,
-            file_path: Some(item.content_path),
-        });
+        return Ok(state.direct_downloads.buffer_status(&hash_lc));
     }
     let (qbt_state, dl_speed) = torrent_engine::get_torrent_basic_state(
         &state.qbt_client,
@@ -4659,6 +4385,7 @@ async fn get_stream_buffer_status(
             target_buffer_bytes: 20 * 1024 * 1024,
             download_speed: dl_speed,
             file_path: None,
+            error_message: None,
         });
     };
 
@@ -4713,6 +4440,7 @@ async fn get_stream_buffer_status(
         target_buffer_bytes,
         download_speed: dl_speed,
         file_path: Some(resolved.file_path.to_string_lossy().to_string()),
+        error_message: None,
     })
 }
 
@@ -5866,6 +5594,8 @@ pub fn run() {
             ))
             .expect("failed to start local stream server");
             let initial_external = extract_external_torrents(std::env::args().skip(1));
+            let direct_downloads = Arc::new(direct_download::DirectDownloadManager::new(db.clone()));
+            direct_downloads.restore();
             let db_for_facets = db.clone();
             let state = AppState {
                 db,
@@ -5883,7 +5613,7 @@ pub fn run() {
                 stream_port: stream_server.port,
                 pending_external: Mutex::new(initial_external),
                 is_quitting: AtomicBool::new(false),
-                direct_downloads: Arc::new(Mutex::new(std::collections::HashMap::new())),
+                direct_downloads,
             };
             let _ = refresh_watchers(app.handle(), &state);
             let _ = folder_icon::ensure_thumb_provider_registered();
@@ -6158,6 +5888,7 @@ pub fn run() {
             start_torrent_stream,
             stream_existing_torrent,
             get_stream_buffer_status,
+            cancel_stream,
             launch_stream_player,
             take_pending_external_torrents,
             get_default_download_dir,

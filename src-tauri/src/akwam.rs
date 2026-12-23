@@ -1,8 +1,8 @@
 use crate::models::UnifiedTorrentOption;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const AKWAM_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -11,6 +11,43 @@ const DEFAULT_AKWAM_MIRRORS: &[&str] = &["https://akwam.ss"];
 
 const MAX_TITLE_CANDIDATES: usize = 2;
 const MAX_WATCH_PAGES: usize = 3;
+
+/// How long a mirror that just failed is moved to the back of the queue.
+const MIRROR_COOLDOWN: Duration = Duration::from_secs(10 * 60);
+
+static MIRROR_FAILURES: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+
+fn mirror_failures() -> &'static Mutex<HashMap<String, Instant>> {
+    MIRROR_FAILURES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn mirror_key(mirror: &str) -> String {
+    mirror.trim().trim_end_matches('/').to_ascii_lowercase()
+}
+
+/// True when this mirror failed recently and should be tried only after the
+/// healthy mirrors.
+fn mirror_cooling(mirror: &str) -> bool {
+    let Ok(map) = mirror_failures().lock() else {
+        return false;
+    };
+    match map.get(&mirror_key(mirror)) {
+        Some(at) => at.elapsed() < MIRROR_COOLDOWN,
+        None => false,
+    }
+}
+
+fn mark_mirror_failed(mirror: &str) {
+    if let Ok(mut map) = mirror_failures().lock() {
+        map.insert(mirror_key(mirror), Instant::now());
+    }
+}
+
+fn mark_mirror_ok(mirror: &str) {
+    if let Ok(mut map) = mirror_failures().lock() {
+        map.remove(&mirror_key(mirror));
+    }
+}
 
 static SEARCH_CARD_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -583,6 +620,7 @@ async fn search_on_mirror(
     let mut options: Vec<UnifiedTorrentOption> = Vec::new();
     let mut seen_urls: HashSet<String> = HashSet::new();
     let mut size_handles: Vec<(usize, tokio::task::JoinHandle<Option<u64>>)> = Vec::new();
+    let mut scanned_pages = 0usize;
 
     for watch_url in parse_watch_links(&html, base)
         .into_iter()
@@ -591,6 +629,8 @@ async fn search_on_mirror(
         let Ok(watch_html) = fetch_page(client, &target_page_url, &watch_url).await else {
             continue;
         };
+        scanned_pages += 1;
+        let mut new_on_page = 0usize;
         for (raw_url, quality_attr) in parse_source_entries(&watch_html) {
             let decoded_url = decode_html_entities(raw_url.trim());
             if decoded_url.is_empty() {
@@ -601,9 +641,10 @@ async fn search_on_mirror(
             if !(lower.starts_with("http://") || lower.starts_with("https://")) {
                 continue;
             }
-            if !seen_urls.insert(media_url.clone()) {
+            if !seen_urls.insert(crate::direct_download::canonical_url(&media_url)) {
                 continue;
             }
+            new_on_page += 1;
 
             let quality = normalize_quality(&quality_attr, &media_url);
             // Akwam pages don't list file sizes; the CDN's Content-Length is the
@@ -649,17 +690,145 @@ async fn search_on_mirror(
                 size_handles.push((option_index, handle));
             }
         }
+        // A mirror watch page that only repeats files we already collected
+        // adds nothing; don't keep scanning further pages.
+        if scanned_pages > 1 && new_on_page == 0 && !options.is_empty() {
+            break;
+        }
     }
 
+    let option_count = options.len();
+    let mut size_bytes: Vec<Option<u64>> = vec![None; option_count];
     for (index, handle) in size_handles {
         if let Ok(Some(bytes)) = handle.await {
+            if let Some(slot) = size_bytes.get_mut(index) {
+                *slot = Some(bytes);
+            }
             if let Some(option) = options.get_mut(index) {
                 option.size = format_size(bytes);
             }
         }
     }
 
-    Ok(options)
+    // Collapse copies of the same file/quality that came from different
+    // servers or watch pages. Direct files are matched by content length when
+    // known (same encode = same size); otherwise by normalized path, with a
+    // same-type + same-quality safety net.
+    let mut kept_keys: HashSet<String> = HashSet::new();
+    let mut kept_by_quality: HashMap<(bool, String), Vec<Option<u64>>> = HashMap::new();
+    let mut deduped: Vec<UnifiedTorrentOption> = Vec::new();
+    for (index, opt) in options.into_iter().enumerate() {
+        let is_hls = opt.torrent_type != "Direct";
+        let q = opt.quality.trim().to_lowercase();
+        let bytes = size_bytes.get(index).copied().flatten();
+        let norm_path = normalized_url_path(opt.direct_url.as_deref().unwrap_or(""));
+        let key = if q.is_empty() {
+            format!(
+                "{}|q:|t:{}|p:{}",
+                is_hls,
+                opt.title.to_lowercase(),
+                norm_path
+            )
+        } else if let Some(b) = bytes {
+            format!("{}|q:{}|s:{}", is_hls, q, b)
+        } else {
+            format!("{}|q:{}|p:{}", is_hls, q, norm_path)
+        };
+        if kept_keys.contains(&key) {
+            continue;
+        }
+        if !q.is_empty() {
+            let qkey = (is_hls, q.clone());
+            if let Some(existing) = kept_by_quality.get(&qkey) {
+                let duplicate = existing.iter().any(|existing_size| match (existing_size, bytes) {
+                    (Some(a), Some(b)) => *a == b,
+                    // One side has no size (HEAD failed): treat same quality
+                    // and type as the same encode rather than showing a dupe.
+                    _ => true,
+                });
+                if duplicate {
+                    continue;
+                }
+            }
+        }
+        kept_keys.insert(key);
+        if !q.is_empty() {
+            kept_by_quality
+                .entry((is_hls, q))
+                .or_default()
+                .push(bytes);
+        }
+        deduped.push(opt);
+    }
+
+    // Present the best options first: direct files before HLS, then higher
+    // resolution, then larger size (often higher bitrate), then title.
+    deduped.sort_by(|a, b| {
+        let type_rank = |opt: &UnifiedTorrentOption| {
+            if opt.torrent_type == "Direct" { 0u8 } else { 1u8 }
+        };
+        type_rank(a)
+            .cmp(&type_rank(b))
+            .then_with(|| quality_rank(&b.quality).cmp(&quality_rank(&a.quality)))
+            .then_with(|| {
+                parse_size_label(&b.size)
+                    .unwrap_or(0)
+                    .cmp(&parse_size_label(&a.size).unwrap_or(0))
+            })
+            .then_with(|| a.title.cmp(&b.title))
+    });
+
+    Ok(deduped)
+}
+
+/// Rough resolution rank for sorting options (`0` when unknown).
+fn quality_rank(quality: &str) -> u32 {
+    let lower = quality.trim().to_lowercase();
+    if lower.is_empty() {
+        return 0;
+    }
+    let digits: String = lower
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if let Ok(n) = digits.parse::<u32>() {
+        return n;
+    }
+    if lower.contains("4k") || lower.contains("uhd") {
+        2160
+    } else if lower.contains("fhd") || lower.contains("full hd") || lower.contains("fullhd") {
+        1080
+    } else if lower.contains("hd") {
+        720
+    } else {
+        0
+    }
+}
+
+/// Parses labels produced by `format_size` (e.g. `"1.42 GB"`) back to bytes.
+fn parse_size_label(label: &str) -> Option<u64> {
+    let mut parts = label.split_whitespace();
+    let value = parts.next()?.parse::<f64>().ok()?;
+    let unit = parts.next()?.to_ascii_uppercase();
+    let mult: f64 = match unit.as_str() {
+        "B" => 1.0,
+        "KB" => 1024.0,
+        "MB" => 1024.0 * 1024.0,
+        "GB" => 1024.0 * 1024.0 * 1024.0,
+        "TB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((value * mult) as u64)
+}
+
+/// Host-independent, lowercased URL path used to compare CDN copies.
+fn normalized_url_path(raw: &str) -> String {
+    let canon = crate::direct_download::canonical_url(raw);
+    match reqwest::Url::parse(&canon) {
+        Ok(url) => url.path().trim_matches('/').to_ascii_lowercase(),
+        Err(_) => canon.to_ascii_lowercase(),
+    }
 }
 
 /// Searches Akwam for a movie or a specific series episode and returns direct
@@ -697,11 +866,24 @@ pub async fn search(
     }
 
     let mirrors = crate::build_mirror_candidates(base_url, DEFAULT_AKWAM_MIRRORS);
+    // Mirrors that failed within the cooldown window go last so a dead mirror
+    // never stalls every search.
+    let (mut fresh, cooling): (Vec<String>, Vec<String>) = mirrors
+        .into_iter()
+        .partition(|mirror| !mirror_cooling(mirror));
+    fresh.extend(cooling);
+
     let mut last_err: Option<String> = None;
-    for mirror in &mirrors {
+    for mirror in &fresh {
         match search_on_mirror(mirror, &titles, year, want_series, season, episode).await {
-            Ok(options) => return Ok(options),
-            Err(err) => last_err = Some(err),
+            Ok(options) => {
+                mark_mirror_ok(mirror);
+                return Ok(options);
+            }
+            Err(err) => {
+                mark_mirror_failed(mirror);
+                last_err = Some(err);
+            }
         }
     }
 
@@ -893,6 +1075,16 @@ mod tests {
         let ranked_old = rank_cards(&only_old, &targets, false, None, Some(2026));
         assert_eq!(ranked_old.len(), 1);
         assert_eq!(ranked_old[0].href, "https://akwam.ss/movie/4800/old");
+    }
+
+    #[test]
+    fn ranks_quality_and_parses_size_labels() {
+        assert!(quality_rank("2160p") > quality_rank("1080p"));
+        assert!(quality_rank("1080p") > quality_rank("720p"));
+        assert!(quality_rank("FHD") > quality_rank("HD"));
+        assert_eq!(quality_rank(""), 0);
+        assert!(parse_size_label("1.50 GB").unwrap() > parse_size_label("900.0 MB").unwrap());
+        assert_eq!(parse_size_label(""), None);
     }
 
     #[test]
