@@ -276,6 +276,29 @@ export function DiscoverView({
     return true;
   });
 
+  const trimmedSubmittedQuery = submittedQuery.trim();
+  const hasActiveFilters =
+    selectedGenres.length > 0 ||
+    selectedYear !== "all" ||
+    selectedLanguage !== "all" ||
+    selectedCountry !== "all" ||
+    storageFilter !== "all" ||
+    trackStatusFilter !== "all";
+
+  function clearFilters() {
+    setSelectedGenres([]);
+    setSelectedYear("all");
+    setSelectedLanguage("all");
+    setSelectedCountry("all");
+    setStorageFilter("all");
+    setTrackStatusFilter("all");
+  }
+
+  function clearSearch() {
+    onQueryChange("");
+    onSubmitQuery("");
+  }
+
   async function toggleWishlist(item: DiscoverItem) {
     const key = `${item.media_type}-${item.tmdb_id}`;
     setTogglingId(key);
@@ -438,11 +461,35 @@ export function DiscoverView({
       ) : isLoading ? (
         <MediaGridSkeleton count={18} />
       ) : filteredItems.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-10 text-center text-sm text-[hsl(var(--muted-foreground))]">
-          No Movies or TV Shows found matching your search.
+        <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-10 text-center space-y-3">
+          {trimmedSubmittedQuery ? (
+            <>
+              <p className="text-sm text-[hsl(var(--muted-foreground))]">
+                No Movies or TV Shows found for "{trimmedSubmittedQuery}"
+              </p>
+              <Button size="sm" variant="outline" onClick={clearSearch} className="mx-auto">
+                <X className="h-3.5 w-3.5" />
+                Clear search
+              </Button>
+            </>
+          ) : hasActiveFilters ? (
+            <>
+              <p className="text-sm text-[hsl(var(--muted-foreground))]">
+                No titles match the current filters
+              </p>
+              <Button size="sm" variant="outline" onClick={clearFilters} className="mx-auto">
+                <X className="h-3.5 w-3.5" />
+                Clear filters
+              </Button>
+            </>
+          ) : (
+            <p className="text-sm text-[hsl(var(--muted-foreground))]">
+              No titles to show right now
+            </p>
+          )}
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
           {filteredItems.map((item) => {
             const key = `${item.media_type}-${item.tmdb_id}`;
             return (

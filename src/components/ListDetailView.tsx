@@ -1626,7 +1626,7 @@ export function ListDetailView({
                               )}
                         </div>
                       ) : (
-                        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
                           {isPersonList
                             ? bucketPeople.map((p, idx) =>
                                 renderPersonCard(p, idx, false),
@@ -1660,7 +1660,7 @@ export function ListDetailView({
                       )}
                     </div>
                   ) : (
-                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                    <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
                       {groupPeople.map((p, idx) =>
                         renderPersonCard(p, idx, list.list_mode === "ranked"),
                       )}
@@ -1688,7 +1688,7 @@ export function ListDetailView({
                       )}
                     </div>
                   ) : (
-                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                    <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
                       {groupItems.map((item, idx) =>
                         renderMediaCard(item, idx, list.list_mode === "ranked"),
                       )}
@@ -1717,7 +1717,7 @@ export function ListDetailView({
                       )}
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
                   {isPersonList
                     ? filteredPeople.map((p, idx) =>
                         renderPersonCard(p, idx, list.list_mode === "ranked"),

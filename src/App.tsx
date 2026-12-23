@@ -199,7 +199,10 @@ const FILTERS_STORAGE_KEY = "watchflow_filters";
 
 interface SavedFilters {
   tab: NavTab;
+  /** Header All / Movies / Shows filter — shared by every page that shows it. */
   mediaTypeFilter: MediaTypeFilter;
+  /** Sidebar Movies / Shows library page type — separate from the header filter. */
+  libraryType: MediaTypeFilter;
   search: string;
   genres: string[];
   director: string;
@@ -218,6 +221,7 @@ function loadSavedFilters(): SavedFilters {
   const defaults: SavedFilters = {
     tab: "home",
     mediaTypeFilter: "all",
+    libraryType: "all",
     search: "",
     genres: [],
     director: "all",
@@ -240,6 +244,10 @@ function loadSavedFilters(): SavedFilters {
       parsed.mediaTypeFilter === "movie" || parsed.mediaTypeFilter === "tv"
         ? parsed.mediaTypeFilter
         : "all";
+    const libraryType: MediaTypeFilter =
+      parsed.libraryType === "movie" || parsed.libraryType === "tv"
+        ? parsed.libraryType
+        : "all";
     const rawStatus = typeof parsed.watchStatus === "string" ? parsed.watchStatus : "all";
     const watchStatus = rawStatus === "up_next" ? "to_watch" : rawStatus;
     const moodWatchStatus =
@@ -258,6 +266,7 @@ function loadSavedFilters(): SavedFilters {
     return {
       tab,
       mediaTypeFilter,
+      libraryType,
       search: typeof parsed.search === "string" ? parsed.search : "",
       genres,
       director: typeof parsed.director === "string" ? parsed.director : "all",
@@ -379,6 +388,11 @@ export function App() {
   const [tab, setTab] = useState<NavTab>(initialPage.tab);
   const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>(
     initialFilters.mediaTypeFilter,
+  );
+  // The sidebar Movies / Shows entries open the plain library page for that
+  // type without touching the header media-type filter.
+  const [libraryType, setLibraryType] = useState<MediaTypeFilter>(
+    initialFilters.libraryType,
   );
   const [selectedId, setSelectedId] = useState<number | null>(initialPage.selectedId);
   const [targetLogId, setTargetLogId] = useState<number | null>(null);
@@ -569,9 +583,11 @@ export function App() {
     };
   }, [filtersPopoverOpen]);
 
+  // Same column counts as before on wide screens (xl keeps 6), but fewer
+  // columns at small/medium widths so cards stay readable next to the sidebar.
   const gridClass = aiOpen
-    ? "grid grid-cols-2 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4"
-    : "grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6";
+    ? "grid grid-cols-2 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+    : "grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6";
   const [appVersion, setAppVersion] = useState("");
   const [downloadStats, setDownloadStats] = useState<GitHubDownloadStats | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
@@ -599,6 +615,15 @@ export function App() {
   const [countryFilter, setCountryFilter] = useState<string>(initialFilters.country);
   const showInlineStatusFilter = mood !== "all" || (tab === "library" && watchStatus === "all");
   const effectiveWatchStatus = showInlineStatusFilter ? moodWatchStatus : watchStatus;
+  // Plain library pages (Movies / Shows / Library in the sidebar) take their
+  // media type from the sidebar; every other page uses the header filter.
+  const isLibraryTypePage =
+    tab === "library" && watchStatus === "all" && mood === "all";
+  const libraryMediaTypeFilter: MediaTypeFilter = isLibraryTypePage
+    ? libraryType
+    : tab === "library"
+      ? mediaTypeFilter
+      : "all";
   const [sidebarSections, setSidebarSections] = useState<{
     moodsOpen: boolean;
     libraryOpen: boolean;
@@ -667,6 +692,7 @@ export function App() {
           ? "home"
           : tab,
       mediaTypeFilter,
+      libraryType,
       search,
       genres,
       director: "all",
@@ -685,7 +711,7 @@ export function App() {
     } catch {
       // ignore storage quota errors
     }
-  }, [tab, mediaTypeFilter, search, genres, year, watchStatus, moodWatchStatus, mood, libraryPresence, tierFilter, sortBy, languageFilter, countryFilter]);
+  }, [tab, mediaTypeFilter, libraryType, search, genres, year, watchStatus, moodWatchStatus, mood, libraryPresence, tierFilter, sortBy, languageFilter, countryFilter]);
 
   const [sortField, sortDir] = sortBy.split(":") as [SortField, SortDirection];
 
@@ -740,7 +766,7 @@ export function App() {
     }
 
     return {
-      media_type: tab === "library" ? mediaTypeFilter : "all",
+      media_type: libraryMediaTypeFilter,
       search: search.trim() || undefined,
       genres: genres.length > 0 ? genres : undefined,
       year: isSingleYear ? Number(year) : undefined,
@@ -754,7 +780,7 @@ export function App() {
       language: languageFilter !== "all" ? languageFilter : undefined,
       country: countryFilter !== "all" ? countryFilter : undefined,
     };
-  }, [tab, mediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter, languageFilter, countryFilter]);
+  }, [libraryMediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter, languageFilter, countryFilter]);
 
   const { data: allItems = [], isLoading } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
@@ -1081,7 +1107,7 @@ export function App() {
 
   useEffect(() => {
     setPage(1);
-  }, [tab, mediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter, languageFilter, countryFilter, sortField, sortDir]);
+  }, [tab, libraryMediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter, languageFilter, countryFilter, sortField, sortDir]);
 
   const totalPages = Math.max(1, Math.ceil(sortedItems.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -1094,7 +1120,7 @@ export function App() {
   const filterOptions = useMemo(() => {
     const searchLc = search.trim().toLowerCase();
     const basePool = allItems.filter((item) => {
-      if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
+      if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
         return false;
       }
       if (activeQuery.track_status) {
@@ -1204,7 +1230,7 @@ export function App() {
         .sort((a, b) => a.name.localeCompare(b.name)),
       years: Array.from(yearSet).sort((a, b) => b - a),
     };
-  }, [allItems, tab, mediaTypeFilter, activeQuery, mood, search, genres, year, languageFilter, countryFilter]);
+  }, [allItems, libraryMediaTypeFilter, activeQuery, mood, search, genres, year, languageFilter, countryFilter]);
 
   // Listen for external magnet: links or .torrent files (cold start & warm launch)
   useEffect(() => {
@@ -1460,7 +1486,7 @@ export function App() {
       untracked: 0,
     };
     for (const item of allItems) {
-      if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
+      if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
         continue;
       }
       counts.all += 1;
@@ -1475,7 +1501,7 @@ export function App() {
       if (isItemUntracked(item)) counts.untracked += 1;
     }
     return counts;
-  }, [allItems, tab, mediaTypeFilter]);
+  }, [allItems, libraryMediaTypeFilter]);
 
   const priorityCounts = useMemo(() => {
     const counts = {
@@ -1484,7 +1510,7 @@ export function App() {
       normal: 0,
     };
     for (const item of allItems) {
-      if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
+      if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
         continue;
       }
       if (!item.want_to_watch && item.track_status !== "planned") continue;
@@ -1493,7 +1519,7 @@ export function App() {
       else counts.normal += 1;
     }
     return counts;
-  }, [allItems, tab, mediaTypeFilter]);
+  }, [allItems, libraryMediaTypeFilter]);
 
   const tierCounts = useMemo(() => {
     const counts: Record<Tier | "unrated", number> = {
@@ -1505,7 +1531,7 @@ export function App() {
       unrated: 0,
     };
     for (const item of allItems) {
-      if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
+      if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
         continue;
       }
       if (item.tier && item.tier in counts) {
@@ -1515,7 +1541,7 @@ export function App() {
       }
     }
     return counts;
-  }, [allItems, tab, mediaTypeFilter]);
+  }, [allItems, libraryMediaTypeFilter]);
 
   const moodCounts = useMemo(() => {
     const counts = {
@@ -1527,7 +1553,7 @@ export function App() {
       uncategorized: 0,
     };
     for (const item of allItems) {
-      if (tab === "library" && mediaTypeFilter !== "all" && item.media_type !== mediaTypeFilter) {
+      if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
         continue;
       }
       counts.all += 1;
@@ -1538,7 +1564,7 @@ export function App() {
       }
     }
     return counts;
-  }, [allItems, tab, mediaTypeFilter]);
+  }, [allItems, libraryMediaTypeFilter]);
 
   const hasActiveFilters =
     search !== "" ||
@@ -1986,7 +2012,7 @@ export function App() {
   function openDetail(id: number, logId?: number) {
     setTargetLogId(logId ?? null);
     if (mainRef.current) {
-      const key = `${tab}:${mediaTypeFilter}:${watchStatus}`;
+      const key = `${tab}:${mediaTypeFilter}:${libraryType}:${watchStatus}`;
       scrollPositionsRef.current[key] = mainRef.current.scrollTop;
     }
     pushNav({
@@ -2004,7 +2030,7 @@ export function App() {
   function openTitleFromPlayer(id: number) {
     setTargetLogId(null);
     if (mainRef.current) {
-      const key = `${tab}:${mediaTypeFilter}:${watchStatus}`;
+      const key = `${tab}:${mediaTypeFilter}:${libraryType}:${watchStatus}`;
       scrollPositionsRef.current[key] = mainRef.current.scrollTop;
     }
     pushNav({
@@ -2046,7 +2072,7 @@ export function App() {
 
   function switchTab(nextTab: NavTab, nextStatus?: string, nextMood?: string) {
     if (mainRef.current && selectedId === null && !discoverDetailTarget && !directorTarget) {
-      const prevKey = `${tab}:${mediaTypeFilter}:${watchStatus}:${mood}`;
+      const prevKey = `${tab}:${mediaTypeFilter}:${libraryType}:${watchStatus}:${mood}`;
       scrollPositionsRef.current[prevKey] = mainRef.current.scrollTop;
     }
     if (selectionMode || selectedIds.size > 0) {
@@ -2074,7 +2100,7 @@ export function App() {
     }
     const targetStatus = nextStatus ?? watchStatus;
     const targetMood = nextMood ?? mood;
-    const nextKey = `${nextTab}:${mediaTypeFilter}:${targetStatus}:${targetMood}`;
+    const nextKey = `${nextTab}:${mediaTypeFilter}:${libraryType}:${targetStatus}:${targetMood}`;
     const saved = scrollPositionsRef.current[nextKey] ?? 0;
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = saved;
@@ -2149,6 +2175,7 @@ export function App() {
     if (tab !== "library") {
       setTab("library");
       setMediaTypeFilter("all");
+      setLibraryType("all");
       setWatchStatus("all");
     }
     setYear(String(y));
@@ -2195,6 +2222,7 @@ export function App() {
     if (tab !== "library") {
       setTab("library");
       setMediaTypeFilter("all");
+      setLibraryType("all");
       setWatchStatus("all");
     }
     setGenres([g]);
@@ -2204,6 +2232,7 @@ export function App() {
     setSelectedId(null);
     setTab("library");
     setMediaTypeFilter("all");
+    setLibraryType("all");
     setWatchStatus("all");
     setGenres([g]);
   }
@@ -2635,12 +2664,12 @@ export function App() {
               </div>
               <button
                 onClick={() => {
-                  setMediaTypeFilter("movie");
+                  setLibraryType("movie");
                   switchTab("library", "all", "all");
                 }}
                 className={cn(
                   "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "library" && mediaTypeFilter === "movie" && watchStatus === "all" && selectedId === null
+                  isLibraryTypePage && libraryType === "movie" && selectedId === null
                     ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                     : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                 )}
@@ -2656,12 +2685,12 @@ export function App() {
 
               <button
                 onClick={() => {
-                  setMediaTypeFilter("tv");
+                  setLibraryType("tv");
                   switchTab("library", "all", "all");
                 }}
                 className={cn(
                   "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "library" && mediaTypeFilter === "tv" && watchStatus === "all" && selectedId === null
+                  isLibraryTypePage && libraryType === "tv" && selectedId === null
                     ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                     : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
                 )}
@@ -2692,7 +2721,7 @@ export function App() {
                   {(() => {
                     const s = new Set<string>();
                     for (const i of allItems) {
-                      if (mediaTypeFilter !== "all" && i.media_type !== mediaTypeFilter) continue;
+                      if (libraryMediaTypeFilter !== "all" && i.media_type !== libraryMediaTypeFilter) continue;
                       if (!i.director) continue;
                       for (const d of i.director.split(",")) {
                         const t = d.trim();
@@ -3054,9 +3083,9 @@ export function App() {
                                           label: "Stats",
                                           icon: <BarChart3 className="h-3.5 w-3.5 shrink-0 text-violet-400" />,
                                         }
-                                      : mediaTypeFilter === "movie"
+                                      : libraryType === "movie"
                                         ? { label: "Movies", icon: <Film className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
-                                        : mediaTypeFilter === "tv"
+                                        : libraryType === "tv"
                                           ? { label: "Shows", icon: <Tv className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
                                           : { label: "Library", icon: <Library className={cn("h-3.5 w-3.5 shrink-0", muted)} /> });
                 return (
@@ -3788,7 +3817,10 @@ export function App() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => switchTab("library", "all")}
+                        onClick={() => {
+                          setLibraryType("all");
+                          switchTab("library", "all");
+                        }}
                       >
                         Browse All
                       </Button>
@@ -4031,7 +4063,7 @@ export function App() {
                     {effectiveWatchStatus === "all" && (
                       <option value="watch_status:asc">Status</option>
                     )}
-                    {mediaTypeFilter === "all" && (
+                    {libraryMediaTypeFilter === "all" && (
                       <>
                         <option value="media_type:asc">Type (Movies â†’ TV)</option>
                         <option value="media_type:desc">Type (TV â†’ Movies)</option>
@@ -4202,14 +4234,17 @@ export function App() {
                   selectionMode={selectionMode}
                   selectedIds={selectedIds}
                   onToggleSelect={toggleSelectId}
-                  hideTypeColumn={mediaTypeFilter !== "all"}
+                  hideTypeColumn={libraryMediaTypeFilter !== "all"}
                   hideStatusColumn={effectiveWatchStatus !== "all"}
                   hideLastWatchedColumn={
                     effectiveWatchStatus === "to_watch" ||
                     effectiveWatchStatus === "untracked"
                   }
                   dimWatched={dimWatched}
-                  onSelectMediaType={(type) => setMediaTypeFilter(type)}
+                  onSelectMediaType={(type) => {
+                    if (isLibraryTypePage) setLibraryType(type);
+                    else setMediaTypeFilter(type);
+                  }}
                   onSelectStatus={(status) => switchTab("library", status)}
                   onSelectYear={filterByYear}
                   onSelectDirector={filterByDirector}
@@ -4544,7 +4579,11 @@ export function App() {
       <AddTitleFolderDialog
         open={addFolderOpen}
         onOpenChange={setAddFolderOpen}
-        defaultType={mediaTypeFilter === "tv" ? "tv" : "movie"}
+        defaultType={
+          (tab === "library" ? libraryMediaTypeFilter : mediaTypeFilter) === "tv"
+            ? "tv"
+            : "movie"
+        }
         onImported={async (newId) => {
           await refreshAllLists();
           openDetail(newId);

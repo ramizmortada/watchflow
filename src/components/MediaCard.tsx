@@ -316,6 +316,14 @@ export function MediaCard({
               mediaType={media.mediaType}
             />
           </div>
+          {media.mediaType === "tv" && (media.totalEpisodes ?? 0) > 0 && (
+            <CardBadge
+              className="shrink-0"
+              title={`${media.watchedEpisodes ?? 0} of ${media.totalEpisodes} episodes watched`}
+            >
+              {media.watchedEpisodes ?? 0}/{media.totalEpisodes}
+            </CardBadge>
+          )}
         </div>
 
         {/* Hover play overlay (only when the title has something playable) */}
@@ -351,12 +359,6 @@ export function MediaCard({
         <div className="absolute inset-x-0 -bottom-px bg-gradient-to-t from-black/90 via-black/45 to-transparent p-2.5 pt-8">
           <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-200 tabular-nums">
             <div className="flex min-w-0 items-center gap-1">
-              {media.mediaType === "tv" &&
-                (media.totalEpisodes ?? 0) > 0 && (
-                  <CardBadge className="shrink-0">
-                    {media.watchedEpisodes ?? 0}/{media.totalEpisodes}
-                  </CardBadge>
-                )}
               {media.mediaType === "tv" && media.nextEpisodeLabel && (
                 <CardBadge tone="primary" className="min-w-0">
                   <span className="truncate">{media.nextEpisodeLabel}</span>

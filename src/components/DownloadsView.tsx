@@ -298,7 +298,7 @@ export function DownloadsView({ mediaType = "all", typeFilter, searchText, onSea
   );
 }
 
-function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenDiscoverDetail, onOpenYts, onOpenDirector }: DownloadsViewProps) {
+function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSearchChange, onOpenSettings, onOpenMedia, onOpenDiscoverDetail, onOpenYts, onOpenDirector }: DownloadsViewProps) {
   const queryClient = useQueryClient();
   const [initialFilters] = useState<SavedDownloadsFilters>(() => loadSavedDownloadsFilters());
   const [stateFilter, setStateFilter] = useState<StateFilter>(initialFilters.stateFilter);
@@ -1215,6 +1215,22 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
 
   const filteredTorrents = torrents.filter((t) => matchesFacetFilters(t, "none"));
 
+  const hasActiveFilters =
+    stateFilter !== "all" ||
+    mediaTypeFilter !== "everything" ||
+    selectedGenres.length > 0 ||
+    selectedYear !== "all" ||
+    searchText.trim().length > 0;
+
+  function clearFilters() {
+    setStateFilter("all");
+    setMediaTypeFilter("everything");
+    onTypeFilterChange?.("everything");
+    setSelectedGenres([]);
+    setSelectedYear("all");
+    onSearchChange?.("");
+  }
+
   function statusOrder(item: TorrentItem): number {
     if (item.progress < 1 && isDownloadingState(item.state)) return 0;
     if (isResumablePaused(item)) return 1;
@@ -1703,13 +1719,23 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
             <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-10 text-center space-y-3">
               <Film className="mx-auto h-8 w-8 text-[hsl(var(--muted-foreground))]" />
               <p className="text-sm text-[hsl(var(--muted-foreground))]">
-                No torrents match the current filter.
+                {hasActiveFilters
+                  ? "No downloads match the current filters"
+                  : "No downloads yet"}
               </p>
-              {onOpenYts && (
-                <Button size="sm" variant="outline" onClick={onOpenYts}>
-                  Search YTS Films
-                </Button>
-              )}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {hasActiveFilters && (
+                  <Button size="sm" variant="outline" onClick={clearFilters}>
+                    <X className="h-3.5 w-3.5" />
+                    Clear filters
+                  </Button>
+                )}
+                {onOpenYts && (
+                  <Button size="sm" variant="outline" onClick={onOpenYts}>
+                    Search YTS Films
+                  </Button>
+                )}
+              </div>
             </div>
           ) : viewMode === "table" ? (
             <div className="overflow-x-clip rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
@@ -2008,7 +2034,7 @@ function DownloadsViewInner({ typeFilter, searchText, onSearchChange, onOpenSett
               </table>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
               {paginatedTorrents.map((item) => {
                 const posterSrc = localImageUrl(item.poster_local_path);
                 const pct = Math.round(item.progress * 100);
