@@ -481,6 +481,52 @@ pub async fn search_streams(
     out
 }
 
+/// Probes all enabled Stremio add-ons concurrently and returns `true` as soon
+/// as the first add-on yields at least one stream passing `predicate`,
+/// aborting slower add-ons immediately.
+pub async fn has_any_matching_stream<F>(
+    addons: &[StremioAddonConfig],
+    media_type: &str,
+    imdb_id: Option<&str>,
+    tmdb_id: i64,
+    season: Option<i32>,
+    episode: Option<i32>,
+    predicate: F,
+) -> bool
+where
+    F: Fn(&UnifiedTorrentOption) -> bool,
+{
+    let enabled: Vec<StremioAddonConfig> = addons
+        .iter()
+        .filter(|a| a.enabled && !a.manifest_url.trim().is_empty())
+        .cloned()
+        .collect();
+    if enabled.is_empty() {
+        return false;
+    }
+
+    let mut set = tokio::task::JoinSet::new();
+    let mt = media_type.to_string();
+    let imdb_owned = imdb_id.map(|s| s.to_string());
+    for addon in enabled {
+        let mt_c = mt.clone();
+        let imdb_c = imdb_owned.clone();
+        set.spawn(async move {
+            search_single_addon(addon, &mt_c, imdb_c.as_deref(), tmdb_id, season, episode).await
+        });
+    }
+
+    while let Some(res) = set.join_next().await {
+        if let Ok(items) = res {
+            if items.iter().any(&predicate) {
+                set.abort_all();
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

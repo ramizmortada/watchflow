@@ -47,7 +47,6 @@ import type {
   TmdbTvEpisode,
   TmdbTvSeason,
   TorrentItem,
-  TorrentMetadataPreview,
   TrackStatus,
   TrackStatusOutcome,
   PlannedPriority,
@@ -56,7 +55,6 @@ import type {
   UnifiedTorrentOption,
   WantToDownloadItem,
   WatchedFolder,
-  YtsMovie,
 } from "@/types";
 
 export function localImageUrl(path: string | null): string | null {
@@ -286,7 +284,8 @@ export const api = {
       positionMs: params.positionMs,
     }),
   trackDiscoverTitle: (params: {
-    tmdbId: number;
+    tmdbId?: number | null;
+    imdbId?: string | null;
     mediaType: "movie" | "tv";
     title: string;
     year?: number | null;
@@ -298,7 +297,8 @@ export const api = {
     toggleFav?: boolean;
   }) =>
     invoke<number>("track_discover_title", {
-      tmdbId: params.tmdbId,
+      tmdbId: params.tmdbId ?? null,
+      imdbId: params.imdbId ?? null,
       mediaType: params.mediaType,
       title: params.title,
       year: params.year ?? null,
@@ -401,6 +401,38 @@ export const api = {
       mediaType,
       year: year ?? null,
     }),
+  searchMetadataCandidates: (
+    query: string,
+    mediaType: string,
+    year?: number | null,
+  ) =>
+    invoke<import("@/types").MetaCandidate[]>("search_metadata_candidates", {
+      query,
+      mediaType,
+      year: year ?? null,
+    }),
+  getMetadataTitleDetail: (
+    imdbId: string | null,
+    tmdbId: number | null,
+    mediaType: string,
+  ) =>
+    invoke<import("@/types").MetaTitleDetail>("get_metadata_title_detail", {
+      imdbId,
+      tmdbId,
+      mediaType,
+    }),
+  applyMetadataMatch: (
+    mediaId: number,
+    imdbId: string | null,
+    tmdbId: number | null,
+    mediaType: string,
+  ) =>
+    invoke<void>("apply_metadata_match", {
+      mediaId,
+      imdbId,
+      tmdbId,
+      mediaType,
+    }),
   fixTmdbMatch: (mediaId: number, tmdbId: number, mediaType: string) =>
     invoke<void>("fix_tmdb_match", { mediaId, tmdbId, mediaType }),
   importFolderAsTitle: (
@@ -500,20 +532,16 @@ export const api = {
     title: string,
     mediaType: "movie" | "tv" | "game" | "program" | "other",
   ) => invoke<void>("qbt_set_torrent_type", { hash, title, mediaType }),
-  ytsSearchMovies: (
+  providerSearchTorrents: (
+    provider: "torznab",
     query: string,
-    genre?: string,
-    sortBy?: string,
-    limit?: number,
+    mediaType: "all" | "movie" | "tv" = "all",
   ) =>
-    invoke<YtsMovie[]>("yts_search_movies", {
+    invoke<UnifiedTorrentOption[]>("provider_search_torrents", {
+      provider,
       query,
-      genre: genre ?? null,
-      sortBy: sortBy ?? null,
-      limit: limit ?? 40,
+      mediaType,
     }),
-  ytsPreviewTorrent: (torrentUrl: string) =>
-    invoke<TorrentMetadataPreview>("yts_preview_torrent", { torrentUrl }),
   discoverMedia: (
     query: string,
     mediaType: "all" | "movie" | "tv",
@@ -564,6 +592,7 @@ export const api = {
   checkDiscoverAvailability: (
     items: Array<{
       tmdb_id: number;
+      imdb_id?: string | null;
       media_type: "movie" | "tv";
       title: string;
       year: number | null;
@@ -573,6 +602,7 @@ export const api = {
   recheckDiscoverAvailability: (
     items: Array<{
       tmdb_id: number;
+      imdb_id?: string | null;
       media_type: "movie" | "tv";
       title: string;
       year: number | null;
@@ -597,6 +627,7 @@ export const api = {
     }),
   searchTorrentsForTitle: (params: {
     tmdbId: number;
+    imdbId?: string | null;
     mediaType: "movie" | "tv";
     title: string;
     year?: number | null;
@@ -606,6 +637,7 @@ export const api = {
   }) =>
     invoke<UnifiedTorrentOption[]>("search_torrents_for_title", {
       tmdbId: params.tmdbId,
+      imdbId: params.imdbId ?? null,
       mediaType: params.mediaType,
       title: params.title,
       year: params.year ?? null,

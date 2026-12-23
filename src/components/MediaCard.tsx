@@ -1,4 +1,5 @@
 import type React from "react";
+import { useEffect, useState } from "react";
 import {
   Bell,
   BellRing,
@@ -46,6 +47,7 @@ import { cn, formatDuration } from "@/lib/utils";
 export interface CardMedia {
   libraryId: number | null;
   tmdbId: number | null;
+  imdbId?: string | null;
   mediaType: "movie" | "tv";
   title: string;
   year: number | null;
@@ -82,6 +84,7 @@ export function mediaFromLibraryItem(
   return {
     libraryId: item.id,
     tmdbId: item.tmdb_id,
+    imdbId: item.imdb_id ?? null,
     mediaType: item.media_type,
     title: item.title,
     year: item.year,
@@ -108,6 +111,7 @@ export function mediaFromDiscoverItem(item: DiscoverItem): CardMedia {
   return {
     libraryId: item.in_library_id ?? null,
     tmdbId: item.tmdb_id,
+    imdbId: item.imdb_id ?? null,
     mediaType: item.media_type === "tv" ? "tv" : "movie",
     title: item.title,
     year: item.year,
@@ -207,6 +211,7 @@ export function MediaCard({
 
   const availability = useTitleAvailability({
     tmdbId: media.tmdbId,
+    imdbId: media.imdbId,
     mediaType: media.mediaType,
     title: media.title,
     year: media.year,
@@ -224,13 +229,18 @@ export function MediaCard({
     onSelect();
   }
 
+  const [posterFailed, setPosterFailed] = useState(false);
+  useEffect(() => {
+    setPosterFailed(false);
+  }, [media.posterUrl]);
+
   const hasYear = media.year !== null && media.year > 0;
   const needsAvailabilityCheck =
     media.tmdbId != null &&
     !media.onDisk &&
     !media.inWishlist &&
     !downloadMatch &&
-    availability === "not_available";
+    (availability === "not_available" || availability === undefined);
   const metaFallback =
     media.tmdbId == null
       ? media.mediaType === "tv"
@@ -243,6 +253,7 @@ export function MediaCard({
       data-availability-card="true"
       data-availability-needs-check={needsAvailabilityCheck ? "true" : "false"}
       data-availability-tmdb-id={media.tmdbId ?? ""}
+      data-availability-imdb-id={media.imdbId ?? ""}
       data-availability-media-type={media.mediaType}
       data-availability-title={media.title}
       data-availability-year={hasYear ? media.year : ""}
@@ -265,12 +276,13 @@ export function MediaCard({
       )}
     >
       <div className="relative aspect-[2/3] w-full overflow-hidden isolate bg-[hsl(var(--card))]">
-        {media.posterUrl ? (
+        {media.posterUrl && !posterFailed ? (
           <img
             src={media.posterUrl}
             alt={media.title}
             loading="lazy"
             decoding="async"
+            onError={() => setPosterFailed(true)}
             className="block h-full w-full object-cover"
           />
         ) : (

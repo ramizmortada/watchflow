@@ -174,6 +174,7 @@ export function DiscoverView({
   const openDiscoverItem = (item: DiscoverItem) => {
     onOpenDiscoverDetail({
       tmdbId: item.tmdb_id,
+      imdbId: item.imdb_id ?? null,
       mediaType: item.media_type === "tv" ? "tv" : "movie",
       title: item.title,
       year: item.year,
@@ -262,10 +263,10 @@ export function DiscoverView({
 
     if (!matchesStatusFilter(i, trackStatusFilter)) return false;
 
-    if (selectedGenres.length > 0 && !selectedGenres.every((g) => i.genres.includes(g))) {
+    if (selectedGenres.length > 0 && i.genres.length > 0 && !selectedGenres.every((g) => i.genres.includes(g))) {
       return false;
     }
-    if (selectedYear !== "all") {
+    if (selectedYear !== "all" && i.year !== null) {
       if (/^\d{4}s$/.test(selectedYear)) {
         const dec = Number(selectedYear.slice(0, 4));
         if (i.year === null || i.year < dec || i.year > dec + 9) return false;
@@ -328,7 +329,7 @@ export function DiscoverView({
       <Toast message={toast} />
 
       {/* Filter Toolbar */}
-      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex h-16 flex-nowrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 backdrop-blur-md">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -490,8 +491,8 @@ export function DiscoverView({
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-          {filteredItems.map((item) => {
-            const key = `${item.media_type}-${item.tmdb_id}`;
+          {filteredItems.map((item, idx) => {
+            const key = `${item.media_type}-${item.imdb_id ?? item.tmdb_id}-${idx}`;
             return (
               <MediaCard
                 key={key}

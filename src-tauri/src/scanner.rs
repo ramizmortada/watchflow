@@ -81,6 +81,58 @@ fn is_ignored_dir(name: &str) -> bool {
     )
 }
 
+async fn enrich_media_item_with_fallback(
+    db: &Database,
+    cache_dir: &Path,
+    settings: &crate::models::AppSettings,
+    item_id: i64,
+    title: &str,
+    year: Option<i32>,
+    media_type: &str,
+) -> bool {
+    if crate::metadata::service::is_tmdb_byok_active(settings) {
+        return tmdb::enrich_media_item(
+            db,
+            cache_dir,
+            settings.effective_tmdb_api_key(),
+            item_id,
+            title,
+            year,
+            media_type,
+        )
+        .await
+        .is_ok();
+    }
+    let Ok(candidates) = crate::metadata::cinemeta::search(
+        crate::metadata::cinemeta::CINEMETA_BASE,
+        media_type,
+        title,
+        year,
+    )
+    .await
+    else {
+        return false;
+    };
+    let Some(best) = candidates.into_iter().next() else {
+        return false;
+    };
+    let Some(imdb_id) = best.imdb_id else {
+        return false;
+    };
+    let Ok(detail) = crate::metadata::cinemeta::fetch_meta(
+        crate::metadata::cinemeta::CINEMETA_BASE,
+        media_type,
+        &imdb_id,
+    )
+    .await
+    else {
+        return false;
+    };
+    crate::metadata::service::apply_detail_to_media_item(db, cache_dir, item_id, &detail)
+        .await
+        .is_ok()
+}
+
 pub async fn scan_all_folders(
     app: &tauri::AppHandle,
     db: &Arc<Database>,
@@ -291,22 +343,21 @@ pub async fn scan_all_folders(
             emit_progress(
                 app,
                 "matching",
-                format!("Matching on TMDB ({}/{}): {}", idx + 1, total_to_match, title),
+                format!("Matching metadata ({}/{}): {}", idx + 1, total_to_match, title),
                 idx + 1,
                 total_to_match,
             );
 
-            if tmdb::enrich_media_item(
+            if enrich_media_item_with_fallback(
                 db,
                 cache_dir,
-                settings.effective_tmdb_api_key(),
+                &settings,
                 item_id,
                 &title,
                 year,
                 &media_type,
             )
             .await
-            .is_ok()
             {
                 tmdb_matched += 1;
             }
@@ -412,17 +463,16 @@ pub async fn rematch_unmatched(
             );
         }
 
-        if tmdb::enrich_media_item(
+        if enrich_media_item_with_fallback(
             db,
             cache_dir,
-            settings.effective_tmdb_api_key(),
+            &settings,
             item_id,
             &parsed.title,
             parsed.year,
             &parsed.media_type,
         )
         .await
-        .is_ok()
         {
             tmdb_matched += 1;
         }
@@ -516,17 +566,16 @@ pub async fn rematch_items(
             );
         }
 
-        if tmdb::enrich_media_item(
+        if enrich_media_item_with_fallback(
             db,
             cache_dir,
-            settings.effective_tmdb_api_key(),
+            &settings,
             item_id,
             &parsed.title,
             parsed.year,
             &parsed.media_type,
         )
         .await
-        .is_ok()
         {
             tmdb_matched += 1;
         }
@@ -712,20 +761,33 @@ pub async fn import_folder_as_title(
 
     if !already_matched {
         if let Some(tid) = direct_tmdb_id {
-            let _ = tmdb::apply_tmdb_match(
-                db,
-                cache_dir,
-                settings.effective_tmdb_api_key(),
-                item_id,
-                tid,
-                media_type,
-            )
-            .await;
+            if crate::metadata::service::is_tmdb_byok_active(&settings) {
+                let _ = tmdb::apply_tmdb_match(
+                    db,
+                    cache_dir,
+                    settings.effective_tmdb_api_key(),
+                    item_id,
+                    tid,
+                    media_type,
+                )
+                .await;
+            } else {
+                let _ = enrich_media_item_with_fallback(
+                    db,
+                    cache_dir,
+                    &settings,
+                    item_id,
+                    &display_title,
+                    year,
+                    media_type,
+                )
+                .await;
+            }
         } else {
-            let _ = tmdb::enrich_media_item(
+            let _ = enrich_media_item_with_fallback(
                 db,
                 cache_dir,
-                settings.effective_tmdb_api_key(),
+                &settings,
                 item_id,
                 &display_title,
                 year,

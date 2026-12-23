@@ -145,7 +145,7 @@ export function StatsView({
       {/* F2: standard sticky full-bleed toolbar row — the page name lives in
           the header pill. The timeframe control stays left-aligned at a stable
           width so switching options never shifts the row. */}
-      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex h-16 flex-nowrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 backdrop-blur-md">
         <div className="w-44 shrink-0">
           <Select
             size="sm"

@@ -1469,7 +1469,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
 
       <div className="space-y-4">
           {/* Toolbar */}
-          <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-nowrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
+          <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex h-16 flex-nowrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 backdrop-blur-md">
             <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 [&>*]:shrink-0">
               {onSearchChange && (
                 <div className="relative w-44">

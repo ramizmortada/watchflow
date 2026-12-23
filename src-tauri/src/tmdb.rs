@@ -8,36 +8,42 @@ use std::path::{Path, PathBuf};
 const TMDB_BASE: &str = "https://api.themoviedb.org/3";
 const DEFAULT_TMDB_PROXY_BASE: &str = "https://watchflow-tmdb-proxy.ramizmortada.workers.dev/3";
 
-fn tmdb_proxy_base() -> String {
+fn tmdb_proxy_base() -> Option<String> {
     if let Ok(url) = std::env::var("WATCHFLOW_TMDB_PROXY_URL") {
         let trimmed = url.trim().trim_end_matches('/');
         if !trimmed.is_empty() {
-            return if trimmed.ends_with("/3") {
+            return Some(if trimmed.ends_with("/3") {
                 trimmed.to_string()
             } else {
                 format!("{}/3", trimmed)
-            };
+            });
         }
     }
     if let Some(url) = option_env!("WATCHFLOW_TMDB_PROXY_URL") {
         let trimmed = url.trim().trim_end_matches('/');
         if !trimmed.is_empty() {
-            return if trimmed.ends_with("/3") {
+            return Some(if trimmed.ends_with("/3") {
                 trimmed.to_string()
             } else {
                 format!("{}/3", trimmed)
-            };
+            });
         }
     }
-    DEFAULT_TMDB_PROXY_BASE.to_string()
+    Some(DEFAULT_TMDB_PROXY_BASE.to_string())
+}
+
+pub fn has_tmdb_key_or_proxy(api_key: &str) -> bool {
+    !api_key.trim().is_empty() || tmdb_proxy_base().is_some()
 }
 
 fn tmdb_get(client: &reqwest::Client, api_key: &str, path: &str) -> reqwest::RequestBuilder {
     let trimmed_key = api_key.trim();
     let rel = path.trim_start_matches('/');
     if trimmed_key.is_empty() {
-        let base = tmdb_proxy_base();
-        client.get(format!("{}/{}", base.trim_end_matches('/'), rel))
+        if let Some(base) = tmdb_proxy_base() {
+            return client.get(format!("{}/{}", base.trim_end_matches('/'), rel));
+        }
+        client.get(format!("{}/{}", TMDB_BASE, rel))
     } else {
         client
             .get(format!("{}/{}", TMDB_BASE, rel))
@@ -91,6 +97,14 @@ struct DetailResponse {
     origin_country: Option<Vec<String>>,
     #[serde(default)]
     production_countries: Option<Vec<ProductionCountry>>,
+    #[serde(default)]
+    external_ids: Option<ExternalIdsBlock>,
+}
+
+#[derive(Deserialize)]
+struct ExternalIdsBlock {
+    #[serde(default)]
+    imdb_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -332,7 +346,7 @@ pub async fn apply_tmdb_match(
     let endpoint = if media_type == "tv" { "tv" } else { "movie" };
     let client = http_client()?;
     let resp = tmdb_get(&client, api_key, &format!("{}/{}", endpoint, tmdb_id))
-        .query(&[("append_to_response", "credits,keywords")])
+        .query(&[("append_to_response", "credits,keywords,external_ids")])
         .send()
         .await
         .map_err(|e| format!("TMDB detail failed: {}", e))?;
@@ -454,6 +468,13 @@ pub async fn apply_tmdb_match(
     let auto_mood = crate::db::classify_mood(&genres, &keywords);
 
     let external_id = detail.id.to_string();
+    let imdb_id = detail
+        .external_ids
+        .as_ref()
+        .and_then(|e| e.imdb_id.as_deref())
+        .map(str::trim)
+        .filter(|s| s.starts_with("tt"))
+        .map(str::to_string);
     let total_seasons = if endpoint == "tv" {
         detail.number_of_seasons
     } else {
@@ -604,6 +625,10 @@ pub async fn apply_tmdb_match(
             item_id
         }
     };
+
+    if let Some(ref iid) = imdb_id {
+        let _ = db.attach_external_ids(final_item_id, Some(iid), Some(detail.id), Some(&external_id));
+    }
 
     if let Some(ref p_path) = poster_local {
         if let Ok(settings) = db.get_settings() {
@@ -1021,6 +1046,7 @@ pub async fn fetch_torrent_tmdb_match(
     Ok(crate::models::TorrentMatch {
         hash: hash.to_string(),
         tmdb_id: Some(detail.id),
+        imdb_id: None,
         media_type: endpoint.to_string(),
         title,
         year: parsed_year,

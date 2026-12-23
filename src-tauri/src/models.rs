@@ -117,14 +117,6 @@ pub struct AppSettings {
     pub qbt_username: String,
     #[serde(default)]
     pub qbt_password: String,
-    #[serde(default = "default_yts_base_url")]
-    pub yts_base_url: String,
-    #[serde(default = "default_tv_search_source")]
-    pub tv_search_source: String, // "both" | "eztv" | "qbt_plugins"
-    #[serde(default = "default_eztv_base_url")]
-    pub eztv_base_url: String,
-    #[serde(default = "default_akwam_base_url")]
-    pub akwam_base_url: String,
     #[serde(default = "default_subtitle_language")]
     pub subtitle_language: String,
     #[serde(default)]
@@ -361,22 +353,6 @@ fn default_qbt_url() -> String {
     "http://127.0.0.1:8080".to_string()
 }
 
-fn default_yts_base_url() -> String {
-    "https://yts.pw".to_string()
-}
-
-fn default_tv_search_source() -> String {
-    "both".to_string()
-}
-
-fn default_eztv_base_url() -> String {
-    "https://eztvx.to".to_string()
-}
-
-fn default_akwam_base_url() -> String {
-    "https://akwam.ss".to_string()
-}
-
 fn default_subtitle_language() -> String {
     "Arabic,English".to_string()
 }
@@ -455,10 +431,22 @@ pub struct WatchedFolder {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MediaIdentity {
+    #[serde(default)]
+    pub imdb_id: Option<String>,
+    #[serde(default)]
+    pub tmdb_id: Option<i64>,
+    #[serde(default)]
+    pub external_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaItem {
     pub id: i64,
     pub tmdb_id: Option<i64>,
+    #[serde(default)]
+    pub imdb_id: Option<String>,
     pub media_type: String, // "movie" | "tv"
     pub title: String,
     pub original_title: Option<String>,
@@ -641,6 +629,8 @@ pub struct TmdbPosterOption {
 pub struct TorrentMatch {
     pub hash: String,
     pub tmdb_id: Option<i64>,
+    #[serde(default)]
+    pub imdb_id: Option<String>,
     pub media_type: String,
     pub title: String,
     pub year: Option<i32>,
@@ -1100,7 +1090,11 @@ pub struct YtsMovie {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WantToDownloadItem {
     pub id: i64,
-    pub tmdb_id: i64,
+    pub tmdb_id: Option<i64>,
+    #[serde(default)]
+    pub imdb_id: Option<String>,
+    #[serde(default)]
+    pub external_key: Option<String>,
     pub media_type: String, // "movie" | "tv"
     pub title: String,
     pub year: Option<i32>,

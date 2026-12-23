@@ -171,10 +171,12 @@ export function DirectorView({
   );
 
   const filteredItems = useMemo(() => {
-    const hasAnyDirected = items.some((i) => directedSet.has(`${i.media_type}-${i.tmdb_id}`));
-    const hasAnyActed = items.some((i) => actedSet.has(`${i.media_type}-${i.tmdb_id}`));
+    const itemRoleKey = (i: DiscoverItem) =>
+      `${i.media_type}-${i.tmdb_id > 0 ? i.tmdb_id : (i.imdb_id ?? i.title.toLowerCase())}`;
+    const hasAnyDirected = items.some((i) => directedSet.has(itemRoleKey(i)));
+    const hasAnyActed = items.some((i) => actedSet.has(itemRoleKey(i)));
     const list = items.filter((i) => {
-      const key = `${i.media_type}-${i.tmdb_id}`;
+      const key = itemRoleKey(i);
       if (roleFilter === "directed" && hasAnyDirected && !directedSet.has(key)) {
         return false;
       }
@@ -278,6 +280,7 @@ export function DirectorView({
   const openDiscoverItem = (item: DiscoverItem) => {
     onOpenDiscoverDetail({
       tmdbId: item.tmdb_id,
+      imdbId: item.imdb_id ?? null,
       mediaType: item.media_type === "tv" ? "tv" : "movie",
       title: item.title,
       year: item.year,
@@ -330,8 +333,20 @@ export function DirectorView({
 
           <div className="flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="secondary">{profile.department ?? "Director"}</Badge>
-              <Badge variant="outline">{items.length} Titles on TMDB</Badge>
+              {profile.department && (
+                <Badge variant="secondary">
+                  {profile.department.toLowerCase() === "directing"
+                    ? "Director"
+                    : profile.department.toLowerCase() === "acting"
+                      ? "Actor"
+                      : profile.department}
+                </Badge>
+              )}
+              <Badge variant="outline">
+                {profile.id === 0
+                  ? `${items.length} in Library`
+                  : `${items.length} ${items.length === 1 ? "Title" : "Titles"} on TMDB`}
+              </Badge>
             </div>
             <h1 className="text-3xl font-medium tracking-tight">{profile.name}</h1>
             {(profile.birthday || profile.place_of_birth) && (
@@ -456,8 +471,8 @@ export function DirectorView({
 
       {/* Filmography Grid */}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-        {paginatedItems.map((item) => {
-          const key = `${item.media_type}-${item.tmdb_id}`;
+        {paginatedItems.map((item, idx) => {
+          const key = `${item.media_type}-${item.imdb_id ?? item.tmdb_id}-${idx}`;
           return (
             <MediaCard
               key={key}

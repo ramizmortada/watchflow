@@ -122,7 +122,7 @@ export function ListsView({
     <div className="space-y-6">
       {/* F2: standard sticky full-bleed toolbar row (filters + actions) — the
           page name lives in the header pill. Wraps cleanly on narrow widths. */}
-      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex h-16 flex-nowrap items-center gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 backdrop-blur-md">
         <div className="relative min-w-[220px] flex-1 max-w-sm">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
           <Input

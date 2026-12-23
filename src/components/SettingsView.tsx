@@ -59,6 +59,7 @@ interface SettingsViewProps {
   onFocusedSection?: () => void;
   onProfileChanged?: (action: () => Promise<unknown>) => Promise<void>;
   onOpenAddProfile?: () => void;
+  onOpenOnboarding?: () => void;
 }
 
 const SPEED_PRESET_OPTIONS = [
@@ -106,6 +107,7 @@ export function SettingsView({
   onFocusedSection,
   onProfileChanged,
   onOpenAddProfile,
+  onOpenOnboarding,
 }: SettingsViewProps) {
   const scanning = scanTarget !== null;
   const queryClient = useQueryClient();
@@ -176,9 +178,6 @@ export function SettingsView({
   const [newStremioUrl, setNewStremioUrl] = useState("");
   const [stremioAdding, setStremioAdding] = useState(false);
   const [stremioStatus, setStremioStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [ytsBaseUrl, setYtsBaseUrl] = useState("https://yts.pw");
-  const [eztvBaseUrl, setEztvBaseUrl] = useState("https://eztvx.to");
-  const [akwamBaseUrl, setAkwamBaseUrl] = useState("https://akwam.ss");
   const [subtitleLanguage, setSubtitleLanguage] = useState("Arabic,English");
   const [autoDownloadSubtitles, setAutoDownloadSubtitles] = useState(false);
   const [subtitleDownloadMode, setSubtitleDownloadMode] = useState<"both" | "fallback">("both");
@@ -257,9 +256,6 @@ export function SettingsView({
       setStremioAddons(settings.stremio_addons || []);
       setPlayerShortcuts(settings.player_shortcuts ?? {});
       setPlayerMouseButtons({ ...resolveMouseKeymap(settings.player_mouse_buttons) });
-      setYtsBaseUrl(settings.yts_base_url || "https://yts.pw");
-      setEztvBaseUrl(settings.eztv_base_url || "https://eztvx.to");
-      setAkwamBaseUrl(settings.akwam_base_url || "https://akwam.ss");
       setSubtitleLanguage(settings.subtitle_language || "Arabic,English");
       setAutoDownloadSubtitles(Boolean(settings.auto_download_subtitles));
       setSubtitleDownloadMode(settings.subtitle_download_mode === "fallback" ? "fallback" : "both");
@@ -325,10 +321,6 @@ export function SettingsView({
         qbt_url: "",
         qbt_username: "",
         qbt_password: "",
-        yts_base_url: settings.yts_base_url || "https://yts.pw",
-        tv_search_source: "both",
-        eztv_base_url: settings.eztv_base_url || "https://eztvx.to",
-        akwam_base_url: settings.akwam_base_url || "https://akwam.ss",
         subtitle_language: settings.subtitle_language || "Arabic,English",
         auto_download_subtitles: Boolean(settings.auto_download_subtitles),
         subtitle_download_mode:
@@ -381,10 +373,6 @@ export function SettingsView({
       qbt_url: "",
       qbt_username: "",
       qbt_password: "",
-      yts_base_url: ytsBaseUrl,
-      tv_search_source: "both" as const,
-      eztv_base_url: eztvBaseUrl,
-      akwam_base_url: akwamBaseUrl,
       subtitle_language: subtitleLanguage,
       auto_download_subtitles: autoDownloadSubtitles,
       subtitle_download_mode: subtitleDownloadMode,
@@ -427,9 +415,6 @@ export function SettingsView({
       closeToTray,
       torznabUrl,
       torznabApiKey,
-      ytsBaseUrl,
-      eztvBaseUrl,
-      akwamBaseUrl,
       subtitleLanguage,
       autoDownloadSubtitles,
       subtitleDownloadMode,
@@ -666,12 +651,19 @@ export function SettingsView({
               Each profile has its own library, watch tracking, diary, and folders. API keys are shared.
             </p>
           </div>
-          {onOpenAddProfile && (
-            <Button type="button" variant="outline" size="sm" onClick={onOpenAddProfile}>
-              <UserPlus className="h-3.5 w-3.5" />
-              Add Profile
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            {onOpenOnboarding && (
+              <Button type="button" variant="outline" size="sm" onClick={onOpenOnboarding}>
+                Setup Guide
+              </Button>
+            )}
+            {onOpenAddProfile && (
+              <Button type="button" variant="outline" size="sm" onClick={onOpenAddProfile}>
+                <UserPlus className="h-3.5 w-3.5" />
+                Add Profile
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="divide-y divide-[hsl(var(--border))] rounded-lg border border-[hsl(var(--border))]">
@@ -1426,7 +1418,7 @@ export function SettingsView({
               API Configuration
             </h2>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              API keys for TMDB metadata matching and the optional AI Companion mood recommendations.
+              Watchflow uses Cinemeta / Stremio metadata out of the box with no API key required. You can optionally add your own TMDB or Gemini keys below.
             </p>
           </div>
 
@@ -1435,7 +1427,7 @@ export function SettingsView({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex items-center gap-2 text-sm font-medium">
                 <KeyRound className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
-                Custom TMDB API Key
+                TMDB Enrichment (Optional — Bring Your Own Key)
               </label>
               <div className="flex items-center gap-3">
                 <button
@@ -1450,7 +1442,7 @@ export function SettingsView({
                   type="button"
                   role="switch"
                   aria-checked={useCustomTmdbKey}
-                  aria-label="Use custom TMDB API key"
+                  aria-label="Enable TMDB enrichment with custom API key"
                   onClick={() => setUseCustomTmdbKey((v) => !v)}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
                     useCustomTmdbKey ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
@@ -1469,13 +1461,16 @@ export function SettingsView({
               value={tmdbKey}
               disabled={!useCustomTmdbKey}
               onChange={(e) => setTmdbKey(e.target.value)}
-              placeholder="Paste your TMDB API key..."
+              placeholder="Paste your TMDB v3 API key..."
               className={!useCustomTmdbKey ? "opacity-50" : undefined}
             />
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
               {useCustomTmdbKey
-                ? "Using your custom TMDB API key directly. Toggle off anytime to use Watchflow's built-in proxy without erasing your key."
-                : "Using Watchflow's built-in cached TMDB proxy. Enable the switch above to use your saved custom key instead."}
+                ? "Using your own TMDB API key for dedicated quota and metadata."
+                : "Using Watchflow's rate-limited TMDB proxy by default. Toggle on and paste your own TMDB key for dedicated quota."}
+            </p>
+            <p className="text-[11px] text-[hsl(var(--muted-foreground))]/80">
+              This product uses the TMDB API but is not endorsed or certified by TMDB.
             </p>
           </div>
 
@@ -1683,55 +1678,11 @@ export function SettingsView({
           <div className="space-y-1">
             <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
               <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-              Search Providers
+              Indexers &amp; Add-ons
             </h2>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Configure YTS, EZTV, Akwam (Arabic movies &amp; series), and optional Torznab indexers (APIBay is enabled automatically).
+              Configure a Torznab indexer (Prowlarr / Jackett) and Stremio addons for online search, streaming, and downloads.
             </p>
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <label className="flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-                YTS Mirror URL(s) (Movies)
-              </label>
-              <Input
-                value={ytsBaseUrl}
-                onChange={(e) => setYtsBaseUrl(e.target.value)}
-                placeholder="https://yts.pw, https://yts.mx"
-              />
-              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                Comma-separated custom mirrors optional; built-in fallbacks are tried automatically.
-              </p>
-            </div>
-            <div className="space-y-2">
-              <label className="flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-                EZTV Mirror URL(s) (TV Shows)
-              </label>
-              <Input
-                value={eztvBaseUrl}
-                onChange={(e) => setEztvBaseUrl(e.target.value)}
-                placeholder="https://eztvx.to, https://eztv.re"
-              />
-              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                Comma-separated custom mirrors optional; built-in fallbacks are tried automatically.
-              </p>
-            </div>
-            <div className="space-y-2 sm:col-span-2">
-              <label className="flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-                Akwam Mirror URL(s) (Arabic Movies &amp; Series)
-              </label>
-              <Input
-                value={akwamBaseUrl}
-                onChange={(e) => setAkwamBaseUrl(e.target.value)}
-                placeholder="https://akwam.ss"
-              />
-              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                Direct HTTP/HLS source with Arabic titles. Comma-separated mirrors optional; built-in fallbacks are tried automatically.
-              </p>
-            </div>
           </div>
 
           <div className="space-y-3 pt-2">

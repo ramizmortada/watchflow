@@ -1208,6 +1208,10 @@ impl Database {
         Ok(())
     }
 
+    pub fn conn_lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
+        self.conn.lock().map_err(|e| e.to_string())
+    }
+
     pub fn checkpoint(&self) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
@@ -1236,6 +1240,27 @@ impl Database {
                 .unwrap_or(false);
             if !already_migrated {
                 let _ = std::fs::copy(&db_path, &backup_path);
+            }
+        }
+        // Write a one-time safety backup before running schema v3 migration on an existing DB
+        if db_existed {
+            let v3_migrated: bool = conn
+                .query_row(
+                    "SELECT value FROM settings WHERE key = 'schema_v3_provider_agnostic_migrated'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .ok()
+                .flatten()
+                .map(|v| v == "true")
+                .unwrap_or(false);
+            if !v3_migrated {
+                let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+                let backup_v3 = db_path.with_file_name("watchflow.db.bak-pre-v3");
+                if !backup_v3.exists() {
+                    let _ = std::fs::copy(&db_path, &backup_v3);
+                }
             }
         }
         conn.execute_batch(
@@ -1702,6 +1727,7 @@ impl Database {
 
         // Schema v2 tracker columns (Musubi-aligned, non-destructive)
         for (col_name, col_def) in [
+            ("imdb_id", "TEXT"),
             ("external_id", "TEXT"),
             ("track_status", "TEXT NOT NULL DEFAULT 'none'"),
             ("want_to_watch", "INTEGER NOT NULL DEFAULT 0"),
@@ -1730,6 +1756,14 @@ impl Database {
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_media_external_type
              ON media_items(external_id, media_type)
              WHERE external_id IS NOT NULL",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_media_imdb_type
+             ON media_items(imdb_id, media_type)
+             WHERE imdb_id IS NOT NULL",
             [],
         )
         .map_err(|e| e.to_string())?;
@@ -1813,6 +1847,131 @@ impl Database {
                 ",
             )
             .map_err(|e| e.to_string())?;
+        }
+
+        // Idempotent v3 provider-agnostic columns on torrent_matches & direct_downloads
+        for table in ["torrent_matches", "direct_downloads"] {
+            let pragma_sql = format!("PRAGMA table_info({})", table);
+            let mut cols_stmt = conn.prepare(&pragma_sql).map_err(|e| e.to_string())?;
+            let cols: Vec<String> = cols_stmt
+                .query_map([], |r| r.get(1))
+                .map_err(|e| e.to_string())?
+                .filter_map(|r| r.ok())
+                .collect();
+            for (col_name, col_def) in [("imdb_id", "TEXT"), ("external_key", "TEXT")] {
+                if !cols.iter().any(|c| c == col_name) {
+                    let sql = format!("ALTER TABLE {} ADD COLUMN {} {}", table, col_name, col_def);
+                    conn.execute(&sql, []).map_err(|e| e.to_string())?;
+                }
+            }
+        }
+
+        // One-time atomic v3 migration: make want_to_download provider-agnostic (nullable tmdb_id + imdb_id + external_key)
+        let v3_migrated: bool = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'schema_v3_provider_agnostic_migrated'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .map(|v| v == "true")
+            .unwrap_or(false);
+
+        if !v3_migrated {
+            let wtd_cols: Vec<String> = conn
+                .prepare("PRAGMA table_info(want_to_download)")
+                .map_err(|e| e.to_string())?
+                .query_map([], |r| r.get(1))
+                .map_err(|e| e.to_string())?
+                .filter_map(|r| r.ok())
+                .collect();
+
+            if !wtd_cols.iter().any(|c| c == "external_key") {
+                conn.execute_batch(
+                    "
+                    BEGIN IMMEDIATE;
+
+                    CREATE TABLE want_to_download_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        tmdb_id INTEGER,
+                        imdb_id TEXT,
+                        external_key TEXT NOT NULL,
+                        media_type TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        year INTEGER,
+                        director TEXT,
+                        genres_json TEXT NOT NULL DEFAULT '[]',
+                        runtime INTEGER,
+                        poster_local_path TEXT,
+                        overview TEXT,
+                        preferred_quality TEXT,
+                        added_at TEXT NOT NULL,
+                        is_available INTEGER NOT NULL DEFAULT 0,
+                        available_at TEXT,
+                        notified_read INTEGER NOT NULL DEFAULT 0,
+                        notified_cleared INTEGER NOT NULL DEFAULT 0,
+                        last_seen_season INTEGER,
+                        last_seen_episode INTEGER,
+                        latest_release_label TEXT,
+                        original_language TEXT,
+                        origin_country_json TEXT,
+                        UNIQUE(external_key, media_type)
+                    );
+
+                    INSERT INTO want_to_download_new (
+                        id, tmdb_id, imdb_id, external_key, media_type, title, year, director,
+                        genres_json, runtime, poster_local_path, overview, preferred_quality,
+                        added_at, is_available, available_at, notified_read, notified_cleared,
+                        last_seen_season, last_seen_episode, latest_release_label,
+                        original_language, origin_country_json
+                    )
+                    SELECT
+                        id,
+                        tmdb_id,
+                        NULL,
+                        'tmdb:' || CAST(tmdb_id AS TEXT),
+                        media_type,
+                        title,
+                        year,
+                        director,
+                        genres_json,
+                        runtime,
+                        poster_local_path,
+                        overview,
+                        preferred_quality,
+                        added_at,
+                        is_available,
+                        available_at,
+                        notified_read,
+                        notified_cleared,
+                        last_seen_season,
+                        last_seen_episode,
+                        latest_release_label,
+                        original_language,
+                        origin_country_json
+                    FROM want_to_download;
+
+                    DROP TABLE want_to_download;
+                    ALTER TABLE want_to_download_new RENAME TO want_to_download;
+
+                    INSERT INTO settings (key, value)
+                    VALUES ('schema_v3_provider_agnostic_migrated', 'true')
+                    ON CONFLICT(key) DO UPDATE SET value = 'true';
+
+                    COMMIT;
+                    ",
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                conn.execute(
+                    "INSERT INTO settings (key, value)
+                     VALUES ('schema_v3_provider_agnostic_migrated', 'true')
+                     ON CONFLICT(key) DO UPDATE SET value = 'true'",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+            }
         }
 
         // Standardize combined TMDB TV genres and simplify "Science Fiction" -> "Sci-Fi"
@@ -2085,50 +2244,6 @@ impl Database {
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
 
-        let yts_base_url = conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'yts_base_url'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "https://yts.pw".to_string());
-
-        let tv_search_source = conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'tv_search_source'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "both".to_string());
-
-        let eztv_base_url = conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'eztv_base_url'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "https://eztvx.to".to_string());
-
-        let akwam_base_url = conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'akwam_base_url'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "https://akwam.ss".to_string());
-
         let subtitle_language = conn
             .query_row(
                 "SELECT value FROM settings WHERE key = 'subtitle_language'",
@@ -2381,10 +2496,6 @@ impl Database {
             qbt_url,
             qbt_username,
             qbt_password,
-            yts_base_url,
-            tv_search_source,
-            eztv_base_url,
-            akwam_base_url,
             subtitle_language,
             auto_download_subtitles,
             subtitle_download_mode,
@@ -2496,30 +2607,6 @@ impl Database {
             "INSERT INTO settings (key, value) VALUES ('qbt_password', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![settings.qbt_password],
-        )
-        .map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('yts_base_url', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![settings.yts_base_url.trim().trim_end_matches('/')],
-        )
-        .map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('tv_search_source', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![settings.tv_search_source.trim()],
-        )
-        .map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('eztv_base_url', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![settings.eztv_base_url.trim().trim_end_matches('/')],
-        )
-        .map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('akwam_base_url', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![settings.akwam_base_url.trim().trim_end_matches('/')],
         )
         .map_err(|e| e.to_string())?;
         conn.execute(
@@ -2699,28 +2786,29 @@ impl Database {
     pub fn get_torrent_match(&self, hash: &str) -> Result<Option<TorrentMatch>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.query_row(
-            "SELECT hash, tmdb_id, media_type, title, year, director, genres_json, poster_local_path, rating, runtime, resolution, is_media, media_item_id, files_checked
+            "SELECT hash, tmdb_id, imdb_id, media_type, title, year, director, genres_json, poster_local_path, rating, runtime, resolution, is_media, media_item_id, files_checked
              FROM torrent_matches WHERE hash = ?1",
             params![hash],
             |row| {
-                let genres_json: String = row.get(6)?;
+                let genres_json: String = row.get(7)?;
                 let genres: Vec<String> = serde_json::from_str(&genres_json).unwrap_or_default();
-                let is_media_int: i64 = row.get(11)?;
-                let files_checked_int: i64 = row.get(13)?;
+                let is_media_int: i64 = row.get(12)?;
+                let files_checked_int: i64 = row.get(14)?;
                 Ok(TorrentMatch {
                     hash: row.get(0)?,
                     tmdb_id: row.get(1)?,
-                    media_type: row.get(2)?,
-                    title: row.get(3)?,
-                    year: row.get(4)?,
-                    director: row.get(5)?,
+                    imdb_id: row.get(2)?,
+                    media_type: row.get(3)?,
+                    title: row.get(4)?,
+                    year: row.get(5)?,
+                    director: row.get(6)?,
                     genres,
-                    poster_local_path: row.get(7)?,
-                    rating: row.get(8)?,
-                    runtime: row.get(9)?,
-                    resolution: row.get(10)?,
+                    poster_local_path: row.get(8)?,
+                    rating: row.get(9)?,
+                    runtime: row.get(10)?,
+                    resolution: row.get(11)?,
                     is_media: is_media_int != 0,
-                    media_item_id: row.get(12)?,
+                    media_item_id: row.get(13)?,
                     files_checked: files_checked_int != 0,
                 })
             },
@@ -2744,7 +2832,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let deleted = conn
             .execute(
-                "DELETE FROM torrent_matches WHERE is_media = 1 AND tmdb_id IS NULL",
+                "DELETE FROM torrent_matches WHERE is_media = 1 AND tmdb_id IS NULL AND imdb_id IS NULL",
                 [],
             )
             .map_err(|e| e.to_string())?;
@@ -2756,10 +2844,11 @@ impl Database {
         let now = Utc::now().to_rfc3339();
         let genres_json = serde_json::to_string(&m.genres).unwrap_or_else(|_| "[]".to_string());
         conn.execute(
-            "INSERT INTO torrent_matches (hash, tmdb_id, media_type, title, year, director, genres_json, poster_local_path, rating, runtime, resolution, is_media, media_item_id, files_checked, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            "INSERT INTO torrent_matches (hash, tmdb_id, imdb_id, media_type, title, year, director, genres_json, poster_local_path, rating, runtime, resolution, is_media, media_item_id, files_checked, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT(hash) DO UPDATE SET
-               tmdb_id = excluded.tmdb_id,
+               tmdb_id = COALESCE(excluded.tmdb_id, torrent_matches.tmdb_id),
+               imdb_id = COALESCE(excluded.imdb_id, torrent_matches.imdb_id),
                media_type = excluded.media_type,
                title = excluded.title,
                year = excluded.year,
@@ -2776,6 +2865,7 @@ impl Database {
             params![
                 m.hash,
                 m.tmdb_id,
+                m.imdb_id,
                 m.media_type,
                 m.title,
                 m.year,
@@ -2945,40 +3035,42 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at, is_available, available_at, notified_read, last_seen_season, last_seen_episode, latest_release_label, notified_cleared, original_language, origin_country_json
+                "SELECT id, tmdb_id, imdb_id, external_key, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at, is_available, available_at, notified_read, last_seen_season, last_seen_episode, latest_release_label, notified_cleared, original_language, origin_country_json
                  FROM want_to_download
                  ORDER BY id DESC",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| {
-                let genres_json: String = row.get(6)?;
+                let genres_json: String = row.get(8)?;
                 let genres: Vec<String> = serde_json::from_str(&genres_json).unwrap_or_default();
-                let is_avail: i64 = row.get(12)?;
-                let is_read: i64 = row.get(14)?;
-                let is_cleared: i64 = row.get(18)?;
-                let origin_country_str: Option<String> = row.get(20)?;
+                let is_avail: i64 = row.get(14)?;
+                let is_read: i64 = row.get(16)?;
+                let is_cleared: i64 = row.get(20)?;
+                let origin_country_str: Option<String> = row.get(22)?;
                 Ok(WantToDownloadItem {
                     id: row.get(0)?,
                     tmdb_id: row.get(1)?,
-                    media_type: row.get(2)?,
-                    title: row.get(3)?,
-                    year: row.get(4)?,
-                    director: row.get(5)?,
+                    imdb_id: row.get(2)?,
+                    external_key: row.get(3)?,
+                    media_type: row.get(4)?,
+                    title: row.get(5)?,
+                    year: row.get(6)?,
+                    director: row.get(7)?,
                     genres,
-                    runtime: row.get(7)?,
-                    poster_local_path: row.get(8)?,
-                    overview: row.get(9)?,
-                    preferred_quality: row.get(10)?,
-                    added_at: row.get(11)?,
+                    runtime: row.get(9)?,
+                    poster_local_path: row.get(10)?,
+                    overview: row.get(11)?,
+                    preferred_quality: row.get(12)?,
+                    added_at: row.get(13)?,
                     is_available: is_avail != 0,
-                    available_at: row.get(13)?,
+                    available_at: row.get(15)?,
                     notified_read: is_read != 0,
                     notified_cleared: is_cleared != 0,
-                    last_seen_season: row.get(15)?,
-                    last_seen_episode: row.get(16)?,
-                    latest_release_label: row.get(17)?,
-                    original_language: row.get(19)?,
+                    last_seen_season: row.get(17)?,
+                    last_seen_episode: row.get(18)?,
+                    latest_release_label: row.get(19)?,
+                    original_language: row.get(21)?,
                     origin_country: origin_country_str
                         .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
                         .unwrap_or_default(),
@@ -3162,10 +3254,33 @@ impl Database {
         } else {
             serde_json::to_string(&item.origin_country).unwrap_or_else(|_| "[]".to_string())
         };
+        let ext_key = item
+            .external_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                item.imdb_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|id| format!("imdb:{}", id))
+            })
+            .or_else(|| item.tmdb_id.map(|id| format!("tmdb:{}", id)))
+            .unwrap_or_else(|| {
+                format!(
+                    "title:{}:{}",
+                    item.title.trim().to_lowercase(),
+                    item.year.unwrap_or(0)
+                )
+            });
         conn.execute(
-            "INSERT INTO want_to_download (tmdb_id, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at, original_language, origin_country_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-             ON CONFLICT(tmdb_id, media_type) DO UPDATE SET
+            "INSERT INTO want_to_download (tmdb_id, imdb_id, external_key, media_type, title, year, director, genres_json, runtime, poster_local_path, overview, preferred_quality, added_at, original_language, origin_country_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             ON CONFLICT(external_key, media_type) DO UPDATE SET
+               tmdb_id = COALESCE(excluded.tmdb_id, want_to_download.tmdb_id),
+               imdb_id = COALESCE(excluded.imdb_id, want_to_download.imdb_id),
                title = excluded.title,
                year = COALESCE(excluded.year, want_to_download.year),
                director = COALESCE(excluded.director, want_to_download.director),
@@ -3178,6 +3293,8 @@ impl Database {
                origin_country_json = CASE WHEN excluded.origin_country_json != '[]' THEN excluded.origin_country_json ELSE want_to_download.origin_country_json END",
             params![
                 item.tmdb_id,
+                item.imdb_id,
+                ext_key,
                 item.media_type,
                 item.title,
                 item.year,
@@ -3218,6 +3335,18 @@ impl Database {
         .unwrap_or(false)
     }
 
+    pub fn is_in_want_to_download_by_key(&self, external_key: &str, media_type: &str) -> bool {
+        let Ok(conn) = self.conn.lock() else {
+            return false;
+        };
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM want_to_download WHERE external_key = ?1 AND media_type = ?2)",
+            params![external_key, media_type],
+            |r| r.get::<_, bool>(0),
+        )
+        .unwrap_or(false)
+    }
+
     pub fn find_library_id_by_tmdb(&self, tmdb_id: i64, media_type: &str) -> Option<i64> {
         let Ok(conn) = self.conn.lock() else {
             return None;
@@ -3228,6 +3357,83 @@ impl Database {
             |r| r.get::<_, i64>(0),
         )
         .ok()
+    }
+
+    pub fn find_media_item_by_external_ids(
+        &self,
+        imdb_id: Option<&str>,
+        tmdb_id: Option<i64>,
+        external_id: Option<&str>,
+        title: Option<&str>,
+        year: Option<i32>,
+        media_type: &str,
+    ) -> Option<i64> {
+        let Ok(conn) = self.conn.lock() else {
+            return None;
+        };
+        if let Some(imdb) = imdb_id.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Ok(id) = conn.query_row(
+                "SELECT id FROM media_items WHERE LOWER(imdb_id) = LOWER(?1) AND media_type = ?2 LIMIT 1",
+                params![imdb, media_type],
+                |r| r.get::<_, i64>(0),
+            ) {
+                return Some(id);
+            }
+        }
+        if let Some(tid) = tmdb_id {
+            if let Ok(id) = conn.query_row(
+                "SELECT id FROM media_items WHERE tmdb_id = ?1 AND media_type = ?2 LIMIT 1",
+                params![tid, media_type],
+                |r| r.get::<_, i64>(0),
+            ) {
+                return Some(id);
+            }
+        }
+        if let Some(ext) = external_id.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Ok(id) = conn.query_row(
+                "SELECT id FROM media_items WHERE external_id = ?1 AND media_type = ?2 LIMIT 1",
+                params![ext, media_type],
+                |r| r.get::<_, i64>(0),
+            ) {
+                return Some(id);
+            }
+        }
+        if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Ok(id) = conn.query_row(
+                "SELECT id FROM media_items
+                 WHERE LOWER(title) = LOWER(?1)
+                   AND media_type = ?2
+                   AND (?3 IS NULL OR year = ?3)
+                 LIMIT 1",
+                params![t, media_type, year],
+                |r| r.get::<_, i64>(0),
+            ) {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    pub fn attach_external_ids(
+        &self,
+        media_id: i64,
+        imdb_id: Option<&str>,
+        tmdb_id: Option<i64>,
+        external_id: Option<&str>,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let trimmed_imdb = imdb_id.map(str::trim).filter(|s| !s.is_empty());
+        let trimmed_ext = external_id.map(str::trim).filter(|s| !s.is_empty());
+        conn.execute(
+            "UPDATE media_items
+             SET imdb_id = COALESCE(imdb_id, ?1),
+                 tmdb_id = COALESCE(tmdb_id, ?2),
+                 external_id = COALESCE(external_id, ?3)
+             WHERE id = ?4",
+            params![trimmed_imdb, tmdb_id, trimmed_ext, media_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn find_discover_library_state(
@@ -3291,7 +3497,7 @@ impl Database {
             return Ok(None);
         }
         conn.query_row(
-            "SELECT mi.id, mi.tmdb_id, mi.media_type, mi.title, mi.year, mi.director, mi.genres_json, mi.poster_local_path, mi.rating, mi.runtime
+            "SELECT mi.id, mi.tmdb_id, mi.imdb_id, mi.media_type, mi.title, mi.year, mi.director, mi.genres_json, mi.poster_local_path, mi.rating, mi.runtime
              FROM media_files mf
              JOIN media_items mi ON mi.id = mf.media_item_id
              WHERE LOWER(mf.file_path) = LOWER(?1)
@@ -3300,19 +3506,20 @@ impl Database {
              LIMIT 1",
             params![norm, prefix_win, prefix_unix],
             |row| {
-                let genres_json: String = row.get(6)?;
+                let genres_json: String = row.get(7)?;
                 let genres: Vec<String> = serde_json::from_str(&genres_json).unwrap_or_default();
                 Ok(TorrentMatch {
                     hash: hash.to_string(),
                     tmdb_id: row.get(1)?,
-                    media_type: row.get(2)?,
-                    title: row.get(3)?,
-                    year: row.get(4)?,
-                    director: row.get(5)?,
+                    imdb_id: row.get(2)?,
+                    media_type: row.get(3)?,
+                    title: row.get(4)?,
+                    year: row.get(5)?,
+                    director: row.get(6)?,
                     genres,
-                    poster_local_path: row.get(7)?,
-                    rating: row.get(8)?,
-                    runtime: row.get(9)?,
+                    poster_local_path: row.get(8)?,
+                    rating: row.get(9)?,
+                    runtime: row.get(10)?,
                     resolution: resolution.clone(),
                     is_media: true,
                     media_item_id: Some(row.get(0)?),
@@ -3608,7 +3815,7 @@ impl Database {
                         external_id, track_status, want_to_watch, planned_priority, is_favorite,
                         tier, total_seasons, total_episodes, last_watched_season, last_watched_episode,
                         completed_at, updated_at, sync_dirty, synced_at,
-                        original_language, origin_country_json
+                        original_language, origin_country_json, imdb_id
                  FROM media_items",
             )
             .map_err(|e| e.to_string())?;
@@ -3622,6 +3829,7 @@ impl Database {
                 Ok(MediaItem {
                     id: row.get(0)?,
                     tmdb_id: row.get(1)?,
+                    imdb_id: row.get(36)?,
                     media_type: row.get(2)?,
                     title: row.get(3)?,
                     original_title: row.get(4)?,
@@ -4061,7 +4269,7 @@ impl Database {
                         external_id, track_status, want_to_watch, planned_priority, is_favorite,
                         tier, total_seasons, total_episodes, last_watched_season, last_watched_episode,
                         completed_at, updated_at, sync_dirty, synced_at,
-                        original_language, origin_country_json
+                        original_language, origin_country_json, imdb_id
                  FROM media_items WHERE id = ?1",
                 params![media_id],
                 |row| {
@@ -4072,6 +4280,7 @@ impl Database {
                     Ok(MediaItem {
                         id: row.get(0)?,
                         tmdb_id: row.get(1)?,
+                        imdb_id: row.get(36)?,
                         media_type: row.get(2)?,
                         title: row.get(3)?,
                         original_title: row.get(4)?,
@@ -11224,6 +11433,167 @@ mod tests {
         assert_eq!(db.list_ignored_paths().unwrap().len(), 2);
         assert_eq!(db.unignore_all_paths().unwrap(), 2);
         assert!(db.list_ignored_paths().unwrap().is_empty());
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn v3_provider_agnostic_migration_preserves_legacy_data_and_backs_up() {
+        let dir = std::env::temp_dir().join(format!(
+            "watchflow_v3_mig_{}_{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("watchflow.db");
+
+        // Create a pre-v3 legacy DB with NOT NULL tmdb_id on want_to_download and an existing media_item
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "
+                CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                INSERT INTO settings (key, value) VALUES ('schema_v2_tracker_migrated', 'true');
+                CREATE TABLE watched_folders (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, media_hint TEXT NOT NULL DEFAULT 'auto', created_at TEXT NOT NULL);
+                CREATE TABLE media_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tmdb_id INTEGER,
+                    media_type TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    original_title TEXT,
+                    year INTEGER,
+                    overview TEXT,
+                    director TEXT,
+                    genres_json TEXT NOT NULL DEFAULT '[]',
+                    keywords_json TEXT NOT NULL DEFAULT '[]',
+                    cast_json TEXT NOT NULL DEFAULT '[]',
+                    rating REAL,
+                    runtime INTEGER,
+                    poster_local_path TEXT,
+                    backdrop_local_path TEXT,
+                    watch_status TEXT NOT NULL DEFAULT 'untracked',
+                    mood TEXT NOT NULL DEFAULT 'uncategorized',
+                    mood_locked INTEGER NOT NULL DEFAULT 0,
+                    last_watched_at TEXT,
+                    added_at TEXT NOT NULL
+                );
+                INSERT INTO media_items (id, tmdb_id, media_type, title, year, added_at)
+                VALUES (1, 278, 'movie', 'The Shawshank Redemption', 1994, '2026-01-01T00:00:00Z');
+                CREATE TABLE want_to_download (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tmdb_id INTEGER NOT NULL,
+                    media_type TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    year INTEGER,
+                    director TEXT,
+                    genres_json TEXT NOT NULL DEFAULT '[]',
+                    runtime INTEGER,
+                    poster_local_path TEXT,
+                    overview TEXT,
+                    preferred_quality TEXT,
+                    added_at TEXT NOT NULL,
+                    is_available INTEGER NOT NULL DEFAULT 0,
+                    available_at TEXT,
+                    notified_read INTEGER NOT NULL DEFAULT 0,
+                    notified_cleared INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(tmdb_id, media_type)
+                );
+                INSERT INTO want_to_download (tmdb_id, media_type, title, year, added_at)
+                VALUES (603, 'movie', 'The Matrix', 1999, '2026-01-01T00:00:00Z');
+                ",
+            )
+            .unwrap();
+        }
+
+        let db = Database::init(path.clone()).unwrap();
+
+        // Pre-v3 backup file must have been created
+        assert!(dir.join("watchflow.db.bak-pre-v3").exists());
+
+        // Legacy media_item preserved and findable via tmdb_id, then attachable with imdb_id
+        let found_id = db.find_media_item_by_external_ids(None, Some(278), None, None, None, "movie");
+        assert_eq!(found_id, Some(1));
+        db.attach_external_ids(1, Some("tt0111161"), None, Some("tt0111161")).unwrap();
+        assert_eq!(
+            db.find_media_item_by_external_ids(Some("tt0111161"), None, None, None, None, "movie"),
+            Some(1)
+        );
+
+        // Legacy want_to_download row preserved with external_key = 'tmdb:603'
+        let mut wishlist = db.list_want_to_download().unwrap();
+        assert_eq!(wishlist.len(), 1);
+        assert_eq!(wishlist[0].tmdb_id, Some(603));
+        assert_eq!(wishlist[0].external_key.as_deref(), Some("tmdb:603"));
+
+        // New imdb-only want_to_download row (tmdb_id = None) succeeds
+        db.upsert_want_to_download(&WantToDownloadItem {
+            id: 0,
+            tmdb_id: None,
+            imdb_id: Some("tt0944947".to_string()),
+            external_key: Some("imdb:tt0944947".to_string()),
+            media_type: "tv".to_string(),
+            title: "Game of Thrones".to_string(),
+            year: Some(2011),
+            director: None,
+            genres: vec!["Drama".to_string()],
+            runtime: Some(57),
+            poster_local_path: None,
+            overview: None,
+            preferred_quality: None,
+            added_at: String::new(),
+            is_available: false,
+            available_at: None,
+            notified_read: false,
+            notified_cleared: false,
+            last_seen_season: None,
+            last_seen_episode: None,
+            latest_release_label: None,
+            original_language: None,
+            origin_country: vec![],
+        })
+        .unwrap();
+
+        wishlist = db.list_want_to_download().unwrap();
+        assert_eq!(wishlist.len(), 2);
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bidirectional_imdb_tmdb_lookup_prevents_duplicates() {
+        let (db, path) = test_movie_db("bidir_crosswalk");
+
+        // Case A: Added with TMDB ON (tmdb_id=27205 + imdb_id=tt1375666) -> looked up with TMDB OFF (imdb_id only)
+        let id_a = db
+            .ensure_discover_media_item(27205, "movie", "Inception", Some(2010), None)
+            .unwrap();
+        db.attach_external_ids(id_a, Some("tt1375666"), Some(27205), None)
+            .unwrap();
+        assert_eq!(
+            db.find_media_item_by_external_ids(Some("tt1375666"), None, None, Some("Inception"), Some(2010), "movie"),
+            Some(id_a)
+        );
+
+        // Case B: Added with TMDB OFF (imdb_id=tt0816692, tmdb_id=NULL) -> looked up with TMDB ON (tmdb_id=157336)
+        let id_b = db
+            .ensure_imported_media_item(None, Some("tt0816692"), "movie", "Interstellar", Some(2014), None)
+            .unwrap();
+        db.attach_external_ids(id_b, Some("tt0816692"), None, Some("tt0816692"))
+            .unwrap();
+        let matched = db.find_media_item_by_external_ids(
+            Some("tt0816692"),
+            Some(157336),
+            None,
+            Some("Interstellar"),
+            Some(2014),
+            "movie",
+        );
+        assert_eq!(matched, Some(id_b));
+        db.attach_external_ids(id_b, Some("tt0816692"), Some(157336), None)
+            .unwrap();
+        assert_eq!(db.find_library_id_by_tmdb(157336, "movie"), Some(id_b));
 
         drop(db);
         remove_db_files(&path);
