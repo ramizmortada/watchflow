@@ -45,9 +45,7 @@ import { DetailDialogs } from "./media-detail/DetailDialogs";
 import { EntryComposerDialog } from "@/components/EntryComposerDialog";
 import { AddToListDialog } from "@/components/AddToListDialog";
 import { FileContextMenu } from "@/components/FileContextMenu";
-import { ScreenshotsTab } from "./media-detail/ScreenshotsTab";
-import { ScreenshotOverlays } from "./media-detail/ScreenshotOverlays";
-import { useScreenshotsState } from "./media-detail/useScreenshotsState";
+import { ScreenshotsSection } from "./media-detail/ScreenshotsSection";
 import { useDownloadOptionsSection } from "./media-detail/useDownloadOptionsSection";
 import {
   loadRememberedTitleTab,
@@ -997,37 +995,6 @@ export function MediaDetailView({
     return true;
   };
 
-  const {
-    allScreenshotsSelected,
-    clearScreenshotSelection,
-    confirmDeleteScreenshots,
-    deletingScreenshots,
-    lightboxScreenshot,
-    openScreenshotAt,
-    openScreenshotLocation,
-    requestDeleteScreenshots,
-    screenshotDeleteIds,
-    screenshotMenu,
-    screenshotSort,
-    screenshotTargetIds,
-    selectedScreenshots,
-    selectingScreenshots,
-    setLightboxScreenshot,
-    setScreenshotDeleteIds,
-    setScreenshotMenu,
-    setScreenshotSelectMode,
-    setScreenshotSort,
-    setSelectedScreenshots,
-    sortedScreenshots,
-    toggleScreenshotSelected,
-  } = useScreenshotsState({
-    active: resolvedSectionTab === "screenshots",
-    mediaId: effectiveMediaId,
-    onPlayAt: playScreenshotAt,
-    screenshots,
-    showToast,
-  });
-
   if (effectiveMediaId !== null && (isLoading || !data)) {
     return <MediaDetailSkeleton />;
   }
@@ -1619,23 +1586,14 @@ export function MediaDetailView({
         title={title}
       />
 
-      <ScreenshotsTab
+      <ScreenshotsSection
         active={resolvedSectionTab === "screenshots"}
-        allScreenshotsSelected={allScreenshotsSelected}
-        clearScreenshotSelection={clearScreenshotSelection}
+        canResolveSource={(shot) => resolveScreenshotSource(shot) !== null}
         item={item}
-        requestDeleteScreenshots={requestDeleteScreenshots}
-        screenshotSort={screenshotSort}
+        mediaId={effectiveMediaId}
+        onPlayAt={playScreenshotAt}
         screenshots={screenshots}
-        selectedScreenshots={selectedScreenshots}
-        selectingScreenshots={selectingScreenshots}
-        setLightboxScreenshot={setLightboxScreenshot}
-        setScreenshotMenu={setScreenshotMenu}
-        setScreenshotSelectMode={setScreenshotSelectMode}
-        setScreenshotSort={setScreenshotSort}
-        setSelectedScreenshots={setSelectedScreenshots}
-        sortedScreenshots={sortedScreenshots}
-        toggleScreenshotSelected={toggleScreenshotSelected}
+        showToast={showToast}
       />
 
       {resolvedSectionTab === "logs" && item && (
@@ -1727,22 +1685,6 @@ export function MediaDetailView({
       )}
 
       </div>
-
-      <ScreenshotOverlays
-        canResolveSource={(shot) => resolveScreenshotSource(shot) !== null}
-        confirmDeleteScreenshots={confirmDeleteScreenshots}
-        deletingScreenshots={deletingScreenshots}
-        lightboxScreenshot={lightboxScreenshot}
-        openScreenshotAt={openScreenshotAt}
-        openScreenshotLocation={openScreenshotLocation}
-        requestDeleteScreenshots={requestDeleteScreenshots}
-        screenshotDeleteIds={screenshotDeleteIds}
-        screenshotMenu={screenshotMenu}
-        screenshotTargetIds={screenshotTargetIds}
-        setLightboxScreenshot={setLightboxScreenshot}
-        setScreenshotDeleteIds={setScreenshotDeleteIds}
-        setScreenshotMenu={setScreenshotMenu}
-      />
 
       {item && (
         <EntryComposerDialog

@@ -19,6 +19,7 @@
     "check:columns": "node --experimental-strip-types scripts/check-table-columns.mjs",
     "check:settings": "node --experimental-strip-types scripts/check-settings-draft.mjs",
     "check:download-options": "node --experimental-strip-types scripts/check-download-options.mjs",
+    "check:screenshots": "node --experimental-strip-types scripts/check-screenshots.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

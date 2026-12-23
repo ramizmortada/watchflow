@@ -1,6 +1,6 @@
 import { CircleDashed, CloudRain, Compass, Flame, Sun } from "lucide-react";
 import { formatDuration } from "@/lib/utils";
-import type { Screenshot, TorrentItem, UnifiedTorrentOption } from "@/types";
+import type { TorrentItem, UnifiedTorrentOption } from "@/types";
 
 export type TitleSectionTab =
   | "episodes"
@@ -11,55 +11,12 @@ export type TitleSectionTab =
   | "logs"
   | "lists";
 
-/** Playback position of a screenshot card (`H:MM:SS` or `MM:SS`). */
-export function formatScreenshotPosition(ms: number): string {
-  const total = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
-  const mm = hours > 0 ? String(minutes).padStart(2, "0") : String(minutes);
-  const ss = String(seconds).padStart(2, "0");
-  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
-}
-
-/** Short local date + time label for a captured screenshot. */
-export function formatScreenshotDate(createdAt: string): string {
-  const date = new Date(createdAt);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
 /** Normalizes a local path for "same video" checks (Windows, either slash). */
 export function sameLocalPath(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false;
   const norm = (value: string) =>
     value.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
   return norm(a) === norm(b);
-}
-
-/** How the title page's screenshot grid is ordered (D7). */
-export type ScreenshotSort = "taken" | "position";
-
-/** Sorted copy of a title's screenshots: newest capture first, or by video time. */
-export function sortScreenshots(shots: readonly Screenshot[], sort: ScreenshotSort): Screenshot[] {
-  const copy = [...shots];
-  if (sort === "position") {
-    copy.sort(
-      (a, b) =>
-        a.positionMs - b.positionMs ||
-        b.createdAt.localeCompare(a.createdAt) ||
-        b.id - a.id,
-    );
-  } else {
-    copy.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id);
-  }
-  return copy;
 }
 
 export const DOWNLOAD_OPTIONS_PREFS_KEY = "watchflow_download_options_prefs";
