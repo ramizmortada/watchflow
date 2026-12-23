@@ -24,6 +24,7 @@ import { cn, formatBytes } from "@/lib/utils";
 import type { TorrentItem } from "@/types";
 import { Tooltip } from "@/components/ui/tooltip";
 import { tableColumnMeta, type TableSort, type TableSortCol } from "./downloadTableColumns";
+import { DOWNLOAD_SELECTION_SURFACE_ATTRS } from "./downloadsOverlay";
 import { formatEta, formatSpeed, stateLabel } from "./downloadsViewHelpers";
 import { isCheckingState, isPausedState } from "./torrentState";
 
@@ -34,14 +35,11 @@ export interface DownloadsTableProps {
   handleRecheck: (hashes: string[]) => Promise<void>;
   openTorrentTitlePage: (item: TorrentItem) => void;
   paginatedTorrents: TorrentItem[];
+  removeTorrent: (item: TorrentItem) => void;
   selectedHashes: Set<string>;
   selectionMode: boolean;
   setColMenuPos: Dispatch<SetStateAction<{ x: number; y: number } | null>>;
   setCtxMenu: Dispatch<SetStateAction<{ x: number; y: number; item: TorrentItem } | null>>;
-  setDeleteFiles: Dispatch<SetStateAction<boolean>>;
-  setDeleteTarget: Dispatch<SetStateAction<TorrentItem | null>>;
-  setRemoveFromLibrary: Dispatch<SetStateAction<boolean>>;
-  setRemoveFromQbt: Dispatch<SetStateAction<boolean>>;
   startColumnPointerDrag: (col: TableSortCol, e: ReactPointerEvent) => void;
   suppressSortClickRef: RefObject<boolean>;
   tableSort: TableSort;
@@ -58,14 +56,11 @@ export default function DownloadsTable(props: DownloadsTableProps) {
     handleRecheck,
     openTorrentTitlePage,
     paginatedTorrents,
+    removeTorrent,
     selectedHashes,
     selectionMode,
     setColMenuPos,
     setCtxMenu,
-    setDeleteFiles,
-    setDeleteTarget,
-    setRemoveFromLibrary,
-    setRemoveFromQbt,
     startColumnPointerDrag,
     suppressSortClickRef,
     tableSort,
@@ -157,6 +152,7 @@ export default function DownloadsTable(props: DownloadsTableProps) {
 
                     return (
                       <tr
+                        {...DOWNLOAD_SELECTION_SURFACE_ATTRS}
                         key={item.hash}
                         data-download-card
                         onClick={() => {
@@ -341,12 +337,7 @@ export default function DownloadsTable(props: DownloadsTableProps) {
                             <Tooltip content="Remove" side="top">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setDeleteTarget(item);
-                                  setRemoveFromQbt(true);
-                                  setRemoveFromLibrary(false);
-                                  setDeleteFiles(false);
-                                }}
+                                onClick={() => removeTorrent(item)}
                                 className="rounded-md p-1.5 text-red-400/80 hover:bg-red-500/15 hover:text-red-300 cursor-pointer"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />

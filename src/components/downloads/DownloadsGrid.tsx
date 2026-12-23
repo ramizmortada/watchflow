@@ -31,6 +31,7 @@ import type {
   TorrentItem,
 } from "@/types";
 import type { ActiveStreamSession } from "@/lib/useStreamSession";
+import { DOWNLOAD_SELECTION_SURFACE_ATTRS } from "./downloadsOverlay";
 import { formatEta, formatSpeed, stateLabel } from "./downloadsViewHelpers";
 import { isCheckingState, isNotStarted, isPausedState } from "./torrentState";
 
@@ -45,15 +46,12 @@ export interface DownloadsGridProps {
   openFixMatch: (item: TorrentItem) => void;
   openTorrentTitlePage: (item: TorrentItem) => void;
   paginatedTorrents: TorrentItem[];
+  removeTorrent: (item: TorrentItem) => void;
   reopenLaunchedStream: () => void;
   selectedGenres: string[];
   selectedHashes: Set<string>;
   selectionMode: boolean;
   setCtxMenu: Dispatch<SetStateAction<{ x: number; y: number; item: TorrentItem } | null>>;
-  setDeleteFiles: Dispatch<SetStateAction<boolean>>;
-  setDeleteTarget: Dispatch<SetStateAction<TorrentItem | null>>;
-  setRemoveFromLibrary: Dispatch<SetStateAction<boolean>>;
-  setRemoveFromQbt: Dispatch<SetStateAction<boolean>>;
   setSelectedGenres: Dispatch<SetStateAction<string[]>>;
   setSelectedYear: Dispatch<SetStateAction<string>>;
   startingStreamHash: string | null;
@@ -76,15 +74,12 @@ export default function DownloadsGrid(props: DownloadsGridProps) {
     openFixMatch,
     openTorrentTitlePage,
     paginatedTorrents,
+    removeTorrent,
     reopenLaunchedStream,
     selectedGenres,
     selectedHashes,
     selectionMode,
     setCtxMenu,
-    setDeleteFiles,
-    setDeleteTarget,
-    setRemoveFromLibrary,
-    setRemoveFromQbt,
     setSelectedGenres,
     setSelectedYear,
     startingStreamHash,
@@ -113,6 +108,7 @@ export default function DownloadsGrid(props: DownloadsGridProps) {
 
                 return (
                   <div
+                    {...DOWNLOAD_SELECTION_SURFACE_ATTRS}
                     key={item.hash}
                     data-download-card
                     onContextMenu={(e) => {
@@ -525,12 +521,7 @@ export default function DownloadsGrid(props: DownloadsGridProps) {
                             size="sm"
                             variant="ghost"
                             className="h-7 px-2 text-red-400 hover:text-red-300"
-                            onClick={() => {
-                              setRemoveFromQbt(true);
-                              setRemoveFromLibrary(false);
-                              setDeleteFiles(false);
-                              setDeleteTarget(item);
-                            }}
+                            onClick={() => removeTorrent(item)}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>

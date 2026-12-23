@@ -13,7 +13,6 @@ import {
   Unlink,
 } from "lucide-react";
 
-import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { TmdbSearchCandidate, TorrentItem, WatchedFolder } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -26,7 +25,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { ToastContent } from "@/components/ui/toast";
 
 export interface AddMagnetDialogProps {
   addingMagnet: boolean;
@@ -212,21 +210,26 @@ export function AddMagnetDialog(props: AddMagnetDialogProps) {
   );
 }
 
+export interface DeleteDialogOptions {
+  removeFromQbt: boolean;
+  removeFromLibrary: boolean;
+  deleteFiles: boolean;
+  onRemoveFromQbtChange: (checked: boolean) => void;
+  onRemoveFromLibraryChange: (checked: boolean) => void;
+  onDeleteFilesChange: (checked: boolean) => void;
+  onSelectAll: () => void;
+}
+
 export interface DeleteTorrentDialogProps {
   activeDeleteTargets: TorrentItem[];
   anyDeleteInLibrary: boolean;
   closeDeleteDialog: () => void;
   deleteDialogOpen: boolean;
-  deleteFiles: boolean;
+  deleteOptions: DeleteDialogOptions;
   deleteTitleCount: number;
   deleting: boolean;
   engineLabel: string;
   handleConfirmDelete: () => Promise<void>;
-  removeFromLibrary: boolean;
-  removeFromQbt: boolean;
-  setDeleteFiles: Dispatch<SetStateAction<boolean>>;
-  setRemoveFromLibrary: Dispatch<SetStateAction<boolean>>;
-  setRemoveFromQbt: Dispatch<SetStateAction<boolean>>;
 }
 
 export function DeleteTorrentDialog(props: DeleteTorrentDialogProps) {
@@ -235,16 +238,11 @@ export function DeleteTorrentDialog(props: DeleteTorrentDialogProps) {
     anyDeleteInLibrary,
     closeDeleteDialog,
     deleteDialogOpen,
-    deleteFiles,
+    deleteOptions,
     deleteTitleCount,
     deleting,
     engineLabel,
     handleConfirmDelete,
-    removeFromLibrary,
-    removeFromQbt,
-    setDeleteFiles,
-    setRemoveFromLibrary,
-    setRemoveFromQbt,
   } = props;
 
   return (
@@ -276,12 +274,8 @@ export function DeleteTorrentDialog(props: DeleteTorrentDialogProps) {
             <label className="flex items-start gap-2.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-3 text-sm cursor-pointer">
               <input
                 type="checkbox"
-                checked={removeFromQbt}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setRemoveFromQbt(checked);
-                  if (!checked) setDeleteFiles(false);
-                }}
+                checked={deleteOptions.removeFromQbt}
+                onChange={(e) => deleteOptions.onRemoveFromQbtChange(e.target.checked)}
                 className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]"
               />
               <div>
@@ -298,8 +292,8 @@ export function DeleteTorrentDialog(props: DeleteTorrentDialogProps) {
               <label className="flex items-start gap-2.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-3 text-sm cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={removeFromLibrary}
-                  onChange={(e) => setRemoveFromLibrary(e.target.checked)}
+                  checked={deleteOptions.removeFromLibrary}
+                  onChange={(e) => deleteOptions.onRemoveFromLibraryChange(e.target.checked)}
                   className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]"
                 />
                 <div>
@@ -316,14 +310,14 @@ export function DeleteTorrentDialog(props: DeleteTorrentDialogProps) {
             <label
               className={cn(
                 "flex items-start gap-2.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-3 text-sm",
-                removeFromQbt ? "cursor-pointer" : "opacity-50 cursor-not-allowed",
+                deleteOptions.removeFromQbt ? "cursor-pointer" : "opacity-50 cursor-not-allowed",
               )}
             >
               <input
                 type="checkbox"
-                disabled={!removeFromQbt}
-                checked={deleteFiles}
-                onChange={(e) => setDeleteFiles(e.target.checked)}
+                disabled={!deleteOptions.removeFromQbt}
+                checked={deleteOptions.deleteFiles}
+                onChange={(e) => deleteOptions.onDeleteFilesChange(e.target.checked)}
                 className="mt-0.5 h-4 w-4 accent-red-500"
               />
               <div>
@@ -342,13 +336,7 @@ export function DeleteTorrentDialog(props: DeleteTorrentDialogProps) {
                 size="sm"
                 variant="ghost"
                 disabled={deleting}
-                onClick={() => {
-                  setRemoveFromQbt(true);
-                  if (anyDeleteInLibrary) {
-                    setRemoveFromLibrary(true);
-                  }
-                  setDeleteFiles(true);
-                }}
+                onClick={deleteOptions.onSelectAll}
               >
                 Select All
               </Button>
@@ -364,7 +352,10 @@ export function DeleteTorrentDialog(props: DeleteTorrentDialogProps) {
                 <Button
                   type="button"
                   variant="destructive"
-                  disabled={deleting || (!removeFromQbt && !removeFromLibrary)}
+                  disabled={
+                    deleting ||
+                    (!deleteOptions.removeFromQbt && !deleteOptions.removeFromLibrary)
+                  }
                   onClick={handleConfirmDelete}
                 >
                   {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
@@ -582,49 +573,43 @@ export function FixMatchDialog(props: FixMatchDialogProps) {
 }
 
 export interface SetLocationDialogProps {
-  locationBusy: boolean;
-  locationInput: string;
-  locationMoveFiles: boolean;
-  locationTargets: TorrentItem[];
-  refetchTorrents: () => Promise<unknown>;
-  setActionError: Dispatch<SetStateAction<string | null>>;
-  setLocationBusy: Dispatch<SetStateAction<boolean>>;
-  setLocationInput: Dispatch<SetStateAction<string>>;
-  setLocationMoveFiles: Dispatch<SetStateAction<boolean>>;
-  setLocationTargets: Dispatch<SetStateAction<TorrentItem[]>>;
-  setToast: Dispatch<SetStateAction<ToastContent | null>>;
+  busy: boolean;
+  input: string;
+  moveFiles: boolean;
+  targets: TorrentItem[];
+  onCancel: () => void;
+  onConfirm: () => Promise<void>;
+  onInputChange: (value: string) => void;
+  onMoveFilesChange: (checked: boolean) => void;
 }
 
 export function SetLocationDialog(props: SetLocationDialogProps) {
   const {
-    locationBusy,
-    locationInput,
-    locationMoveFiles,
-    locationTargets,
-    refetchTorrents,
-    setActionError,
-    setLocationBusy,
-    setLocationInput,
-    setLocationMoveFiles,
-    setLocationTargets,
-    setToast,
+    busy,
+    input,
+    moveFiles,
+    targets,
+    onCancel,
+    onConfirm,
+    onInputChange,
+    onMoveFilesChange,
   } = props;
 
   return (
     <>
       <Dialog
-        open={locationTargets.length > 0}
+        open={targets.length > 0}
         onOpenChange={(open) => {
-          if (!open && !locationBusy) setLocationTargets([]);
+          if (!open && !busy) onCancel();
         }}
       >
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Set Location</DialogTitle>
             <DialogDescription className="truncate">
-              {locationTargets.length === 1
-                ? locationTargets[0].title || locationTargets[0].name
-                : `Move ${locationTargets.length} downloads to one folder`}
+              {targets.length === 1
+                ? targets[0].title || targets[0].name
+                : `Move ${targets.length} downloads to one folder`}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 pt-2">
@@ -634,8 +619,8 @@ export function SetLocationDialog(props: SetLocationDialogProps) {
               </label>
               <div className="flex gap-2">
                 <Input
-                  value={locationInput}
-                  onChange={(e) => setLocationInput(e.target.value)}
+                  value={input}
+                  onChange={(e) => onInputChange(e.target.value)}
                   placeholder="Select folder..."
                   className="font-mono text-xs"
                 />
@@ -647,10 +632,10 @@ export function SetLocationDialog(props: SetLocationDialogProps) {
                     const selected = await openDialog({
                       directory: true,
                       multiple: false,
-                      defaultPath: locationInput || undefined,
+                      defaultPath: input || undefined,
                     });
                     if (typeof selected === "string" && selected.trim()) {
-                      setLocationInput(selected);
+                      onInputChange(selected);
                     }
                   }}
                 >
@@ -661,8 +646,8 @@ export function SetLocationDialog(props: SetLocationDialogProps) {
             <label className="flex items-center gap-2 text-xs text-[hsl(var(--foreground))] cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={locationMoveFiles}
-                onChange={(e) => setLocationMoveFiles(e.target.checked)}
+                checked={moveFiles}
+                onChange={(e) => onMoveFilesChange(e.target.checked)}
                 className="h-3.5 w-3.5 accent-emerald-500"
               />
               Move existing files to the new folder
@@ -672,44 +657,18 @@ export function SetLocationDialog(props: SetLocationDialogProps) {
                 type="button"
                 size="sm"
                 variant="ghost"
-                disabled={locationBusy}
-                onClick={() => setLocationTargets([])}
+                disabled={busy}
+                onClick={onCancel}
               >
                 Cancel
               </Button>
               <Button
                 type="button"
                 size="sm"
-                disabled={locationBusy || !locationInput.trim()}
-                onClick={async () => {
-                  if (locationTargets.length === 0) return;
-                  setLocationBusy(true);
-                  setActionError(null);
-                  const destination = locationInput.trim();
-                  try {
-                    for (const target of locationTargets) {
-                      await api.qbtSetLocation(
-                        target.hash,
-                        destination,
-                        locationMoveFiles,
-                      );
-                    }
-                    const moved = locationTargets.length;
-                    setLocationTargets([]);
-                    setToast(
-                      `Moved ${moved} ${moved === 1 ? "download" : "downloads"}`,
-                    );
-                    setTimeout(() => {
-                      void refetchTorrents();
-                    }, 600);
-                  } catch (err) {
-                    setActionError(String(err));
-                  } finally {
-                    setLocationBusy(false);
-                  }
-                }}
+                disabled={busy || !input.trim()}
+                onClick={onConfirm}
               >
-                {locationBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                 Save Location
               </Button>
             </div>

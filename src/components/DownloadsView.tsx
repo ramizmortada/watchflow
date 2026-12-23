@@ -25,6 +25,7 @@ import {
   type DownloadsViewProps,
 } from "./downloads/downloadsViewHelpers";
 import { isPausedState } from "./downloads/torrentState";
+import { useDownloadsOverlay } from "./downloads/useDownloadsOverlay";
 import { DOWNLOADS_PAGE_SIZE, paginateDownloads, selectDownloads } from "./downloads/downloadsSelector";
 import { useDownloadsFilters } from "./downloads/useDownloadsFilters";
 import { useDownloadsTableColumns } from "./downloads/useDownloadsTableColumns";
@@ -99,10 +100,6 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
     hiddenTableColumns,
     setHiddenTableColumns,
   });
-  const [locationTargets, setLocationTargets] = useState<TorrentItem[]>([]);
-  const [locationInput, setLocationInput] = useState("");
-  const [locationMoveFiles, setLocationMoveFiles] = useState(true);
-  const [locationBusy, setLocationBusy] = useState(false);
   const [viewMode, setViewMode] = useState<"grid" | "table">(() => {
     try {
       return localStorage.getItem("watchflow_downloads_view_mode") === "table" ? "table" : "grid";
@@ -125,10 +122,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
   const [togglingTorrents, setTogglingTorrents] = useState<
     Record<string, "pausing" | "resuming">
   >({});
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedHashes, setSelectedHashes] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const {
     streamSession,
     streamStatus,
@@ -144,21 +138,6 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
     showToast,
     dismissToast,
   });
-
-  function clearSelection() {
-    setSelectionMode(false);
-    setSelectedHashes(new Set());
-  }
-
-  function toggleSelectHash(hash: string) {
-    setSelectedHashes((prev) => {
-      const next = new Set(prev);
-      if (next.has(hash)) next.delete(hash);
-      else next.add(hash);
-      return next;
-    });
-    if (!selectionMode) setSelectionMode(true);
-  }
 
   function reopenLaunchedStream() {
     if (!streamSession) return;
@@ -311,36 +290,6 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
     top: number;
   } | null>(null);
 
-  useLayoutEffect(() => {
-    if (!ctxMenu) {
-      setCtxMenuPos(null);
-      return;
-    }
-    const el = ctxMenuRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const margin = 12;
-    let left = ctxMenu.x;
-    let top = ctxMenu.y;
-    if (left + rect.width > window.innerWidth - margin) {
-      left = Math.max(margin, window.innerWidth - margin - rect.width);
-    }
-    if (top + rect.height > window.innerHeight - margin) {
-      top = ctxMenu.y - rect.height;
-      if (top < margin) {
-        top = Math.max(margin, window.innerHeight - margin - rect.height);
-      }
-    }
-    setCtxMenuPos({ left: Math.max(margin, left), top: Math.max(margin, top) });
-  }, [ctxMenu, selectedHashes, selectionMode]);
-
-  // Delete confirmation dialog
-  const [deleteTarget, setDeleteTarget] = useState<TorrentItem | null>(null);
-  const [removeFromQbt, setRemoveFromQbt] = useState(true);
-  const [removeFromLibrary, setRemoveFromLibrary] = useState(false);
-  const [deleteFiles, setDeleteFiles] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-
   // Fix match dialog
   const [fixTarget, setFixTarget] = useState<TorrentItem | null>(null);
   const [fixQuery, setFixQuery] = useState("");
@@ -374,6 +323,55 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
     refetchInterval: 2500,
     retry: false,
   });
+
+  const overlay = useDownloadsOverlay({
+    torrents,
+    refetchTorrents,
+    queryClient,
+    setActionError,
+    setToast,
+    streamSession,
+    clearStream,
+    fixTargetOpen: !!fixTarget,
+  });
+  const {
+    selectionMode,
+    setSelectionMode,
+    selectedHashes,
+    clearSelection,
+    toggleSelectHash,
+    removeOne,
+    removeTargets,
+    removeSelected,
+    relocateTargets,
+    relocateSelected,
+    deleteDialog,
+    locationDialog,
+  } = overlay;
+  const activeDeleteTargets = deleteDialog.activeDeleteTargets;
+
+  useLayoutEffect(() => {
+    if (!ctxMenu) {
+      setCtxMenuPos(null);
+      return;
+    }
+    const el = ctxMenuRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const margin = 12;
+    let left = ctxMenu.x;
+    let top = ctxMenu.y;
+    if (left + rect.width > window.innerWidth - margin) {
+      left = Math.max(margin, window.innerWidth - margin - rect.width);
+    }
+    if (top + rect.height > window.innerHeight - margin) {
+      top = ctxMenu.y - rect.height;
+      if (top < margin) {
+        top = Math.max(margin, window.innerHeight - margin - rect.height);
+      }
+    }
+    setCtxMenuPos({ left: Math.max(margin, left), top: Math.max(margin, top) });
+  }, [ctxMenu, selectedHashes, selectionMode]);
 
   useEffect(() => {
     const unlistenMatches = listen("qbt-matches-updated", () => {
@@ -519,57 +517,6 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
     }
   }
 
-  const selectionOverlayOpen =
-    bulkDeleteOpen ||
-    locationTargets.length > 0 ||
-    !!deleteTarget ||
-    !!fixTarget ||
-    !!streamSession;
-
-  // Clicking anywhere outside the download cards clears the selection and exits select mode.
-  useEffect(() => {
-    if (!selectionMode) return;
-    function handlePointerDown(e: PointerEvent) {
-      if (selectionOverlayOpen) return;
-      const target = e.target as Element | null;
-      if (!target || typeof target.closest !== "function") return;
-      if (
-        target.closest(
-          "[data-download-card], [data-selection-bar], [data-download-menu], [role='dialog'], [role='menu'], [role='tooltip'], [data-radix-popper-content-wrapper]",
-        )
-      ) {
-        return;
-      }
-      clearSelection();
-    }
-    document.addEventListener("pointerdown", handlePointerDown, true);
-    return () => document.removeEventListener("pointerdown", handlePointerDown, true);
-  }, [selectionMode, selectionOverlayOpen]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && selectionMode && !bulkDeleteOpen && !deleteTarget) {
-        clearSelection();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectionMode, bulkDeleteOpen, deleteTarget]);
-
-  const activeDeleteTargets: TorrentItem[] = bulkDeleteOpen
-    ? torrents.filter((t) => selectedHashes.has(t.hash))
-    : deleteTarget
-      ? [deleteTarget]
-      : [];
-  const deleteDialogOpen = activeDeleteTargets.length > 0;
-  const anyDeleteInLibrary = activeDeleteTargets.some((t) => t.media_item_id !== null);
-
-  function closeDeleteDialog() {
-    if (deleting) return;
-    setDeleteTarget(null);
-    setBulkDeleteOpen(false);
-  }
-
   async function handleBulkResume() {
     const targets = torrents.filter((t) => selectedHashes.has(t.hash));
     if (targets.length === 0 || bulkBusy) return;
@@ -607,55 +554,6 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
       setActionError(String(err));
     } finally {
       setBulkBusy(false);
-    }
-  }
-
-  async function handleConfirmDelete() {
-    if (activeDeleteTargets.length === 0) return;
-    if (!removeFromQbt && !removeFromLibrary) return;
-    setDeleting(true);
-    setActionError(null);
-    try {
-      if (removeFromLibrary) {
-        const mediaIds = Array.from(
-          new Set(
-            activeDeleteTargets
-              .map((t) => t.media_item_id)
-              .filter((id): id is number => id !== null && id !== undefined),
-          ),
-        );
-        if (mediaIds.length > 0) {
-          await api.removeMediaItems(mediaIds, false);
-          queryClient.invalidateQueries({ queryKey: ["media-list"] });
-          queryClient.invalidateQueries({ queryKey: ["filter-options"] });
-        }
-      }
-      if (removeFromQbt) {
-        const deletingHashes = activeDeleteTargets.map((t) => t.hash.toLowerCase());
-        await api.qbtDeleteTorrents(
-          activeDeleteTargets.map((t) => t.hash),
-          deleteFiles,
-        );
-        if (streamSession && deletingHashes.includes(streamSession.session.hash)) {
-          clearStream();
-        }
-      }
-      const removedCount = activeDeleteTargets.length;
-      const wasBulk = bulkDeleteOpen;
-      setDeleteTarget(null);
-      setBulkDeleteOpen(false);
-      setRemoveFromQbt(true);
-      setRemoveFromLibrary(false);
-      setDeleteFiles(false);
-      if (wasBulk) {
-        clearSelection();
-        setToast(`Removed ${removedCount} ${removedCount === 1 ? "download" : "downloads"}`);
-      }
-      await refetchTorrents();
-    } catch (err) {
-      setActionError(String(err));
-    } finally {
-      setDeleting(false);
     }
   }
 
@@ -850,11 +748,9 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
   }, [searchText, stateFilter, mediaTypeFilter, selectedGenres, selectedYear, sortBy, tableSort]);
   const { totalPages, safePage, items: paginatedTorrents } = paginateDownloads(sortedTorrents, page);
 
-  const ctxBulk =
-    ctxMenu !== null &&
-    selectionMode &&
-    selectedHashes.has(ctxMenu.item.hash) &&
-    selectedHashes.size > 1;
+  const ctxSelected =
+    ctxMenu !== null && selectionMode && selectedHashes.has(ctxMenu.item.hash);
+  const ctxBulk = ctxSelected && ctxMenu !== null && selectedHashes.size > 1;
   const ctxTargets = ctxMenu
     ? ctxBulk
       ? torrents.filter((t) => selectedHashes.has(t.hash))
@@ -888,23 +784,18 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
       {/* Floating Multi-Action Bar */}
       {selectionMode && (
         <DownloadsSelectionBar
+          allVisibleSelected={overlay.allVisibleSelected(sortedTorrents)}
           bulkBusy={bulkBusy}
-          clearSelection={clearSelection}
-          handleBulkPause={handleBulkPause}
-          handleBulkResume={handleBulkResume}
-          handleRecheck={handleRecheck}
           selectedHashes={selectedHashes}
-          setBulkDeleteOpen={setBulkDeleteOpen}
-          setDeleteFiles={setDeleteFiles}
-          setDeleteTarget={setDeleteTarget}
-          setLocationInput={setLocationInput}
-          setLocationMoveFiles={setLocationMoveFiles}
-          setLocationTargets={setLocationTargets}
-          setRemoveFromLibrary={setRemoveFromLibrary}
-          setRemoveFromQbt={setRemoveFromQbt}
-          setSelectedHashes={setSelectedHashes}
-          sortedTorrents={sortedTorrents}
-          torrents={torrents}
+          actions={{
+            clearSelection,
+            toggleSelectAll: () => overlay.selectAllVisible(sortedTorrents),
+            bulkResume: handleBulkResume,
+            bulkPause: handleBulkPause,
+            recheck: handleRecheck,
+            relocate: relocateSelected,
+            remove: removeSelected,
+          }}
         />
       )}
 
@@ -1008,14 +899,11 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
               handleRecheck={handleRecheck}
               openTorrentTitlePage={openTorrentTitlePage}
               paginatedTorrents={paginatedTorrents}
+              removeTorrent={removeOne}
               selectedHashes={selectedHashes}
               selectionMode={selectionMode}
               setColMenuPos={setColMenuPos}
               setCtxMenu={setCtxMenu}
-              setDeleteFiles={setDeleteFiles}
-              setDeleteTarget={setDeleteTarget}
-              setRemoveFromLibrary={setRemoveFromLibrary}
-              setRemoveFromQbt={setRemoveFromQbt}
               startColumnPointerDrag={startColumnPointerDrag}
               suppressSortClickRef={suppressSortClickRef}
               tableSort={tableSort}
@@ -1035,15 +923,12 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
               openFixMatch={openFixMatch}
               openTorrentTitlePage={openTorrentTitlePage}
               paginatedTorrents={paginatedTorrents}
+              removeTorrent={removeOne}
               reopenLaunchedStream={reopenLaunchedStream}
               selectedGenres={selectedGenres}
               selectedHashes={selectedHashes}
               selectionMode={selectionMode}
               setCtxMenu={setCtxMenu}
-              setDeleteFiles={setDeleteFiles}
-              setDeleteTarget={setDeleteTarget}
-              setRemoveFromLibrary={setRemoveFromLibrary}
-              setRemoveFromQbt={setRemoveFromQbt}
               setSelectedGenres={setSelectedGenres}
               setSelectedYear={setSelectedYear}
               startingStreamHash={startingStreamHash}
@@ -1088,19 +973,22 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
       {/* Delete Torrent Dialog (Single or Bulk) */}
       <DeleteTorrentDialog
         activeDeleteTargets={activeDeleteTargets}
-        anyDeleteInLibrary={anyDeleteInLibrary}
-        closeDeleteDialog={closeDeleteDialog}
-        deleteDialogOpen={deleteDialogOpen}
-        deleteFiles={deleteFiles}
+        anyDeleteInLibrary={deleteDialog.anyDeleteInLibrary}
+        closeDeleteDialog={deleteDialog.closeDeleteDialog}
+        deleteDialogOpen={deleteDialog.deleteDialogOpen}
+        deleteOptions={{
+          removeFromQbt: deleteDialog.removeFromQbt,
+          removeFromLibrary: deleteDialog.removeFromLibrary,
+          deleteFiles: deleteDialog.deleteFiles,
+          onRemoveFromQbtChange: deleteDialog.setRemoveFromQbt,
+          onRemoveFromLibraryChange: deleteDialog.setRemoveFromLibrary,
+          onDeleteFilesChange: deleteDialog.setDeleteFiles,
+          onSelectAll: deleteDialog.selectAllDeleteOptions,
+        }}
         deleteTitleCount={deleteTitleCount}
-        deleting={deleting}
+        deleting={deleteDialog.deleting}
         engineLabel={engineLabel}
-        handleConfirmDelete={handleConfirmDelete}
-        removeFromLibrary={removeFromLibrary}
-        removeFromQbt={removeFromQbt}
-        setDeleteFiles={setDeleteFiles}
-        setRemoveFromLibrary={setRemoveFromLibrary}
-        setRemoveFromQbt={setRemoveFromQbt}
+        handleConfirmDelete={deleteDialog.handleConfirmDelete}
       />
 
       {/* Fix Match Dialog */}
@@ -1133,6 +1021,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
           ctxMenuPos={ctxMenuPos}
           ctxMenuRef={ctxMenuRef}
           ctxOtherVersions={ctxOtherVersions}
+          ctxSelected={ctxSelected}
           ctxTargets={ctxTargets}
           handleBulkPause={handleBulkPause}
           handleBulkResume={handleBulkResume}
@@ -1142,17 +1031,8 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
           handleStreamCard={handleStreamCard}
           openFixMatch={openFixMatch}
           openTorrentTitlePage={openTorrentTitlePage}
-          selectedHashes={selectedHashes}
-          selectionMode={selectionMode}
-          setBulkDeleteOpen={setBulkDeleteOpen}
+          overlayActions={{ removeTargets, relocateTargets }}
           setCtxMenu={setCtxMenu}
-          setDeleteFiles={setDeleteFiles}
-          setDeleteTarget={setDeleteTarget}
-          setLocationInput={setLocationInput}
-          setLocationMoveFiles={setLocationMoveFiles}
-          setLocationTargets={setLocationTargets}
-          setRemoveFromLibrary={setRemoveFromLibrary}
-          setRemoveFromQbt={setRemoveFromQbt}
           setToast={setToast}
           streamSession={streamSession}
           streamStatus={streamStatus}
@@ -1172,17 +1052,14 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
       )}
 
       <SetLocationDialog
-        locationBusy={locationBusy}
-        locationInput={locationInput}
-        locationMoveFiles={locationMoveFiles}
-        locationTargets={locationTargets}
-        refetchTorrents={refetchTorrents}
-        setActionError={setActionError}
-        setLocationBusy={setLocationBusy}
-        setLocationInput={setLocationInput}
-        setLocationMoveFiles={setLocationMoveFiles}
-        setLocationTargets={setLocationTargets}
-        setToast={setToast}
+        busy={locationDialog.busy}
+        input={locationDialog.input}
+        moveFiles={locationDialog.moveFiles}
+        targets={locationDialog.targets}
+        onCancel={locationDialog.close}
+        onConfirm={locationDialog.confirm}
+        onInputChange={locationDialog.setInput}
+        onMoveFilesChange={locationDialog.setMoveFiles}
       />
     </div>
   );

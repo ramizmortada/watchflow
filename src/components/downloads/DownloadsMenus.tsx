@@ -25,7 +25,13 @@ import type { StreamBufferStatus, TorrentItem } from "@/types";
 import type { ActiveStreamSession } from "@/lib/useStreamSession";
 import type { ToastContent } from "@/components/ui/toast";
 import { DEFAULT_TABLE_COLUMNS, DOWNLOAD_TABLE_COLUMNS, type TableSortCol } from "./downloadTableColumns";
+import { DOWNLOAD_SELECTION_SURFACE_ATTRS } from "./downloadsOverlay";
 import { isNotStarted, isPausedState } from "./torrentState";
+
+export interface DownloadsContextMenuOverlayActions {
+  removeTargets: (targets: TorrentItem[], bulk: boolean) => void;
+  relocateTargets: (targets: TorrentItem[]) => void;
+}
 
 export interface DownloadsContextMenuProps {
   ctxBulk: boolean;
@@ -34,6 +40,7 @@ export interface DownloadsContextMenuProps {
   ctxMenuPos: { left: number; top: number } | null;
   ctxMenuRef: RefObject<HTMLDivElement | null>;
   ctxOtherVersions: number;
+  ctxSelected: boolean;
   ctxTargets: TorrentItem[];
   handleBulkPause: () => Promise<void>;
   handleBulkResume: () => Promise<void>;
@@ -46,17 +53,8 @@ export interface DownloadsContextMenuProps {
   handleStreamCard: (item: TorrentItem) => Promise<void>;
   openFixMatch: (item: TorrentItem) => void;
   openTorrentTitlePage: (item: TorrentItem) => void;
-  selectedHashes: Set<string>;
-  selectionMode: boolean;
-  setBulkDeleteOpen: Dispatch<SetStateAction<boolean>>;
+  overlayActions: DownloadsContextMenuOverlayActions;
   setCtxMenu: Dispatch<SetStateAction<{ x: number; y: number; item: TorrentItem } | null>>;
-  setDeleteFiles: Dispatch<SetStateAction<boolean>>;
-  setDeleteTarget: Dispatch<SetStateAction<TorrentItem | null>>;
-  setLocationInput: Dispatch<SetStateAction<string>>;
-  setLocationMoveFiles: Dispatch<SetStateAction<boolean>>;
-  setLocationTargets: Dispatch<SetStateAction<TorrentItem[]>>;
-  setRemoveFromLibrary: Dispatch<SetStateAction<boolean>>;
-  setRemoveFromQbt: Dispatch<SetStateAction<boolean>>;
   setToast: Dispatch<SetStateAction<ToastContent | null>>;
   streamSession: ActiveStreamSession | null;
   streamStatus: StreamBufferStatus | null;
@@ -71,6 +69,7 @@ export function DownloadsContextMenu(props: DownloadsContextMenuProps) {
     ctxMenuPos,
     ctxMenuRef,
     ctxOtherVersions,
+    ctxSelected,
     ctxTargets,
     handleBulkPause,
     handleBulkResume,
@@ -80,17 +79,8 @@ export function DownloadsContextMenu(props: DownloadsContextMenuProps) {
     handleStreamCard,
     openFixMatch,
     openTorrentTitlePage,
-    selectedHashes,
-    selectionMode,
-    setBulkDeleteOpen,
+    overlayActions,
     setCtxMenu,
-    setDeleteFiles,
-    setDeleteTarget,
-    setLocationInput,
-    setLocationMoveFiles,
-    setLocationTargets,
-    setRemoveFromLibrary,
-    setRemoveFromQbt,
     setToast,
     streamSession,
     streamStatus,
@@ -100,6 +90,7 @@ export function DownloadsContextMenu(props: DownloadsContextMenuProps) {
   return (
     <>
         <div
+          {...DOWNLOAD_SELECTION_SURFACE_ATTRS}
           ref={ctxMenuRef}
           data-download-menu
           onClick={(e) => e.stopPropagation()}
@@ -152,14 +143,8 @@ export function DownloadsContextMenu(props: DownloadsContextMenuProps) {
               <button
                 type="button"
                 onClick={() => {
-                  const targets = ctxTargets;
                   setCtxMenu(null);
-                  if (targets.length === 0) return;
-                  setLocationTargets(targets);
-                  setLocationInput(
-                    targets[0].save_path || targets[0].content_path || "",
-                  );
-                  setLocationMoveFiles(true);
+                  overlayActions.relocateTargets(ctxTargets);
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
               >
@@ -171,10 +156,7 @@ export function DownloadsContextMenu(props: DownloadsContextMenuProps) {
                 type="button"
                 onClick={() => {
                   setCtxMenu(null);
-                  setRemoveFromQbt(true);
-                  setRemoveFromLibrary(false);
-                  setDeleteFiles(false);
-                  setBulkDeleteOpen(true);
+                  overlayActions.removeTargets(ctxTargets, true);
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10 cursor-pointer"
               >
@@ -283,9 +265,7 @@ export function DownloadsContextMenu(props: DownloadsContextMenuProps) {
             onClick={() => {
               const target = ctxMenu.item;
               setCtxMenu(null);
-              setLocationTargets([target]);
-              setLocationInput(target.save_path || target.content_path || "");
-              setLocationMoveFiles(true);
+              overlayActions.relocateTargets([target]);
             }}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[hsl(var(--accent))] cursor-pointer"
           >
@@ -364,9 +344,7 @@ export function DownloadsContextMenu(props: DownloadsContextMenuProps) {
           >
             <CheckSquare className="h-3.5 w-3.5" />
             <span>
-              {selectionMode && selectedHashes.has(ctxMenu.item.hash)
-                ? "Remove from Selection"
-                : "Add to Selection"}
+              {ctxSelected ? "Remove from Selection" : "Add to Selection"}
             </span>
           </button>
 
@@ -376,10 +354,7 @@ export function DownloadsContextMenu(props: DownloadsContextMenuProps) {
             onClick={() => {
               const target = ctxMenu.item;
               setCtxMenu(null);
-              setRemoveFromQbt(true);
-              setRemoveFromLibrary(false);
-              setDeleteFiles(false);
-              setDeleteTarget(target);
+              overlayActions.removeTargets([target], false);
             }}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10 cursor-pointer"
           >
