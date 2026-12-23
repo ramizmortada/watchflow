@@ -1,15 +1,13 @@
 import type { TorrentItem } from "@/types";
-import type {
-  MediaTypeFilter,
-  SortOption,
-  StateFilter,
-  TableSort,
-} from "./downloadsFilters";
+import type { MediaTypeFilter, SortOption, StateFilter } from "./downloadsFilters";
+import { compareTableColumn, type TableSort } from "./downloadTableColumns.ts";
 import { rankByQuery, scoreFields } from "../../lib/fuzzy.ts";
 import {
   isDownloadingState,
   isNotStarted,
   isResumablePaused,
+  statusOrder,
+  typeOrder,
 } from "./torrentState.ts";
 
 /**
@@ -168,21 +166,6 @@ export function hasActiveFilters(state: DownloadFacetState): boolean {
   );
 }
 
-export function statusOrder(item: TorrentItem): number {
-  if (item.progress < 1 && isDownloadingState(item.state)) return 0;
-  if (isResumablePaused(item)) return 1;
-  if (isNotStarted(item)) return 2;
-  if (item.progress >= 1) return 3;
-  return 4;
-}
-
-export function typeOrder(item: TorrentItem): number {
-  if (item.is_media && item.media_type !== "tv") return 0;
-  if (item.is_media && item.media_type === "tv") return 1;
-  if (!item.is_media && item.media_type === "game") return 2;
-  return 3;
-}
-
 export function sortDownloads(
   torrents: TorrentItem[],
   searchText: string,
@@ -192,29 +175,7 @@ export function sortDownloads(
   const baseSorted = [...torrents].sort((a, b) => {
     if (viewMode === "table" && tableSort) {
       const mul = tableSort.dir === "asc" ? 1 : -1;
-      switch (tableSort.col) {
-        case "title":
-          return mul * (a.title || a.name).localeCompare(b.title || b.name);
-        case "type":
-          return mul * (typeOrder(a) - typeOrder(b)) || (a.title || a.name).localeCompare(b.title || b.name);
-        case "status":
-          return mul * (statusOrder(a) - statusOrder(b)) || b.added_on - a.added_on;
-        case "progress":
-          return mul * (a.progress - b.progress);
-        case "size":
-          return mul * (a.size - b.size);
-        case "speed":
-          return mul * (a.dlspeed - b.dlspeed);
-        case "eta": {
-          const ae = a.eta >= 0 && a.eta < 8_640_000 ? a.eta : Number.MAX_SAFE_INTEGER;
-          const be = b.eta >= 0 && b.eta < 8_640_000 ? b.eta : Number.MAX_SAFE_INTEGER;
-          return mul * (ae - be);
-        }
-        case "seeds":
-          return mul * (a.num_seeds - b.num_seeds);
-        case "peers":
-          return mul * (a.num_leechs - b.num_leechs);
-      }
+      return mul * compareTableColumn(tableSort.col, a, b);
     }
     switch (sortBy) {
       case "status":

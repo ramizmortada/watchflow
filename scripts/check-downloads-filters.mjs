@@ -1,6 +1,6 @@
 // Saved downloads filters check (no test runner needed). Usage: npm run check:filters
+import { DEFAULT_TABLE_COLUMNS } from "../src/components/downloads/downloadTableColumns.ts";
 import {
-  DEFAULT_TABLE_COLUMNS,
   loadSavedDownloadsFilters,
   normalizeSavedDownloadsFilters,
   normalizeTableColumns,

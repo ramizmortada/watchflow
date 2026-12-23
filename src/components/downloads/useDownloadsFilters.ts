@@ -1,4 +1,5 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import type { TableSort, TableSortCol } from "./downloadTableColumns";
 import {
   loadSavedDownloadsFilters,
   saveSavedDownloadsFilters,
@@ -6,8 +7,6 @@ import {
   type SavedDownloadsFilters,
   type SortOption,
   type StateFilter,
-  type TableSort,
-  type TableSortCol,
 } from "./downloadsFilters";
 
 export interface DownloadsFiltersResult {

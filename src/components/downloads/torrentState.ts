@@ -41,3 +41,20 @@ export function isCheckingState(state: string): boolean {
     state === "checkingResumeData"
   );
 }
+
+/** Sort rank for the status column / status sort: active, paused, queued, done, other. */
+export function statusOrder(item: TorrentItem): number {
+  if (item.progress < 1 && isDownloadingState(item.state)) return 0;
+  if (isResumablePaused(item)) return 1;
+  if (isNotStarted(item)) return 2;
+  if (item.progress >= 1) return 3;
+  return 4;
+}
+
+/** Sort rank for the type column: movie, tv, game, other. */
+export function typeOrder(item: TorrentItem): number {
+  if (item.is_media && item.media_type !== "tv") return 0;
+  if (item.is_media && item.media_type === "tv") return 1;
+  if (!item.is_media && item.media_type === "game") return 2;
+  return 3;
+}

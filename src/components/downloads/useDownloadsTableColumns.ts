@@ -7,7 +7,12 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
-import type { TableSort, TableSortCol } from "./downloadsFilters";
+import {
+  nextTableSort,
+  tableColumnMeta,
+  type TableSort,
+  type TableSortCol,
+} from "./downloadTableColumns";
 
 type ColMenuPos = { x: number; y: number } | null;
 
@@ -48,10 +53,10 @@ export function useDownloadsTableColumns({
 }): DownloadsTableColumnsResult {
   const [colMenuPos, setColMenuPos] = useState<{ x: number; y: number } | null>(null);
   const visibleTableColumns = tableColumns.filter(
-    (c) => c === "title" || !hiddenTableColumns.includes(c),
+    (c) => tableColumnMeta(c).locked || !hiddenTableColumns.includes(c),
   );
   function toggleTableColumnVisibility(col: TableSortCol) {
-    if (col === "title") return;
+    if (tableColumnMeta(col).locked) return;
     setHiddenTableColumns((prev) =>
       prev.includes(col) ? prev.filter((c) => c !== col) : [...prev, col],
     );
@@ -127,14 +132,7 @@ export function useDownloadsTableColumns({
     window.addEventListener("pointercancel", onUp);
   }
   function toggleTableSort(col: TableSortCol) {
-    setTableSort((prev) => {
-      if (prev?.col === col) {
-        return { col, dir: prev.dir === "asc" ? "desc" : "asc" };
-      }
-      const defaultDir: "asc" | "desc" =
-        col === "title" || col === "type" || col === "status" || col === "eta" ? "asc" : "desc";
-      return { col, dir: defaultDir };
-    });
+    setTableSort((prev) => nextTableSort(prev, col));
   }
 
   return {

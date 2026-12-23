@@ -12,9 +12,7 @@ import {
   selectDownloads,
   sortDownloads,
   statusCounts,
-  statusOrder,
   torrentFuzzyFields,
-  typeOrder,
 } from "../src/components/downloads/downloadsSelector.ts";
 import {
   isCheckingState,
@@ -23,6 +21,8 @@ import {
   isPausedState,
   isResumablePaused,
   isTorrentPaused,
+  statusOrder,
+  typeOrder,
 } from "../src/components/downloads/torrentState.ts";
 
 let passed = 0;

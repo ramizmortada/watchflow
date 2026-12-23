@@ -23,7 +23,7 @@ import { api, localImageUrl } from "@/lib/api";
 import { cn, formatBytes } from "@/lib/utils";
 import type { TorrentItem } from "@/types";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { TableSortCol } from "./downloadsFilters";
+import { tableColumnMeta, type TableSort, type TableSortCol } from "./downloadTableColumns";
 import { formatEta, formatSpeed, stateLabel } from "./downloadsViewHelpers";
 import { isCheckingState, isPausedState } from "./torrentState";
 
@@ -44,7 +44,7 @@ export interface DownloadsTableProps {
   setRemoveFromQbt: Dispatch<SetStateAction<boolean>>;
   startColumnPointerDrag: (col: TableSortCol, e: ReactPointerEvent) => void;
   suppressSortClickRef: RefObject<boolean>;
-  tableSort: { col: TableSortCol; dir: "asc" | "desc" } | null;
+  tableSort: TableSort;
   toggleSelectHash: (hash: string) => void;
   toggleTableSort: (col: TableSortCol) => void;
   visibleTableColumns: TableSortCol[];
@@ -92,18 +92,7 @@ export default function DownloadsTable(props: DownloadsTableProps) {
                   <tr>
                     {selectionMode && <th className="w-9 px-3 py-2.5" />}
                     {visibleTableColumns.map((col) => {
-                      const meta: Record<TableSortCol, { label: string; cls: string; align: "left" | "right" }> = {
-                        title: { label: "Title", cls: "px-3.5 py-2.5", align: "left" },
-                        type: { label: "Type", cls: "w-24 px-3 py-2.5", align: "left" },
-                        status: { label: "Status", cls: "w-28 px-3 py-2.5", align: "left" },
-                        progress: { label: "Progress", cls: "w-40 px-3 py-2.5", align: "left" },
-                        size: { label: "Size", cls: "w-24 px-3 py-2.5 text-right", align: "right" },
-                        speed: { label: "Speed", cls: "w-24 px-3 py-2.5 text-right", align: "right" },
-                        eta: { label: "ETA", cls: "w-20 px-3 py-2.5 text-right", align: "right" },
-                        seeds: { label: "Seeds", cls: "w-16 px-3 py-2.5 text-right", align: "right" },
-                        peers: { label: "Peers", cls: "w-16 px-3 py-2.5 text-right", align: "right" },
-                      };
-                      const { label, cls, align } = meta[col];
+                      const { label, headerClass, align } = tableColumnMeta(col);
                       const active = tableSort?.col === col;
                       const isOver = dragOverCol === col && dragCol !== col;
                       return (
@@ -113,7 +102,7 @@ export default function DownloadsTable(props: DownloadsTableProps) {
                           onPointerDown={(e) => startColumnPointerDrag(col, e)}
                           title="Click to sort · Drag to reorder"
                           className={cn(
-                            cls,
+                            headerClass,
                             "transition-colors select-none cursor-grab active:cursor-grabbing",
                             dragCol === col && "opacity-40",
                             isOver && "border-l-2 border-l-sky-400 bg-[hsl(var(--accent))]/40",

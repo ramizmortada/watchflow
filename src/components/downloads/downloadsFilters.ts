@@ -1,21 +1,14 @@
+import {
+  DEFAULT_TABLE_COLUMNS,
+  isTableSortCol,
+  tableColumnMeta,
+  type TableSort,
+  type TableSortCol,
+} from "./downloadTableColumns.ts";
+
 export type StateFilter = "all" | "downloading" | "paused" | "queued" | "completed";
 export type MediaTypeFilter = "everything" | "movie" | "tv" | "game" | "program" | "other";
 export type SortOption = "added_desc" | "status" | "type" | "progress_desc" | "size_desc" | "title_asc";
-export type TableSortCol = "title" | "type" | "status" | "progress" | "size" | "speed" | "eta" | "seeds" | "peers";
-
-export type TableSort = { col: TableSortCol; dir: "asc" | "desc" } | null;
-
-export const DEFAULT_TABLE_COLUMNS: TableSortCol[] = [
-  "title",
-  "type",
-  "status",
-  "progress",
-  "size",
-  "speed",
-  "eta",
-  "seeds",
-  "peers",
-];
 
 const DOWNLOADS_FILTERS_KEY = "watchflow_downloads_filters";
 
@@ -59,9 +52,7 @@ function defaultFilters(): SavedDownloadsFilters {
 
 export function normalizeTableColumns(raw: unknown): TableSortCol[] {
   if (!Array.isArray(raw)) return DEFAULT_TABLE_COLUMNS;
-  const valid = raw.filter(
-    (c): c is TableSortCol => typeof c === "string" && DEFAULT_TABLE_COLUMNS.includes(c as TableSortCol),
-  );
+  const valid = raw.filter((c): c is TableSortCol => isTableSortCol(c));
   const deduped = Array.from(new Set(valid));
   for (const col of DEFAULT_TABLE_COLUMNS) {
     if (!deduped.includes(col)) deduped.push(col);
@@ -76,10 +67,9 @@ export function normalizeSavedDownloadsFilters(raw: unknown): SavedDownloadsFilt
   const p = raw as Partial<SavedDownloadsFilters>;
   const ts =
     p.tableSort &&
-    typeof p.tableSort.col === "string" &&
-    DEFAULT_TABLE_COLUMNS.includes(p.tableSort.col as TableSortCol) &&
+    isTableSortCol(p.tableSort.col) &&
     (p.tableSort.dir === "asc" || p.tableSort.dir === "desc")
-      ? { col: p.tableSort.col as TableSortCol, dir: p.tableSort.dir }
+      ? { col: p.tableSort.col, dir: p.tableSort.dir }
       : null;
   return {
     stateFilter: p.stateFilter ?? "all",
@@ -91,10 +81,7 @@ export function normalizeSavedDownloadsFilters(raw: unknown): SavedDownloadsFilt
     tableColumns: normalizeTableColumns(p.tableColumns),
     hiddenTableColumns: Array.isArray(p.hiddenTableColumns)
       ? p.hiddenTableColumns.filter(
-          (c): c is TableSortCol =>
-            typeof c === "string" &&
-            c !== "title" &&
-            DEFAULT_TABLE_COLUMNS.includes(c as TableSortCol),
+          (c): c is TableSortCol => isTableSortCol(c) && !tableColumnMeta(c).locked,
         )
       : [],
   };

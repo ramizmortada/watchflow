@@ -24,7 +24,7 @@ import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import type { StreamBufferStatus, TorrentItem } from "@/types";
 import type { ActiveStreamSession } from "@/lib/useStreamSession";
 import type { ToastContent } from "@/components/ui/toast";
-import { DEFAULT_TABLE_COLUMNS, type TableSortCol } from "./downloadsFilters";
+import { DEFAULT_TABLE_COLUMNS, DOWNLOAD_TABLE_COLUMNS, type TableSortCol } from "./downloadTableColumns";
 import { isNotStarted, isPausedState } from "./torrentState";
 
 export interface DownloadsContextMenuProps {
@@ -422,19 +422,7 @@ export function DownloadsColumnMenu(props: DownloadsColumnMenuProps) {
           <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[hsl(var(--muted-foreground))]">
             Columns
           </div>
-          {(
-            [
-              { col: "title", label: "Title", locked: true },
-              { col: "type", label: "Type", locked: false },
-              { col: "status", label: "Status", locked: false },
-              { col: "progress", label: "Progress", locked: false },
-              { col: "size", label: "Size", locked: false },
-              { col: "speed", label: "Speed", locked: false },
-              { col: "eta", label: "ETA", locked: false },
-              { col: "seeds", label: "Seeds", locked: false },
-              { col: "peers", label: "Peers", locked: false },
-            ] as const
-          ).map(({ col, label, locked }) => {
+          {DOWNLOAD_TABLE_COLUMNS.map(({ key: col, label, locked }) => {
             const visible = locked || !hiddenTableColumns.includes(col);
             return (
               <button
