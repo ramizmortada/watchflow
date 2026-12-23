@@ -258,11 +258,6 @@ function escapeAssText(text: string): string {
   return text.replace(/\r?\n/g, "\\N").replace(/\{/g, "\\{");
 }
 
-/** ASS `\fs` value that renders Segoe UI glyphs at `cssSize` CSS px. */
-export function assFontSize(cssSize: number, scale = 1): number {
-  return Math.round(cssSize * scale * ASS_FONT_SCALE * 10) / 10;
-}
-
 /**
  * Filled vector shape. The outline is kept fully transparent (`\3a&HFF&`):
  * mpv's OSD style is `BorderStyle=3` (opaque box), and for `\p1` drawings

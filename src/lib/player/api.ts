@@ -130,6 +130,12 @@ export const playerApi = {
   /** Destroys the fullscreen chrome overlay windows. */
   destroyChrome: () => invoke<void>("player_chrome_destroy"),
   /**
+   * Enables / disables hiding the mouse cursor after a short idle period over
+   * the video during fullscreen playback.
+   */
+  setCursorAutohide: (enabled: boolean) =>
+    invoke<void>("player_set_cursor_autohide", { enabled }),
+  /**
    * Creates the native video host inside the player window and starts mpv on it.
    * `rect` is `[x, y, width, height]` in physical pixels relative to the player
    * client area; omitted = fill the window.

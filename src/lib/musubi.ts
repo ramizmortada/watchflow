@@ -151,63 +151,6 @@ function summarizeMusubiItems(
 }
 
 /**
- * Detects whether a JSON string is a Musubi library/list export.
- */
-export function isMusubiJSON(content: string): boolean {
-  const trimmed = content.trim();
-  if (!trimmed.startsWith("[")) return false;
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (!Array.isArray(parsed) || parsed.length === 0) return false;
-    const sample = parsed.find((x) => x && typeof x === "object");
-    if (!sample) return false;
-
-    const hasMediaType =
-      typeof sample.mediaType === "string" &&
-      VALID_MEDIA_TYPES.has(sample.mediaType.toLowerCase());
-    const hasMusubiId =
-      sample.mediaId !== undefined || sample.tmdbId !== undefined;
-    const hasMusubiFields =
-      "wantToWatch" in sample || "tier" in sample || "status" in sample;
-
-    return hasMediaType && (hasMusubiId || hasMusubiFields);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Detects whether a CSV string is a Musubi library/list export.
- */
-export function isMusubiCSV(content: string): boolean {
-  const firstLine = content
-    .replace(/^\uFEFF/, "")
-    .split(/\r?\n/, 1)[0]
-    ?.toLowerCase() ?? "";
-  return (
-    firstLine.includes("title") &&
-    firstLine.includes("media type") &&
-    firstLine.includes("want to watch") &&
-    firstLine.includes("tmdb id") &&
-    firstLine.includes("tier")
-  );
-}
-
-export function isMusubiContent(content: string, fileName?: string): boolean {
-  if (isMusubiJSON(content) || isMusubiCSV(content)) return true;
-  if (fileName) {
-    const lower = fileName.toLowerCase();
-    if (
-      (lower.startsWith("library_export_") || lower.startsWith("list_export_")) &&
-      (lower.endsWith(".json") || lower.endsWith(".csv"))
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
  * Parses a Musubi JSON export file.
  */
 export function parseMusubiJSON(jsonContent: string): ParsedMusubiFile {

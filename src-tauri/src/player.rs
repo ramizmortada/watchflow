@@ -1013,6 +1013,19 @@ impl HostWindow {
             wparam: WPARAM,
             lparam: LPARAM,
         ) -> LRESULT {
+            use windows::Win32::UI::WindowsAndMessaging::{SetCursor, HCURSOR, HTCLIENT, WM_SETCURSOR};
+            // mpv disables its embedded child window, so the cursor over the
+            // video is ours to draw: hide it while the pointer is idle in
+            // fullscreen playback (see CURSOR_HIDDEN), otherwise fall through
+            // to the default arrow handling.
+            if msg == WM_SETCURSOR && (lparam.0 & 0xFFFF) as u32 == HTCLIENT {
+                if CURSOR_HIDDEN.load(Ordering::Relaxed) {
+                    unsafe {
+                        SetCursor(HCURSOR(std::ptr::null_mut()));
+                    }
+                    return LRESULT(1);
+                }
+            }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
 
@@ -1209,12 +1222,32 @@ impl PlayerSession {
         if let Some(stop) = self.pointer_stop.take() {
             stop.store(true, Ordering::SeqCst);
         }
+        CURSOR_AUTOHIDE_ALLOWED.store(false, Ordering::SeqCst);
+        CURSOR_HIDDEN.store(false, Ordering::SeqCst);
         set_overlay_regions(Vec::new());
         self.process.shutdown();
         if let Some(mut host) = self.host.take() {
             host.destroy();
         }
     }
+}
+
+/// True when the player window is the foreground window (the fullscreen chrome
+/// overlay windows are not focusable, so the player keeps foreground there).
+#[cfg(windows)]
+fn player_is_foreground(window_hwnd: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    if window_hwnd == 0 {
+        return false;
+    }
+    let foreground = unsafe { GetForegroundWindow() };
+    !foreground.0.is_null() && foreground == HWND(window_hwnd as *mut core::ffi::c_void)
+}
+
+#[cfg(not(windows))]
+fn player_is_foreground(_window_hwnd: isize) -> bool {
+    false
 }
 
 /// Returns the cursor position in screen coordinates.
@@ -1900,6 +1933,10 @@ fn spawn_pointer_watcher(
                 let mut was_over = false;
                 // Overlay region id where the current left press started (if any).
                 let mut overlay_press: Option<String> = None;
+                // Fullscreen cursor auto-hide: whether we currently hide the
+                // cursor and when the pointer was last active.
+                let mut cursor_hidden_now = false;
+                let mut last_pointer_activity = Instant::now();
 
                 while !stop.load(Ordering::SeqCst) {
                     // Let the system deliver queued low-level hook callbacks.
@@ -1914,9 +1951,11 @@ fn spawn_pointer_watcher(
                     // by the player, so hovering them still counts as over the
                     // player window for the top/bottom hover zones.
                     let over_chrome = cursor.map(point_over_chrome).unwrap_or(false);
+                    let mut moved = false;
                     if over_window {
                         if last != cursor {
                             last = cursor;
+                            moved = true;
                             // Pointer position in physical pixels relative to
                             // the player window: the UI uses it to pick the
                             // top (header) or bottom (footer) hover zone.
@@ -2021,6 +2060,29 @@ fn spawn_pointer_watcher(
                             GestureEffect::StartDrag => start_window_drag(window_hwnd),
                         }
                     }
+
+                    // Fullscreen cursor auto-hide: hide the pointer over the
+                    // video after a short idle period, and bring it back on
+                    // any activity above or as soon as hiding stops being
+                    // appropriate (left the host, chrome bar hovered, button
+                    // down, paused / panel open / left fullscreen).
+                    let any_button_down = button_was_down.iter().any(|&down| down);
+                    let may_hide_cursor = CURSOR_AUTOHIDE_ALLOWED.load(Ordering::Relaxed)
+                        && over_host
+                        && !over_chrome
+                        && !any_button_down
+                        && cursor.is_some()
+                        && player_is_foreground(window_hwnd);
+                    if moved || !may_hide_cursor {
+                        last_pointer_activity = Instant::now();
+                    }
+                    let should_hide_cursor = may_hide_cursor
+                        && last_pointer_activity.elapsed() >= CURSOR_HIDE_IDLE;
+                    if should_hide_cursor != cursor_hidden_now {
+                        cursor_hidden_now = should_hide_cursor;
+                        CURSOR_HIDDEN.store(cursor_hidden_now, Ordering::SeqCst);
+                        post_host_cursor_update(host_hwnd);
+                    }
                     thread::sleep(Duration::from_millis(25));
                 }
 
@@ -2043,6 +2105,60 @@ fn spawn_pointer_watcher(
         });
     let _ = spawned;
 }
+
+// ----- Fullscreen cursor auto-hide -----------------------------------------
+//
+// mpv disables its embedded child window (`EnableWindow(w32->window, 0)` in
+// `--wid` mode), so hit-testing over the video lands on our host window and
+// its window procedure draws the cursor (see `host_wndproc`). The player UI
+// enables auto-hide while fullscreen playback is unobstructed; the pointer
+// watcher below hides the cursor after a short idle period and restores it as
+// soon as the pointer moves, a button is pressed, the pointer enters one of
+// the fullscreen chrome bars, or the UI leaves that state.
+
+/// True while the host window should draw no cursor.
+static CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// Set by the player UI: fullscreen playback where the cursor may auto-hide.
+static CURSOR_AUTOHIDE_ALLOWED: AtomicBool = AtomicBool::new(false);
+
+/// Idle time before the cursor disappears during fullscreen playback.
+const CURSOR_HIDE_IDLE: Duration = Duration::from_millis(1500);
+
+/// Called by the player UI whenever the cursor may auto-hide (e.g. entering /
+/// leaving fullscreen, pausing or opening a panel). The watcher thread applies
+/// the change and restores the cursor immediately when it turns off.
+pub fn set_cursor_autohide(allowed: bool) {
+    CURSOR_AUTOHIDE_ALLOWED.store(allowed, Ordering::SeqCst);
+}
+
+/// Asks the host window to recompute its cursor. `WM_SETCURSOR` runs in the UI
+/// thread's window procedure, where `SetCursor` is valid for the host window.
+#[cfg(windows)]
+fn post_host_cursor_update(host_hwnd: isize) {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, HTCLIENT, WM_MOUSEMOVE, WM_SETCURSOR,
+    };
+    if host_hwnd == 0 {
+        return;
+    }
+    // LOWORD = hit-test code (HTCLIENT), HIWORD = the mouse message.
+    let lparam = LPARAM(
+        ((((WM_MOUSEMOVE as usize) & 0xFFFF) << 16) | ((HTCLIENT as usize) & 0xFFFF)) as isize,
+    );
+    unsafe {
+        let _ = PostMessageW(
+            HWND(host_hwnd as *mut core::ffi::c_void),
+            WM_SETCURSOR,
+            WPARAM(host_hwnd as usize),
+            lparam,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn post_host_cursor_update(_host_hwnd: isize) {}
 
 static PLAYER_SESSION: OnceLock<Mutex<Option<PlayerSession>>> = OnceLock::new();
 

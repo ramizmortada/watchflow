@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { Minimize2, PictureInPicture2 } from "lucide-react";
+import { Copy, Minus, Minimize2, PictureInPicture2, Square, X } from "lucide-react";
 import type { PlayerSnapshot } from "@/lib/player/api";
 import type { Chapter } from "@/lib/player/chapters";
 import type { StreamBufferStatus } from "@/types";
@@ -24,6 +24,8 @@ export type ChromeRole = "header" | "footer";
 export interface ChromeHeaderState {
   title: string;
   canOpenTitle: boolean;
+  /** Windowed maximize state (drives the Restore/Maximize button). */
+  isMaximized: boolean;
 }
 
 export interface ChromeFooterState {
@@ -62,6 +64,8 @@ export type ChromeActionName =
   | "stop"
   | "toggle-fullscreen"
   | "mini"
+  | "minimize"
+  | "toggle-maximize"
   | "close"
   | "open-title"
   | "dragging";
@@ -139,6 +143,38 @@ function HeaderOverlay() {
           className={iconButton}
         >
           <Minimize2 className="h-4 w-4" strokeWidth={1.75} />
+        </button>
+        <div className="mx-1 h-5 w-px bg-white/10" />
+        <button
+          type="button"
+          onClick={() => send("minimize")}
+          aria-label="Minimize"
+          title="Minimize"
+          className={iconButton}
+        >
+          <Minus className="h-4 w-4" strokeWidth={1.75} />
+        </button>
+        <button
+          type="button"
+          onClick={() => send("toggle-maximize")}
+          aria-label={state?.isMaximized ? "Restore" : "Maximize"}
+          title={state?.isMaximized ? "Restore" : "Maximize"}
+          className={iconButton}
+        >
+          {state?.isMaximized ? (
+            <Copy className="h-3.5 w-3.5 -scale-x-100" strokeWidth={1.75} />
+          ) : (
+            <Square className="h-3.5 w-3.5" strokeWidth={1.75} />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => send("close")}
+          aria-label="Close player"
+          title="Close player"
+          className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-red-500/90 hover:text-white focus-visible:outline-none"
+        >
+          <X className="h-4 w-4" strokeWidth={1.75} />
         </button>
       </div>
     </div>

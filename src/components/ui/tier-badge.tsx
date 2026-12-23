@@ -126,63 +126,6 @@ export function TierBadge({ tier, compact = false, solid = false, className }: T
   );
 }
 
-interface TierSelectorProps {
-  value: Tier | null | undefined;
-  onChange: (tier: Tier | null) => void;
-  compact?: boolean;
-  className?: string;
-}
-
-export function TierSelector({
-  value,
-  onChange,
-  compact = false,
-  className,
-}: TierSelectorProps) {
-  return (
-    <div className={cn("flex items-center gap-1", className)}>
-      {TIERS.map((tierKey) => {
-        const cfg = TIER_CONFIG[tierKey];
-        const active = value === tierKey;
-        return (
-          <button
-            key={tierKey}
-            type="button"
-            title={`${cfg.label} — ${cfg.description}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onChange(active ? null : tierKey);
-            }}
-            className={cn(
-              "inline-flex items-center justify-center rounded-md border transition-colors cursor-pointer",
-              compact ? "h-7 w-7" : "gap-1.5 px-2.5 py-1.5 text-xs font-medium",
-              active
-                ? cfg.badgeClasses
-                : "border-white/10 bg-white/[0.03] text-[hsl(var(--muted-foreground))] hover:border-white/25 hover:text-white",
-            )}
-          >
-            <TierIcon tier={tierKey} className="h-3.5 w-3.5" />
-            {!compact && <span>{cfg.label}</span>}
-          </button>
-        );
-      })}
-      {value && !compact && (
-        <button
-          type="button"
-          title="Clear rating"
-          onClick={(e) => {
-            e.stopPropagation();
-            onChange(null);
-          }}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[hsl(var(--muted-foreground))] hover:border-white/15 hover:text-white cursor-pointer"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      )}
-    </div>
-  );
-}
-
 export function TierFilterSelect({
   value,
   onChange,

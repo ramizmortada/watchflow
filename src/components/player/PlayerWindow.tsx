@@ -508,6 +508,16 @@ export default function PlayerWindow() {
     panel === null;
   const fullscreenOverlayRef = useRef(false);
   fullscreenOverlayRef.current = fullscreenOverlay;
+  // Rust hides the cursor over the video after a short idle period while this
+  // is true (fullscreen playback, no open panel, not loading / dragging).
+  const cursorCanAutoHide =
+    fullscreenOverlay &&
+    !loadingFile &&
+    !dragging &&
+    !dragOver &&
+    !panel &&
+    !uiError &&
+    !!snap;
   // Completion toast + next-episode countdown are drawn by mpv over the video
   // at the bottom-right (Round 4), exactly like OSD toasts: they never use a
   // DOM strip and never shift the stage. The mini player keeps its DOM
@@ -2151,6 +2161,42 @@ export default function PlayerWindow() {
   }, [appWindow, panel, savePrefs, setMiniMode, showOsd]);
 
   /**
+   * Maximize / restore toggle. The button is also shown in the fullscreen
+   * overlay header: there it leaves fullscreen first and then applies the
+   * window state the button represents (restore -> unmaximized, maximize ->
+   * maximized), so one click always lands on a sensible windowed state.
+   */
+  const handleToggleMaximize = useCallback(async () => {
+    try {
+      const fullscreen = await appWindow.isFullscreen();
+      const maximized = await appWindow.isMaximized();
+      if (fullscreen) {
+        await appWindow.setFullscreen(false);
+        setIsFullscreen(false);
+        savePrefs({ fullscreen: false }, true);
+        if (maximized) {
+          await appWindow.unmaximize();
+          setIsMaximized(false);
+        } else {
+          await appWindow.maximize();
+          setIsMaximized(true);
+        }
+        showOsd("Windowed");
+        return;
+      }
+      if (maximized) {
+        await appWindow.unmaximize();
+        setIsMaximized(false);
+      } else {
+        await appWindow.maximize();
+        setIsMaximized(true);
+      }
+    } catch (err) {
+      setUiError(String(err));
+    }
+  }, [appWindow, savePrefs, showOsd]);
+
+  /**
    * Saves the bookmark before closing, but never lets a stalled progress write
    * keep the window open (the tracker's queue is bounded by this timeout).
    */
@@ -2876,8 +2922,9 @@ export default function PlayerWindow() {
     void emit("player://chrome-header", {
       title: headerTitle,
       canOpenTitle: titleMediaItemId != null,
+      isMaximized,
     }).catch(() => {});
-  }, [fullscreenOverlay, headerTitle, titleMediaItemId, chromeReadyTick]);
+  }, [fullscreenOverlay, headerTitle, titleMediaItemId, isMaximized, chromeReadyTick]);
 
   useEffect(() => {
     if (!fullscreenOverlay || !chromeFooterState) return;
@@ -2936,6 +2983,12 @@ export default function PlayerWindow() {
         case "mini":
           void setMiniMode(true);
           break;
+        case "minimize":
+          appWindow.minimize().catch(() => {});
+          break;
+        case "toggle-maximize":
+          void handleToggleMaximize();
+          break;
         case "close":
           void handleClose();
           break;
@@ -2970,6 +3023,8 @@ export default function PlayerWindow() {
     setMiniMode,
     handleClose,
     handleOpenTitlePage,
+    handleToggleMaximize,
+    appWindow,
   ]);
 
   // Leaving fullscreen / opening a panel / entering mini hides the bars.
@@ -3024,6 +3079,18 @@ export default function PlayerWindow() {
       void playerApi.setChrome(null, null).catch(() => {});
     };
   }, [appWindow, fullscreenOverlay, chromeZone]);
+
+  // Cursor auto-hide: tell Rust when the pointer may disappear over the video
+  // in fullscreen playback. Turning it off restores the cursor immediately.
+  useEffect(() => {
+    void playerApi.setCursorAutohide(cursorCanAutoHide).catch(() => {});
+  }, [cursorCanAutoHide]);
+  useEffect(
+    () => () => {
+      void playerApi.setCursorAutohide(false).catch(() => {});
+    },
+    [],
+  );
 
   // Shortcuts panel: jump to Settings → Controls in the main window to remap keys.
   const handleOpenShortcutsSettings = useCallback(async () => {
@@ -3254,7 +3321,7 @@ export default function PlayerWindow() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => appWindow.toggleMaximize().catch(() => {})}
+                  onClick={() => void handleToggleMaximize()}
                   aria-label={isMaximized ? "Restore" : "Maximize"}
                   title={isMaximized ? "Restore" : "Maximize"}
                   className={iconButton}

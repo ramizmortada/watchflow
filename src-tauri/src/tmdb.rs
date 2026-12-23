@@ -1680,40 +1680,6 @@ pub async fn get_title_metadata(
     (imdb_id, original_title)
 }
 
-#[derive(Deserialize)]
-struct LocalizedTitleResponse {
-    title: Option<String>,
-    name: Option<String>,
-    original_title: Option<String>,
-    original_name: Option<String>,
-}
-
-/// Fetches the Arabic localized title for a TMDB movie or TV show, falling back
-/// to its original title when TMDB has no Arabic translation.
-pub async fn get_arabic_title(api_key: &str, tmdb_id: i64, media_type: &str) -> Option<String> {
-    let endpoint = if media_type == "tv" { "tv" } else { "movie" };
-    let client = http_client().ok()?;
-    let resp = tmdb_get(&client, api_key, &format!("{}/{}", endpoint, tmdb_id))
-        .query(&[("language", "ar")])
-        .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let parsed: LocalizedTitleResponse = resp.json().await.ok()?;
-    [
-        parsed.title,
-        parsed.name,
-        parsed.original_title,
-        parsed.original_name,
-    ]
-    .into_iter()
-    .flatten()
-    .map(|s| s.trim().to_string())
-    .find(|s| !s.is_empty())
-}
-
 pub async fn get_imdb_id(api_key: &str, tmdb_id: i64, media_type: &str) -> Option<String> {
     let endpoint = if media_type == "tv" { "tv" } else { "movie" };
     let client = http_client().ok()?;

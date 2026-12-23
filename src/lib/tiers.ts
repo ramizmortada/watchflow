@@ -72,10 +72,6 @@ export const TIER_CONFIG: Record<Tier, TierMeta> = {
   },
 };
 
-export function isTier(value: unknown): value is Tier {
-  return typeof value === "string" && (TIERS as readonly string[]).includes(value);
-}
-
 export function mapRatingToTier(score: number, maxScore: 5 | 10 = 5): Tier {
   const normalizedOutOf5 = maxScore === 10 ? score / 2 : score;
   if (normalizedOutOf5 >= 4.75) return "favorite";

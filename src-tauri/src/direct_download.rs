@@ -780,8 +780,7 @@ struct Runtime {
 
 pub struct DirectEntry {
     pub hash: String,
-    /// Current source URL. Akwam's `/download/<ts>/<token>/…` links expire, so
-    /// this can be replaced with a freshly resolved link (see `set_url`).
+    /// Current source URL (Akwam's `/download/<ts>/<token>/…` links expire).
     pub url: Mutex<String>,
     pub headers: HashMap<String, String>,
     pub title: String,
@@ -828,47 +827,6 @@ impl DirectEntry {
             .lock()
             .map(|u| u.clone())
             .unwrap_or_else(|p| p.into_inner().clone())
-    }
-
-    /// Replaces the source URL with a freshly resolved link (e.g. after the
-    /// saved Akwam token expired) and keeps the listed item in sync.
-    fn set_url(&self, fresh: &str) {
-        let fresh = fresh.trim();
-        if fresh.is_empty() {
-            return;
-        }
-        let changed = match self.url.lock() {
-            Ok(mut u) => {
-                if canonical_url(&u) == canonical_url(fresh) {
-                    false
-                } else {
-                    *u = fresh.to_string();
-                    true
-                }
-            }
-            Err(p) => {
-                let mut u = p.into_inner();
-                if canonical_url(&u) == canonical_url(fresh) {
-                    false
-                } else {
-                    *u = fresh.to_string();
-                    true
-                }
-            }
-        };
-        if changed {
-            if let Ok(mut item) = self.item.lock() {
-                item.url = Some(fresh.to_string());
-            }
-        }
-    }
-
-    /// Watch page the link came from (Akwam options store it as `Referer`).
-    fn source_page_url(&self) -> Option<String> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("referer"))
-            .map(|(_, v)| v.clone())
     }
 
     fn total_size(&self) -> u64 {

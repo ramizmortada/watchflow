@@ -1049,45 +1049,6 @@ pub struct TorrentItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct YtsTorrentVariant {
-    pub hash: String,
-    pub quality: String,
-    pub torrent_type: String,
-    pub size: String,
-    pub seeds: i64,
-    pub peers: i64,
-    pub magnet: String,
-    pub torrent_url: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TorrentFilePreview {
-    pub path: String,
-    pub size: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TorrentMetadataPreview {
-    pub name: String,
-    pub total_size: i64,
-    pub files: Vec<TorrentFilePreview>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct YtsMovie {
-    pub id: i64,
-    pub imdb_code: String,
-    pub title: String,
-    pub year: i32,
-    pub rating: f64,
-    pub runtime: i32,
-    pub genres: Vec<String>,
-    pub summary: String,
-    pub poster_url: String,
-    pub torrents: Vec<YtsTorrentVariant>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WantToDownloadItem {
     pub id: i64,
     pub tmdb_id: Option<i64>,

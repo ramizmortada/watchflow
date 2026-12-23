@@ -126,53 +126,6 @@ export function normalizeTraktDate(raw?: string): { date?: string; timestamp?: n
 }
 
 /**
- * Fast detection whether an uploaded file content belongs to Trakt.tv (JSON or CSV)
- */
-export function isTraktContent(content: string, fileName?: string): boolean {
-  if (!content || typeof content !== "string") return false;
-  const trimmed = content.trim();
-
-  // JSON detection
-  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
-    const sample = trimmed.slice(0, 2000).toLowerCase();
-    const hasTraktKeywords =
-      sample.includes('"trakt"') ||
-      (sample.includes('"tmdb"') && (sample.includes('"movie"') || sample.includes('"show"') || sample.includes('"episode"'))) ||
-      sample.includes('"last_watched_at"') ||
-      sample.includes('"watched_at"');
-    if (hasTraktKeywords) return true;
-    if (fileName && (fileName.toLowerCase().includes("trakt") || fileName.toLowerCase().endsWith(".json"))) {
-      return (
-        sample.includes('"movie"') ||
-        sample.includes('"show"') ||
-        sample.includes('"episode"') ||
-        sample.includes('"rating"') ||
-        sample.includes('"ids"')
-      );
-    }
-    return false;
-  }
-
-  return isTraktCSV(content);
-}
-
-/**
- * Fast detection whether an uploaded CSV belongs to Trakt.tv
- */
-export function isTraktCSV(csvContent: string): boolean {
-  if (!csvContent || typeof csvContent !== "string") return false;
-  const firstLine = csvContent.slice(0, 500).toLowerCase();
-
-  return (
-    firstLine.includes("trakt") ||
-    (firstLine.includes("tmdb") && firstLine.includes("season") && firstLine.includes("episode")) ||
-    (firstLine.includes("tmdb id") && firstLine.includes("watched at")) ||
-    (firstLine.includes("imdb id") && firstLine.includes("watched at")) ||
-    (firstLine.includes("show") && firstLine.includes("season") && firstLine.includes("episode"))
-  );
-}
-
-/**
  * Aggregates a list of raw ParsedTraktItem rows into normalized movies and aggregated TV shows
  */
 export function aggregateTraktItems(rawItems: ParsedTraktItem[]): ParsedTraktFile {

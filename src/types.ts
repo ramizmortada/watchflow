@@ -101,14 +101,6 @@ export interface WatchedEpisode {
   watched_at: string;
 }
 
-/** One episode of a show's TMDB episode list, used for Completed backfill. */
-export interface EpisodeSeed {
-  season_number: number;
-  episode_number: number;
-  episode_title: string | null;
-  runtime: number | null;
-}
-
 /** An episode ticked by a status change (removed again by Undo). */
 export interface AddedEpisode {
   season_number: number;
@@ -717,17 +709,6 @@ export interface TorrentItem {
   url?: string | null;
 }
 
-export interface YtsTorrentVariant {
-  hash: string;
-  quality: string;
-  torrent_type: string;
-  size: string;
-  seeds: number;
-  peers: number;
-  magnet: string;
-  torrent_url: string;
-}
-
 export interface TorrentFilePreview {
   path: string;
   size: number;
@@ -824,19 +805,6 @@ export interface UnifiedTorrentOption {
   headers?: Record<string, string> | null;
 }
 
-export interface YtsMovie {
-  id: number;
-  imdb_code: string;
-  title: string;
-  year: number;
-  rating: number;
-  runtime: number;
-  genres: string[];
-  summary: string;
-  poster_url: string;
-  torrents: YtsTorrentVariant[];
-}
-
 export interface TmdbTvSeason {
   season_number: number;
   name: string;
@@ -877,23 +845,6 @@ export interface TmdbPersonProfile {
   filmography: DiscoverItem[];
   directed_keys: string[];
   acted_keys: string[];
-}
-
-export interface AkwamCatalogItem {
-  title: string;
-  url: string;
-  is_series: boolean;
-}
-
-export interface AkwamDetailResult {
-  title: string;
-  url: string;
-  is_series: boolean;
-  seasons: number[];
-  episodes: number[];
-  selected_season: number | null;
-  selected_episode: number | null;
-  options: UnifiedTorrentOption[];
 }
 
 export interface DiscoverDetailTarget {

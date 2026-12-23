@@ -235,10 +235,6 @@ export function mouseActionById(id: PlayerMouseActionId): PlayerMouseActionDef {
   return PLAYER_MOUSE_ACTIONS.find((action) => action.id === id) ?? PLAYER_MOUSE_ACTIONS[PLAYER_MOUSE_ACTIONS.length - 1];
 }
 
-export function mouseGestureById(id: PlayerMouseGesture): PlayerMouseGestureDef {
-  return PLAYER_MOUSE_GESTURES.find((gesture) => gesture.id === id) ?? PLAYER_MOUSE_GESTURES[0];
-}
-
 export function mouseActionLabel(id: PlayerMouseActionId): string {
   return mouseActionById(id).label;
 }

@@ -1667,6 +1667,13 @@ async fn player_chrome_destroy(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Lets the player UI enable / disable hiding the mouse cursor after a short
+/// idle period during fullscreen playback.
+#[tauri::command]
+fn player_set_cursor_autohide(enabled: bool) {
+    player::set_cursor_autohide(enabled);
+}
+
 /// True when a remembered mini-player position still overlaps a connected
 /// monitor by enough to grab it again (D7), e.g. after a monitor was unplugged.
 fn mini_position_visible(window: &tauri::WebviewWindow, x: i32, y: i32) -> bool {
@@ -6119,6 +6126,7 @@ pub fn run() {
             player_chrome_prepare,
             player_chrome_set,
             player_chrome_destroy,
+            player_set_cursor_autohide,
             focus_main_window,
             get_settings,
             save_settings,
