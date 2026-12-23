@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   Download,
   Film,
@@ -28,7 +27,6 @@ import type {
   Screenshot,
   TmdbTvEpisode,
   TorrentItem,
-  TorrentMetadataPreview,
   UnifiedTorrentOption,
 } from "@/types";
 import { MediaLogsSection } from "@/components/MediaLogsSection";
@@ -50,16 +48,12 @@ import { FileContextMenu } from "@/components/FileContextMenu";
 import { ScreenshotsTab } from "./media-detail/ScreenshotsTab";
 import { ScreenshotOverlays } from "./media-detail/ScreenshotOverlays";
 import { useScreenshotsState } from "./media-detail/useScreenshotsState";
-import { useDownloadOptions } from "./media-detail/useDownloadOptions";
+import { useDownloadOptionsSection } from "./media-detail/useDownloadOptionsSection";
 import {
-  DOWNLOAD_OPTIONS_PREFS_KEY,
-  loadDownloadOptionPrefs,
   loadRememberedTitleTab,
   parseTorrentSeasonEpisode,
   sameLocalPath,
   saveRememberedTitleTab,
-  type DownloadSortOption,
-  type SavedDownloadOptionPrefs,
   type TitleSectionTab,
 } from "./media-detail/helpers";
 
@@ -168,59 +162,15 @@ export function MediaDetailView({
   const [addToListOpen, setAddToListOpen] = useState(false);
   const [activeSeason, setActiveSeason] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [showDownloadOptions, setShowDownloadOptions] = useState(false);
   const [showSubtitlesPicker, setShowSubtitlesPicker] = useState(false);
   const [subtitleTarget, setSubtitleTarget] = useState<SubtitleTarget | null>(null);
   const [subActiveLangTab, setSubActiveLangTab] = useState<string>("all");
   const [downloadingSubId, setDownloadingSubId] = useState<string | null>(null);
   const [savedSubPaths, setSavedSubPaths] = useState<Record<string, string>>({});
+  const [subSearchTriggered, setSubSearchTriggered] = useState(false);
   const subtitleSectionRef = useRef<HTMLDivElement>(null);
   const autoSubAttemptedRef = useRef<number | null>(null);
 
-  // Download options state (provider/quality/sort persist across titles)
-  const [initialDownloadPrefs] = useState<SavedDownloadOptionPrefs>(() =>
-    loadDownloadOptionPrefs(),
-  );
-  const [selectedProvider, setSelectedProvider] = useState<string>(
-    initialDownloadPrefs.provider,
-  );
-  const [selectedQuality, setSelectedQuality] = useState<string>(
-    initialDownloadPrefs.quality,
-  );
-  const [downloadSortBy, setDownloadSortBy] = useState<DownloadSortOption>(
-    initialDownloadPrefs.sortBy,
-  );
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        DOWNLOAD_OPTIONS_PREFS_KEY,
-        JSON.stringify({
-          provider: selectedProvider,
-          quality: selectedQuality,
-          sortBy: downloadSortBy,
-        }),
-      );
-    } catch {
-      // ignore storage failures (private mode, quota)
-    }
-  }, [selectedProvider, selectedQuality, downloadSortBy]);
-  const [customTorrentQuery, setCustomTorrentQuery] = useState("");
-  const [submittedTorrentQuery, setSubmittedTorrentQuery] = useState("");
-  const [torrentSeasonFilter, setTorrentSeasonFilter] = useState<string>("all");
-  const [torrentEpisodeFilter, setTorrentEpisodeFilter] = useState<string>("all");
-  const [selectedOption, setSelectedOption] = useState<UnifiedTorrentOption | null>(null);
-  const [selectedFileIndices, setSelectedFileIndices] = useState<number[] | null>(null);
-  const [subSearchTriggered, setSubSearchTriggered] = useState(false);
-  const [optionPreview, setOptionPreview] = useState<TorrentMetadataPreview | null>(null);
-  const [optionPreviewLoading, setOptionPreviewLoading] = useState(false);
-
-  useEffect(() => {
-    setOptionPreview(null);
-    setSelectedFileIndices(null);
-    setOptionPreviewLoading(false);
-  }, [selectedOption]);
-  const [savePath, setSavePath] = useState("");
-  const [addError, setAddError] = useState<string | null>(null);
   const [startingStreamKey, setStartingStreamKey] = useState<string | null>(null);
   const [togglingTorrents, setTogglingTorrents] = useState<
     Record<string, "pausing" | "resuming">
@@ -253,6 +203,7 @@ export function MediaDetailView({
   });
 
   async function handleStreamOption(opt: UnifiedTorrentOption, key: string) {
+    const streamSavePath = downloadOptions.addDialog.savePath.trim() || null;
     setStreamError(null);
     const ticket = nextStartTicket();
     setStartingStreamKey(key);
@@ -263,7 +214,7 @@ export function MediaDetailView({
           api.startDirectStream({
             directUrl: opt.direct_url,
             headers: opt.headers ?? null,
-            savePath: savePath.trim() ? savePath.trim() : null,
+            savePath: streamSavePath,
             title: title || opt.title,
             year,
             mediaType,
@@ -296,7 +247,7 @@ export function MediaDetailView({
       const session = await withStreamTimeout(
         api.startTorrentStream({
           magnet: opt.magnet,
-          savePath: savePath.trim() ? savePath.trim() : null,
+          savePath: streamSavePath,
           torrentUrl: opt.torrent_url,
           hash: opt.hash,
           title: title || opt.title,
@@ -331,13 +282,6 @@ export function MediaDetailView({
 
   useEffect(() => {
     setActiveSeason(null);
-    setCustomTorrentQuery("");
-    setSubmittedTorrentQuery("");
-    setTorrentSeasonFilter("all");
-    setTorrentEpisodeFilter("all");
-    setSelectedOption(null);
-    setAddError(null);
-    setShowDownloadOptions(false);
     setShowSubtitlesPicker(false);
     setSubtitleTarget(null);
     setSubActiveLangTab("all");
@@ -545,39 +489,6 @@ export function MediaDetailView({
     queryKey: ["watched-folders"],
     queryFn: api.listFolders,
   });
-
-  useEffect(() => {
-    if (folders.length === 0) return;
-    // If TV show already has files in library, default to that show's folder
-    if (mediaType === "tv" && files.length > 0) {
-      const samplePath = files[0].file_path;
-      const sep = samplePath.includes("\\") ? "\\" : "/";
-      const parts = samplePath.split(/[\\/]/);
-      parts.pop(); // remove filename
-      const parent = parts[parts.length - 1] ?? "";
-      if (/^(season\s*\d+|s\d{1,2})$/i.test(parent.trim())) {
-        parts.pop();
-      }
-      const existingShowDir = parts.join(sep);
-      if (existingShowDir) {
-        setSavePath((prev) => prev || existingShowDir);
-        return;
-      }
-    }
-    const desiredHint = mediaType === "tv" ? "tv" : "movie";
-    const matched = folders.find((f) => f.media_hint === desiredHint) ?? folders[0];
-    if (matched) {
-      if (mediaType === "tv" && title.trim()) {
-        const cleanTitle = title.replace(/[<>:"/\\|?*]+/g, "").trim();
-        const sep = matched.path.includes("\\") ? "\\" : "/";
-        const folderName = year ? `${cleanTitle} (${year})` : cleanTitle;
-        const base = matched.path.replace(/[\\/]+$/, "");
-        setSavePath((prev) => prev || `${base}${sep}${folderName}`);
-      } else {
-        setSavePath((prev) => prev || matched.path);
-      }
-    }
-  }, [folders, mediaType, files, title, year]);
 
   const { data: appSettings } = useQuery({
     queryKey: ["settings"],
@@ -928,47 +839,53 @@ export function MediaDetailView({
     [titleLists],
   );
 
-  const {
-    shouldFetchTorrents,
-    targetSeasonNum,
-    options,
-    loadingTorrents,
-    refetchTorrents,
-    torrentSeasons,
-    torrentEpisodes,
-    hasSeasonPacks,
-    seasonTorrentCounts,
-    episodeTorrentCounts,
-    providerCounts,
-    availableProviders,
-    qualityCounts,
-    qualitySelectOptions,
-    filteredOptions,
-    hasActiveTorrentFilters,
-    torrentError,
-    torrentErrorObj,
-  } = useDownloadOptions({
+  const downloadOptionsResetKey = `${effectiveMediaId ?? ""}|${discoverTarget?.tmdbId ?? ""}|${discoverTarget?.mediaType ?? ""}|${targetLogId ?? ""}`;
+  const downloadOptions = useDownloadOptionsSection({
     activeSectionTab,
     currentSeason,
-    downloadSortBy,
+    director,
+    downloadSectionRef,
     files,
+    folders,
+    genres,
     imdbId,
     isInLibrary,
+    isInWishlist,
+    itemId: item?.id ?? null,
     mediaType,
+    qbtTorrents,
     queryClient,
+    rating,
+    resetKey: downloadOptionsResetKey,
+    runtime,
     seasons,
-    selectedProvider,
-    selectedQuality,
-    showDownloadOptions,
-    submittedTorrentQuery,
+    showToast,
+    stream: {
+      handleCancelStreamFor,
+      handleStreamActiveTorrent,
+      handleStreamOption,
+      handleToggleActiveTorrent,
+      reopenLaunchedStream,
+      setStreamError,
+      startingStreamKey,
+      streamError,
+      streamLaunchedHash,
+      streamSession,
+      togglingTorrents,
+    },
     title,
     tmdbEpisodes,
     tmdbId,
     tmdbSeasons,
-    torrentEpisodeFilter,
-    torrentSeasonFilter,
     year,
   });
+  const {
+    loadingTorrents,
+    optionsCount,
+    shouldFetchTorrents,
+    submittedTorrentQuery,
+    torrentError,
+  } = downloadOptions.availability;
 
   // Title header badge: active download > on disk > Notifying >
   // Available (download options found) > Checking... > Not Available.
@@ -983,7 +900,7 @@ export function MediaDetailView({
     const baseSearchActive = submittedTorrentQuery.trim() === "";
     if (shouldFetchTorrents && title.trim().length > 0 && baseSearchActive) {
       if (loadingTorrents) return "checking";
-      if (options.length > 0) return "available";
+      if (optionsCount > 0) return "available";
       if (
         torrentError &&
         (offDiskAvailability === "available" ||
@@ -1003,7 +920,7 @@ export function MediaDetailView({
     title,
     submittedTorrentQuery,
     loadingTorrents,
-    options.length,
+    optionsCount,
     torrentError,
     offDiskAvailability,
   ]);
@@ -1382,131 +1299,13 @@ export function MediaDetailView({
   }
 
   function handleJumpToEpisodeDownload(seasonNum: number, episodeNum: number) {
-    setTorrentSeasonFilter(String(seasonNum));
-    setTorrentEpisodeFilter(String(episodeNum));
-    setSelectedOption(null);
-    setShowDownloadOptions(true);
+    downloadOptions.selectEpisodeDownload(seasonNum, episodeNum);
     userPickedTabRef.current = true;
     setActiveSectionTab("downloads");
     saveRememberedTitleTab(effectiveMediaId, "downloads");
     requestAnimationFrame(() => {
       downloadSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
-  }
-
-  async function handleBrowseFolder() {
-    const selected = await openDialog({ directory: true, multiple: false });
-    if (typeof selected === "string" && selected) {
-      setSavePath(selected);
-    }
-  }
-
-  async function handleAddTorrent(paused: boolean) {
-    if (!selectedOption) return;
-    const option = selectedOption;
-    const targetSavePath = savePath.trim() || undefined;
-    if (option.direct_url) {
-      setSelectedOption(null);
-      setAddError(null);
-      try {
-        const outPath = await withStreamTimeout(
-          api.downloadDirectMedia({
-            directUrl: option.direct_url,
-            headers: option.headers ?? null,
-            savePath: targetSavePath ?? null,
-            title: title || option.title,
-            year,
-            mediaType,
-            tmdbId,
-          }),
-        );
-        queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-        showToast(`Downloading to ${outPath}`);
-      } catch (e) {
-        setAddError(e instanceof Error ? e.message : String(e));
-      }
-      return;
-    }
-    const optimisticHash = (option.hash || `pending-${Date.now()}`).toLowerCase();
-
-    // Optimistic update: close modal, show Active Download card, and toast immediately
-    const previousTorrents = queryClient.getQueryData<TorrentItem[]>(["qbt-torrents"]);
-    const optimisticItem: TorrentItem = {
-      hash: optimisticHash,
-      name: option.title,
-      size: 0,
-      progress: 0,
-      dlspeed: 0,
-      upspeed: 0,
-      eta: 8640000,
-      state: paused ? "pausedDL" : "metaDL",
-      num_seeds: option.seeds,
-      num_leechs: option.peers,
-      save_path: targetSavePath ?? "",
-      content_path: "",
-      added_on: Math.floor(Date.now() / 1000),
-      category: mediaType === "tv" ? "tv" : "movies",
-      title,
-      year,
-      director,
-      genres,
-      media_type: mediaType,
-      tmdb_id: tmdbId,
-      poster_local_path: null,
-      rating,
-      runtime,
-      resolution: option.quality || null,
-      is_media: true,
-      media_item_id: item?.id ?? null,
-    };
-
-    queryClient.setQueryData<TorrentItem[]>(["qbt-torrents"], (old = []) => {
-      if (old.some((t) => t.hash.toLowerCase() === optimisticHash)) return old;
-      return [optimisticItem, ...old];
-    });
-    setSelectedOption(null);
-    setAddError(null);
-    showToast(
-      paused
-        ? `Added "${title}" (Paused) to Downloads`
-        : `Started downloading "${title}"`,
-    );
-
-    const onlyFilesParam =
-      optionPreview &&
-      selectedFileIndices &&
-      selectedFileIndices.length > 0 &&
-      selectedFileIndices.length < optionPreview.files.length
-        ? selectedFileIndices
-        : undefined;
-
-    try {
-      await api.qbtAddMagnet(option.magnet, targetSavePath, paused, {
-        category: mediaType === "tv" ? "tv" : "movies",
-        torrentUrl: option.torrent_url ?? undefined,
-        hash: option.hash ?? undefined,
-        title,
-        year: year ?? undefined,
-        resolution: option.quality ?? undefined,
-        tmdbId: tmdbId ?? undefined,
-        mediaType,
-        onlyFiles: onlyFilesParam,
-      });
-      if (mediaType === "movie" && isInWishlist && tmdbId) {
-        api.removeWantToDownload(tmdbId, "movie").catch(() => {});
-      }
-      queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-      queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
-      queryClient.invalidateQueries({ queryKey: ["title-availability"] });
-      queryClient.invalidateQueries({ queryKey: ["discover-media"] });
-    } catch (err) {
-      if (previousTorrents) {
-        queryClient.setQueryData(["qbt-torrents"], previousTorrents);
-      } else {
-        queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-      }
-      showToast(err instanceof Error ? err.message : String(err));
-    }
   }
 
   const seasonFiles: MediaFile[] =
@@ -1586,7 +1385,7 @@ export function MediaDetailView({
         setDeleteTorrentTarget={setDeleteTorrentTarget}
         setFixMatchOpen={setFixMatchOpen}
         setLogComposerOpen={setLogComposerOpen}
-        setShowDownloadOptions={setShowDownloadOptions}
+        setShowDownloadOptions={downloadOptions.setShowDownloadOptions}
         setShowSubtitlesPicker={setShowSubtitlesPicker}
         setSubtitleTarget={setSubtitleTarget}
         setTrackedLibraryId={setTrackedLibraryId}
@@ -1611,7 +1410,7 @@ export function MediaDetailView({
           value={resolvedSectionTab}
           onChange={(next) => {
             userPickedTabRef.current = true;
-            if (next === "downloads") setShowDownloadOptions(true);
+            if (next === "downloads") downloadOptions.setShowDownloadOptions(true);
             if (next === "subtitles") setShowSubtitlesPicker(true);
             setActiveSectionTab(next);
             saveRememberedTitleTab(effectiveMediaId, next);
@@ -1641,7 +1440,7 @@ export function MediaDetailView({
               id: "downloads" as const,
               label: "Download Options",
               Icon: Layers,
-              count: options.length > 0 ? options.length : undefined,
+              count: optionsCount > 0 ? optionsCount : undefined,
             },
             ...(hasSubtitlesTab
               ? [
@@ -1760,58 +1559,7 @@ export function MediaDetailView({
 
       {/* Unified Download Options Section */}
       {resolvedSectionTab === "downloads" && (
-        <DownloadOptionsTab
-          availableProviders={availableProviders}
-          customTorrentQuery={customTorrentQuery}
-          downloadSectionRef={downloadSectionRef}
-          downloadSortBy={downloadSortBy}
-          episodeTorrentCounts={episodeTorrentCounts}
-          filteredOptions={filteredOptions}
-          handleCancelStreamFor={handleCancelStreamFor}
-          handleStreamActiveTorrent={handleStreamActiveTorrent}
-          handleStreamOption={handleStreamOption}
-          handleToggleActiveTorrent={handleToggleActiveTorrent}
-          hasActiveTorrentFilters={hasActiveTorrentFilters}
-          hasSeasonPacks={hasSeasonPacks}
-          loadingTorrents={loadingTorrents}
-          mediaType={mediaType}
-          options={options}
-          providerCounts={providerCounts}
-          qbtTorrents={qbtTorrents}
-          qualityCounts={qualityCounts}
-          qualitySelectOptions={qualitySelectOptions}
-          refetchTorrents={refetchTorrents}
-          reopenLaunchedStream={reopenLaunchedStream}
-          seasonTorrentCounts={seasonTorrentCounts}
-          selectedOption={selectedOption}
-          selectedProvider={selectedProvider}
-          selectedQuality={selectedQuality}
-          setAddError={setAddError}
-          setCustomTorrentQuery={setCustomTorrentQuery}
-          setDownloadSortBy={setDownloadSortBy}
-          setSelectedOption={setSelectedOption}
-          setSelectedProvider={setSelectedProvider}
-          setSelectedQuality={setSelectedQuality}
-          setShowDownloadOptions={setShowDownloadOptions}
-          setStreamError={setStreamError}
-          setSubmittedTorrentQuery={setSubmittedTorrentQuery}
-          setTorrentEpisodeFilter={setTorrentEpisodeFilter}
-          setTorrentSeasonFilter={setTorrentSeasonFilter}
-          shouldFetchTorrents={shouldFetchTorrents}
-          startingStreamKey={startingStreamKey}
-          streamError={streamError}
-          streamLaunchedHash={streamLaunchedHash}
-          streamSession={streamSession}
-          targetSeasonNum={targetSeasonNum}
-          title={title}
-          togglingTorrents={togglingTorrents}
-          torrentEpisodeFilter={torrentEpisodeFilter}
-          torrentEpisodes={torrentEpisodes}
-          torrentError={torrentError}
-          torrentErrorObj={torrentErrorObj}
-          torrentSeasonFilter={torrentSeasonFilter}
-          torrentSeasons={torrentSeasons}
-        />
+        <DownloadOptionsTab {...downloadOptions.tab} />
       )}
 
       {resolvedSectionTab === "subtitles" && activeSubFilePath && (
@@ -1845,7 +1593,7 @@ export function MediaDetailView({
       )}
 
       <DetailDialogs
-        addError={addError}
+        {...downloadOptions.addDialog}
         changePosterOpen={changePosterOpen}
         clearStream={clearStream}
         deleteLibraryOpen={deleteLibraryOpen}
@@ -1855,27 +1603,17 @@ export function MediaDetailView({
         diskDeleteNames={diskDeleteNames}
         fixMatchOpen={fixMatchOpen}
         folders={folders}
-        handleAddTorrent={handleAddTorrent}
-        handleBrowseFolder={handleBrowseFolder}
         item={item}
         matchingTorrents={matchingTorrents}
         onBack={onBack}
-        optionPreview={optionPreview}
-        optionPreviewLoading={optionPreviewLoading}
         queryClient={queryClient}
         refresh={refresh}
-        savePath={savePath}
-        selectedFileIndices={selectedFileIndices}
-        selectedOption={selectedOption}
         setChangePosterOpen={setChangePosterOpen}
         setDeleteLibraryOpen={setDeleteLibraryOpen}
         setDeleteTorrentTarget={setDeleteTorrentTarget}
         setDeletingLibrary={setDeletingLibrary}
         setDeletingTorrent={setDeletingTorrent}
         setFixMatchOpen={setFixMatchOpen}
-        setSavePath={setSavePath}
-        setSelectedFileIndices={setSelectedFileIndices}
-        setSelectedOption={setSelectedOption}
         showToast={showToast}
         streamSession={streamSession}
         title={title}

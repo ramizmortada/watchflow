@@ -24,13 +24,12 @@ import type {
   UnifiedTorrentOption,
 } from "@/types";
 import {
-  DOWNLOAD_SORT_OPTIONS,
   findDirectDownload,
   getOptionDisplayName,
   providerBadge,
   providerLabel,
-  type DownloadSortOption,
 } from "./helpers";
+import { DOWNLOAD_SORT_OPTIONS, type DownloadSortOption } from "./downloadOptionsRules";
 
 export interface DownloadOptionsTabProps {
   availableProviders: string[];

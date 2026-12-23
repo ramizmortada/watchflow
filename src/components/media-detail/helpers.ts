@@ -2,14 +2,6 @@ import { CircleDashed, CloudRain, Compass, Flame, Sun } from "lucide-react";
 import { formatDuration } from "@/lib/utils";
 import type { Screenshot, TorrentItem, UnifiedTorrentOption } from "@/types";
 
-export type DownloadSortOption =
-  | "seeds_desc"
-  | "seeds_asc"
-  | "size_desc"
-  | "size_asc"
-  | "quality_desc"
-  | "quality_asc";
-
 export type TitleSectionTab =
   | "episodes"
   | "active"
@@ -104,83 +96,6 @@ export function saveRememberedTitleTab(mediaId: number | null, tab: TitleSection
   } catch {
     // ignore storage failures (private mode, quota)
   }
-}
-
-export const DOWNLOAD_SORT_OPTIONS: { value: DownloadSortOption; label: string }[] = [
-  { value: "seeds_desc", label: "Most Seeds" },
-  { value: "seeds_asc", label: "Fewest Seeds" },
-  { value: "size_desc", label: "Largest Size" },
-  { value: "size_asc", label: "Smallest Size" },
-  { value: "quality_desc", label: "Highest Quality" },
-  { value: "quality_asc", label: "Lowest Quality" },
-];
-
-export interface SavedDownloadOptionPrefs {
-  provider: string;
-  quality: string;
-  sortBy: DownloadSortOption;
-}
-
-export const DEFAULT_DOWNLOAD_OPTION_PREFS: SavedDownloadOptionPrefs = {
-  provider: "all",
-  quality: "all",
-  sortBy: "seeds_desc",
-};
-
-export function loadDownloadOptionPrefs(): SavedDownloadOptionPrefs {
-  try {
-    const raw = localStorage.getItem(DOWNLOAD_OPTIONS_PREFS_KEY);
-    if (!raw) return DEFAULT_DOWNLOAD_OPTION_PREFS;
-    const parsed = JSON.parse(raw) as Partial<SavedDownloadOptionPrefs>;
-    const validSort = DOWNLOAD_SORT_OPTIONS.some((o) => o.value === parsed.sortBy);
-    return {
-      provider:
-        typeof parsed.provider === "string" && parsed.provider
-          ? parsed.provider
-          : "all",
-      quality:
-        typeof parsed.quality === "string" && parsed.quality
-          ? parsed.quality
-          : "all",
-      sortBy: validSort
-        ? (parsed.sortBy as DownloadSortOption)
-        : "seeds_desc",
-    };
-  } catch {
-    return DEFAULT_DOWNLOAD_OPTION_PREFS;
-  }
-}
-
-/** Parses formatter output like "345.2 MB" / "2.00 GB" / "512 KB" into bytes. */
-export function parseSizeToBytes(size: string | null | undefined): number {
-  if (!size) return 0;
-  const match = size
-    .trim()
-    .match(/^([\d.,]+)\s*(B|KB|MB|GB|TB|PB)?$/i);
-  if (!match) return 0;
-  const value = Number(match[1].replace(",", "."));
-  if (!Number.isFinite(value)) return 0;
-  const unit = (match[2] ?? "B").toUpperCase();
-  const factors: Record<string, number> = {
-    B: 1,
-    KB: 1024,
-    MB: 1024 ** 2,
-    GB: 1024 ** 3,
-    TB: 1024 ** 4,
-    PB: 1024 ** 5,
-  };
-  return value * (factors[unit] ?? 1);
-}
-
-/** Higher is better; unknown qualities rank lowest. */
-export function qualityRank(quality: string | null | undefined): number {
-  const normalized = (quality ?? "").trim().toLowerCase();
-  if (!normalized) return 0;
-  if (normalized.includes("2160") || normalized.includes("4k")) return 2160;
-  const match = normalized.match(/(\d{3,4})p/);
-  if (match) return Number(match[1]);
-  if (normalized.includes("cam") || normalized.includes("ts")) return 1;
-  return 0;
 }
 
 export function extractMagnetName(magnet: string): string | null {
