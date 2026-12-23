@@ -17,6 +17,7 @@
     "check:downloads": "node --experimental-strip-types scripts/check-downloads-selector.mjs",
     "check:listprefs": "node --experimental-strip-types scripts/check-list-prefs.mjs",
     "check:columns": "node --experimental-strip-types scripts/check-table-columns.mjs",
+    "check:settings": "node --experimental-strip-types scripts/check-settings-draft.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

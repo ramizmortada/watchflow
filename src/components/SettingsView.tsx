@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
@@ -44,11 +44,9 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { SubtitleStyleControls } from "@/components/SubtitleStyleControls";
 import { PlayerShortcutsSettings } from "@/components/PlayerShortcutsSettings";
 import { PlayerMouseSettings } from "@/components/PlayerMouseSettings";
-import { resolveMouseKeymap } from "@/lib/player/mouse";
-import {
-  SUBTITLE_STYLE_DEFAULTS,
-  type SubtitleStyle,
-} from "@/lib/subtitles/style";
+import { useSettingsDraft } from "@/components/settings/useSettingsDraft";
+import { useLaunchAtStartup } from "@/components/settings/useLaunchAtStartup";
+import { LibraryPlaybackSection } from "@/components/settings/LibraryPlaybackSection";
 import type { ProfileInfo, ScanResult } from "@/types";
 
 interface SettingsViewProps {
@@ -147,65 +145,65 @@ export function SettingsView({
     queryFn: api.detectVideoPlayers,
   });
 
-  const { data: launchAtStartup = false } = useQuery({
-    queryKey: ["launch-at-startup"],
-    queryFn: api.getLaunchAtStartup,
-  });
-  const [togglingStartup, setTogglingStartup] = useState(false);
-
-  const [tmdbKey, setTmdbKey] = useState("");
-  const [useCustomTmdbKey, setUseCustomTmdbKey] = useState(false);
-  const [playerPath, setPlayerPath] = useState("");
-  const [playerMode, setPlayerMode] = useState<"builtin" | "external">("external");
-  const [autoApplyFolderPosters, setAutoApplyFolderPosters] = useState(false);
-  const [geminiKey, setGeminiKey] = useState("");
-  const [defaultDownloadDir, setDefaultDownloadDir] = useState("");
-  const [dlSpeedLimitKbps, setDlSpeedLimitKbps] = useState<number>(0);
-  const [ulSpeedLimitKbps, setUlSpeedLimitKbps] = useState<number>(0);
-  const [speedProfile, setSpeedProfile] = useState<"low" | "medium" | "high">("high");
-  const [speedLowDlKbps, setSpeedLowDlKbps] = useState<number>(256);
-  const [speedLowUlKbps, setSpeedLowUlKbps] = useState<number>(256);
-  const [speedMediumDlKbps, setSpeedMediumDlKbps] = useState<number>(2048);
-  const [speedMediumUlKbps, setSpeedMediumUlKbps] = useState<number>(2048);
-  const [speedHighDlKbps, setSpeedHighDlKbps] = useState<number>(0);
-  const [speedHighUlKbps, setSpeedHighUlKbps] = useState<number>(0);
-  const [closeToTray, setCloseToTray] = useState<boolean>(true);
-  const [torznabUrl, setTorznabUrl] = useState("");
-  const [torznabApiKey, setTorznabApiKey] = useState("");
-  const [torznabTesting, setTorznabTesting] = useState(false);
-  const [torznabTestStatus, setTorznabTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [stremioAddons, setStremioAddons] = useState<import("../types").StremioAddonConfig[]>([]);
-  const [newStremioUrl, setNewStremioUrl] = useState("");
-  const [stremioAdding, setStremioAdding] = useState(false);
-  const [stremioStatus, setStremioStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [subtitleLanguage, setSubtitleLanguage] = useState("Arabic,English");
-  const [autoDownloadSubtitles, setAutoDownloadSubtitles] = useState(false);
-  const [subtitleDownloadMode, setSubtitleDownloadMode] = useState<"both" | "fallback">("both");
-  const [subdlApiKey, setSubdlApiKey] = useState("");
-  // Subtitle style (C5) — global, applied live to the built-in player.
-  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(SUBTITLE_STYLE_DEFAULTS);
-  const [notificationQuality, setNotificationQuality] = useState<
-    "any" | "720p+" | "1080p+" | "1080p" | "2160p" | "720p"
-  >("any");
-  const [showMoodFilter, setShowMoodFilter] = useState(false);
-  const [autoNotifyUpNext, setAutoNotifyUpNext] = useState(false);
   const [activeSection, setActiveSection] = useState<string>("settings-folders");
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const lastSavedJsonRef = useRef<string | null>(null);
-  const lastNotificationQualityRef = useRef<string | null>(null);
-  // Built-in player keyboard shortcut overrides (D1/D2): action id → binding.
-  // Edited by the remap card below, saved with the rest of Settings.
-  const [playerShortcuts, setPlayerShortcuts] = useState<Record<string, string>>({});
-  const [playerMouseButtons, setPlayerMouseButtons] = useState<Record<string, string>>(() => ({
-    ...resolveMouseKeymap(),
-  }));
+  const [torznabTesting, setTorznabTesting] = useState(false);
+  const [torznabTestStatus, setTorznabTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [newStremioUrl, setNewStremioUrl] = useState("");
+  const [stremioAdding, setStremioAdding] = useState(false);
+  const [stremioStatus, setStremioStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [appVersion, setAppVersion] = useState<string>("0.1.0");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
+
+  const { draft, payload, update, updateStyle, resetSubtitleStyle } = useSettingsDraft({
+    settings,
+    api,
+    afterSave: async (_savedPayload, { notificationQualityChanged }) => {
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      await queryClient.invalidateQueries({ queryKey: ["torrent-search-detail"] });
+      await queryClient.invalidateQueries({ queryKey: ["torrent-search-episode"] });
+      if (notificationQualityChanged) {
+        const updated = await api.refreshWishlistAvailability(true);
+        queryClient.setQueryData(["want-to-download"], updated);
+      }
+    },
+    onSaved: () => {
+      setMessage("Changes saved");
+      setTimeout(() => {
+        setMessage((prev) => (prev === "Changes saved" ? null : prev));
+      }, 2000);
+    },
+    onError: (error) => setMessage(String(error)),
+  });
+  const launchAtStartup = useLaunchAtStartup((error) => setMessage(String(error)));
+  const {
+    tmdbKey,
+    useCustomTmdbKey,
+    geminiKey,
+    defaultDownloadDir,
+    speedProfile,
+    speedLowDlKbps,
+    speedLowUlKbps,
+    speedMediumDlKbps,
+    speedMediumUlKbps,
+    closeToTray,
+    torznabUrl,
+    torznabApiKey,
+    stremioAddons,
+    subtitleLanguage,
+    autoDownloadSubtitles,
+    subtitleDownloadMode,
+    subdlApiKey,
+    subtitleStyle,
+    notificationQuality,
+    playerShortcuts,
+    playerMouseButtons,
+  } = draft;
 
   useEffect(() => {
     getVersion()
@@ -227,241 +225,6 @@ export function SettingsView({
       onFocusedSection?.();
     });
   }, [focusSection, onFocusedSection]);
-
-  useEffect(() => {
-    if (settings) {
-      setTmdbKey(settings.tmdb_api_key);
-      setUseCustomTmdbKey(Boolean(settings.use_custom_tmdb_key));
-      setPlayerPath(settings.player_path);
-      setPlayerMode(settings.player_mode === "builtin" ? "builtin" : "external");
-      setAutoApplyFolderPosters(settings.auto_apply_folder_posters);
-      setGeminiKey(settings.gemini_api_key);
-      setDefaultDownloadDir(settings.default_download_dir || "");
-      setDlSpeedLimitKbps(settings.dl_speed_limit_kbps ?? 0);
-      setUlSpeedLimitKbps(settings.ul_speed_limit_kbps ?? 0);
-      setSpeedProfile(
-        settings.speed_profile === "low" || settings.speed_profile === "medium"
-          ? settings.speed_profile
-          : "high",
-      );
-      setSpeedLowDlKbps(settings.speed_low_dl_kbps ?? 256);
-      setSpeedLowUlKbps(settings.speed_low_ul_kbps ?? 256);
-      setSpeedMediumDlKbps(settings.speed_medium_dl_kbps ?? 2048);
-      setSpeedMediumUlKbps(settings.speed_medium_ul_kbps ?? 2048);
-      setSpeedHighDlKbps(settings.speed_high_dl_kbps ?? 0);
-      setSpeedHighUlKbps(settings.speed_high_ul_kbps ?? 0);
-      setCloseToTray(settings.close_to_tray ?? true);
-      setTorznabUrl(settings.torznab_url || "");
-      setTorznabApiKey(settings.torznab_api_key || "");
-      setStremioAddons(settings.stremio_addons || []);
-      setPlayerShortcuts(settings.player_shortcuts ?? {});
-      setPlayerMouseButtons({ ...resolveMouseKeymap(settings.player_mouse_buttons) });
-      setSubtitleLanguage(settings.subtitle_language || "Arabic,English");
-      setAutoDownloadSubtitles(Boolean(settings.auto_download_subtitles));
-      setSubtitleDownloadMode(settings.subtitle_download_mode === "fallback" ? "fallback" : "both");
-      setSubdlApiKey(settings.subdl_api_key || "");
-      const nextStyle: SubtitleStyle = {
-        font: (settings.subtitle_font ?? "").trim(),
-        fontSize: Math.round(Math.max(12, Math.min(120, settings.subtitle_font_size ?? 38))),
-        color: (settings.subtitle_color || "#ffffff").toLowerCase(),
-        outlineSize: Math.max(0, Math.min(12, settings.subtitle_outline_size ?? 1.65)),
-        outlineColor: (settings.subtitle_outline_color || "#000000").toLowerCase(),
-        backgroundColor: (settings.subtitle_background_color || "#000000").toLowerCase(),
-        backgroundOpacity: Math.round(
-          Math.max(0, Math.min(100, settings.subtitle_background_opacity ?? 69)),
-        ),
-        position: Math.round(Math.max(0, Math.min(100, settings.subtitle_position ?? 100))),
-        bold: Boolean(settings.subtitle_bold),
-        italic: Boolean(settings.subtitle_italic),
-        assOverride:
-          settings.subtitle_ass_override === "no" ||
-          settings.subtitle_ass_override === "scale" ||
-          settings.subtitle_ass_override === "strip"
-            ? settings.subtitle_ass_override
-            : "force",
-      };
-      setSubtitleStyle(nextStyle);
-      const nq =
-        settings.notification_quality === "720p+" ||
-        settings.notification_quality === "1080p+" ||
-        settings.notification_quality === "1080p" ||
-        settings.notification_quality === "2160p" ||
-        settings.notification_quality === "720p"
-          ? settings.notification_quality
-          : "any";
-      setNotificationQuality(nq);
-      setShowMoodFilter(Boolean(settings.show_mood_filter));
-      setAutoNotifyUpNext(Boolean(settings.auto_notify_up_next));
-      lastNotificationQualityRef.current = nq;
-      lastSavedJsonRef.current = JSON.stringify({
-        tmdb_api_key: settings.tmdb_api_key,
-        use_custom_tmdb_key: Boolean(settings.use_custom_tmdb_key),
-        player_path: settings.player_path,
-        player_mode: settings.player_mode === "builtin" ? "builtin" : "external",
-        auto_apply_folder_posters: settings.auto_apply_folder_posters,
-        gemini_api_key: settings.gemini_api_key,
-        gemini_model: "gemini-3.5-flash-lite",
-        torrent_engine: "builtin",
-        default_download_dir: settings.default_download_dir || "",
-        dl_speed_limit_kbps: settings.dl_speed_limit_kbps ?? 0,
-        ul_speed_limit_kbps: settings.ul_speed_limit_kbps ?? 0,
-        speed_profile:
-          settings.speed_profile === "low" || settings.speed_profile === "medium"
-            ? settings.speed_profile
-            : "high",
-        speed_low_dl_kbps: settings.speed_low_dl_kbps ?? 256,
-        speed_low_ul_kbps: settings.speed_low_ul_kbps ?? 256,
-        speed_medium_dl_kbps: settings.speed_medium_dl_kbps ?? 2048,
-        speed_medium_ul_kbps: settings.speed_medium_ul_kbps ?? 2048,
-        speed_high_dl_kbps: settings.speed_high_dl_kbps ?? 0,
-        speed_high_ul_kbps: settings.speed_high_ul_kbps ?? 0,
-        close_to_tray: settings.close_to_tray ?? true,
-        torznab_url: settings.torznab_url || "",
-        torznab_api_key: settings.torznab_api_key || "",
-        qbt_url: "",
-        qbt_username: "",
-        qbt_password: "",
-        subtitle_language: settings.subtitle_language || "Arabic,English",
-        auto_download_subtitles: Boolean(settings.auto_download_subtitles),
-        subtitle_download_mode:
-          settings.subtitle_download_mode === "fallback" ? "fallback" : "both",
-        subtitle_font: nextStyle.font,
-        subtitle_font_size: nextStyle.fontSize,
-        subtitle_color: nextStyle.color,
-        subtitle_outline_size: nextStyle.outlineSize,
-        subtitle_outline_color: nextStyle.outlineColor,
-        subtitle_background_color: nextStyle.backgroundColor,
-        subtitle_background_opacity: nextStyle.backgroundOpacity,
-        subtitle_position: nextStyle.position,
-        subtitle_bold: nextStyle.bold,
-        subtitle_italic: nextStyle.italic,
-        subtitle_ass_override: nextStyle.assOverride,
-        subdl_api_key: settings.subdl_api_key || "",
-        notification_quality: nq,
-        show_mood_filter: Boolean(settings.show_mood_filter),
-        auto_notify_up_next: Boolean(settings.auto_notify_up_next),
-        stremio_addons: settings.stremio_addons || [],
-        player_shortcuts: settings.player_shortcuts ?? {},
-        player_mouse_buttons: resolveMouseKeymap(settings.player_mouse_buttons),
-      });
-    }
-  }, [settings]);
-
-  const currentSettingsPayload = useMemo(
-    () => ({
-      tmdb_api_key: tmdbKey,
-      use_custom_tmdb_key: useCustomTmdbKey,
-      player_path: playerPath,
-      player_mode: playerMode,
-      auto_apply_folder_posters: autoApplyFolderPosters,
-      gemini_api_key: geminiKey,
-      gemini_model: "gemini-3.5-flash-lite",
-      torrent_engine: "builtin" as const,
-      default_download_dir: defaultDownloadDir,
-      dl_speed_limit_kbps: dlSpeedLimitKbps,
-      ul_speed_limit_kbps: ulSpeedLimitKbps,
-      speed_profile: speedProfile,
-      speed_low_dl_kbps: speedLowDlKbps,
-      speed_low_ul_kbps: speedLowUlKbps,
-      speed_medium_dl_kbps: speedMediumDlKbps,
-      speed_medium_ul_kbps: speedMediumUlKbps,
-      speed_high_dl_kbps: speedHighDlKbps,
-      speed_high_ul_kbps: speedHighUlKbps,
-      close_to_tray: closeToTray,
-      torznab_url: torznabUrl,
-      torznab_api_key: torznabApiKey,
-      qbt_url: "",
-      qbt_username: "",
-      qbt_password: "",
-      subtitle_language: subtitleLanguage,
-      auto_download_subtitles: autoDownloadSubtitles,
-      subtitle_download_mode: subtitleDownloadMode,
-      subtitle_font: subtitleStyle.font,
-      subtitle_font_size: subtitleStyle.fontSize,
-      subtitle_color: subtitleStyle.color,
-      subtitle_outline_size: subtitleStyle.outlineSize,
-      subtitle_outline_color: subtitleStyle.outlineColor,
-      subtitle_background_color: subtitleStyle.backgroundColor,
-      subtitle_background_opacity: subtitleStyle.backgroundOpacity,
-      subtitle_position: subtitleStyle.position,
-      subtitle_bold: subtitleStyle.bold,
-      subtitle_italic: subtitleStyle.italic,
-      subtitle_ass_override: subtitleStyle.assOverride,
-      subdl_api_key: subdlApiKey,
-      notification_quality: notificationQuality,
-      show_mood_filter: showMoodFilter,
-      auto_notify_up_next: autoNotifyUpNext,
-      stremio_addons: stremioAddons,
-      player_shortcuts: playerShortcuts,
-      player_mouse_buttons: playerMouseButtons,
-    }),
-    [
-      tmdbKey,
-      useCustomTmdbKey,
-      playerPath,
-      playerMode,
-      autoApplyFolderPosters,
-      geminiKey,
-      defaultDownloadDir,
-      dlSpeedLimitKbps,
-      ulSpeedLimitKbps,
-      speedProfile,
-      speedLowDlKbps,
-      speedLowUlKbps,
-      speedMediumDlKbps,
-      speedMediumUlKbps,
-      speedHighDlKbps,
-      speedHighUlKbps,
-      closeToTray,
-      torznabUrl,
-      torznabApiKey,
-      subtitleLanguage,
-      autoDownloadSubtitles,
-      subtitleDownloadMode,
-      subtitleStyle,
-      subdlApiKey,
-      notificationQuality,
-      showMoodFilter,
-      autoNotifyUpNext,
-      stremioAddons,
-      playerShortcuts,
-      playerMouseButtons,
-    ],
-  );
-
-  useEffect(() => {
-    if (lastSavedJsonRef.current === null) return;
-    const serialized = JSON.stringify(currentSettingsPayload);
-    if (serialized === lastSavedJsonRef.current) return;
-
-    const timer = setTimeout(async () => {
-      try {
-        await api.saveSettings(currentSettingsPayload);
-        lastSavedJsonRef.current = serialized;
-        await queryClient.invalidateQueries({ queryKey: ["settings"] });
-        await queryClient.invalidateQueries({ queryKey: ["torrent-search-detail"] });
-        await queryClient.invalidateQueries({ queryKey: ["torrent-search-episode"] });
-        if (
-          lastNotificationQualityRef.current !== null &&
-          lastNotificationQualityRef.current !== currentSettingsPayload.notification_quality
-        ) {
-          lastNotificationQualityRef.current = currentSettingsPayload.notification_quality;
-          const updated = await api.refreshWishlistAvailability(true);
-          queryClient.setQueryData(["want-to-download"], updated);
-        } else {
-          lastNotificationQualityRef.current = currentSettingsPayload.notification_quality;
-        }
-        setMessage("Changes saved");
-        setTimeout(() => {
-          setMessage((prev) => (prev === "Changes saved" ? null : prev));
-        }, 2000);
-      } catch {
-        // ignore transient save errors
-      }
-    }, 450);
-
-    return () => clearTimeout(timer);
-  }, [currentSettingsPayload, queryClient]);
 
   const movieFolders = folders.filter((f) => f.media_hint === "movie");
   const tvFolders = folders.filter((f) => f.media_hint === "tv");
@@ -490,8 +253,7 @@ export function SettingsView({
       filters: [{ name: "Executable", extensions: ["exe"] }],
     });
     if (typeof selected === "string" && selected.trim()) {
-      setPlayerPath(selected);
-      setPlayerMode("external");
+      update({ playerPath: selected, playerMode: "external" });
     }
   }
 
@@ -979,254 +741,23 @@ export function SettingsView({
       </div>
       </div>
 
-      {/* Library & Playback */}
-      <div id="settings-playback" className="scroll-mt-6 space-y-6">
-          <div className="space-y-1">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Library &amp; Playback</h2>
-            <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Folder icons and default video player.
-            </p>
-          </div>
-
-        <div className="space-y-2">
-          <label className="flex items-center gap-2 text-sm font-medium">
-            <PlaySquare className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
-            Video Player
-          </label>
-          <div className="flex flex-wrap gap-1.5">
-            <Button
-              type="button"
-              size="sm"
-              variant={playerMode === "builtin" ? "default" : "outline"}
-              onClick={() => setPlayerMode("builtin")}
-            >
-              Built-in
-              <span
-                className={
-                  playerMode === "builtin"
-                    ? "ml-0.5 rounded bg-[hsl(var(--primary))]/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-                    : "ml-0.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[hsl(var(--muted-foreground))]"
-                }
-              >
-                Beta
-              </span>
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={playerMode === "external" && playerPath === "" ? "default" : "outline"}
-              onClick={() => {
-                setPlayerPath("");
-                setPlayerMode("external");
-              }}
-            >
-              System Default
-            </Button>
-            {detectedPlayers.map((p) => (
-              <Button
-                key={p.path}
-                type="button"
-                size="sm"
-                variant={
-                  playerMode === "external" && playerPath === p.path ? "default" : "outline"
-                }
-                onClick={() => {
-                  setPlayerPath(p.path);
-                  setPlayerMode("external");
-                }}
-              >
-                {p.name}
-              </Button>
-            ))}
-          </div>
-          <div className="flex gap-2">
-            <Input
-              value={playerPath}
-              onChange={(e) => {
-                setPlayerPath(e.target.value);
-                setPlayerMode("external");
-              }}
-              placeholder="Leave empty for Windows default player, or browse for an .exe..."
-              className={playerMode === "builtin" ? "opacity-60" : undefined}
-            />
-            <Button type="button" variant="outline" onClick={handlePickPlayer}>
-              Browse...
-            </Button>
-          </div>
-          <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            {playerMode === "builtin"
-              ? "Videos and streams open in Watchflow's own player window. The external player above is only used as a fallback."
-              : "Leave empty to open videos with your system default player, or pick an installed player above."}
-          </p>
-        </div>
-
-        <div
-          role="switch"
-          aria-checked={autoApplyFolderPosters}
-          tabIndex={0}
-          onClick={() => setAutoApplyFolderPosters((v) => !v)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setAutoApplyFolderPosters((v) => !v);
-            }
-          }}
-          className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 cursor-pointer"
-        >
-          <div className="space-y-0.5">
-            <div className="text-sm font-medium">
-              Automatically apply TMDB posters to Windows folders
-            </div>
-            <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              During scanning, matching, or changing a poster, saves an HD poster.jpg and renders up to 1024px folder thumbnails in Windows Explorer (falling back to a 256×256 poster.ico if needed).
-            </p>
-          </div>
-          <span
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-              autoApplyFolderPosters
-                ? "bg-[hsl(var(--primary))]"
-                : "bg-zinc-700"
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                autoApplyFolderPosters ? "translate-x-4" : "translate-x-0.5"
-              }`}
-            />
-          </span>
-        </div>
-
-        <div
-          role="switch"
-          aria-checked={showMoodFilter}
-          tabIndex={0}
-          onClick={() => setShowMoodFilter((v) => !v)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setShowMoodFilter((v) => !v);
-            }
-          }}
-          className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 cursor-pointer"
-        >
-          <div className="space-y-0.5">
-            <div className="text-sm font-medium">
-              Show Mood Filter
-            </div>
-            <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Optional legacy 4-mood filter (Light, Heavy, Intense, Curious). Off by default in favor of 5-tier ratings and Custom Lists.
-            </p>
-          </div>
-          <span
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-              showMoodFilter
-                ? "bg-[hsl(var(--primary))]"
-                : "bg-zinc-700"
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                showMoodFilter ? "translate-x-4" : "translate-x-0.5"
-              }`}
-            />
-          </span>
-        </div>
-
-        <div
-          role="switch"
-          aria-checked={autoNotifyUpNext}
-          tabIndex={0}
-          onClick={() => setAutoNotifyUpNext((v) => !v)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setAutoNotifyUpNext((v) => !v);
-            }
-          }}
-          className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 cursor-pointer"
-        >
-          <div className="space-y-0.5">
-            <div className="text-sm font-medium">
-              Auto-notify when priority is Up Next
-            </div>
-            <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Automatically add titles marked as Up Next priority to Notifying release alerts.
-            </p>
-          </div>
-          <span
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-              autoNotifyUpNext
-                ? "bg-[hsl(var(--primary))]"
-                : "bg-zinc-700"
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                autoNotifyUpNext ? "translate-x-4" : "translate-x-0.5"
-              }`}
-            />
-          </span>
-        </div>
-
-        <div
-          role="switch"
-          aria-checked={launchAtStartup}
-          tabIndex={0}
-          onClick={async () => {
-            if (togglingStartup) return;
-            const next = !launchAtStartup;
-            setTogglingStartup(true);
-            try {
-              await api.setLaunchAtStartup(next);
-              await queryClient.invalidateQueries({
-                queryKey: ["launch-at-startup"],
-              });
-            } catch (err) {
-              setMessage(String(err));
-            } finally {
-              setTogglingStartup(false);
-            }
-          }}
-          onKeyDown={async (e) => {
-            if ((e.key === "Enter" || e.key === " ") && !togglingStartup) {
-              e.preventDefault();
-              const next = !launchAtStartup;
-              setTogglingStartup(true);
-              try {
-                await api.setLaunchAtStartup(next);
-                await queryClient.invalidateQueries({
-                  queryKey: ["launch-at-startup"],
-                });
-              } catch (err) {
-                setMessage(String(err));
-              } finally {
-                setTogglingStartup(false);
-              }
-            }
-          }}
-          className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 cursor-pointer"
-        >
-          <div className="space-y-0.5">
-            <div className="text-sm font-medium">
-              Open Watchflow at Windows startup
-            </div>
-            <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Automatically start Watchflow when you sign in to Windows so background release checks can send desktop notifications.
-            </p>
-          </div>
-          <span
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-              launchAtStartup ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
-            } ${togglingStartup ? "opacity-50" : ""}`}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                launchAtStartup ? "translate-x-4" : "translate-x-0.5"
-              }`}
-            />
-          </span>
-        </div>
-        </div>
+      <LibraryPlaybackSection
+        playback={{
+          playerMode: draft.playerMode,
+          playerPath: draft.playerPath,
+          autoApplyFolderPosters: draft.autoApplyFolderPosters,
+          showMoodFilter: draft.showMoodFilter,
+          autoNotifyUpNext: draft.autoNotifyUpNext,
+        }}
+        update={update}
+        detectedPlayers={detectedPlayers}
+        onPickPlayer={handlePickPlayer}
+        launchAtStartup={{
+          enabled: launchAtStartup.enabled,
+          toggling: launchAtStartup.toggling,
+          onToggle: launchAtStartup.toggle,
+        }}
+      />
 
         {/* Subtitles (SubDL) */}
         <div id="settings-subtitles" className="scroll-mt-6 space-y-5">
@@ -1267,7 +798,7 @@ export function SettingsView({
               if (nextSecondary && nextSecondary !== nextPrimary) {
                 list.push(nextSecondary);
               }
-              setSubtitleLanguage(list.join(","));
+              update({ subtitleLanguage: list.join(",") });
             };
             return (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1310,7 +841,7 @@ export function SettingsView({
                     size="sm"
                     value={subtitleDownloadMode}
                     onChange={(e) =>
-                      setSubtitleDownloadMode(e.target.value as "both" | "fallback")
+                      update({ subtitleDownloadMode: e.target.value as "both" | "fallback" })
                     }
                     className="w-full"
                   >
@@ -1336,7 +867,7 @@ export function SettingsView({
             <Input
               type="password"
               value={subdlApiKey}
-              onChange={(e) => setSubdlApiKey(e.target.value)}
+              onChange={(e) => update({ subdlApiKey: e.target.value })}
               placeholder="Paste your SubDL API key..."
             />
           </div>
@@ -1345,11 +876,11 @@ export function SettingsView({
             role="switch"
             aria-checked={autoDownloadSubtitles}
             tabIndex={0}
-            onClick={() => setAutoDownloadSubtitles((v) => !v)}
+            onClick={() => update((current) => ({ autoDownloadSubtitles: !current.autoDownloadSubtitles }))}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
-                setAutoDownloadSubtitles((v) => !v);
+                update((current) => ({ autoDownloadSubtitles: !current.autoDownloadSubtitles }));
               }
             }}
             className="flex items-center justify-between gap-4 border-t border-[hsl(var(--border))] pt-3 cursor-pointer"
@@ -1389,8 +920,8 @@ export function SettingsView({
           </div>
           <SubtitleStyleControls
             value={subtitleStyle}
-            onChange={(patch) => setSubtitleStyle((prev) => ({ ...prev, ...patch }))}
-            onReset={() => setSubtitleStyle(SUBTITLE_STYLE_DEFAULTS)}
+            onChange={updateStyle}
+            onReset={resetSubtitleStyle}
             languageSetting={subtitleLanguage}
           />
         </div>
@@ -1400,11 +931,11 @@ export function SettingsView({
         <div id="settings-controls" className="scroll-mt-6 space-y-10">
           <PlayerShortcutsSettings
             overrides={playerShortcuts}
-            onChange={setPlayerShortcuts}
+            onChange={(next) => update({ playerShortcuts: next })}
           />
           <PlayerMouseSettings
             overrides={playerMouseButtons}
-            onChange={setPlayerMouseButtons}
+            onChange={(next) => update({ playerMouseButtons: next })}
           />
         </div>
 
@@ -1443,7 +974,7 @@ export function SettingsView({
                   role="switch"
                   aria-checked={useCustomTmdbKey}
                   aria-label="Enable TMDB enrichment with custom API key"
-                  onClick={() => setUseCustomTmdbKey((v) => !v)}
+                  onClick={() => update((current) => ({ useCustomTmdbKey: !current.useCustomTmdbKey }))}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
                     useCustomTmdbKey ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
                   }`}
@@ -1460,7 +991,7 @@ export function SettingsView({
               type="password"
               value={tmdbKey}
               disabled={!useCustomTmdbKey}
-              onChange={(e) => setTmdbKey(e.target.value)}
+              onChange={(e) => update({ tmdbKey: e.target.value })}
               placeholder="Paste your TMDB v3 API key..."
               className={!useCustomTmdbKey ? "opacity-50" : undefined}
             />
@@ -1493,7 +1024,7 @@ export function SettingsView({
             <Input
               type="password"
               value={geminiKey}
-              onChange={(e) => setGeminiKey(e.target.value)}
+              onChange={(e) => update({ geminiKey: e.target.value })}
               placeholder="Paste your Gemini API key..."
             />
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
@@ -1525,7 +1056,7 @@ export function SettingsView({
               <div className="flex gap-2">
                 <Input
                   value={defaultDownloadDir}
-                  onChange={(e) => setDefaultDownloadDir(e.target.value)}
+                  onChange={(e) => update({ defaultDownloadDir: e.target.value })}
                   placeholder="Default: Downloads\Watchflow"
                 />
                 <Button
@@ -1538,7 +1069,7 @@ export function SettingsView({
                       multiple: false,
                     });
                     if (typeof selected === "string" && selected.trim()) {
-                      setDefaultDownloadDir(selected);
+                      update({ defaultDownloadDir: selected });
                     }
                   }}
                 >
@@ -1561,7 +1092,7 @@ export function SettingsView({
                     <button
                       key={p}
                       type="button"
-                      onClick={() => setSpeedProfile(p)}
+                      onClick={() => update({ speedProfile: p })}
                       className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium capitalize transition-colors cursor-pointer ${
                         speedProfile === p
                           ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
@@ -1581,15 +1112,15 @@ export function SettingsView({
                 <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">High</div>
 
                 <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Download speed</div>
-                <SpeedLimitSelect value={speedLowDlKbps} onChange={setSpeedLowDlKbps} />
-                <SpeedLimitSelect value={speedMediumDlKbps} onChange={setSpeedMediumDlKbps} />
+                <SpeedLimitSelect value={speedLowDlKbps} onChange={(value) => update({ speedLowDlKbps: value })} />
+                <SpeedLimitSelect value={speedMediumDlKbps} onChange={(value) => update({ speedMediumDlKbps: value })} />
                 <Select size="sm" value="0" disabled>
                   <option value="0">Unlimited</option>
                 </Select>
 
                 <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Upload speed</div>
-                <SpeedLimitSelect value={speedLowUlKbps} onChange={setSpeedLowUlKbps} />
-                <SpeedLimitSelect value={speedMediumUlKbps} onChange={setSpeedMediumUlKbps} />
+                <SpeedLimitSelect value={speedLowUlKbps} onChange={(value) => update({ speedLowUlKbps: value })} />
+                <SpeedLimitSelect value={speedMediumUlKbps} onChange={(value) => update({ speedMediumUlKbps: value })} />
                 <Select size="sm" value="0" disabled>
                   <option value="0">Unlimited</option>
                 </Select>
@@ -1599,11 +1130,11 @@ export function SettingsView({
               role="switch"
               aria-checked={closeToTray}
               tabIndex={0}
-              onClick={() => setCloseToTray((v) => !v)}
+              onClick={() => update((current) => ({ closeToTray: !current.closeToTray }))}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
-                  setCloseToTray((v) => !v);
+                  update((current) => ({ closeToTray: !current.closeToTray }));
                 }
               }}
               className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5 cursor-pointer select-none"
@@ -1641,9 +1172,15 @@ export function SettingsView({
                 size="sm"
                 value={notificationQuality}
                 onChange={(e) =>
-                  setNotificationQuality(
-                    e.target.value as "any" | "720p+" | "1080p+" | "1080p" | "2160p" | "720p",
-                  )
+                  update({
+                    notificationQuality: e.target.value as
+                      | "any"
+                      | "720p+"
+                      | "1080p+"
+                      | "1080p"
+                      | "2160p"
+                      | "720p",
+                  })
                 }
               >
                 <option value="any">Any quality</option>
@@ -1704,7 +1241,7 @@ export function SettingsView({
                   setTorznabTesting(true);
                   setTorznabTestStatus(null);
                   try {
-                    await api.saveSettings(currentSettingsPayload);
+                    await api.saveSettings(payload);
                     const msg = await api.testTorznabConnection();
                     setTorznabTestStatus({ ok: true, text: msg });
                   } catch (err) {
@@ -1725,7 +1262,7 @@ export function SettingsView({
                 </label>
                 <Input
                   value={torznabUrl}
-                  onChange={(e) => setTorznabUrl(e.target.value)}
+                  onChange={(e) => update({ torznabUrl: e.target.value })}
                   placeholder="http://127.0.0.1:9696/1/api"
                 />
               </div>
@@ -1736,7 +1273,7 @@ export function SettingsView({
                 <Input
                   type="password"
                   value={torznabApiKey}
-                  onChange={(e) => setTorznabApiKey(e.target.value)}
+                  onChange={(e) => update({ torznabApiKey: e.target.value })}
                   placeholder="Indexer API key"
                 />
               </div>
@@ -1774,10 +1311,12 @@ export function SettingsView({
                   setStremioStatus(null);
                   try {
                     const addon = await api.testStremioAddon(newStremioUrl.trim());
-                    setStremioAddons((prev) => {
-                      const filtered = prev.filter((a) => a.manifest_url !== addon.manifest_url);
-                      return [...filtered, addon];
-                    });
+                    update((current) => ({
+                      stremioAddons: [
+                        ...current.stremioAddons.filter((a) => a.manifest_url !== addon.manifest_url),
+                        addon,
+                      ],
+                    }));
                     setNewStremioUrl("");
                     setStremioStatus({ ok: true, text: `Added "${addon.name}"` });
                   } catch (err) {
@@ -1815,13 +1354,13 @@ export function SettingsView({
                       <button
                         type="button"
                         onClick={() =>
-                          setStremioAddons((prev) =>
-                            prev.map((a) =>
+                          update((current) => ({
+                            stremioAddons: current.stremioAddons.map((a) =>
                               a.manifest_url === addon.manifest_url
                                 ? { ...a, enabled: !a.enabled }
                                 : a,
                             ),
-                          )
+                          }))
                         }
                         className={`rounded px-2 py-1 text-[11px] font-medium transition ${
                           addon.enabled
@@ -1834,9 +1373,11 @@ export function SettingsView({
                       <button
                         type="button"
                         onClick={() =>
-                          setStremioAddons((prev) =>
-                            prev.filter((a) => a.manifest_url !== addon.manifest_url),
-                          )
+                          update((current) => ({
+                            stremioAddons: current.stremioAddons.filter(
+                              (a) => a.manifest_url !== addon.manifest_url,
+                            ),
+                          }))
                         }
                         className="rounded px-2 py-1 text-[11px] text-red-400 hover:bg-red-500/10"
                       >
