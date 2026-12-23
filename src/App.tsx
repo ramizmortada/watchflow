@@ -5,74 +5,13 @@
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import {
-  AppWindow,
-  BarChart3,
-  Bell,
-  Bookmark,
-  CalendarDays,
-  Check,
-  CheckCheck,
-  CheckCircle2,
-  CheckSquare,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  CircleDashed,
-  CloudRain,
-  Compass,
-  Copy,
-  Download,
-  Eye,
-  EyeOff,
-  Film,
-  Flame,
-  FolderCheck,
-  FolderOpen,
-  FolderPlus,
-  Gamepad2,
-  Home as HomeIcon,
-  Layers,
-  LayoutGrid,
-  LayoutList,
-  Library,
-  ListPlus,
-  Loader2,
-  MessageSquare,
-  Minus,
-  Pause,
-  PauseCircle,
-  Play,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  Settings,
-  Dices,
-  SlidersHorizontal,
-  Sparkles,
-  Square,
-  Star,
-  Sun,
-  Table2,
-  Trash,
-  Trash2,
-  Tv,
-  User,
-  UserPlus,
-  Users,
-  X,
-  XCircle,
-} from "lucide-react";
-import { api, localImageUrl } from "@/lib/api";
+import { api } from "@/lib/api";
 import {
   openInPlayer,
   type PlaybackMeta,
@@ -84,12 +23,10 @@ import {
   isRevisitItem,
   matchesStatusFilter,
 } from "@/lib/mediaStatus";
-import { PlannedPriorityIcon, TierFilterSelect, TierIcon } from "@/components/ui/tier-badge";
-import { TIERS, TIER_CONFIG } from "@/lib/tiers";
+import { TIER_CONFIG } from "@/lib/tiers";
 import { scoreFields } from "@/lib/fuzzy";
 import { mediaFuzzyFields } from "@/lib/search";
 import {
-  GITHUB_RELEASES_URL,
   getGitHubDownloadStats,
   type GitHubDownloadStats,
 } from "@/lib/github";
@@ -104,35 +41,13 @@ import type {
   Tier,
   TrackStatus,
 } from "@/types";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
-import { Tooltip } from "@/components/ui/tooltip";
 import { ToastHost, showAppToast } from "@/components/ui/toast";
 import { collectVisibleAvailabilityTargets } from "@/lib/visibleAvailability";
 import { runPageAvailabilityRecheck } from "@/lib/useTitleAvailability";
 import { isKeyCaptureActive } from "@/lib/ui/keyCapture";
-import { PaginationBar } from "@/components/ui/pagination-bar";
-import { YearDecadePicker } from "@/components/ui/year-decade-picker";
-import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
-import { StatusFilterSelect } from "@/components/ui/status-filter-select";
-import { FacetCombobox } from "@/components/ui/facet-combobox";
-import {
-  StorageFilterSelect,
-  type StorageFilter,
-} from "@/components/ui/storage-filter-select";
-import { MediaCard, mediaFromLibraryItem } from "@/components/MediaCard";
-import { HomeShelf } from "@/components/HomeShelf";
+import type { StorageFilter } from "@/components/ui/storage-filter-select";
 import { MediaGridSkeleton, SettingsSkeleton } from "@/components/ui/skeleton";
 import {
-  MediaTable,
   sortMediaItems,
   type SortDirection,
   type SortField,
@@ -147,18 +62,9 @@ const SettingsView = lazy(() =>
 const CommandSearch = lazy(() =>
   import("@/components/CommandSearch").then((m) => ({ default: m.CommandSearch })),
 );
-import { MediaContextMenu } from "@/components/MediaContextMenu";
-import { FixMatchDialog } from "@/components/FixMatchDialog";
-import { AddTitleFolderDialog } from "@/components/AddTitleFolderDialog";
-import { AddProfileDialog } from "@/components/AddProfileDialog";
-import { OnboardingDialog } from "@/components/OnboardingDialog";
-import { AddExternalTorrentDialog } from "@/components/AddExternalTorrentDialog";
 import { ListsView } from "@/components/ListsView";
 import { ListDetailView } from "@/components/ListDetailView";
-import { AddToListDialog } from "@/components/AddToListDialog";
 import { StatsView } from "@/components/StatsView";
-import { ChangePosterDialog } from "@/components/ChangePosterDialog";
-import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 const EntryComposerDialog = lazy(() =>
   import("@/components/EntryComposerDialog").then((m) => ({ default: m.EntryComposerDialog })),
 );
@@ -196,195 +102,33 @@ import {
   countryLabel,
   languageLabel,
 } from "@/lib/tmdbFacets";
-
-type NavTab = "home" | "library" | "diary" | "entries" | "lists" | "stats" | "directors" | "discover" | "wishlist" | "downloads" | "settings";
-type MediaTypeFilter = "all" | "movie" | "tv";
-type ViewMode = "table" | "medium";
-
-const FILTERS_STORAGE_KEY = "watchflow_filters";
-
-interface SavedFilters {
-  tab: NavTab;
-  /** Header All / Movies / Shows filter — shared by every page that shows it. */
-  mediaTypeFilter: MediaTypeFilter;
-  /** Sidebar Movies / Shows library page type — separate from the header filter. */
-  libraryType: MediaTypeFilter;
-  search: string;
-  genres: string[];
-  director: string;
-  year: string;
-  watchStatus: string;
-  moodWatchStatus: string;
-  mood: string;
-  libraryPresence: StorageFilter;
-  tierFilter: "all" | Tier | "unrated";
-  sortBy: `${SortField}:${SortDirection}`;
-  language: string;
-  country: string;
-}
-
-function loadSavedFilters(): SavedFilters {
-  const defaults: SavedFilters = {
-    tab: "home",
-    mediaTypeFilter: "all",
-    libraryType: "all",
-    search: "",
-    genres: [],
-    director: "all",
-    year: "all",
-    watchStatus: "all",
-    moodWatchStatus: "all",
-    mood: "all",
-    libraryPresence: "all",
-    tierFilter: "all",
-    sortBy: "added_at:desc",
-    language: "all",
-    country: "all",
-  };
-  try {
-    const raw = localStorage.getItem(FILTERS_STORAGE_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<SavedFilters> & { genre?: string };
-    const tab: NavTab = parsed.tab === "library" ? "library" : "home";
-    const mediaTypeFilter: MediaTypeFilter =
-      parsed.mediaTypeFilter === "movie" || parsed.mediaTypeFilter === "tv"
-        ? parsed.mediaTypeFilter
-        : "all";
-    const libraryType: MediaTypeFilter =
-      parsed.libraryType === "movie" || parsed.libraryType === "tv"
-        ? parsed.libraryType
-        : "all";
-    const rawStatus = typeof parsed.watchStatus === "string" ? parsed.watchStatus : "all";
-    const watchStatus = rawStatus === "up_next" ? "to_watch" : rawStatus;
-    const moodWatchStatus =
-      typeof parsed.moodWatchStatus === "string" ? parsed.moodWatchStatus : "all";
-    const sortBy =
-      typeof parsed.sortBy === "string" && parsed.sortBy.includes(":")
-        ? (parsed.sortBy as `${SortField}:${SortDirection}`)
-        : watchStatus === "watched"
-          ? "last_watched_at:desc"
-          : "added_at:desc";
-    const genres = Array.isArray(parsed.genres)
-      ? parsed.genres.filter((g): g is string => typeof g === "string")
-      : typeof parsed.genre === "string" && parsed.genre !== "all"
-        ? [parsed.genre]
-        : [];
-    return {
-      tab,
-      mediaTypeFilter,
-      libraryType,
-      search: typeof parsed.search === "string" ? parsed.search : "",
-      genres,
-      director: typeof parsed.director === "string" ? parsed.director : "all",
-      year: typeof parsed.year === "string" ? parsed.year : "all",
-      watchStatus,
-      moodWatchStatus,
-      mood: typeof parsed.mood === "string" ? parsed.mood : "all",
-      // Old saved values used the backend library_presence names.
-      libraryPresence: (() => {
-        const p = parsed.libraryPresence as string | undefined;
-        if (p === "on_disk" || p === "in_library") return "on_disk";
-        if (p === "not_on_disk" || p === "not_in_library") return "not_on_disk";
-        if (p === "downloads" || p === "wishlist") return p;
-        return "all";
-      })(),
-      tierFilter:
-        parsed.tierFilter === "favorite" ||
-        parsed.tierFilter === "loved" ||
-        parsed.tierFilter === "liked" ||
-        parsed.tierFilter === "mixed" ||
-        parsed.tierFilter === "disliked" ||
-        parsed.tierFilter === "unrated"
-          ? parsed.tierFilter
-          : "all",
-      sortBy,
-      language: typeof parsed.language === "string" ? parsed.language : "all",
-      country: typeof parsed.country === "string" ? parsed.country : "all",
-    };
-  } catch {
-    return defaults;
-  }
-}
-
-type NavEntry = {
-  tab: NavTab;
-  selectedId: number | null;
-  discoverDetailTarget: DiscoverDetailTarget | null;
-  directorTarget: string | null;
-  scrollTop?: number;
-};
-
-type DownloadsTypeFilter =
-  | "everything"
-  | "movie"
-  | "tv"
-  | "game"
-  | "program"
-  | "other";
-
-const DOWNLOADS_TYPE_FILTERS: readonly DownloadsTypeFilter[] = [
-  "everything",
-  "movie",
-  "tv",
-  "game",
-  "program",
-  "other",
-];
-
-function loadDownloadsTypeFilter(): DownloadsTypeFilter {
-  try {
-    const raw = localStorage.getItem("watchflow_downloads_filters");
-    if (!raw) return "everything";
-    const v = (JSON.parse(raw) as { mediaTypeFilter?: unknown }).mediaTypeFilter;
-    if (typeof v === "string" && (DOWNLOADS_TYPE_FILTERS as readonly string[]).includes(v)) {
-      return v as DownloadsTypeFilter;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return "everything";
-}
-
-const LAST_PAGE_KEY = "watchflow_last_page_v1";
-
-function loadLastPage(fallbackTab: NavTab): NavEntry {
-  try {
-    const raw = localStorage.getItem(LAST_PAGE_KEY);
-    if (!raw) {
-      return { tab: fallbackTab, selectedId: null, discoverDetailTarget: null, directorTarget: null };
-    }
-    const parsed = JSON.parse(raw) as Partial<NavEntry>;
-    const validTabs: NavTab[] = ["home", "library", "lists", "stats", "directors", "discover", "wishlist", "downloads", "settings"];
-    const tab = parsed.tab && validTabs.includes(parsed.tab) ? parsed.tab : fallbackTab;
-    const selectedId = typeof parsed.selectedId === "number" ? parsed.selectedId : null;
-    const directorTarget = typeof parsed.directorTarget === "string" && parsed.directorTarget.trim() ? parsed.directorTarget : null;
-    const discoverDetailTarget =
-      parsed.discoverDetailTarget &&
-      typeof parsed.discoverDetailTarget.tmdbId === "number" &&
-      (parsed.discoverDetailTarget.mediaType === "movie" || parsed.discoverDetailTarget.mediaType === "tv") &&
-      typeof parsed.discoverDetailTarget.title === "string"
-        ? parsed.discoverDetailTarget
-        : null;
-    return {
-      tab,
-      selectedId,
-      discoverDetailTarget,
-      directorTarget,
-      scrollTop: typeof parsed.scrollTop === "number" ? parsed.scrollTop : 0,
-    };
-  } catch {
-    return { tab: fallbackTab, selectedId: null, discoverDetailTarget: null, directorTarget: null };
-  }
-}
-
-/** Mood pages: shared by the sidebar list and the header page pill. */
-const MOOD_PAGES = [
-  { id: "light", label: "Light", hint: "Effortless / Playful", Icon: Sun, color: "text-amber-300" },
-  { id: "heavy", label: "Heavy", hint: "Emotional / Reflective", Icon: CloudRain, color: "text-blue-400" },
-  { id: "intense", label: "Intense", hint: "Visceral / Adrenaline", Icon: Flame, color: "text-rose-400" },
-  { id: "curious", label: "Curious", hint: "Mental / Investigative", Icon: Compass, color: "text-teal-400" },
-  { id: "uncategorized", label: "Uncategorized", hint: "Needs mood sorting", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
-] as const;
+import { AppTitleBar } from "@/app/AppTitleBar";
+import { AppSidebar } from "@/app/AppSidebar";
+import { AppTopBar } from "@/app/AppTopBar";
+import { HomePage } from "@/app/HomePage";
+import { LibraryPage } from "@/app/LibraryPage";
+import { AppContextMenu } from "@/app/AppContextMenu";
+import {
+  AppDialogs,
+  AddToListPrompt,
+  UpdateAvailableDialog,
+  DeleteDiskDialog,
+} from "@/app/AppDialogs";
+import { FloatingActionBar } from "@/app/FloatingActionBar";
+import { ScanProgressToast } from "@/app/ScanProgressToast";
+import {
+  FILTERS_STORAGE_KEY,
+  LAST_PAGE_KEY,
+  loadDownloadsTypeFilter,
+  loadLastPage,
+  loadSavedFilters,
+  type DownloadsTypeFilter,
+  type MediaTypeFilter,
+  type NavEntry,
+  type NavTab,
+  type SavedFilters,
+  type ViewMode,
+} from "@/app/appHelpers";
 
 export function App() {
   const queryClient = useQueryClient();
@@ -2392,1208 +2136,101 @@ export function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[hsl(var(--background))] text-[hsl(var(--foreground))]">
       {/* Custom Frameless Window Titlebar */}
-      <div
-        data-tauri-drag-region
-        className="flex h-10 shrink-0 select-none items-center justify-between gap-4 border-b border-[hsl(var(--border))] bg-[hsl(var(--sidebar))] pl-4 pr-2"
-      >
-        <div
-          data-tauri-drag-region
-          className="flex min-w-0 items-center gap-3"
-        >
-          <img
-            src="/full-logo.svg"
-            alt="Watchflow"
-            draggable={false}
-            data-tauri-drag-region
-            className="h-4 w-auto shrink-0 select-none"
-          />
-          {(appVersion || downloadStats) && (
-            <div className="inline-flex h-6 shrink-0 items-center overflow-hidden rounded-md border border-[hsl(var(--border))] bg-white/[0.03] text-[11px] leading-none text-[hsl(var(--muted-foreground))]">
-              {appVersion && (
-                <span
-                  data-tauri-drag-region
-                  className="flex h-full items-center px-2.5 font-mono font-medium tabular-nums"
-                >
-                  v{appVersion}
-                </span>
-              )}
-              {appVersion && downloadStats && (
-                <span
-                  aria-hidden="true"
-                  className="h-3.5 w-px shrink-0 bg-[hsl(var(--border))]"
-                />
-              )}
-              {downloadStats && (
-                <Tooltip
-                  content={`${downloadStats.installers.toLocaleString()} installer downloads across ${downloadStats.releases} GitHub releases`}
-                  side="bottom"
-                  className="h-full"
-                >
-                  <button
-                    type="button"
-                    onClick={() => openUrl(GITHUB_RELEASES_URL).catch(() => {})}
-                    aria-label="Open GitHub releases"
-                    className="inline-flex h-full items-center gap-1.5 px-2 font-mono font-medium transition-colors hover:bg-white/[0.06] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                  >
-                    <Download className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                    <span className="tabular-nums">
-                      {downloadStats.installers.toLocaleString()}
-                    </span>
-                  </button>
-                </Tooltip>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2.5">
-          {profilesManifest && (
-            <div ref={profileMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setProfileMenuOpen((v) => !v)}
-                className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[hsl(var(--border))] bg-white/[0.03] px-2.5 text-[11px] leading-none text-[hsl(var(--muted-foreground))] transition-colors hover:bg-white/[0.07] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                title="Switch profile"
-              >
-                <Users className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                <span className="max-w-[110px] truncate font-medium text-[hsl(var(--foreground))]">
-                  {activeProfile?.name ?? "Default"}
-                </span>
-                <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
-              </button>
-
-              {profileMenuOpen && (
-                <div className="absolute right-0 top-full z-50 mt-1.5 w-56 overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-xl">
-                  <div className="border-b border-[hsl(var(--border))] px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
-                    Profiles
-                  </div>
-                  <div className="max-h-60 overflow-y-auto py-1">
-                    {profilesManifest.profiles.map((p) => {
-                      const isActive = p.id === profilesManifest.active_profile_id;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => handleSwitchProfile(p.id)}
-                          className={cn(
-                            "flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors cursor-pointer",
-                            isActive
-                              ? "bg-white/[0.06] font-medium text-[hsl(var(--foreground))]"
-                              : "text-[hsl(var(--muted-foreground))] hover:bg-white/[0.04] hover:text-[hsl(var(--foreground))]",
-                          )}
-                        >
-                          <span className="truncate">{p.name}</span>
-                          {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="border-t border-[hsl(var(--border))] p-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setProfileMenuOpen(false);
-                        setAddProfileOpen(true);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[hsl(var(--foreground))] transition-colors hover:bg-white/[0.06] cursor-pointer"
-                    >
-                      <UserPlus className="h-3.5 w-3.5 text-emerald-400" />
-                      Add Profile
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {availableUpdate ? (
-            <button
-              type="button"
-              onClick={() => setUpdateDialogOpen(true)}
-              className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[hsl(var(--primary))]/25 bg-[hsl(var(--primary))]/15 px-2.5 text-[11px] font-medium leading-none text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary))]/25 cursor-pointer"
-            >
-              <Download className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-              Update v{availableUpdate.version}
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={checkingUpdate}
-              onClick={async () => {
-                setCheckingUpdate(true);
-                setUpdateUpToDateFlash(false);
-                try {
-                  const upd = await check();
-                  if (upd) {
-                    setAvailableUpdate(upd);
-                    setUpdateDialogOpen(true);
-                  } else {
-                    setUpdateUpToDateFlash(true);
-                    setTimeout(() => setUpdateUpToDateFlash(false), 3000);
-                  }
-                } catch {
-                  setUpdateUpToDateFlash(true);
-                  setTimeout(() => setUpdateUpToDateFlash(false), 3000);
-                } finally {
-                  setCheckingUpdate(false);
-                }
-              }}
-              className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[hsl(var(--border))] bg-white/[0.03] px-2.5 text-[11px] leading-none text-[hsl(var(--muted-foreground))] transition-colors hover:bg-white/[0.07] hover:text-[hsl(var(--foreground))] disabled:opacity-60 cursor-pointer"
-            >
-              {checkingUpdate ? (
-                <>
-                  <Loader2 className="h-3 w-3 animate-spin shrink-0" />
-                  Checking...
-                </>
-              ) : updateUpToDateFlash ? (
-                <>
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#4cc38a]" />
-                  Up to date
-                </>
-              ) : (
-                <>
-                  <RefreshCw className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                  Check for update
-                </>
-              )}
-            </button>
-          )}
-          <div className="flex items-center gap-0.5">
-            <Tooltip content="Minimize" side="bottom">
-              <button
-                type="button"
-                aria-label="Minimize"
-                onClick={() => appWindow.minimize()}
-                className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-              >
-                <Minus className="h-3.5 w-3.5" />
-              </button>
-            </Tooltip>
-            <Tooltip content={isMaximized ? "Restore" : "Maximize"} side="bottom">
-              <button
-                type="button"
-                aria-label={isMaximized ? "Restore" : "Maximize"}
-                onClick={() => appWindow.toggleMaximize()}
-                className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-              >
-                {isMaximized ? (
-                  <Copy className="h-3 w-3 -scale-x-100" />
-                ) : (
-                  <Square className="h-3 w-3" />
-                )}
-              </button>
-            </Tooltip>
-            <Tooltip content="Close" side="bottom">
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => appWindow.close()}
-                className="flex h-7 w-9 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-red-500/80 hover:text-white cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </Tooltip>
-          </div>
-        </div>
-      </div>
+      <AppTitleBar
+        appVersion={appVersion}
+        downloadStats={downloadStats}
+        profilesManifest={profilesManifest}
+        activeProfile={activeProfile}
+        profileMenuOpen={profileMenuOpen}
+        setProfileMenuOpen={setProfileMenuOpen}
+        profileMenuRef={profileMenuRef}
+        handleSwitchProfile={handleSwitchProfile}
+        setAddProfileOpen={setAddProfileOpen}
+        availableUpdate={availableUpdate}
+        setUpdateDialogOpen={setUpdateDialogOpen}
+        checkingUpdate={checkingUpdate}
+        setCheckingUpdate={setCheckingUpdate}
+        setUpdateUpToDateFlash={setUpdateUpToDateFlash}
+        updateUpToDateFlash={updateUpToDateFlash}
+        setAvailableUpdate={setAvailableUpdate}
+        appWindow={appWindow}
+        isMaximized={isMaximized}
+      />
 
       <div className="flex flex-1 overflow-hidden">
         {/* Sidebar */}
-        <aside className="flex w-[272px] shrink-0 flex-col border-r border-[hsl(var(--border))] bg-[hsl(var(--sidebar))]">
-          {/* Sidebar Quick Search + Add Entry (+) */}
-          <div className="flex h-16 shrink-0 items-center gap-2 border-b border-[hsl(var(--border))] px-3">
-            <button
-              type="button"
-              onClick={() => setCmdOpen(true)}
-              className="flex h-9 min-w-0 flex-1 items-center justify-between rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 text-sm text-[hsl(var(--muted-foreground))] transition-colors duration-150 hover:border-white/15 hover:text-[hsl(var(--foreground))] cursor-pointer"
-            >
-              <span className="flex items-center gap-2.5">
-                <Search className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                <span>Search</span>
-              </span>
-              <span className="flex items-center gap-1">
-                <kbd className="flex h-5 items-center justify-center rounded border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 font-mono text-[10px] text-[hsl(var(--muted-foreground))]">
-                  Ctrl
-                </kbd>
-                <kbd className="flex h-5 min-w-5 items-center justify-center rounded border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1 font-mono text-[10px] text-[hsl(var(--muted-foreground))]">
-                  K
-                </kbd>
-              </span>
-            </button>
-            <Tooltip content="Add Entry (Log / Review)" side="bottom">
-              <Button
-                type="button"
-                size="icon"
-                aria-label="Add Entry"
-                className="h-9 w-[45px] shrink-0"
-                onClick={() => {
-                  setLogTarget(null);
-                  setGlobalLogOpen(true);
-                }}
-              >
-                <Plus className="h-4 w-4" />
-              </Button>
-            </Tooltip>
-          </div>
-
-          {/* Utility Icon Row: Home, Discover, Notifying, Downloads, Settings */}
-          <div className="grid h-16 shrink-0 grid-cols-5 items-center gap-1.5 border-b border-[hsl(var(--border))] px-3">
-            {(
-              [
-                {
-                  id: "home" as const,
-                  label: "Home",
-                  Icon: HomeIcon,
-                  badge: 0,
-                  highlight: false,
-                },
-                {
-                  id: "discover" as const,
-                  label: "Discover",
-                  Icon: Compass,
-                  badge: 0,
-                  highlight: false,
-                },
-                {
-                  id: "wishlist" as const,
-                  label: "Notifying",
-                  Icon: Bell,
-                  badge: unreadNotifications.length,
-                  highlight: unreadNotifications.length > 0,
-                },
-                {
-                  id: "downloads" as const,
-                  label: "Downloads",
-                  Icon: Download,
-                  badge: 0,
-                  highlight: false,
-                },
-                {
-                  id: "settings" as const,
-                  label: "Settings",
-                  Icon: Settings,
-                  badge: 0,
-                  highlight: false,
-                },
-              ] as const
-            ).map(({ id, label, Icon, badge, highlight }) => {
-              const active = tab === id && selectedId === null;
-              return (
-                <Tooltip key={id} content={label} side="bottom">
-                  <button
-                    type="button"
-                    aria-label={label}
-                    onClick={() => switchTab(id)}
-                    className={cn(
-                      "relative flex h-9 w-full items-center justify-center rounded-lg border transition-colors duration-150 cursor-pointer",
-                      active
-                        ? "border-white/15 bg-gradient-to-b from-white/[0.08] to-white/[0.03] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                        : "border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 text-[hsl(var(--muted-foreground))] hover:border-white/15 hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                    )}
-                  >
-                    <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                    {badge > 0 && (
-                      <span
-                        className={cn(
-                          "absolute right-1.5 top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 font-mono text-[9px] font-semibold leading-none tabular-nums",
-                          highlight
-                            ? "bg-sky-500 text-zinc-950"
-                            : "bg-white/15 text-[hsl(var(--foreground))]",
-                        )}
-                      >
-                        {badge > 99 ? "99+" : badge}
-                      </span>
-                    )}
-                  </button>
-                </Tooltip>
-              );
-            })}
-          </div>
-
-          <nav className="flex-1 overflow-y-auto px-3 py-4 [scrollbar-gutter:stable]">
-              {/* Priority */}
-            <div className="space-y-0.5">
-                <button
-                  type="button"
-                  onClick={() => setPriorityOpen((o) => !o)}
-                  className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                >
-                  <span>Priority</span>
-                  {priorityOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  )}
-                </button>
-                {priorityOpen && (
-                  <div className="space-y-0.5">
-                    {(
-                      [
-                        { id: "prio_up_next", prio: "up_next", label: "Up Next", count: priorityCounts.up_next, color: "text-amber-400" },
-                        { id: "prio_high", prio: "high", label: "High Priority", count: priorityCounts.high, color: "text-amber-400" },
-                        { id: "prio_normal", prio: "normal", label: "Someday", count: priorityCounts.normal, color: "text-amber-400" },
-                      ] as const
-                    ).map(({ id, prio, label, count, color }) => (
-                      <button
-                        key={id}
-                        onClick={() => switchTab("library", id, "all")}
-                        className={cn(
-                          "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                          tab === "library" && watchStatus === id && mood === "all" && selectedId === null
-                            ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                            : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                        )}
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <PlannedPriorityIcon priority={prio} className={cn("h-4 w-4 shrink-0", color)} />
-                          <span>{label}</span>
-                        </span>
-                        <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                          {count}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-            {/* Status */}
-            <div className="space-y-0.5 pt-3">
-              <button
-                type="button"
-                onClick={() => setLibraryOpen((o) => !o)}
-                className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-              >
-                <span>Status</span>
-                {libraryOpen ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                )}
-              </button>
-              {libraryOpen && (
-                <div className="space-y-0.5">
-                {(
-                  [
-                    { id: "planned", label: "Planned", Icon: Bookmark, color: "text-amber-400" },
-                    { id: "in_progress", label: "Active", Icon: Play, color: "text-sky-400" },
-                    { id: "completed", label: "Completed", Icon: CheckCheck, color: "text-[#4cc38a]" },
-                    { id: "revisit", label: "To Revisit", Icon: RotateCcw, color: "text-teal-400" },
-                    { id: "on_hold", label: "On Hold", Icon: PauseCircle, color: "text-violet-400" },
-                    { id: "dropped", label: "Dropped", Icon: XCircle, color: "text-rose-400/80" },
-                    { id: "untracked", label: "Untracked", Icon: CircleDashed, color: "text-[hsl(var(--muted-foreground))]" },
-                  ] as const
-                ).map(({ id, label, Icon, color }) => (
-                  <button
-                    key={id}
-                    onClick={() => switchTab("library", id, "all")}
-                    className={cn(
-                      "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                      tab === "library" && watchStatus === id && mood === "all" && selectedId === null
-                        ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                        : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                    )}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Icon className={cn("h-4 w-4 shrink-0", color)} strokeWidth={1.5} />
-                      <span>{label}</span>
-                    </span>
-                    <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                      {sidebarCounts[id]}
-                    </span>
-                  </button>
-                ))}
-                </div>
-              )}
-            </div>
-
-            {/* Library (Movies, Shows, Directors, Diary, Entries) */}
-            <div className="space-y-0.5 pt-3">
-              <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
-                Library
-              </div>
-              <button
-                onClick={() => {
-                  setLibraryType("movie");
-                  switchTab("library", "all", "all");
-                }}
-                className={cn(
-                  "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  isLibraryTypePage && libraryType === "movie" && selectedId === null
-                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                )}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Film className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  <span>Movies</span>
-                </span>
-                <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                  {allItems.filter((i) => i.media_type === "movie").length}
-                </span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setLibraryType("tv");
-                  switchTab("library", "all", "all");
-                }}
-                className={cn(
-                  "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  isLibraryTypePage && libraryType === "tv" && selectedId === null
-                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                )}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Tv className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  <span>Shows</span>
-                </span>
-                <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                  {allItems.filter((i) => i.media_type === "tv").length}
-                </span>
-              </button>
-
-              <button
-                onClick={() => switchTab("directors")}
-                className={cn(
-                  "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "directors" && selectedId === null && directorTarget === null
-                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                )}
-              >
-                <span className="flex items-center gap-2.5">
-                  <User className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  <span>Directors</span>
-                </span>
-                <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                  {(() => {
-                    const s = new Set<string>();
-                    for (const i of allItems) {
-                      if (libraryMediaTypeFilter !== "all" && i.media_type !== libraryMediaTypeFilter) continue;
-                      if (!i.director) continue;
-                      for (const d of i.director.split(",")) {
-                        const t = d.trim();
-                        if (t) s.add(t);
-                      }
-                    }
-                    return s.size;
-                  })()}
-                </span>
-              </button>
-
-              <button
-                onClick={() => switchTab("diary")}
-                className={cn(
-                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "diary" && selectedId === null
-                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                )}
-              >
-                <CalendarDays className="h-4 w-4 shrink-0 text-emerald-400" strokeWidth={1.5} />
-                <span>Diary</span>
-              </button>
-
-              <button
-                onClick={() => switchTab("entries")}
-                className={cn(
-                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "entries" && selectedId === null
-                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                )}
-              >
-                <LayoutList className="h-4 w-4 shrink-0 text-sky-400" strokeWidth={1.5} />
-                <span>Entries</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setSelectedListId(null);
-                  switchTab("lists");
-                }}
-                className={cn(
-                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "lists" && selectedId === null
-                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                )}
-              >
-                <ListPlus className="h-4 w-4 shrink-0 text-amber-400" strokeWidth={1.5} />
-                <span>Lists</span>
-              </button>
-
-              <button
-                onClick={() => switchTab("stats")}
-                className={cn(
-                  "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                  tab === "stats" && selectedId === null
-                    ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                    : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                )}
-              >
-                <BarChart3 className="h-4 w-4 shrink-0 text-violet-400" strokeWidth={1.5} />
-                <span>Stats</span>
-              </button>
-            </div>
-
-            <div className="space-y-0.5">
-              {/* Tiers */}
-              <div className="space-y-0.5 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setTiersOpen((o) => !o)}
-                  className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                >
-                  <span>Tiers</span>
-                  {tiersOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  )}
-                </button>
-                {tiersOpen && (
-                  <div className="space-y-0.5">
-                    {TIERS.map((tierKey) => {
-                      const cfg = TIER_CONFIG[tierKey];
-                      const id = `tier_${tierKey}`;
-                      return (
-                        <button
-                          key={tierKey}
-                          onClick={() => switchTab("library", id, "all")}
-                          className={cn(
-                            "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                            tab === "library" && watchStatus === id && mood === "all" && selectedId === null
-                              ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                              : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                          )}
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <TierIcon tier={tierKey} className="h-3.5 w-3.5 shrink-0" />
-                            <span>{cfg.label}</span>
-                          </span>
-                          <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                            {tierCounts[tierKey]}
-                          </span>
-                        </button>
-                      );
-                    })}
-                    <button
-                      onClick={() => switchTab("library", "tier_unrated", "all")}
-                      className={cn(
-                        "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                        tab === "library" && watchStatus === "tier_unrated" && mood === "all" && selectedId === null
-                          ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                          : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                      )}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <CircleDashed className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
-                        <span>Unrated</span>
-                      </span>
-                      <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                        {tierCounts.unrated}
-                      </span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Moods (optional, hidden unless enabled in Settings) */}
-              {settings?.show_mood_filter && (
-              <div className="space-y-0.5 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setMoodsOpen((o) => !o)}
-                  className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                >
-                  <span>Moods</span>
-                  {moodsOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  )}
-                </button>
-                {moodsOpen &&
-                  MOOD_PAGES.map(({ id, label, hint, Icon, color }) => {
-                    const active = tab === "library" && mood === id && selectedId === null;
-                    return (
-                      <Tooltip key={id} content={hint} side="right" className="w-full">
-                        <button
-                          onClick={() => switchTab("library", undefined, active ? "all" : id)}
-                          className={cn(
-                            "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
-                            active
-                              ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                              : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                          )}
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <Icon className={cn("h-4 w-4 shrink-0", color)} strokeWidth={1.5} />
-                            <span>{label}</span>
-                          </span>
-                          <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                            {moodCounts[id]}
-                          </span>
-                        </button>
-                      </Tooltip>
-                    );
-                  })}
-              </div>
-              )}
-            </div>
-          </nav>
-        </aside>
+      <AppSidebar
+        allItems={allItems}
+        unreadNotifications={unreadNotifications}
+        tab={tab}
+        selectedId={selectedId}
+        switchTab={switchTab}
+        setCmdOpen={setCmdOpen}
+        setLogTarget={setLogTarget}
+        setGlobalLogOpen={setGlobalLogOpen}
+        priorityCounts={priorityCounts}
+        priorityOpen={priorityOpen}
+        setPriorityOpen={setPriorityOpen}
+        sidebarCounts={sidebarCounts}
+        libraryOpen={libraryOpen}
+        setLibraryOpen={setLibraryOpen}
+        mood={mood}
+        watchStatus={watchStatus}
+        setLibraryType={setLibraryType}
+        isLibraryTypePage={isLibraryTypePage}
+        libraryType={libraryType}
+        directorTarget={directorTarget}
+        libraryMediaTypeFilter={libraryMediaTypeFilter}
+        setSelectedListId={setSelectedListId}
+        tierCounts={tierCounts}
+        tiersOpen={tiersOpen}
+        setTiersOpen={setTiersOpen}
+        settings={settings}
+        moodsOpen={moodsOpen}
+        setMoodsOpen={setMoodsOpen}
+        moodCounts={moodCounts}
+      />
 
       {/* Main Content */}
       <div className="flex flex-1 flex-col overflow-hidden">
         {/* Top Bar */}
-        <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-[hsl(var(--border))] px-6">
-          <div className="flex flex-1 min-w-0 items-center gap-3">
-            <div className="flex shrink-0 items-center gap-1">
-              <Tooltip content="Back" side="bottom">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  disabled={navIndex <= 0}
-                  onClick={goBack}
-                  aria-label="Back"
-                >
-                  <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
-                </Button>
-              </Tooltip>
-              <Tooltip content="Forward" side="bottom">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  disabled={navIndex >= navHistory.length - 1}
-                  onClick={goForward}
-                  aria-label="Forward"
-                >
-                  <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
-                </Button>
-              </Tooltip>
-              <Tooltip
-                content="Check availability for unchecked titles on this page"
-                side="bottom"
-              >
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  disabled={refreshingPage}
-                  onClick={handleRefreshPage}
-                  aria-label="Check availability for unchecked titles on this page"
-                >
-                  <RefreshCw
-                    className={cn("h-4 w-4", refreshingPage && "animate-spin")}
-                    strokeWidth={1.5}
-                  />
-                </Button>
-              </Tooltip>
-            </div>
-            {/* F1: current page name pill — same style as the title / person / list
-                pills below; those replace it whenever one of them is active. */}
-            {selectedId === null &&
-              !discoverDetailTarget &&
-              directorTarget === null &&
-              !(tab === "lists" && selectedListId !== null && activeListSummary) && (() => {
-                const muted = "text-[hsl(var(--muted-foreground))]";
-                const mutedIcon = "h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]";
-                // Library filter pages (status, priority, tier) name the filter
-                // in the pill instead of "Movies / Shows / Library", regardless
-                // of mediaTypeFilter.
-                const libraryPages: Record<string, { label: string; icon: ReactNode }> = {
-                  planned: {
-                    label: "Planned",
-                    icon: <Bookmark className="h-3.5 w-3.5 shrink-0 text-amber-400" strokeWidth={1.5} />,
-                  },
-                  in_progress: {
-                    label: "Active",
-                    icon: <Play className="h-3.5 w-3.5 shrink-0 text-sky-400" strokeWidth={1.5} />,
-                  },
-                  completed: {
-                    label: "Completed",
-                    icon: <CheckCheck className="h-3.5 w-3.5 shrink-0 text-[#4cc38a]" strokeWidth={1.5} />,
-                  },
-                  revisit: {
-                    label: "To Revisit",
-                    icon: <RotateCcw className="h-3.5 w-3.5 shrink-0 text-teal-400" strokeWidth={1.5} />,
-                  },
-                  on_hold: {
-                    label: "On Hold",
-                    icon: <PauseCircle className="h-3.5 w-3.5 shrink-0 text-violet-400" strokeWidth={1.5} />,
-                  },
-                  dropped: {
-                    label: "Dropped",
-                    icon: <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400/80" strokeWidth={1.5} />,
-                  },
-                  untracked: {
-                    label: "Untracked",
-                    icon: <CircleDashed className={mutedIcon} strokeWidth={1.5} />,
-                  },
-                  prio_up_next: {
-                    label: "Up Next",
-                    icon: (
-                      <PlannedPriorityIcon
-                        priority="up_next"
-                        className="h-3.5 w-3.5 shrink-0 text-amber-400"
-                      />
-                    ),
-                  },
-                  prio_high: {
-                    label: "High Priority",
-                    icon: (
-                      <PlannedPriorityIcon
-                        priority="high"
-                        className="h-3.5 w-3.5 shrink-0 text-amber-400"
-                      />
-                    ),
-                  },
-                  prio_normal: {
-                    label: "Someday",
-                    icon: (
-                      <PlannedPriorityIcon
-                        priority="normal"
-                        className="h-3.5 w-3.5 shrink-0 text-amber-400"
-                      />
-                    ),
-                  },
-                  tier_unrated: {
-                    label: "Unrated",
-                    icon: <CircleDashed className={mutedIcon} strokeWidth={1.5} />,
-                  },
-                };
-                for (const tierKey of TIERS) {
-                  libraryPages[`tier_${tierKey}`] = {
-                    label: TIER_CONFIG[tierKey].label,
-                    icon: <TierIcon tier={tierKey} className="h-3.5 w-3.5 shrink-0" />,
-                  };
-                }
-                const libraryPage =
-                  tab === "library" && watchStatus !== "all"
-                    ? libraryPages[watchStatus]
-                    : undefined;
-                // Mood pages name the mood in the pill (same style as the
-                // filter pages above); mood takes precedence over a stale
-                // watchStatus filter that is not applied while a mood is active.
-                const moodPage =
-                  tab === "library" && mood !== "all"
-                    ? (() => {
-                        const def = MOOD_PAGES.find((m) => m.id === mood);
-                        return def
-                          ? {
-                              label: def.label,
-                              icon: (
-                                <def.Icon
-                                  className={cn("h-3.5 w-3.5 shrink-0", def.color)}
-                                  strokeWidth={1.5}
-                                />
-                              ),
-                            }
-                          : undefined;
-                      })()
-                    : undefined;
-                const page: { label: string; icon: ReactNode } =
-                  moodPage ??
-                  libraryPage ??
-                  (tab === "home"
-                    ? { label: "Home", icon: <HomeIcon className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
-                    : tab === "discover"
-                      ? { label: "Discover", icon: <Compass className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
-                      : tab === "wishlist"
-                        ? { label: "Notifying", icon: <Bell className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
-                        : tab === "downloads"
-                          ? { label: "Downloads", icon: <Download className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
-                          : tab === "settings"
-                            ? { label: "Settings", icon: <Settings className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
-                            : tab === "directors"
-                              ? { label: "Directors", icon: <User className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
-                              : tab === "diary"
-                                ? {
-                                    label: "Diary",
-                                    icon: <CalendarDays className="h-3.5 w-3.5 shrink-0 text-emerald-400" />,
-                                  }
-                                : tab === "entries"
-                                  ? {
-                                      label: "Entries",
-                                      icon: <LayoutList className="h-3.5 w-3.5 shrink-0 text-sky-400" />,
-                                    }
-                                  : tab === "lists"
-                                    ? {
-                                        label: "Lists",
-                                        icon: <ListPlus className="h-3.5 w-3.5 shrink-0 text-amber-400" />,
-                                      }
-                                    : tab === "stats"
-                                      ? {
-                                          label: "Stats",
-                                          icon: <BarChart3 className="h-3.5 w-3.5 shrink-0 text-violet-400" />,
-                                        }
-                                      : libraryType === "movie"
-                                        ? { label: "Movies", icon: <Film className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
-                                        : libraryType === "tv"
-                                          ? { label: "Shows", icon: <Tv className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }
-                                          : { label: "Library", icon: <Library className={cn("h-3.5 w-3.5 shrink-0", muted)} /> });
-                return (
-                  <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
-                    {page.icon}
-                    <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
-                      {page.label}
-                    </span>
-                  </div>
-                );
-              })()}
-            {selectedId === null &&
-              !discoverDetailTarget &&
-              directorTarget === null &&
-              tab === "downloads" && (
-                <div
-                  role="group"
-                  aria-label="Download type"
-                  className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1"
-                >
-                  {(
-                    [
-                      { id: "everything", label: "All Types", Icon: Layers, color: "text-[hsl(var(--muted-foreground))]" },
-                      { id: "movie", label: "Movies", Icon: Film, color: "text-amber-400" },
-                      { id: "tv", label: "TV Shows", Icon: Tv, color: "text-sky-400" },
-                      { id: "game", label: "Games", Icon: Gamepad2, color: "text-violet-400" },
-                      { id: "program", label: "Programs", Icon: AppWindow, color: "text-zinc-300" },
-                      { id: "other", label: "Others", Icon: FolderOpen, color: "text-amber-400" },
-                    ] as const
-                  ).map(({ id, label, Icon, color }) => {
-                    const active = downloadsTypeFilter === id;
-                    return (
-                      <Tooltip key={id} content={label} side="bottom">
-                        <button
-                          type="button"
-                          title={label}
-                          aria-label={label}
-                          aria-pressed={active}
-                          onClick={() => setDownloadsTypeFilter(id)}
-                          className={cn(
-                            "inline-flex h-7 w-8 items-center justify-center rounded-md transition-colors duration-150 cursor-pointer",
-                            active
-                              ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] shadow-sm"
-                              : "hover:bg-[hsl(var(--accent))]/50",
-                          )}
-                        >
-                          <Icon className={cn("h-3.5 w-3.5", color)} strokeWidth={1.5} />
-                        </button>
-                      </Tooltip>
-                    );
-                  })}
-                </div>
-              )}
-            {selectedId === null &&
-              !discoverDetailTarget &&
-              tab !== "home" &&
-              tab !== "directors" &&
-              directorTarget === null &&
-              tab !== "settings" &&
-              tab !== "downloads" &&
-              !(tab === "library" && watchStatus === "all" && mood === "all") && (
-                <div
-                  role="group"
-                  aria-label="Media type"
-                  className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1"
-                >
-                  {(
-                    [
-                      { id: "all", label: "All", Icon: Library },
-                      { id: "movie", label: "Movies", Icon: Film },
-                      { id: "tv", label: "Shows", Icon: Tv },
-                    ] as const
-                  ).map(({ id, label, Icon }) => {
-                    const active = mediaTypeFilter === id;
-                    return (
-                      <Tooltip key={id} content={label} side="bottom">
-                        <button
-                          type="button"
-                          title={label}
-                          aria-label={label}
-                          aria-pressed={active}
-                          onClick={() => setMediaTypeFilter(id)}
-                          className={cn(
-                            "inline-flex h-7 w-8 items-center justify-center rounded-md transition-colors duration-150 cursor-pointer",
-                            active
-                              ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] shadow-sm"
-                              : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-                          )}
-                        >
-                          <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        </button>
-                      </Tooltip>
-                    );
-                  })}
-                </div>
-              )}
-            {selectedId === null && discoverDetailTarget === null && directorTarget !== null && (
-              <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
-                <User className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" />
-                <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
-                  {directorTarget}
-                </span>
-              </div>
-            )}
-            {selectedId === null &&
-              discoverDetailTarget === null &&
-              directorTarget === null &&
-              tab === "lists" &&
-              selectedListId !== null &&
-              activeListSummary && (
-                <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
-                  <ListPlus className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                  <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
-                    {activeListSummary.name}
-                  </span>
-                </div>
-              )}
-            {(selectedId !== null || discoverDetailTarget !== null) && (() => {
-              const detailItem =
-                selectedId !== null ? allItems.find((i) => i.id === selectedId) ?? null : null;
-              const detailTitle = detailItem?.title ?? discoverDetailTarget?.title ?? null;
-              const detailYear = detailItem?.year ?? discoverDetailTarget?.year ?? null;
-              const detailType = detailItem?.media_type ?? discoverDetailTarget?.mediaType ?? null;
-              if (!detailTitle) return null;
-              return (
-                <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
-                  {detailType === "tv" ? (
-                    <Tv className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" />
-                  ) : (
-                    <Film className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" />
-                  )}
-                  <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
-                    {detailTitle}
-                  </span>
-                  {detailYear && (
-                    <span className="shrink-0 text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                      ({detailYear})
-                    </span>
-                  )}
-                </div>
-              );
-            })()}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Tooltip content="Scan a specific folder as one Movie or Show" side="bottom">
-              <Button
-                variant="outline"
-                onClick={() => setAddFolderOpen(true)}
-              >
-                <FolderPlus className="h-4 w-4" strokeWidth={1.5} />
-                Import Title Folder
-              </Button>
-            </Tooltip>
-            {filteredItems.length > 0 && tab !== "settings" && (
-              <Button variant="outline" onClick={handleRandomPick}>
-                <Dices className="h-4 w-4" strokeWidth={1.5} />
-                Pick Something
-              </Button>
-            )}
-            <div ref={notifRef} className="relative">
-              <Tooltip content="Release Notifications" side="bottom">
-                <Button
-                  variant={notifOpen ? "secondary" : "outline"}
-                  size="icon"
-                  onClick={() => setNotifOpen((v) => !v)}
-                  aria-label="Release Notifications"
-                  className="relative"
-                >
-                  <Bell className="h-4 w-4" strokeWidth={1.5} />
-                  {unreadNotifications.length > 0 && (
-                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-500 px-1 text-[10px] font-bold text-zinc-950">
-                      {unreadNotifications.length > 9 ? "9+" : unreadNotifications.length}
-                    </span>
-                  )}
-                </Button>
-              </Tooltip>
-
-              {notifOpen && (
-                <div className="absolute right-0 top-11 z-50 w-80 overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--popover))] shadow-2xl">
-                  <div className="flex items-center justify-between border-b border-[hsl(var(--border))] px-3.5 py-2.5">
-                    <span className="text-xs font-semibold text-[hsl(var(--foreground))]">
-                      Notifications
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={checkingNotifications}
-                        onClick={async () => {
-                          setCheckingNotifications(true);
-                          try {
-                            const updated = await api.refreshWishlistAvailability();
-                            queryClient.setQueryData(["want-to-download"], updated);
-                          } finally {
-                            setCheckingNotifications(false);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-100 disabled:opacity-50"
-                      >
-                        <RefreshCw
-                          className={cn("h-3 w-3", checkingNotifications && "animate-spin")}
-                        />
-                        Check
-                      </button>
-                      {unreadNotifications.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await api.markWishlistNotificationRead();
-                            await queryClient.invalidateQueries({
-                              queryKey: ["want-to-download"],
-                            });
-                          }}
-                          className="text-[11px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
-                        >
-                          Mark all read
-                        </button>
-                      )}
-                      {availableNotifications.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await api.clearWishlistNotification();
-                            await queryClient.invalidateQueries({
-                              queryKey: ["want-to-download"],
-                            });
-                          }}
-                          className="text-[11px] text-zinc-400 hover:text-zinc-100 cursor-pointer"
-                        >
-                          Clear all
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="max-h-80 overflow-y-auto divide-y divide-[hsl(var(--border))]">
-                    {availableNotifications.length === 0 ? (
-                      <div className="px-4 py-8 text-center text-xs text-[hsl(var(--muted-foreground))]">
-                        No available releases yet. Titles in Notifying will appear here when torrents are found.
-                      </div>
-                    ) : (
-                      availableNotifications.map((item) => {
-                        const posterSrc = localImageUrl(item.poster_local_path);
-                        return (
-                          <div
-                            key={`${item.tmdb_id}-${item.media_type}`}
-                            className="group flex w-full items-center gap-1 pr-2 transition hover:bg-white/[0.05]"
-                          >
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                setNotifOpen(false);
-                                if (!item.notified_read) {
-                                  await api.markWishlistNotificationRead(
-                                    item.tmdb_id ?? undefined,
-                                    item.media_type,
-                                  );
-                                  queryClient.invalidateQueries({
-                                    queryKey: ["want-to-download"],
-                                  });
-                                }
-                                openDiscoverDetail({
-                                  tmdbId: item.tmdb_id ?? 0,
-                                  imdbId: item.imdb_id ?? null,
-                                  mediaType: item.media_type === "tv" ? "tv" : "movie",
-                                  title: item.title,
-                                  year: item.year,
-                                  posterSrc,
-                                  overview: item.overview,
-                                  director: item.director,
-                                  genres: item.genres,
-                                  runtime: item.runtime,
-                                });
-                              }}
-                              className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-left cursor-pointer"
-                            >
-                              <div className="h-12 w-8 shrink-0 overflow-hidden rounded bg-zinc-900">
-                                {posterSrc ? (
-                                  <img
-                                    src={posterSrc}
-                                    alt={item.title}
-                                    className="h-full w-full object-cover"
-                                  />
-                                ) : (
-                                  <div className="flex h-full w-full items-center justify-center text-zinc-600">
-                                    <Film className="h-4 w-4" />
-                                  </div>
-                                )}
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate text-xs font-semibold text-zinc-100">
-                                    {item.title}
-                                  </span>
-                                  {!item.notified_read && (
-                                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
-                                  )}
-                                </div>
-                                <div className="mt-0.5 text-[11px] text-emerald-400">
-                                  {item.media_type === "tv" && item.latest_release_label
-                                    ? `New release: ${item.latest_release_label}`
-                                    : "Available to download"}
-                                  {item.year ? ` Â· ${item.year}` : ""}
-                                </div>
-                              </div>
-                            </button>
-                            <Tooltip content="Clear notification" side="left">
-                              <button
-                                type="button"
-                                aria-label={`Clear notification for ${item.title}`}
-                                onClick={async (e) => {
-                                  e.stopPropagation();
-                                  await api.clearWishlistNotification(
-                                    item.tmdb_id ?? undefined,
-                                    item.media_type,
-                                  );
-                                  await queryClient.invalidateQueries({
-                                    queryKey: ["want-to-download"],
-                                  });
-                                }}
-                                className="rounded p-1 text-zinc-500 opacity-0 transition hover:bg-white/10 hover:text-zinc-200 group-hover:opacity-100 cursor-pointer"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </Tooltip>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                  <div className="border-t border-[hsl(var(--border))] px-3.5 py-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNotifOpen(false);
-                        switchTab("wishlist");
-                      }}
-                      className="flex w-full items-center justify-center rounded-md py-1 text-xs font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:bg-white/[0.05] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                    >
-                      See All
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <Tooltip content="AI Companion" side="bottom">
-              <Button
-                variant={aiOpen ? "secondary" : "outline"}
-                size="icon"
-                onClick={() => setAiOpen((v) => !v)}
-                aria-label="Toggle AI Companion"
-              >
-                <MessageSquare className="h-4 w-4" strokeWidth={1.5} />
-              </Button>
-            </Tooltip>
-          </div>
-        </header>
+      <AppTopBar
+        navIndex={navIndex}
+        goBack={goBack}
+        goForward={goForward}
+        navHistory={navHistory}
+        refreshingPage={refreshingPage}
+        handleRefreshPage={handleRefreshPage}
+        selectedId={selectedId}
+        discoverDetailTarget={discoverDetailTarget}
+        directorTarget={directorTarget}
+        tab={tab}
+        selectedListId={selectedListId}
+        activeListSummary={activeListSummary}
+        watchStatus={watchStatus}
+        mood={mood}
+        libraryType={libraryType}
+        downloadsTypeFilter={downloadsTypeFilter}
+        setDownloadsTypeFilter={setDownloadsTypeFilter}
+        mediaTypeFilter={mediaTypeFilter}
+        setMediaTypeFilter={setMediaTypeFilter}
+        allItems={allItems}
+        filteredItems={filteredItems}
+        setAddFolderOpen={setAddFolderOpen}
+        handleRandomPick={handleRandomPick}
+        notifRef={notifRef}
+        notifOpen={notifOpen}
+        setNotifOpen={setNotifOpen}
+        unreadNotifications={unreadNotifications}
+        checkingNotifications={checkingNotifications}
+        setCheckingNotifications={setCheckingNotifications}
+        queryClient={queryClient}
+        availableNotifications={availableNotifications}
+        openDiscoverDetail={openDiscoverDetail}
+        aiOpen={aiOpen}
+        setAiOpen={setAiOpen}
+        switchTab={switchTab}
+      />
 
         {/* Scrollable Body */}
         <main
@@ -3772,669 +2409,100 @@ export function App() {
           discoverDetailTarget === null &&
           directorTarget === null &&
           tab === "home" ? (
-            <div className="space-y-8 pb-12">
-              {isLoading && allItems.length === 0 ? (
-                <MediaGridSkeleton count={12} showSectionTitle />
-              ) : allItems.length === 0 ? (
-                <div className="mx-auto mt-12 max-w-xl rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-8 space-y-6">
-                  <div className="text-center space-y-2">
-                    <img
-                      src="/icon.svg"
-                      alt="Watchflow"
-                      draggable={false}
-                      className="mx-auto h-9 w-auto"
-                    />
-                    <h2 className="text-xl font-medium">
-                      Set up your library
-                    </h2>
-                    <p className="text-sm text-[hsl(var(--muted-foreground))]">
-                      Index your local movies and shows in three steps. Playback opens directly in your system video player.
-                    </p>
-                  </div>
-
-                  <div className="space-y-3 text-left">
-                    <div className="flex items-start justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
-                      <div className="flex items-start gap-3">
-                        {folders.length > 0 ? (
-                          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#4cc38a]" strokeWidth={1.5} />
-                        ) : (
-                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--border))] font-mono text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                            1
-                          </span>
-                        )}
-                        <div>
-                          <div className="text-sm font-medium">
-                            Add Movie or Show folders
-                          </div>
-                          <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                            {folders.length > 0
-                              ? `${folders.length} folder${folders.length === 1 ? "" : "s"} configured.`
-                              : "Point Watchflow to the folders where your local videos live."}
-                          </p>
-                        </div>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant={folders.length > 0 ? "outline" : "default"}
-                        onClick={() => setTab("settings")}
-                      >
-                        {folders.length > 0 ? "Manage" : "Add Folders"}
-                      </Button>
-                    </div>
-
-                    <div className="flex items-start justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
-                      <div className="flex items-start gap-3">
-                        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#4cc38a]" strokeWidth={1.5} />
-                        <div>
-                          <div className="text-sm font-medium">
-                            Metadata ready{" "}
-                            <span className="text-xs font-normal text-[hsl(var(--muted-foreground))]">
-                              (Optional: Add TMDB key)
-                            </span>
-                          </div>
-                          <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                            Posters, ratings, cast, and summaries work out of the box via Cinemeta.{" "}
-                            <button
-                              type="button"
-                              onClick={() => openUrl("https://www.themoviedb.org/settings/api")}
-                              className="text-[hsl(var(--primary))] hover:underline cursor-pointer"
-                            >
-                              Optionally get a free TMDB key
-                            </button>
-                            {" "}for extra facets and keywords.
-                          </p>
-                        </div>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setTab("settings")}
-                      >
-                        {settings?.tmdb_api_key && settings?.use_custom_tmdb_key ? "TMDB Active" : "Optional"}
-                      </Button>
-                    </div>
-
-                    <div className="flex items-start justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
-                      <div className="flex items-start gap-3">
-                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[hsl(var(--border))] font-mono text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                          3
-                        </span>
-                        <div>
-                          <div className="text-sm font-medium">
-                            Scan your library
-                          </div>
-                          <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                            Index your video files and build your Watchflow library.
-                          </p>
-                        </div>
-                      </div>
-                      <Button
-                        size="sm"
-                        disabled={folders.length === 0 || scanning}
-                        onClick={() => handleScan()}
-                      >
-                        {scanning ? (
-                          <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
-                        ) : (
-                          <RefreshCw className="h-4 w-4" strokeWidth={1.5} />
-                        )}
-                        {scanning ? "Scanning" : "Scan Now"}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <HomeShelf
-                    compact={aiOpen}
-                    onQuickPlay={handleQuickPlay}
-                    onOpenDetail={openDetail}
-                  />
-
-                  {toWatchItems.length > 0 && (
-                    <section className="space-y-3">
-                      <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
-                        To Watch
-                      </h2>
-                      <div className={gridClass}>
-                        {toWatchItems.map((item) => (
-                          <MediaCard
-                            key={item.id}
-                            media={mediaFromLibraryItem(item, {
-                              inWishlist:
-                                item.tmdb_id != null &&
-                                wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
-                            })}
-                            downloadMatch={findDownloadForItem(item)}
-                            onSelect={() => openDetail(item.id)}
-                            onQuickPlay={handleQuickPlay}
-                            onContextMenu={(e) =>
-                              setContextMenu({ x: e.clientX, y: e.clientY, item })
-                            }
-                            onSelectYear={filterByYear}
-                            onSelectDirector={filterByDirector}
-                            onToggleGenre={filterByGenre}
-                            selectionMode={selectionMode}
-                            selected={selectedIds.has(item.id)}
-                            onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
-                          />
-                        ))}
-                      </div>
-                    </section>
-                  )}
-
-                  {rewatchItems.length > 0 && (
-                    <section className="space-y-3">
-                      <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
-                        Up Next
-                      </h2>
-                      <div className={gridClass}>
-                        {rewatchItems.map((item) => (
-                          <MediaCard
-                            key={item.id}
-                            media={mediaFromLibraryItem(item, {
-                              inWishlist:
-                                item.tmdb_id != null &&
-                                wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
-                            })}
-                            downloadMatch={findDownloadForItem(item)}
-                            onSelect={() => openDetail(item.id)}
-                            onQuickPlay={handleQuickPlay}
-                            onContextMenu={(e) =>
-                              setContextMenu({ x: e.clientX, y: e.clientY, item })
-                            }
-                            onSelectYear={filterByYear}
-                            onSelectDirector={filterByDirector}
-                            onToggleGenre={filterByGenre}
-                            selectionMode={selectionMode}
-                            selected={selectedIds.has(item.id)}
-                            onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
-                          />
-                        ))}
-                      </div>
-                    </section>
-                  )}
-
-                  <section className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
-                        Recently Added
-                      </h2>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setLibraryType("all");
-                          switchTab("library", "all");
-                        }}
-                      >
-                        Browse All
-                      </Button>
-                    </div>
-                    <div className={gridClass}>
-                      {recentlyAdded.map((item) => (
-                        <MediaCard
-                          key={item.id}
-                          media={mediaFromLibraryItem(item, {
-                            inWishlist:
-                              item.tmdb_id != null &&
-                              wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
-                          })}
-                          downloadMatch={findDownloadForItem(item)}
-                          onSelect={() => openDetail(item.id)}
-                          onQuickPlay={handleQuickPlay}
-                          onContextMenu={(e) =>
-                            setContextMenu({ x: e.clientX, y: e.clientY, item })
-                          }
-                          onSelectYear={filterByYear}
-                          onSelectDirector={filterByDirector}
-                          onToggleGenre={filterByGenre}
-                          selectionMode={selectionMode}
-                          selected={selectedIds.has(item.id)}
-                          onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                </>
-              )}
-            </div>
+      <HomePage
+        isLoading={isLoading}
+        allItems={allItems}
+        folders={folders}
+        setTab={setTab}
+        scanning={scanning}
+        handleScan={handleScan}
+        settings={settings}
+        aiOpen={aiOpen}
+        handleQuickPlay={handleQuickPlay}
+        openDetail={openDetail}
+        toWatchItems={toWatchItems}
+        rewatchItems={rewatchItems}
+        recentlyAdded={recentlyAdded}
+        gridClass={gridClass}
+        wishlistKeySet={wishlistKeySet}
+        findDownloadForItem={findDownloadForItem}
+        setContextMenu={setContextMenu}
+        filterByYear={filterByYear}
+        filterByDirector={filterByDirector}
+        filterByGenre={filterByGenre}
+        selectionMode={selectionMode}
+        selectedIds={selectedIds}
+        toggleSelectId={toggleSelectId}
+        setLibraryType={setLibraryType}
+        switchTab={switchTab}
+      />
           ) : selectedId === null &&
             discoverDetailTarget === null &&
             directorTarget === null &&
             tab === "library" ? (
-            /* Unified Library View */
-            <div
-              className={cn(
-                viewMode === "table"
-                  ? "flex min-h-0 flex-1 flex-col gap-3"
-                  : "space-y-5",
-              )}
-            >
-              <div
-                className={cn(
-                  "flex h-16 flex-nowrap items-center justify-between gap-2 -mx-6 -mt-6 border-b border-[hsl(var(--border))] px-6",
-                  viewMode === "table"
-                    ? "shrink-0 bg-[hsl(var(--background))]"
-                    : "sticky -top-6 z-30 bg-[hsl(var(--background))]/95 backdrop-blur-md",
-                )}
-              >
-                {/* Contextual Library Search */}
-                <div className="relative w-64 shrink-0">
-                  <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
-                  <Input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Filter library"
-                    className={cn("h-8 text-xs", search ? "pl-8 pr-7" : "pl-8")}
-                  />
-                  {search && (
-                    <Tooltip
-                      content="Clear search"
-                      side="bottom"
-                      className="absolute right-1.5 top-1.5"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setSearch("")}
-                        className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </Tooltip>
-                  )}
-                </div>
-
-                {/* Filter Bar */}
-                <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1.5 [&>*]:shrink-0">
-                  {hasActiveFilters && (
-                    <Tooltip content="Clear filters" side="bottom">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label="Clear filters"
-                        className="h-8 w-8 p-0"
-                        onClick={clearFilters}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </Button>
-                    </Tooltip>
-                  )}
-
-                  {/* View Mode Toggle */}
-                  <div className="inline-flex h-8 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
-                    {(
-                      [
-                        { id: "table", label: "Table View", Icon: Table2 },
-                        { id: "medium", label: "Posters", Icon: LayoutGrid },
-                      ] as const
-                    ).map(({ id, label, Icon }) => (
-                      <Tooltip key={id} content={label} side="bottom">
-                        <button
-                          type="button"
-                          onClick={() => updateViewMode(id)}
-                          className={cn(
-                            "flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 cursor-pointer",
-                            viewMode === id
-                              ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                              : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-                          )}
-                        >
-                          <Icon className="h-3.5 w-3.5" />
-                        </button>
-                      </Tooltip>
-                    ))}
-                  </div>
-                  <Tooltip
-                    content={
-                      dimWatched
-                        ? "Show watched titles at full brightness"
-                        : "Dim watched titles"
-                    }
-                    side="bottom"
-                  >
-                    <Button
-                      variant={dimWatched ? "secondary" : "outline"}
-                      size="sm"
-                      onClick={toggleDimWatched}
-                      className="px-2.5"
-                    >
-                      {dimWatched ? (
-                        <EyeOff className="h-3.5 w-3.5 text-[#4cc38a]" />
-                      ) : (
-                        <Eye className="h-3.5 w-3.5" />
-                      )}
-                    </Button>
-                  </Tooltip>
-                  <Tooltip
-                    content={selectionMode ? "Done selecting" : "Select titles"}
-                    side="bottom"
-                  >
-                    <Button
-                      variant={selectionMode ? "secondary" : "outline"}
-                      size="sm"
-                      aria-label={selectionMode ? "Done selecting" : "Select titles"}
-                      className="h-8 w-8 p-0"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (selectionMode) clearSelection();
-                        else setSelectionMode(true);
-                      }}
-                    >
-                      <CheckSquare className="h-3.5 w-3.5" />
-                    </Button>
-                  </Tooltip>
-                  {/* Inline Filters on wide screens when AI sidebar is closed */}
-                  <div
-                    className={cn(
-                      "items-center gap-1.5",
-                      aiOpen ? "hidden" : "hidden 2xl:flex",
-                    )}
-                  >
-                    {showInlineStatusFilter && (
-                      <StatusFilterSelect
-                        value={moodWatchStatus}
-                        onChange={setMoodWatchStatus}
-                      />
-                    )}
-                    <StorageFilterSelect
-                      value={libraryPresence}
-                      onChange={setLibraryPresence}
-                    />
-                    <TierFilterSelect
-                      value={tierFilter}
-                      onChange={setTierFilter}
-                    />
-                    <GenreMultiSelect
-                      selected={genres}
-                      onChange={setGenres}
-                      options={filterOptions.genres}
-                    />
-                    <YearDecadePicker
-                      value={year}
-                      onChange={setYear}
-                      availableYears={filterOptions.years}
-                    />
-                    <FacetCombobox
-                      value={languageFilter}
-                      onChange={setLanguageFilter}
-                      options={languageSelectOptions}
-                      allLabel="All Languages"
-                      searchPlaceholder="Search languages..."
-                      popoverClassName="w-56"
-                      className="w-32"
-                    />
-                    <FacetCombobox
-                      value={countryFilter}
-                      onChange={setCountryFilter}
-                      options={countrySelectOptions}
-                      allLabel="All Countries"
-                      searchPlaceholder="Search countries..."
-                      showFlags
-                      popoverClassName="w-64"
-                      className="w-36"
-                    />
-                  </div>
-
-                  <Select
-                    size="sm"
-                    align="right"
-                    menuClassName="max-h-none overflow-visible"
-                    value={sortBy}
-                    onChange={(e) =>
-                      setSortBy(e.target.value as `${SortField}:${SortDirection}`)
-                    }
-                  >
-                    <option value="added_at:desc">Recently Added</option>
-                    <option value="added_at:asc">Oldest Added</option>
-                    <option value="year:desc">Release Year (Newest)</option>
-                    <option value="year:asc">Release Year (Oldest)</option>
-                    <option value="title:asc">Title (Aâ€“Z)</option>
-                    <option value="title:desc">Title (Zâ€“A)</option>
-                    <option value="director:asc">Director (Aâ€“Z)</option>
-                    <option value="director:desc">Director (Zâ€“A)</option>
-                    {(effectiveWatchStatus === "to_watch" ||
-                      effectiveWatchStatus === "planned" ||
-                      effectiveWatchStatus === "revisit" ||
-                      effectiveWatchStatus.startsWith("prio_")) && (
-                      <option value="planned_priority:asc">Priority (Up Next First)</option>
-                    )}
-                    {effectiveWatchStatus !== "to_watch" &&
-                      effectiveWatchStatus !== "untracked" && (
-                        <>
-                          <option value="last_watched_at:desc">Last Watched (Newest)</option>
-                          <option value="last_watched_at:asc">Last Watched (Oldest)</option>
-                        </>
-                      )}
-                    {effectiveWatchStatus === "all" && (
-                      <option value="watch_status:asc">Status</option>
-                    )}
-                    {libraryMediaTypeFilter === "all" && (
-                      <>
-                        <option value="media_type:asc">Type (Movies â†’ TV)</option>
-                        <option value="media_type:desc">Type (TV â†’ Movies)</option>
-                      </>
-                    )}
-                  </Select>
-
-                  {/* Collapsed Filters Popover on far right when AI sidebar is open or window is narrower */}
-                  {(() => {
-                    const collapsedFilterCount =
-                      (showInlineStatusFilter && moodWatchStatus !== "all" ? 1 : 0) +
-                      (libraryPresence !== "all" ? 1 : 0) +
-                      (tierFilter !== "all" ? 1 : 0) +
-                      (genres.length > 0 ? 1 : 0) +
-                      (year !== "all" ? 1 : 0) +
-                      (languageFilter !== "all" ? 1 : 0) +
-                      (countryFilter !== "all" ? 1 : 0);
-                    return (
-                      <div
-                        ref={filtersPopoverRef}
-                        className={cn(
-                          "relative",
-                          aiOpen ? "inline-block" : "inline-block 2xl:hidden",
-                        )}
-                      >
-                        <Tooltip content="Filter library" side="bottom">
-                          <Button
-                            variant={collapsedFilterCount > 0 ? "secondary" : "outline"}
-                            size="sm"
-                            onClick={() => setFiltersPopoverOpen((o) => !o)}
-                          >
-                            <SlidersHorizontal className="h-3.5 w-3.5" />
-                            <span>Filters</span>
-                            {collapsedFilterCount > 0 && (
-                              <span className="rounded-full bg-[hsl(var(--primary))]/20 px-1.5 font-mono text-[10px] font-semibold text-[hsl(var(--primary))] tabular-nums">
-                                {collapsedFilterCount}
-                              </span>
-                            )}
-                          </Button>
-                        </Tooltip>
-                        {filtersPopoverOpen && (
-                          <div className="absolute right-0 z-50 mt-1.5 w-72 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--popover))] p-3 shadow-xl space-y-2.5">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
-                                Filters
-                              </span>
-                              {collapsedFilterCount > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={clearFilters}
-                                  className="text-[11px] font-medium text-[hsl(var(--primary))] hover:underline cursor-pointer"
-                                >
-                                  Clear all
-                                </button>
-                              )}
-                            </div>
-                            <div className="grid grid-cols-[64px_1fr] items-center gap-2">
-                              {showInlineStatusFilter && (
-                                <>
-                                  <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                                    Status
-                                  </span>
-                                  <StatusFilterSelect
-                                    value={moodWatchStatus}
-                                    onChange={setMoodWatchStatus}
-                                    className="w-full"
-                                  />
-                                </>
-                              )}
-                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                                Storage
-                              </span>
-                              <StorageFilterSelect
-                                value={libraryPresence}
-                                onChange={setLibraryPresence}
-                                className="w-full"
-                              />
-                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                                Tier
-                              </span>
-                              <TierFilterSelect
-                                value={tierFilter}
-                                onChange={setTierFilter}
-                                className="w-full"
-                              />
-                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                                Genres
-                              </span>
-                              <GenreMultiSelect
-                                selected={genres}
-                                onChange={setGenres}
-                                options={filterOptions.genres}
-                                className="w-full"
-                              />
-                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                                Year
-                              </span>
-                              <YearDecadePicker
-                                value={year}
-                                onChange={setYear}
-                                availableYears={filterOptions.years}
-                                className="w-full"
-                              />
-                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                                Language
-                              </span>
-                              <FacetCombobox
-                                value={languageFilter}
-                                onChange={setLanguageFilter}
-                                options={languageSelectOptions}
-                                allLabel="All Languages"
-                                searchPlaceholder="Search languages..."
-                                align="right"
-                                className="w-full"
-                                popoverClassName="w-60"
-                              />
-                              <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                                Country
-                              </span>
-                              <FacetCombobox
-                                value={countryFilter}
-                                onChange={setCountryFilter}
-                                options={countrySelectOptions}
-                                allLabel="All Countries"
-                                searchPlaceholder="Search countries..."
-                                showFlags
-                                align="right"
-                                className="w-full"
-                                popoverClassName="w-64"
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </div>
-              </div>
-
-              {isLoading ? (
-                <MediaGridSkeleton count={18} />
-              ) : sortedItems.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] py-16 text-center text-sm text-[hsl(var(--muted-foreground))]">
-                  <p>No items match your current filters</p>
-                  {hasActiveFilters && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={clearFilters}
-                      className="mt-3"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      Clear filters
-                    </Button>
-                  )}
-                </div>
-              ) : viewMode === "table" ? (
-                <MediaTable
-                  items={paginatedItems}
-                  sortField={sortField}
-                  sortDir={sortDir}
-                  onSortChange={(f, d) => setSortBy(`${f}:${d}`)}
-                  onSelect={(i) => openDetail(i.id)}
-                  onQuickPlay={handleQuickPlay}
-                  onContextMenu={(e, it) =>
-                    setContextMenu({ x: e.clientX, y: e.clientY, item: it })
-                  }
-                  selectionMode={selectionMode}
-                  selectedIds={selectedIds}
-                  onToggleSelect={toggleSelectId}
-                  hideTypeColumn={libraryMediaTypeFilter !== "all"}
-                  hideStatusColumn={effectiveWatchStatus !== "all"}
-                  hideLastWatchedColumn={
-                    effectiveWatchStatus === "to_watch" ||
-                    effectiveWatchStatus === "untracked"
-                  }
-                  dimWatched={dimWatched}
-                  onSelectMediaType={(type) => {
-                    if (isLibraryTypePage) setLibraryType(type);
-                    else setMediaTypeFilter(type);
-                  }}
-                  onSelectStatus={(status) => switchTab("library", status)}
-                  onSelectYear={filterByYear}
-                  onSelectDirector={filterByDirector}
-                  onSelectGenre={filterByGenre}
-                />
-              ) : (
-                <div className={gridClass}>
-                  {paginatedItems.map((item: MediaItem) => (
-                    <MediaCard
-                      key={item.id}
-                      media={mediaFromLibraryItem(item, {
-                        inWishlist:
-                          item.tmdb_id != null &&
-                          wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
-                      })}
-                      downloadMatch={findDownloadForItem(item)}
-                      onSelect={() => openDetail(item.id)}
-                      onQuickPlay={handleQuickPlay}
-                      onContextMenu={(e) =>
-                        setContextMenu({ x: e.clientX, y: e.clientY, item })
-                      }
-                      onSelectYear={filterByYear}
-                      onSelectDirector={filterByDirector}
-                      onToggleGenre={filterByGenre}
-                      selectionMode={selectionMode}
-                      selected={selectedIds.has(item.id)}
-                      onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
-                      dimWatched={dimWatched}
-                    />
-                  ))}
-                </div>
-              )}
-
-              {!isLoading && sortedItems.length > 0 && (
-                <PaginationBar
-                  page={safePage}
-                  totalPages={totalPages}
-                  totalItems={sortedItems.length}
-                  pageSize={pageSize}
-                  onPageChange={setPage}
-                  className={viewMode === "table" ? "mt-0 shrink-0" : "mt-4"}
-                />
-              )}
-            </div>
+      <LibraryPage
+        viewMode={viewMode}
+        search={search}
+        setSearch={setSearch}
+        hasActiveFilters={hasActiveFilters}
+        clearFilters={clearFilters}
+        updateViewMode={updateViewMode}
+        setLibraryType={setLibraryType}
+        setMediaTypeFilter={setMediaTypeFilter}
+        dimWatched={dimWatched}
+        toggleDimWatched={toggleDimWatched}
+        selectionMode={selectionMode}
+        clearSelection={clearSelection}
+        setSelectionMode={setSelectionMode}
+        aiOpen={aiOpen}
+        showInlineStatusFilter={showInlineStatusFilter}
+        moodWatchStatus={moodWatchStatus}
+        setMoodWatchStatus={setMoodWatchStatus}
+        libraryPresence={libraryPresence}
+        setLibraryPresence={setLibraryPresence}
+        tierFilter={tierFilter}
+        setTierFilter={setTierFilter}
+        genres={genres}
+        setGenres={setGenres}
+        filterOptions={filterOptions}
+        year={year}
+        setYear={setYear}
+        languageFilter={languageFilter}
+        setLanguageFilter={setLanguageFilter}
+        languageSelectOptions={languageSelectOptions}
+        countryFilter={countryFilter}
+        setCountryFilter={setCountryFilter}
+        countrySelectOptions={countrySelectOptions}
+        sortBy={sortBy}
+        setSortBy={setSortBy}
+        effectiveWatchStatus={effectiveWatchStatus}
+        libraryMediaTypeFilter={libraryMediaTypeFilter}
+        filtersPopoverRef={filtersPopoverRef}
+        filtersPopoverOpen={filtersPopoverOpen}
+        setFiltersPopoverOpen={setFiltersPopoverOpen}
+        isLoading={isLoading}
+        sortedItems={sortedItems}
+        paginatedItems={paginatedItems}
+        sortField={sortField}
+        sortDir={sortDir}
+        openDetail={openDetail}
+        handleQuickPlay={handleQuickPlay}
+        setContextMenu={setContextMenu}
+        selectedIds={selectedIds}
+        toggleSelectId={toggleSelectId}
+        isLibraryTypePage={isLibraryTypePage}
+        switchTab={switchTab}
+        filterByYear={filterByYear}
+        filterByDirector={filterByDirector}
+        filterByGenre={filterByGenre}
+        gridClass={gridClass}
+        wishlistKeySet={wishlistKeySet}
+        findDownloadForItem={findDownloadForItem}
+        safePage={safePage}
+        totalPages={totalPages}
+        pageSize={pageSize}
+        setPage={setPage}
+      />
           ) : null}
         </main>
       </div>
@@ -4476,809 +2544,120 @@ export function App() {
       </Suspense>
 
       {/* Right-click Context Menu */}
-      {contextMenu && (
-        <MediaContextMenu
-          x={contextMenu.x}
-          y={contextMenu.y}
-          item={contextMenu.item}
-          selected={selectedIds.has(contextMenu.item.id)}
-          onClose={() => setContextMenu(null)}
-          onPlay={handleQuickPlay}
-          onFixMatch={(it) => setFixMatchItem(it)}
-          onChangePoster={(it) => setChangePosterItem(it)}
-          onRematchAuto={(it) => handleRematchItems([it.id])}
-          onSetStatus={async (it, status) => {
-            await api.setWatchStatus(it.id, status);
-            await refreshAllLists();
-          }}
-          onSetTrackStatus={async (it, status) => {
-            if (it.id > 0) {
-              await api.setMediaStatus(it.id, status);
-            } else if (contextMenu.discoverItem) {
-              const d = contextMenu.discoverItem;
-              await api.trackDiscoverTitle({
-                tmdbId: d.tmdb_id,
-                mediaType: d.media_type,
-                title: d.title,
-                year: d.year,
-                overview: d.overview,
-                status,
-              });
-            }
-            await refreshAllLists();
-          }}
-          onToggleWantToWatch={async (it) => {
-            if (it.id > 0) {
-              await api.toggleWantToWatch(it.id);
-            } else if (contextMenu.discoverItem) {
-              const d = contextMenu.discoverItem;
-              await api.trackDiscoverTitle({
-                tmdbId: d.tmdb_id,
-                mediaType: d.media_type,
-                title: d.title,
-                year: d.year,
-                overview: d.overview,
-                wantToWatch: true,
-                status: "planned",
-              });
-            }
-            await refreshAllLists();
-          }}
-          onSetPlannedPriority={async (it, prio) => {
-            if (it.id > 0) {
-              await api.setPlannedPriority(it.id, prio);
-            } else if (contextMenu.discoverItem && prio) {
-              const d = contextMenu.discoverItem;
-              await api.trackDiscoverTitle({
-                tmdbId: d.tmdb_id,
-                mediaType: d.media_type,
-                title: d.title,
-                year: d.year,
-                overview: d.overview,
-                wantToWatch: true,
-                status: "planned",
-                plannedPriority: prio,
-              });
-            }
-            await refreshAllLists();
-          }}
-          onSetTier={async (it, tier) => {
-            if (it.id > 0) {
-              const outcome = await api.setMediaTier(it.id, tier);
-              await refreshAllLists();
-              if (outcome.can_undo && tier) {
-                const count = outcome.added_episodes.length;
-                showAppToast({
-                  message: `Rated ${
-                    TIER_CONFIG[tier].label
-                  } - Marked Completed, ${count} ${
-                    count === 1 ? "episode" : "episodes"
-                  } ticked`,
-                  actionLabel: "Undo",
-                  durationMs: 8000,
-                  onAction: async () => {
-                    try {
-                      await api.undoManualCompletion(it.id);
-                      await refreshAllLists();
-                    } catch {
-                      // Toast is gone; the next refresh shows the actual state.
-                    }
-                  },
-                });
-              }
-              return;
-            } else if (contextMenu.discoverItem && tier) {
-              const d = contextMenu.discoverItem;
-              await api.trackDiscoverTitle({
-                tmdbId: d.tmdb_id,
-                mediaType: d.media_type,
-                title: d.title,
-                year: d.year,
-                overview: d.overview,
-                status: "completed",
-                tier,
-              });
-            }
-            await refreshAllLists();
-          }}
-          onToggleFavorite={async (it) => {
-            if (it.id > 0) {
-              await api.toggleFavorite(it.id);
-              await refreshAllLists();
-            }
-          }}
-          onClearTracking={async (it) => {
-            if (it.id > 0) {
-              await api.clearMediaTracking(it.id);
-              await refreshAllLists();
-              showAppToast("Tracking cleared");
-            }
-          }}
-          onLogEntry={async (it) => {
-            let targetId = it.id;
-            if (targetId <= 0 && contextMenu.discoverItem) {
-              const d = contextMenu.discoverItem;
-              targetId = await api.trackDiscoverTitle({
-                tmdbId: d.tmdb_id,
-                mediaType: d.media_type,
-                title: d.title,
-                year: d.year,
-                overview: d.overview,
-              });
-              await refreshAllLists();
-            }
-            setLogTarget({
-              mediaItemId: targetId,
-              mediaType: it.media_type === "tv" ? "tv" : "movie",
-              title: it.title,
-              year: it.year,
-              posterLocalPath: it.poster_local_path,
-              currentStatus: it.track_status,
-              currentTier: it.tier,
-            });
-          }}
-          onAddToList={(it) => {
-            if (it.id > 0) {
-              setAddToListTarget({
-                items: [{ media_item_id: it.id, title: it.title }],
-                titleLabel: it.title,
-              });
-            } else if (contextMenu.discoverItem) {
-              const d = contextMenu.discoverItem;
-              setAddToListTarget({
-                items: [
-                  {
-                    tmdb_id: d.tmdb_id,
-                    media_type: d.media_type,
-                    title: d.title,
-                    year: d.year,
-                    overview: d.overview,
-                  },
-                ],
-                titleLabel: d.title,
-              });
-            }
-          }}
-          onRemoveFromList={
-            tab === "lists" && selectedListId !== null
-              ? async (it) => {
-                  await api.removeItemsFromList(selectedListId, [it.id]);
-                  await Promise.all([
-                    queryClient.invalidateQueries({
-                      queryKey: ["custom-list-detail", selectedListId],
-                    }),
-                    queryClient.invalidateQueries({ queryKey: ["custom-lists"] }),
-                    queryClient.invalidateQueries({ queryKey: ["lists-for-media"] }),
-                  ]);
-                }
-              : undefined
-          }
-          onOpenDetail={
-            contextMenu.discoverItem
-              ? () => {
-                  const d = contextMenu.discoverItem!;
-                  openDiscoverDetail({
-                    tmdbId: d.tmdb_id,
-                    mediaType: d.media_type,
-                    title: d.title,
-                    year: d.year,
-                    overview: d.overview,
-                    posterSrc: d.poster_url,
-                    director: d.director,
-                    genres: d.genres,
-                    runtime: d.runtime,
-                    inLibraryId: d.in_library_id,
-                  });
-                }
-              : undefined
-          }
-          onOpenDirector={(dir) => openDirectorPage(dir)}
-          inWishlist={contextMenu.discoverItem?.in_wishlist}
-          onToggleWishlist={
-            contextMenu.discoverItem && !contextMenu.discoverItem.on_disk
-              ? async () => {
-                  const d = contextMenu.discoverItem!;
-                  if (d.in_wishlist) {
-                    await api.removeWantToDownload(d.tmdb_id, d.media_type);
-                  } else {
-                    await api.addWantToDownload({
-                      tmdbId: d.tmdb_id,
-                      mediaType: d.media_type,
-                      title: d.title,
-                      year: d.year,
-                      overview: d.overview,
-                    });
-                  }
-                  await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
-                  await queryClient.invalidateQueries({ queryKey: ["tmdb-discover"] });
-                  await queryClient.invalidateQueries({ queryKey: ["tmdb-person"] });
-                }
-              : undefined
-          }
-          showMoodFilter={Boolean(settings?.show_mood_filter)}
-          onSetMood={async (it, nextMood) => {
-            await api.setMood(it.id, nextMood);
-            await refreshAllLists();
-          }}
-          onOpenExplorer={(path) => api.openInExplorer(path)}
-          onApplyFolderPoster={async (it) => {
-            const count = await api.applyFolderPosters([it.id]);
-            setScanProgress({
-              stage: "done",
-              message:
-                count > 0
-                  ? `Folder icon updated for ${it.title}`
-                  : `Skipped ${it.title} (no dedicated folder)`,
-              current: 1,
-              total: 1,
-            });
-            setTimeout(() => setScanProgress(null), 3500);
-          }}
-          onResetFolderPoster={async (it) => {
-            await api.resetFolderPosters([it.id]);
-            setScanProgress({
-              stage: "done",
-              message: `Reset folder icon for ${it.title}`,
-              current: 1,
-              total: 1,
-            });
-            setTimeout(() => setScanProgress(null), 3500);
-          }}
-          onToggleSelect={toggleSelectId}
-          onRemoveFromLibrary={(it) => handleRemoveFromLibrary([it.id])}
-          onDeleteFromDisk={(it) =>
-            void openDiskDeleteConfirm([{ id: it.id, title: it.title }])
-          }
-        />
-      )}
-
-      {/* Fix Match Modal (opened from Context Menu) */}
-      {fixMatchItem && (
-        <FixMatchDialog
-          open={true}
-          onOpenChange={(open) => {
-            if (!open) setFixMatchItem(null);
-          }}
-          mediaId={fixMatchItem.id}
-          initialTitle={fixMatchItem.title}
-          initialType={fixMatchItem.media_type}
-          initialYear={fixMatchItem.year}
-          onMatched={refreshAllLists}
-        />
-      )}
-
-      {/* Import Specific Folder as Movie / Show */}
-      <AddTitleFolderDialog
-        open={addFolderOpen}
-        onOpenChange={setAddFolderOpen}
-        defaultType={
-          (tab === "library" ? libraryMediaTypeFilter : mediaTypeFilter) === "tv"
-            ? "tv"
-            : "movie"
-        }
-        onImported={async (newId) => {
-          await refreshAllLists();
-          openDetail(newId);
-        }}
+      <AppContextMenu
+        contextMenu={contextMenu}
+        handleQuickPlay={handleQuickPlay}
+        setFixMatchItem={setFixMatchItem}
+        setChangePosterItem={setChangePosterItem}
+        handleRematchItems={handleRematchItems}
+        refreshAllLists={refreshAllLists}
+        setLogTarget={setLogTarget}
+        setAddToListTarget={setAddToListTarget}
+        tab={tab}
+        selectedListId={selectedListId}
+        queryClient={queryClient}
+        selectedIds={selectedIds}
+        openDiscoverDetail={openDiscoverDetail}
+        openDirectorPage={openDirectorPage}
+        settings={settings}
+        setScanProgress={setScanProgress}
+        toggleSelectId={toggleSelectId}
+        handleRemoveFromLibrary={handleRemoveFromLibrary}
+        openDiskDeleteConfirm={openDiskDeleteConfirm}
+        setContextMenu={setContextMenu}
       />
 
-      {/* Add External Magnet Link or .torrent File */}
-      <AddExternalTorrentDialog
-        source={externalTorrentSource}
-        onClose={() => {
-          setExternalTorrentSource(null);
-          setExternalTorrentQueue((prev) => {
-            if (prev.length === 0) return prev;
-            const [next, ...rest] = prev;
-            setExternalTorrentSource(next);
-            return rest;
-          });
-        }}
-        onAdded={async (mode) => {
-          await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-          if (mode === "download" || mode === "stream") {
-            switchTab("downloads");
-          }
-        }}
-      />
-
-      {/* Change Poster Modal (opened from Context Menu) */}
-      <Suspense fallback={null}>
-        <EntryComposerDialog
-          open={logTarget !== null || globalLogOpen}
-          onOpenChange={(o) => {
-            if (!o) {
-              setLogTarget(null);
-              setGlobalLogOpen(false);
-            }
-          }}
-          target={logTarget}
-          onSaved={() => refreshAllLists()}
-        />
-      </Suspense>
-
-      {changePosterItem && (
-        <ChangePosterDialog
-          item={changePosterItem}
-          open={true}
-          onOpenChange={(open) => {
-            if (!open) setChangePosterItem(null);
-          }}
-          onUpdated={async () => {
-            await refreshAllLists();
-            await queryClient.invalidateQueries({
-              queryKey: ["media-detail", changePosterItem.id],
-            });
-          }}
-        />
-      )}
-
-      <AddProfileDialog
-        open={addProfileOpen}
-        onOpenChange={setAddProfileOpen}
-        activeProfileName={activeProfile?.name}
-        onCreate={handleCreateProfile}
-      />
-
-      <OnboardingDialog
-        open={onboardingOpen}
-        onOpenChange={setOnboardingOpen}
+      <AppDialogs
+        fixMatchItem={fixMatchItem}
+        setFixMatchItem={setFixMatchItem}
+        refreshAllLists={refreshAllLists}
+        addFolderOpen={addFolderOpen}
+        setAddFolderOpen={setAddFolderOpen}
+        tab={tab}
+        libraryMediaTypeFilter={libraryMediaTypeFilter}
+        mediaTypeFilter={mediaTypeFilter}
+        openDetail={openDetail}
+        externalTorrentSource={externalTorrentSource}
+        setExternalTorrentSource={setExternalTorrentSource}
+        setExternalTorrentQueue={setExternalTorrentQueue}
+        queryClient={queryClient}
+        switchTab={switchTab}
+        logTarget={logTarget}
+        globalLogOpen={globalLogOpen}
+        setLogTarget={setLogTarget}
+        setGlobalLogOpen={setGlobalLogOpen}
+        changePosterItem={changePosterItem}
+        setChangePosterItem={setChangePosterItem}
+        EntryComposerDialog={EntryComposerDialog}
+        addProfileOpen={addProfileOpen}
+        setAddProfileOpen={setAddProfileOpen}
         activeProfile={activeProfile}
-        settings={settings ?? null}
+        handleCreateProfile={handleCreateProfile}
+        onboardingOpen={onboardingOpen}
+        setOnboardingOpen={setOnboardingOpen}
+        settings={settings}
         folders={folders}
-        onStartScan={handleScan}
-        onMarkCompleted={markOnboardingCompleted}
+        handleScan={handleScan}
+        markOnboardingCompleted={markOnboardingCompleted}
+        switchingProfile={switchingProfile}
       />
-
-      {switchingProfile && (
-        <div className="pointer-events-none fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-[2px] animate-in fade-in duration-150">
-          <div className="flex items-center gap-2 rounded-full border border-white/15 bg-[hsl(var(--card))] px-4 py-2 text-xs font-medium text-[hsl(var(--foreground))] shadow-lg">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
-            Switching profile...
-          </div>
-        </div>
-      )}
 
       {/* Floating Multi-Action Bar */}
-      {selectionMode && (() => {
-        const selectAllSource = tab === "library" ? filteredItems : allItems;
-        const allSourceSelected =
-          selectAllSource.length > 0 &&
-          selectAllSource.every((item) => selectedIds.has(item.id));
-        const hasSelectedFiles = allItems.some(
-          (item) => selectedIds.has(item.id) && item.file_count > 0,
-        );
-        return (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="fixed bottom-5 left-1/2 z-40 flex max-w-[95vw] -translate-x-1/2 flex-nowrap items-center gap-1.5 overflow-visible whitespace-nowrap rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
-          >
-            <span className="inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-full bg-[hsl(var(--primary))]/15 px-2 font-mono text-xs font-semibold text-[hsl(var(--primary))] tabular-nums">
-              {bulkBusy && <Loader2 className="h-3 w-3 animate-spin" />}
-              {selectedIds.size}
-            </span>
-            <Tooltip content={allSourceSelected ? "Deselect All" : "Select All"} side="top">
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-8 w-8"
-                aria-label={allSourceSelected ? "Deselect All" : "Select All"}
-                disabled={bulkBusy || selectAllSource.length === 0}
-                onClick={() => {
-                  if (allSourceSelected) {
-                    setSelectedIds(new Set());
-                    lastSelectedIdRef.current = null;
-                  } else {
-                    setSelectedIds(new Set(selectAllSource.map((i) => i.id)));
-                  }
-                }}
-              >
-                {allSourceSelected ? (
-                  <Square className="h-3.5 w-3.5" />
-                ) : (
-                  <CheckSquare className="h-3.5 w-3.5" />
-                )}
-              </Button>
-            </Tooltip>
-            <Tooltip content="Re-match metadata" side="top">
-              <Button
-                size="icon"
-                variant="secondary"
-                className="h-8 w-8"
-                aria-label="Re-match metadata"
-                disabled={bulkBusy || selectedIds.size === 0 || scanning}
-                onClick={() => handleRematchItems(Array.from(selectedIds))}
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </Button>
-            </Tooltip>
-            <Tooltip content="Apply Folder Posters" side="top">
-              <Button
-                size="icon"
-                variant="outline"
-                className="h-8 w-8"
-                aria-label="Apply Folder Posters"
-                disabled={
-                  bulkBusy ||
-                  selectedIds.size === 0 ||
-                  scanProgress?.stage === "applying_posters"
-                }
-                onClick={async () => {
-                  const ids = Array.from(selectedIds);
-                  await api.applyFolderPosters(ids);
-                }}
-              >
-                {scanProgress?.stage === "applying_posters" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[hsl(var(--primary))]" />
-                ) : (
-                  <FolderCheck className="h-3.5 w-3.5 text-[hsl(var(--primary))]" strokeWidth={1.5} />
-                )}
-              </Button>
-            </Tooltip>
-            <Tooltip content="Reset Folder Posters" side="top">
-              <Button
-                size="icon"
-                variant="outline"
-                className="h-8 w-8"
-                aria-label="Reset Folder Posters"
-                disabled={
-                  bulkBusy ||
-                  selectedIds.size === 0 ||
-                  scanProgress?.stage === "applying_posters"
-                }
-                onClick={async () => {
-                  const ids = Array.from(selectedIds);
-                  const count = await api.resetFolderPosters(ids);
-                  setScanProgress({
-                    stage: "done",
-                    message: `Reset folder posters for ${count} of ${ids.length} item(s)`,
-                    current: count,
-                    total: ids.length,
-                  });
-                  setTimeout(() => setScanProgress(null), 3500);
-                }}
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </Button>
-            </Tooltip>
-            <Tooltip content="Set Status" side="top">
-              <Select
-                size="sm"
-                direction="up"
-                iconOnly
-                disabled={bulkBusy || selectedIds.size === 0}
-                value="placeholder"
-                icons={{
-                  placeholder: <Plus className="h-3.5 w-3.5 text-[hsl(var(--foreground))]" strokeWidth={1.75} />,
-                  in_progress: <Play className="h-3.5 w-3.5 fill-sky-400 text-sky-400" strokeWidth={1.75} />,
-                  completed: <CheckCheck className="h-3.5 w-3.5 text-[#4cc38a]" strokeWidth={1.75} />,
-                  revisit: <RotateCcw className="h-3.5 w-3.5 text-teal-400" strokeWidth={1.75} />,
-                  on_hold: <Pause className="h-3.5 w-3.5 text-violet-400" strokeWidth={1.75} />,
-                  dropped: <XCircle className="h-3.5 w-3.5 text-rose-400" strokeWidth={1.75} />,
-                  none: <CircleDashed className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" strokeWidth={1.75} />,
-                }}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val !== "placeholder") {
-                    handleBulkTrackStatus(val as TrackStatus | "revisit");
-                  }
-                }}
-              >
-                <option value="placeholder">Set Status</option>
-                <option value="in_progress">Active</option>
-                <option value="completed">Watched / Completed</option>
-                <option value="revisit">To Revisit</option>
-                <option value="on_hold">On Hold</option>
-                <option value="dropped">Dropped</option>
-                <option value="none">Clear Status</option>
-              </Select>
-            </Tooltip>
-            <Tooltip content="Add to Planned" side="top">
-              <Select
-                size="sm"
-                direction="up"
-                iconOnly
-                disabled={bulkBusy || selectedIds.size === 0}
-                value="placeholder"
-                icons={{
-                  placeholder: <Bookmark className="h-3.5 w-3.5 text-amber-400" strokeWidth={1.75} />,
-                  up_next: <PlannedPriorityIcon priority="up_next" className="h-3.5 w-3.5 text-amber-400" />,
-                  high: <PlannedPriorityIcon priority="high" className="h-3.5 w-3.5 text-amber-400" />,
-                  normal: <PlannedPriorityIcon priority="normal" className="h-3.5 w-3.5 text-amber-400" />,
-                  remove: <X className="h-3.5 w-3.5 text-rose-400" />,
-                }}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val !== "placeholder") {
-                    handleBulkPlannedPriority(
-                      val as "up_next" | "high" | "normal" | "remove",
-                    );
-                  }
-                }}
-              >
-                <option value="placeholder">Add to Planned</option>
-                <option value="up_next">Up Next</option>
-                <option value="high">High Priority</option>
-                <option value="normal">Someday</option>
-                <option value="remove">Remove from Planned</option>
-              </Select>
-            </Tooltip>
-            <Tooltip content="Set Tier" side="top">
-              <Select
-                size="sm"
-                direction="up"
-                iconOnly
-                disabled={bulkBusy || selectedIds.size === 0}
-                value="placeholder"
-                icons={{
-                  placeholder: <Star className="h-3.5 w-3.5 text-amber-400" strokeWidth={1.75} />,
-                  favorite: <TierIcon tier="favorite" className="h-3.5 w-3.5" />,
-                  loved: <TierIcon tier="loved" className="h-3.5 w-3.5" />,
-                  liked: <TierIcon tier="liked" className="h-3.5 w-3.5" />,
-                  mixed: <TierIcon tier="mixed" className="h-3.5 w-3.5" />,
-                  disliked: <TierIcon tier="disliked" className="h-3.5 w-3.5" />,
-                  clear: <X className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-                }}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val !== "placeholder") {
-                    handleBulkTier(val as Tier | "clear");
-                  }
-                }}
-              >
-                <option value="placeholder">Set Tier</option>
-                {TIERS.map((tier) => (
-                  <option key={tier} value={tier}>
-                    {TIER_CONFIG[tier].label}
-                  </option>
-                ))}
-                <option value="clear">Clear Rating</option>
-              </Select>
-            </Tooltip>
-            {Boolean(settings?.show_mood_filter) && (
-              <Tooltip content="Categorize selected titles with AI Companion" side="top">
-                <Button
-                  size="icon"
-                  variant="outline"
-                  className="h-8 w-8"
-                  aria-label="Categorize with AI Moods"
-                  disabled={bulkBusy || selectedIds.size === 0}
-                  onClick={() => {
-                    setAiOpen(true);
-                    setAiMoodTrigger({
-                      ids: Array.from(selectedIds),
-                      seq: Date.now(),
-                    });
-                  }}
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
-                </Button>
-              </Tooltip>
-            )}
-            <Tooltip content="Add to List" side="top">
-              <Button
-                size="icon"
-                variant="outline"
-                className="h-8 w-8"
-                aria-label="Add to List"
-                disabled={bulkBusy || selectedIds.size === 0}
-                onClick={() => {
-                  const chosen = allItems
-                    .filter((i) => selectedIds.has(i.id))
-                    .map((i) => ({ media_item_id: i.id, title: i.title }));
-                  if (chosen.length > 0) {
-                    setAddToListTarget({ items: chosen });
-                  }
-                }}
-              >
-                <ListPlus className="h-3.5 w-3.5 text-sky-400" />
-              </Button>
-            </Tooltip>
-            <Tooltip content="Clear Tracking" side="top">
-              <Button
-                size="icon"
-                variant="outline"
-                className="h-8 w-8"
-                aria-label="Clear Tracking"
-                disabled={bulkBusy || selectedIds.size === 0}
-                onClick={() => handleBulkClearTracking(Array.from(selectedIds))}
-              >
-                <Trash2 className="h-3.5 w-3.5 text-rose-400" />
-              </Button>
-            </Tooltip>
-            {hasSelectedFiles && (
-              <Tooltip content="Hide from Library (Keep Files)" side="top">
-                <Button
-                  size="icon"
-                  variant="destructive"
-                  className="h-8 w-8"
-                  aria-label="Hide from Library (Keep Files)"
-                  disabled={bulkBusy || selectedIds.size === 0}
-                  onClick={() => handleRemoveFromLibrary(Array.from(selectedIds))}
-                >
-                  <EyeOff className="h-3.5 w-3.5" />
-                </Button>
-              </Tooltip>
-            )}
-            {hasSelectedFiles && (
-              <Tooltip content="Delete from Disk" side="top">
-                <Button
-                  size="icon"
-                  variant="destructive"
-                  className="h-8 w-8"
-                  aria-label="Delete from Disk"
-                  disabled={bulkBusy || selectedIds.size === 0}
-                  onClick={() => {
-                    const targets = allItems
-                      .filter(
-                        (item) =>
-                          selectedIds.has(item.id) && item.file_count > 0,
-                      )
-                      .map((item) => ({ id: item.id, title: item.title }));
-                    void openDiskDeleteConfirm(targets);
-                  }}
-                >
-                  <Trash className="h-3.5 w-3.5" />
-                </Button>
-              </Tooltip>
-            )}
-            <Tooltip content="Exit Selection" side="top">
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-8 w-8"
-                aria-label="Exit Selection"
-                disabled={bulkBusy}
-                onClick={clearSelection}
-              >
-                <X className="h-3.5 w-3.5" />
-              </Button>
-            </Tooltip>
-          </div>
-        );
-      })()}
+      <FloatingActionBar
+        selectionMode={selectionMode}
+        tab={tab}
+        filteredItems={filteredItems}
+        allItems={allItems}
+        selectedIds={selectedIds}
+        bulkBusy={bulkBusy}
+        setSelectedIds={setSelectedIds}
+        lastSelectedIdRef={lastSelectedIdRef}
+        scanning={scanning}
+        handleRematchItems={handleRematchItems}
+        scanProgress={scanProgress}
+        setScanProgress={setScanProgress}
+        handleBulkTrackStatus={handleBulkTrackStatus}
+        handleBulkPlannedPriority={handleBulkPlannedPriority}
+        handleBulkTier={handleBulkTier}
+        settings={settings}
+        setAiOpen={setAiOpen}
+        setAiMoodTrigger={setAiMoodTrigger}
+        setAddToListTarget={setAddToListTarget}
+        handleBulkClearTracking={handleBulkClearTracking}
+        handleRemoveFromLibrary={handleRemoveFromLibrary}
+        openDiskDeleteConfirm={openDiskDeleteConfirm}
+        clearSelection={clearSelection}
+      />
 
       {/* Persistent Scan Progress Toast */}
-      <AddToListDialog
-        open={Boolean(addToListTarget)}
-        onOpenChange={(o) => !o && setAddToListTarget(null)}
-        items={addToListTarget?.items ?? []}
-        titleLabel={addToListTarget?.titleLabel}
-        onOpenList={(listId) => {
-          setSelectedId(null);
-          setDiscoverDetailTarget(null);
-          setDirectorTarget(null);
-          setSelectedListId(listId);
-          switchTab("lists");
-        }}
+      <AddToListPrompt
+        addToListTarget={addToListTarget}
+        setAddToListTarget={setAddToListTarget}
+        setSelectedId={setSelectedId}
+        setDiscoverDetailTarget={setDiscoverDetailTarget}
+        setDirectorTarget={setDirectorTarget}
+        setSelectedListId={setSelectedListId}
+        switchTab={switchTab}
       />
-      {scanProgress && (
-        <div className="fixed bottom-5 right-5 z-50 w-80 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-4 shadow-[0_12px_32px_rgba(0,0,0,0.5)]">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-medium">
-              {scanProgress.stage === "done" ? (
-                <span className="h-2 w-2 rounded-full bg-[#4cc38a]" />
-              ) : scanProgress.stage === "error" ? (
-                <span className="h-2 w-2 rounded-full bg-[#e5484d]" />
-              ) : (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[hsl(var(--primary))]" />
-              )}
-              <span>
-                {scanProgress.stage === "scanning"
-                  ? "Scanning Folders"
-                  : scanProgress.stage === "matching"
-                    ? "Matching TMDB Metadata"
-                    : scanProgress.stage === "applying_posters"
-                      ? "Applying Folder Posters"
-                      : scanProgress.stage === "done"
-                        ? "Complete"
-                        : "Scan Notice"}
-              </span>
-            </div>
-            {scanProgress.stage === "scanning" ||
-            scanProgress.stage === "matching" ? (
-              <button
-                onClick={() => api.cancelScan()}
-                className="shrink-0 rounded border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-medium text-red-400 hover:bg-red-500/20 cursor-pointer"
-              >
-                Cancel
-              </button>
-            ) : (
-              <button
-                onClick={() => setScanProgress(null)}
-                className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          <p className="mt-1.5 truncate text-xs text-[hsl(var(--muted-foreground))]">
-            {scanProgress.message}
-          </p>
-
-          {(scanProgress.stage === "matching" || scanProgress.stage === "applying_posters") &&
-            scanProgress.total > 0 && (
-            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[hsl(var(--secondary))]">
-              <div
-                className="h-full rounded-full bg-[hsl(var(--primary))] transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                style={{
-                  width: `${Math.min(
-                    100,
-                    Math.round((scanProgress.current / scanProgress.total) * 100),
-                  )}%`,
-                }}
-              />
-            </div>
-          )}
-        </div>
-      )}
+      <ScanProgressToast
+        scanProgress={scanProgress}
+        setScanProgress={setScanProgress}
+      />
       {/* Update Available Dialog */}
-      {availableUpdate && (
-        <Dialog open={updateDialogOpen} onOpenChange={setUpdateDialogOpen}>
-          <DialogContent onClose={() => setUpdateDialogOpen(false)}>
-            <DialogHeader>
-              <DialogTitle>Update Available (v{availableUpdate.version})</DialogTitle>
-              <DialogDescription>
-                A new version of Watchflow is ready to download and install.
-              </DialogDescription>
-            </DialogHeader>
-            {availableUpdate.body && (
-              <div className="mb-4 max-h-40 overflow-y-auto rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3 text-xs text-[hsl(var(--muted-foreground))] whitespace-pre-wrap">
-                {availableUpdate.body}
-              </div>
-            )}
-            {updateError && (
-              <p className="mb-4 text-xs text-red-400">{updateError}</p>
-            )}
-            <div className="flex items-center justify-end gap-2">
-              <Button
-                variant="outline"
-                disabled={installingUpdate}
-                onClick={() => setUpdateDialogOpen(false)}
-              >
-                Later
-              </Button>
-              <Button
-                disabled={installingUpdate}
-                onClick={async () => {
-                  setInstallingUpdate(true);
-                  setUpdateError(null);
-                  try {
-                    const { installAppUpdate } = await import("./lib/api");
-                    await installAppUpdate(availableUpdate);
-                  } catch (err) {
-                    setUpdateError(`Update failed: ${String(err)}`);
-                    setInstallingUpdate(false);
-                  }
-                }}
-              >
-                {installingUpdate ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Download className="h-4 w-4" />
-                )}
-                {installingUpdate ? "Installing..." : "Update Now"}
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
-      <DeleteConfirmDialog
-        open={Boolean(diskDeleteTarget)}
-        busy={bulkBusy}
-        title={diskDeleteTarget?.title ?? ""}
-        description={diskDeleteTarget?.description ?? ""}
-        deleteFilesLabel="Delete from Disk"
-        deleteFilesDetail={diskDeleteTarget?.fileNames}
-        onOpenChange={(open) => {
-          if (!open && !bulkBusy) setDiskDeleteTarget(null);
-        }}
-        onDeleteFiles={() => {
-          if (diskDeleteTarget) {
-            void handleDeleteFromDisk(diskDeleteTarget.ids);
-          }
-        }}
+      <UpdateAvailableDialog
+        availableUpdate={availableUpdate}
+        updateDialogOpen={updateDialogOpen}
+        setUpdateDialogOpen={setUpdateDialogOpen}
+        installingUpdate={installingUpdate}
+        setInstallingUpdate={setInstallingUpdate}
+        updateError={updateError}
+        setUpdateError={setUpdateError}
+      />
+      <DeleteDiskDialog
+        diskDeleteTarget={diskDeleteTarget}
+        setDiskDeleteTarget={setDiskDeleteTarget}
+        bulkBusy={bulkBusy}
+        handleDeleteFromDisk={handleDeleteFromDisk}
       />
       <ToastHost />
     </div>
