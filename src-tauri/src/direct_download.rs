@@ -1567,6 +1567,7 @@ impl DirectDownloadManager {
                 ready: false,
                 state: "missing".to_string(),
                 progress_pct: 0.0,
+                download_pct: 0.0,
                 downloaded_bytes: 0,
                 target_buffer_bytes: BUFFER_TARGET_BYTES,
                 download_speed: 0,
@@ -1628,10 +1629,12 @@ impl DirectDownloadManager {
         } else {
             None
         };
+        let download_pct = (item.progress * 100.0).clamp(0.0, 100.0);
         StreamBufferStatus {
             ready,
             state,
-            progress_pct: (item.progress * 100.0).clamp(0.0, 100.0),
+            progress_pct: download_pct,
+            download_pct,
             downloaded_bytes: downloaded,
             target_buffer_bytes,
             download_speed: item.dlspeed.max(0) as u64,

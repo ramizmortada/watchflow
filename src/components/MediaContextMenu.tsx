@@ -15,6 +15,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Trash,
   Trash2,
   User,
   XCircle,
@@ -56,6 +57,7 @@ interface MediaContextMenuProps {
   onResetFolderPoster: (item: MediaItem) => void;
   onToggleSelect: (id: number) => void;
   onRemoveFromLibrary: (item: MediaItem) => void;
+  onDeleteFromDisk?: (item: MediaItem) => void;
   onOpenDetail?: (item: MediaItem) => void;
   onOpenDirector?: (director: string) => void;
   inWishlist?: boolean;
@@ -86,6 +88,7 @@ export function MediaContextMenu({
   onResetFolderPoster,
   onToggleSelect,
   onRemoveFromLibrary,
+  onDeleteFromDisk,
   onOpenDetail,
   onOpenDirector,
   inWishlist,
@@ -137,7 +140,15 @@ export function MediaContextMenu({
   const isLibraryItem = item.id > 0;
   const hasTrackingState =
     isLibraryItem &&
-    (currentStatus !== "none" || Boolean(item.want_to_watch) || Boolean(item.tier));
+    (currentStatus !== "none" ||
+      Boolean(item.want_to_watch) ||
+      Boolean(item.tier) ||
+      Boolean(item.is_favorite) ||
+      Boolean(item.planned_priority));
+  const canDeleteFromDisk =
+    isLibraryItem &&
+    Boolean(onDeleteFromDisk) &&
+    (Boolean(playTarget) || item.file_count > 0);
   const primaryDirector = item.director
     ? item.director
         .split(",")
@@ -527,7 +538,9 @@ export function MediaContextMenu({
       )}
 
       {/* Danger Zone: Separated Tracking vs. Local File Actions */}
-      {(hasTrackingState && onClearTracking) || (isLibraryItem && playTarget) ? (
+      {(hasTrackingState && onClearTracking) ||
+      (isLibraryItem && playTarget) ||
+      canDeleteFromDisk ? (
         <>
           <div className="my-1.5 border-t border-white/10" />
           <div className="space-y-0.5">
@@ -541,7 +554,7 @@ export function MediaContextMenu({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-rose-400 hover:bg-rose-500/15 cursor-pointer"
               >
                 <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>Remove from Tracking</span>
+                <span>Clear Tracking</span>
               </button>
             )}
             {isLibraryItem && playTarget && (
@@ -554,7 +567,20 @@ export function MediaContextMenu({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200 cursor-pointer"
               >
                 <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>Ignore Local File(s)</span>
+                <span>Hide from Library (Keep Files)</span>
+              </button>
+            )}
+            {canDeleteFromDisk && onDeleteFromDisk && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteFromDisk(item);
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/15 cursor-pointer"
+              >
+                <Trash className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Delete from Disk</span>
               </button>
             )}
           </div>

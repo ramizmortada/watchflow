@@ -504,6 +504,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
         kind: "stream",
         url: streamSession.session.stream_url,
         filePath: streamStatus?.file_path ?? null,
+        streamHash: streamSession.session.hash || null,
       },
       { title: streamSession.title, ...(streamSession.playback ?? {}) },
     ).catch((e) => {
@@ -3094,6 +3095,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
                       kind: "stream",
                       url: streamSession.session.stream_url,
                       filePath: streamStatus.file_path,
+                      streamHash: streamSession.session.hash || null,
                     },
                     { title: streamSession.title, ...(streamSession.playback ?? {}) },
                   ).catch((e) =>

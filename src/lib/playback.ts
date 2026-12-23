@@ -11,7 +11,13 @@ import type { MediaItem, TrackStatus } from "@/types";
  */
 export type PlaybackSource =
   | { kind: "local"; path: string }
-  | { kind: "stream"; url: string; filePath?: string | null };
+  | {
+      kind: "stream";
+      url: string;
+      filePath?: string | null;
+      /** Download hash backing the stream (torrent hash or `direct-…`); enables stream controls. */
+      streamHash?: string | null;
+    };
 
 /** Library context for a playback (forwarded to the built-in player for tracking). */
 export interface PlaybackMeta {
@@ -97,6 +103,8 @@ function toPlaybackContext(
   source: PlaybackSource,
 ): PlaybackContext | null {
   const filePath = source.kind === "stream" ? (source.filePath ?? null) : null;
+  const streamHash =
+    source.kind === "stream" ? (source.streamHash ?? null) : null;
   const tmdbId = meta?.tmdbId ?? null;
   const mediaType = meta?.mediaType ?? null;
   // Streams without a library item still carry a file path / TMDB context so
@@ -106,7 +114,8 @@ function toPlaybackContext(
     meta?.mediaItemId == null &&
     tmdbId == null &&
     mediaType == null &&
-    !filePath
+    !filePath &&
+    !streamHash
   ) {
     return null;
   }
@@ -118,6 +127,7 @@ function toPlaybackContext(
     episodeTitle: meta?.episodeTitle ?? null,
     runtime: meta?.runtime ?? null,
     filePath,
+    streamHash,
     tmdbId,
     mediaType,
   };
@@ -172,7 +182,8 @@ function samePlaybackContext(
     (a.fileId ?? null) === (b.fileId ?? null) &&
     (a.tmdbId ?? null) === (b.tmdbId ?? null) &&
     (a.mediaType ?? null) === (b.mediaType ?? null) &&
-    (a.filePath ?? null) === (b.filePath ?? null)
+    (a.filePath ?? null) === (b.filePath ?? null) &&
+    (a.streamHash ?? null) === (b.streamHash ?? null)
   );
 }
 

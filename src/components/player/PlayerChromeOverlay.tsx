@@ -3,6 +3,7 @@ import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Minimize2, PictureInPicture2 } from "lucide-react";
 import type { PlayerSnapshot } from "@/lib/player/api";
 import type { Chapter } from "@/lib/player/chapters";
+import type { StreamBufferStatus } from "@/types";
 import ControlBar from "./ControlBar";
 
 /**
@@ -41,10 +42,13 @@ export interface ChromeFooterState {
   shortcutsOpen: boolean;
   showPlaylist: boolean;
   showStop: boolean;
+  streamStatus: StreamBufferStatus | null;
+  streamBusy: boolean;
 }
 
 export type ChromeActionName =
   | "toggle-play"
+  | "toggle-stream"
   | "seek"
   | "seek-by"
   | "volume"
@@ -199,6 +203,9 @@ function FooterOverlay() {
         onToggleChapters={() => send("toggle-chapters")}
         showStop={state.showStop}
         onStop={() => send("stop")}
+        streamStatus={state.streamStatus}
+        streamBusy={state.streamBusy}
+        onToggleStream={() => send("toggle-stream")}
         onSeek={(ms) => send("seek", ms)}
         onTogglePlay={() => send("toggle-play")}
         onSeekBy={(seconds) => send("seek-by", seconds)}

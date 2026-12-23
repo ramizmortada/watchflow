@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   BookMarked,
   Captions,
+  Download,
   FolderOpen,
   Keyboard,
   ListVideo,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import type { PlayerSnapshot } from "@/lib/player/api";
 import { chapterAt, type Chapter } from "@/lib/player/chapters";
+import type { StreamBufferStatus } from "@/types";
 import SeekBar from "./SeekBar";
 
 interface ControlBarProps {
@@ -64,6 +66,41 @@ interface ControlBarProps {
   onToggleSubtitles: () => void;
   onVolumeChange: (volume: number) => void;
   onToggleMute: () => void;
+  /** Live status of the download backing the stream, when streaming. */
+  streamStatus?: StreamBufferStatus | null;
+  /** True while a stream pause / resume request is in flight. */
+  streamBusy?: boolean;
+  /** Pauses or resumes the stream's download and playback together. */
+  onToggleStream?: () => void;
+}
+
+type StreamPhase = "active" | "paused" | "done" | "terminal";
+
+function streamPhaseOf(status: StreamBufferStatus): StreamPhase {
+  const state = status.state.toLowerCase();
+  if (state === "missing" || state === "error") return "terminal";
+  if (state === "pausedup" || state === "uploading") return "done";
+  if (state === "pauseddl" || state === "stoppeddl") return "paused";
+  return "active";
+}
+
+function streamStatusLabel(status: StreamBufferStatus): string {
+  const phase = streamPhaseOf(status);
+  const state = status.state.toLowerCase();
+  if (state === "missing") {
+    return status.error_message || "Download removed";
+  }
+  if (state === "error") {
+    return status.error_message || "Download failed";
+  }
+  if (phase === "done") return "Download complete";
+  if (phase === "paused") return "Stream paused";
+  if (state === "checkingdl") return "Checking download…";
+  if (state === "connecting") return "Connecting…";
+  const pct = Math.round(
+    Math.min(100, Math.max(0, status.download_pct ?? status.progress_pct)),
+  );
+  return `Downloading ${pct}%`;
 }
 
 const iconButton =
@@ -116,8 +153,12 @@ export default function ControlBar({
   onToggleSubtitles,
   onVolumeChange,
   onToggleMute,
+  streamStatus,
+  streamBusy = false,
+  onToggleStream,
 }: ControlBarProps) {
   const [hoverMs, setHoverMs] = useState<number | null>(null);
+  const streamPhase = streamStatus ? streamPhaseOf(streamStatus) : null;
 
   // Until mpv reports the file as loaded, only replaying an ended file is
   // allowed; an error disables playback controls entirely.
@@ -250,6 +291,71 @@ export default function ControlBar({
         )}
 
         <div className="min-w-2 flex-1" />
+
+        {streamStatus && streamPhase && (
+          <div className="mr-1 flex shrink-0 items-center gap-1.5">
+            <span
+              role="status"
+              title={
+                streamStatus.error_message ??
+                "Status of the download behind this stream"
+              }
+              className={`inline-flex max-w-[13rem] items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                streamPhase === "paused"
+                  ? "border-amber-400/25 bg-amber-400/10 text-amber-300"
+                  : streamPhase === "terminal"
+                    ? "border-red-500/30 bg-red-500/10 text-red-300"
+                    : streamPhase === "done"
+                      ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-300"
+                      : "border-white/10 bg-white/[0.06] text-zinc-300"
+              }`}
+            >
+              {streamPhase === "active" &&
+                (streamStatus.state.toLowerCase() === "connecting" ||
+                streamStatus.state.toLowerCase() === "checkingdl" ? (
+                  <Loader2 className="h-3 w-3 shrink-0 animate-spin" strokeWidth={2} />
+                ) : (
+                  <Download className="h-3 w-3 shrink-0" strokeWidth={2} />
+                ))}
+              {streamPhase === "paused" && (
+                <Pause className="h-3 w-3 shrink-0 fill-current" strokeWidth={2} />
+              )}
+              {streamPhase === "done" && (
+                <Download className="h-3 w-3 shrink-0" strokeWidth={2} />
+              )}
+              <span className="truncate">{streamStatusLabel(streamStatus)}</span>
+            </span>
+            {streamPhase !== "terminal" &&
+              streamPhase !== "done" &&
+              onToggleStream && (
+                <button
+                  type="button"
+                  onClick={onToggleStream}
+                  disabled={streamBusy}
+                  aria-label={
+                    streamPhase === "paused" ? "Resume stream" : "Pause stream"
+                  }
+                  title={
+                    streamPhase === "paused"
+                      ? "Resume stream - continue playing and downloading"
+                      : "Pause stream - pause playback and download"
+                  }
+                  className={`${iconButton} ${
+                    streamPhase === "paused" ? "text-amber-300 hover:text-amber-200" : ""
+                  }`}
+                >
+                  {streamBusy ? (
+                    <Loader2 className="h-[18px] w-[18px] animate-spin" strokeWidth={1.75} />
+                  ) : streamPhase === "paused" ? (
+                    <Play className="h-[18px] w-[18px] fill-current" strokeWidth={1.5} />
+                  ) : (
+                    <Pause className="h-[18px] w-[18px] fill-current" strokeWidth={1.5} />
+                  )}
+                </button>
+              )}
+            <span className="mx-0.5 h-5 w-px bg-white/10" aria-hidden="true" />
+          </div>
+        )}
 
         <div className="flex shrink-0 items-center gap-0.5">
           <button

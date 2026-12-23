@@ -2,7 +2,7 @@ use crate::models::{
     AddedEpisode, AppSettings, AutoCategorizeResult, CustomListDetail, CustomListItemView,
     CustomListPersonView, CustomListSummary, DiaryEntryItem, DiaryMonthOption, DiaryQuery,
     DiaryResponse, EntriesQuery, Entry, EpisodeRefInput, EpisodeSeed, FilterOptions,
-    ImportEpisodeInput, LibraryStats, ListMembershipInfo, ListPersonInput, MediaDetail, MediaFile,
+    IgnoredPathItem, ImportEpisodeInput, LibraryStats, ListMembershipInfo, ListPersonInput, MediaDetail, MediaFile,
     MediaItem, MediaQuery, MoodUpdateItem, NextEpisodeCard, PausedPlayable,
     PlaybackCompletionOutcome, PlaybackProgress, PlaybackState, RewatchInfo, SaveEntryInput,
     SaveEntryResult, ScreenshotRecord, ShelfCard, ShelfShow, StatCountItem, StatsActivityBucket, TorrentMatch,
@@ -1307,7 +1307,8 @@ impl Database {
 
             CREATE TABLE IF NOT EXISTS ignored_paths (
                 file_path TEXT PRIMARY KEY,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                title TEXT
             );
 
             CREATE TABLE IF NOT EXISTS torrent_matches (
@@ -1395,7 +1396,11 @@ impl Database {
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 sync_dirty INTEGER NOT NULL DEFAULT 0,
-                FOREIGN KEY (media_item_id) REFERENCES media_items(id) ON DELETE CASCADE
+                snapshot_title TEXT,
+                snapshot_media_type TEXT,
+                snapshot_year INTEGER,
+                snapshot_poster_local_path TEXT,
+                snapshot_runtime INTEGER
             );
 
             CREATE INDEX IF NOT EXISTS idx_entries_media
@@ -1834,6 +1839,74 @@ impl Database {
                     }
                 }
             }
+        }
+
+        // Migrate entries into detached snapshots: diary entries must survive
+        // when a title is removed from the library, so the FK cascade to
+        // media_items is dropped and snapshot fields hold the title metadata.
+        let entry_cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(entries)")
+            .and_then(|mut s| {
+                let rows = s.query_map([], |r| r.get::<_, String>(1))?;
+                Ok(rows.flatten().collect())
+            })
+            .unwrap_or_default();
+        if !entry_cols.iter().any(|c| c == "snapshot_title") {
+            conn.execute_batch(
+                "
+                BEGIN;
+                CREATE TABLE entries_snapshot (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    media_item_id INTEGER NOT NULL,
+                    status TEXT,
+                    logged_date TEXT,
+                    date_precision TEXT,
+                    is_rewatch INTEGER NOT NULL DEFAULT 0,
+                    tier TEXT,
+                    body TEXT,
+                    is_review INTEGER NOT NULL DEFAULT 0,
+                    has_spoilers INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    sync_dirty INTEGER NOT NULL DEFAULT 0,
+                    snapshot_title TEXT,
+                    snapshot_media_type TEXT,
+                    snapshot_year INTEGER,
+                    snapshot_poster_local_path TEXT,
+                    snapshot_runtime INTEGER
+                );
+                INSERT INTO entries_snapshot
+                    (id, media_item_id, status, logged_date, date_precision, is_rewatch, tier,
+                     body, is_review, has_spoilers, created_at, updated_at, sync_dirty,
+                     snapshot_title, snapshot_media_type, snapshot_year,
+                     snapshot_poster_local_path, snapshot_runtime)
+                SELECT e.id, e.media_item_id, e.status, e.logged_date, e.date_precision,
+                       e.is_rewatch, e.tier, e.body, e.is_review, e.has_spoilers,
+                       e.created_at, e.updated_at, e.sync_dirty,
+                       mi.title, mi.media_type, mi.year, mi.poster_local_path, mi.runtime
+                FROM entries e
+                LEFT JOIN media_items mi ON mi.id = e.media_item_id;
+                DROP TABLE entries;
+                ALTER TABLE entries_snapshot RENAME TO entries;
+                CREATE INDEX IF NOT EXISTS idx_entries_media
+                    ON entries(media_item_id, logged_date DESC);
+                CREATE INDEX IF NOT EXISTS idx_entries_date
+                    ON entries(logged_date DESC, created_at DESC);
+                COMMIT;
+                ",
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        let ignored_cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(ignored_paths)")
+            .and_then(|mut s| {
+                let rows = s.query_map([], |r| r.get::<_, String>(1))?;
+                Ok(rows.flatten().collect())
+            })
+            .unwrap_or_default();
+        if !ignored_cols.iter().any(|c| c == "title") {
+            let _ = conn.execute("ALTER TABLE ignored_paths ADD COLUMN title TEXT", []);
         }
 
         Ok(conn)
@@ -3331,6 +3404,74 @@ impl Database {
         .unwrap_or(false)
     }
 
+    pub fn list_ignored_paths(&self) -> Result<Vec<IgnoredPathItem>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT file_path, title, created_at
+                 FROM ignored_paths
+                 ORDER BY created_at DESC, file_path ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut items = Vec::new();
+        for row in rows {
+            let (file_path, title, created_at) = row.map_err(|e| e.to_string())?;
+            let file_name = std::path::Path::new(&file_path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| file_path.clone());
+            items.push(IgnoredPathItem {
+                file_path,
+                file_name,
+                title,
+                created_at,
+            });
+        }
+        Ok(items)
+    }
+
+    pub fn unignore_path(&self, file_path: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM ignored_paths WHERE file_path = ?1",
+            params![file_path],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn unignore_all_paths(&self) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM ignored_paths", [])
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn list_media_file_paths(&self, media_ids: &[i64]) -> Result<Vec<String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT file_path FROM media_files WHERE media_item_id = ?1")
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for &id in media_ids {
+            let rows = stmt
+                .query_map(params![id], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                out.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+        Ok(out)
+    }
+
     pub fn unignore_path_prefix(&self, path: &str) -> Result<(), String> {
         let norm = path.trim().trim_end_matches(['\\', '/']);
         if norm.is_empty() {
@@ -3357,23 +3498,93 @@ impl Database {
         for &id in media_ids {
             if ignore_files {
                 let mut stmt = conn
-                    .prepare("SELECT file_path FROM media_files WHERE media_item_id = ?1")
+                    .prepare(
+                        "SELECT mf.file_path, mi.title
+                         FROM media_files mf
+                         LEFT JOIN media_items mi ON mi.id = mf.media_item_id
+                         WHERE mf.media_item_id = ?1",
+                    )
                     .map_err(|e| e.to_string())?;
                 let paths = stmt
-                    .query_map(params![id], |r| r.get::<_, String>(0))
+                    .query_map(params![id], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                    })
                     .map_err(|e| e.to_string())?;
                 let mut to_ignore = Vec::new();
                 for p in paths {
                     to_ignore.push(p.map_err(|e| e.to_string())?);
                 }
                 drop(stmt);
-                for p in to_ignore {
+                for (p, title) in to_ignore {
                     conn.execute(
-                        "INSERT OR IGNORE INTO ignored_paths (file_path, created_at) VALUES (?1, ?2)",
-                        params![p, now],
+                        "INSERT OR IGNORE INTO ignored_paths (file_path, created_at, title)
+                         VALUES (?1, ?2, ?3)",
+                        params![p, now, title],
                     )
                     .map_err(|e| e.to_string())?;
                 }
+            }
+            conn.execute(
+                "UPDATE torrent_matches SET media_item_id = NULL WHERE media_item_id = ?1",
+                params![id],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.execute("DELETE FROM media_items WHERE id = ?1", params![id])
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Removes `media_files` rows for files that were physically deleted, then
+    /// prunes titles left with no files and no tracking. Titles that still carry
+    /// tracking, watched episodes, resume progress or list membership are kept
+    /// (with zero files); diary entries stay as detached snapshots when a title
+    /// row is pruned.
+    pub fn finish_delete_media_files(
+        &self,
+        media_ids: &[i64],
+        deleted_paths: &[String],
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        for path in deleted_paths {
+            conn.execute(
+                "DELETE FROM media_files WHERE file_path = ?1",
+                params![path],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        for &id in media_ids {
+            let remaining: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM media_files WHERE media_item_id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if remaining > 0 {
+                continue;
+            }
+            let tracked: i64 = conn
+                .query_row(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM media_items mi
+                        WHERE mi.id = ?1 AND (
+                            mi.track_status != 'none'
+                            OR mi.want_to_watch != 0
+                            OR mi.planned_priority IS NOT NULL
+                            OR mi.is_favorite != 0
+                            OR mi.tier IS NOT NULL
+                            OR EXISTS (SELECT 1 FROM watched_episodes we WHERE we.media_item_id = mi.id)
+                            OR EXISTS (SELECT 1 FROM playback_progress pp WHERE pp.media_item_id = mi.id)
+                            OR EXISTS (SELECT 1 FROM custom_list_items cli WHERE cli.media_item_id = mi.id)
+                        )
+                    )",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if tracked != 0 {
+                continue;
             }
             conn.execute(
                 "UPDATE torrent_matches SET media_item_id = NULL WHERE media_item_id = ?1",
@@ -6171,6 +6382,11 @@ impl Database {
             params![media_id],
         )
         .map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM playback_progress WHERE media_item_id = ?1",
+            params![media_id],
+        )
+        .map_err(|e| e.to_string())?;
         prune_untracked_orphans(&conn)?;
         Ok(())
     }
@@ -6210,17 +6426,20 @@ impl Database {
 
     pub fn ignore_media_file(&self, file_id: i64) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let file_path: String = conn
+        let (file_path, title): (String, Option<String>) = conn
             .query_row(
-                "SELECT file_path FROM media_files WHERE id = ?1",
+                "SELECT mf.file_path, mi.title
+                 FROM media_files mf
+                 LEFT JOIN media_items mi ON mi.id = mf.media_item_id
+                 WHERE mf.id = ?1",
                 params![file_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
         conn.execute(
-            "INSERT OR IGNORE INTO ignored_paths (file_path, created_at) VALUES (?1, ?2)",
-            params![file_path, now],
+            "INSERT OR IGNORE INTO ignored_paths (file_path, created_at, title) VALUES (?1, ?2, ?3)",
+            params![file_path, now, title],
         )
         .map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM media_files WHERE id = ?1", params![file_id])
@@ -6307,6 +6526,17 @@ impl Database {
         let has_spoilers = input.has_spoilers.unwrap_or(false);
 
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        // Snapshot of the title for this entry; None when the title has been
+        // removed from the library (editing a detached entry still works).
+        let media_snapshot: Option<(String, String, Option<i32>, Option<String>, Option<i32>)> = conn
+            .query_row(
+                "SELECT title, media_type, year, poster_local_path, runtime
+                 FROM media_items WHERE id = ?1",
+                params![input.media_item_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
         let entry_id = if let Some(eid) = input.entry_id {
             conn.execute(
                 "UPDATE entries
@@ -6337,10 +6567,16 @@ impl Database {
             .map_err(|e| e.to_string())?;
             eid
         } else {
+            let snapshot = media_snapshot
+                .as_ref()
+                .ok_or_else(|| "Title not found".to_string())?;
             conn.execute(
                 "INSERT INTO entries
-                    (media_item_id, status, logged_date, date_precision, is_rewatch, tier, body, is_review, has_spoilers, created_at, updated_at, sync_dirty)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, 1)",
+                    (media_item_id, status, logged_date, date_precision, is_rewatch, tier, body,
+                     is_review, has_spoilers, created_at, updated_at, sync_dirty,
+                     snapshot_title, snapshot_media_type, snapshot_year,
+                     snapshot_poster_local_path, snapshot_runtime)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, 1, ?11, ?12, ?13, ?14, ?15)",
                 params![
                     input.media_item_id,
                     status,
@@ -6351,7 +6587,12 @@ impl Database {
                     body,
                     if is_review { 1 } else { 0 },
                     if has_spoilers { 1 } else { 0 },
-                    now
+                    now,
+                    snapshot.0,
+                    snapshot.1,
+                    snapshot.2,
+                    snapshot.3,
+                    snapshot.4
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -6364,71 +6605,82 @@ impl Database {
         // status in the same entry always wins). Every change of status goes
         // through the shared helper; a plain log (no status and no tier)
         // changes nothing about the title's status, ticks, files or bookmarks.
-        let (prev_status, prev_want): (String, i64) = conn
+        // Detached entries (title removed from the library) skip this sync.
+        let prev: Option<(String, i64)> = conn
             .query_row(
                 "SELECT track_status, want_to_watch FROM media_items WHERE id = ?1",
                 params![input.media_item_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
+            .optional()
             .map_err(|e| e.to_string())?;
 
-        let requested_status = status.filter(|s| *s != "none");
-        let implies_completed =
-            requested_status.is_none() && tier.is_some() && prev_status != "completed";
-        let target_status = requested_status.or(if implies_completed {
-            Some("completed")
-        } else {
-            None
-        });
-
-        let outcome = if let Some(target_status) = target_status {
-            let next_want = if target_status == "completed" {
-                false
+        let outcome = if let Some((prev_status, prev_want)) = prev {
+            let requested_status = status.filter(|s| *s != "none");
+            let implies_completed =
+                requested_status.is_none() && tier.is_some() && prev_status != "completed";
+            let target_status = requested_status.or(if implies_completed {
+                Some("completed")
             } else {
-                prev_want != 0
-            };
-            let last_watched = match target_status {
-                "in_progress" | "completed" => LastWatchedRule::Set(&now),
-                "none" | "planned" => LastWatchedRule::Clear,
-                _ => LastWatchedRule::Keep,
-            };
-            let (outcome, snapshot) = apply_track_status(
-                &conn,
-                input.media_item_id,
-                &ApplyStatusOptions {
-                    status: target_status,
-                    source: TrackStatusSource::User,
-                    want_to_watch: Some(next_want),
-                    planned_priority: None,
-                    tier,
-                    episodes: if target_status == "completed" { episodes } else { &[] },
-                    last_watched,
-                },
-                &now,
-            )?;
-            {
-                let mut undo = self.manual_undo.lock().map_err(|e| e.to_string())?;
-                undo.remove(&input.media_item_id);
-                if outcome.can_undo {
-                    if let Some(snap) = snapshot {
-                        undo.insert(input.media_item_id, snap);
+                None
+            });
+
+            if let Some(target_status) = target_status {
+                let next_want = if target_status == "completed" {
+                    false
+                } else {
+                    prev_want != 0
+                };
+                let last_watched = match target_status {
+                    "in_progress" | "completed" => LastWatchedRule::Set(&now),
+                    "none" | "planned" => LastWatchedRule::Clear,
+                    _ => LastWatchedRule::Keep,
+                };
+                let (outcome, snapshot) = apply_track_status(
+                    &conn,
+                    input.media_item_id,
+                    &ApplyStatusOptions {
+                        status: target_status,
+                        source: TrackStatusSource::User,
+                        want_to_watch: Some(next_want),
+                        planned_priority: None,
+                        tier,
+                        episodes: if target_status == "completed" { episodes } else { &[] },
+                        last_watched,
+                    },
+                    &now,
+                )?;
+                {
+                    let mut undo = self.manual_undo.lock().map_err(|e| e.to_string())?;
+                    undo.remove(&input.media_item_id);
+                    if outcome.can_undo {
+                        if let Some(snap) = snapshot {
+                            undo.insert(input.media_item_id, snap);
+                        }
                     }
                 }
+                outcome
+            } else {
+                if tier.is_some() {
+                    conn.execute(
+                        "UPDATE media_items
+                         SET tier = COALESCE(?1, tier), updated_at = ?2, sync_dirty = 1
+                         WHERE id = ?3",
+                        params![tier, now, input.media_item_id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                TrackStatusOutcome {
+                    previous_status: prev_status.clone(),
+                    status: prev_status,
+                    added_episodes: Vec::new(),
+                    can_undo: false,
+                }
             }
-            outcome
         } else {
-            if tier.is_some() {
-                conn.execute(
-                    "UPDATE media_items
-                     SET tier = COALESCE(?1, tier), updated_at = ?2, sync_dirty = 1
-                     WHERE id = ?3",
-                    params![tier, now, input.media_item_id],
-                )
-                .map_err(|e| e.to_string())?;
-            }
             TrackStatusOutcome {
-                previous_status: prev_status.clone(),
-                status: prev_status,
+                previous_status: "none".to_string(),
+                status: "none".to_string(),
                 added_episodes: Vec::new(),
                 can_undo: false,
             }
@@ -6492,11 +6744,16 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT e.id, e.media_item_id, mi.media_type, mi.title, mi.year, mi.poster_local_path,
+                "SELECT e.id, e.media_item_id,
+                        COALESCE(mi.media_type, e.snapshot_media_type, 'movie'),
+                        COALESCE(mi.title, e.snapshot_title, 'Unknown'),
+                        COALESCE(mi.year, e.snapshot_year),
+                        COALESCE(mi.poster_local_path, e.snapshot_poster_local_path),
                         e.status, e.logged_date, e.date_precision, e.is_rewatch,
-                        e.tier, e.body, e.is_review, e.has_spoilers, e.created_at, e.updated_at
+                        e.tier, e.body, e.is_review, e.has_spoilers, e.created_at, e.updated_at,
+                        CASE WHEN mi.id IS NULL THEN 0 ELSE 1 END
                  FROM entries e
-                 JOIN media_items mi ON mi.id = e.media_item_id
+                 LEFT JOIN media_items mi ON mi.id = e.media_item_id
                  WHERE e.status IS NOT NULL AND e.status != ''
                    AND e.logged_date IS NOT NULL AND e.logged_date != ''
                  ORDER BY e.logged_date DESC, e.created_at DESC
@@ -6513,6 +6770,7 @@ impl Database {
                 Ok(DiaryEntryItem {
                     id: r.get(0)?,
                     media_item_id: r.get(1)?,
+                    media_exists: r.get::<_, i64>(16)? != 0,
                     media_type: r.get(2)?,
                     title: r.get(3)?,
                     year: r.get(4)?,
@@ -6663,11 +6921,16 @@ impl Database {
             "ORDER BY COALESCE(NULLIF(e.logged_date, ''), substr(e.created_at, 1, 10)) DESC, e.created_at DESC, e.id DESC"
         };
         let sql = format!(
-            "SELECT e.id, e.media_item_id, mi.media_type, mi.title, mi.year, mi.poster_local_path,
+            "SELECT e.id, e.media_item_id,
+                    COALESCE(mi.media_type, e.snapshot_media_type, 'movie'),
+                    COALESCE(mi.title, e.snapshot_title, 'Unknown'),
+                    COALESCE(mi.year, e.snapshot_year),
+                    COALESCE(mi.poster_local_path, e.snapshot_poster_local_path),
                     e.status, e.logged_date, e.date_precision, e.is_rewatch,
-                    e.tier, e.body, e.is_review, e.has_spoilers, e.created_at, e.updated_at
+                    e.tier, e.body, e.is_review, e.has_spoilers, e.created_at, e.updated_at,
+                    CASE WHEN mi.id IS NULL THEN 0 ELSE 1 END
              FROM entries e
-             JOIN media_items mi ON mi.id = e.media_item_id
+             LEFT JOIN media_items mi ON mi.id = e.media_item_id
              {}
              LIMIT 500",
             order_sql
@@ -6683,6 +6946,7 @@ impl Database {
                 Ok(DiaryEntryItem {
                     id: r.get(0)?,
                     media_item_id: r.get(1)?,
+                    media_exists: r.get::<_, i64>(16)? != 0,
                     media_type: r.get(2)?,
                     title: r.get(3)?,
                     year: r.get(4)?,
@@ -7949,9 +8213,11 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT mi.media_type, mi.runtime, e.logged_date, e.created_at, e.is_rewatch, e.is_review
+                "SELECT COALESCE(mi.media_type, e.snapshot_media_type, 'movie'),
+                        COALESCE(mi.runtime, e.snapshot_runtime),
+                        e.logged_date, e.created_at, e.is_rewatch, e.is_review
                  FROM entries e
-                 JOIN media_items mi ON mi.id = e.media_item_id",
+                 LEFT JOIN media_items mi ON mi.id = e.media_item_id",
             )
             .map_err(|e| e.to_string())?;
 
@@ -10676,6 +10942,288 @@ mod tests {
         let paused = detail.item.paused.as_ref().expect("paused");
         assert_eq!((paused.season_number, paused.episode_number), (3, 1));
         assert!(paused.file_path.is_none());
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    fn empty_entries_query() -> EntriesQuery {
+        EntriesQuery {
+            media_type: None,
+            entry_type: None,
+            status: None,
+            tier: None,
+            sort_by: None,
+            search: None,
+        }
+    }
+
+    fn empty_diary_query() -> DiaryQuery {
+        DiaryQuery {
+            media_type: None,
+            entry_type: None,
+            tier: None,
+            year: None,
+            month: None,
+            rewatches_only: None,
+            search: None,
+        }
+    }
+
+    #[test]
+    fn removing_title_keeps_entries_as_snapshots() {
+        let (db, path) = test_movie_db("snapshot_keep");
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE media_items
+                 SET year = 2020, poster_local_path = '/posters/m.jpg', runtime = 123
+                 WHERE id = 1",
+                [],
+            )
+            .unwrap();
+
+        let saved = db
+            .save_entry(&entry_input(Some("completed"), Some("A"), Some("Great")), &[])
+            .unwrap();
+        let entry_id = saved.entry_id;
+
+        // While the title exists, entries report media_exists = true and read
+        // live title fields.
+        let live = db.list_all_entries(&empty_entries_query()).unwrap();
+        assert_eq!(live.len(), 1);
+        assert!(live[0].media_exists);
+        assert_eq!(live[0].title, "Test Movie");
+        assert_eq!(live[0].year, Some(2020));
+
+        // Remove the title from the library (keep files -> path ignored).
+        db.remove_media_items(&[1], true).unwrap();
+        assert!(db.get_media_detail(1).is_err());
+
+        // The entry survives as a detached snapshot.
+        let entries = db.list_all_entries(&empty_entries_query()).unwrap();
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert!(!entry.media_exists);
+        assert_eq!(entry.media_item_id, 1);
+        assert_eq!(entry.title, "Test Movie");
+        assert_eq!(entry.media_type, "movie");
+        assert_eq!(entry.year, Some(2020));
+        assert_eq!(entry.poster_local_path.as_deref(), Some("/posters/m.jpg"));
+        assert_eq!(entry.status.as_deref(), Some("completed"));
+        assert_eq!(entry.tier.as_deref(), Some("A"));
+        assert_eq!(entry.body.as_deref(), Some("Great"));
+
+        let diary = db.get_unified_diary(&empty_diary_query()).unwrap();
+        assert_eq!(diary.items.len(), 1);
+        assert!(!diary.items[0].media_exists);
+        assert_eq!(diary.items[0].title, "Test Movie");
+        assert_eq!(diary.items[0].year, Some(2020));
+
+        // Editing the detached entry still works and keeps its snapshot.
+        let mut edit = entry_input(Some("completed"), Some("A"), Some("Updated"));
+        edit.entry_id = Some(entry_id);
+        db.save_entry(&edit, &[]).unwrap();
+        let entries = db.list_all_entries(&empty_entries_query()).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].body.as_deref(), Some("Updated"));
+        assert_eq!(entries[0].title, "Test Movie");
+        assert!(!entries[0].media_exists);
+
+        // Creating a brand new entry for a removed title is rejected.
+        let fresh = db.save_entry(&entry_input(None, None, Some("New")), &[]);
+        assert!(fresh.is_err());
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn removing_title_without_ignoring_does_not_add_ignored_path() {
+        let (db, path) = test_movie_db("snapshot_no_ignore");
+        db.save_entry(&entry_input(Some("completed"), None, Some("Log")), &[])
+            .unwrap();
+
+        db.remove_media_items(&[1], false).unwrap();
+
+        assert!(db.list_ignored_paths().unwrap().is_empty());
+        let entries = db.list_all_entries(&empty_entries_query()).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(!entries[0].media_exists);
+        assert_eq!(entries[0].title, "Test Movie");
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn delete_files_keeps_tracked_title_and_prunes_untracked_orphans() {
+        // Tracked title: files removed, title and tracking stay.
+        let (db, path) = test_movie_db("delete_files_tracked");
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE media_items
+                 SET track_status = 'completed', watch_status = 'completed',
+                     tier = 'liked', is_favorite = 1
+                 WHERE id = 1",
+                [],
+            )
+            .unwrap();
+        let paths = db.list_media_file_paths(&[1]).unwrap();
+        db.finish_delete_media_files(&[1], &paths).unwrap();
+
+        let detail = db.get_media_detail(1).unwrap();
+        assert!(detail.files.is_empty());
+        assert_eq!(detail.item.track_status, "completed");
+        assert_eq!(detail.item.tier.as_deref(), Some("liked"));
+        assert!(detail.item.is_favorite);
+
+        // Clearing tracking afterwards prunes the fileless untracked title.
+        db.clear_media_tracking(1).unwrap();
+        assert!(db.get_media_detail(1).is_err());
+
+        drop(db);
+        remove_db_files(&path);
+
+        // Untracked title: row pruned, diary entry survives detached.
+        let (db, path) = test_movie_db("delete_files_untracked");
+        db.save_entry(&entry_input(None, None, Some("Log")), &[])
+            .unwrap();
+        let paths = db.list_media_file_paths(&[1]).unwrap();
+        db.finish_delete_media_files(&[1], &paths).unwrap();
+
+        assert!(db.get_media_detail(1).is_err());
+        let entries = db.list_all_entries(&empty_entries_query()).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(!entries[0].media_exists);
+        assert_eq!(entries[0].title, "Test Movie");
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn untrack_clears_playback_progress_and_tracking_but_keeps_title_and_entries() {
+        let (db, path) = test_show_db("untrack_reset");
+        db.save_entry(&entry_input(Some("completed"), Some("A"), Some("Loved")), &[])
+            .unwrap();
+        db.save_playback_progress(1, 1, 1, 120_000, Some(2_400_000), 7)
+            .unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE media_items
+                 SET want_to_watch = 1, planned_priority = 'up_next', is_favorite = 1
+                 WHERE id = 1",
+                [],
+            )
+            .unwrap();
+        assert!(query_i64(
+            &db,
+            "SELECT COUNT(*) FROM playback_progress WHERE media_item_id = 1"
+        ) > 0);
+
+        db.clear_media_tracking(1).unwrap();
+
+        assert_eq!(
+            query_i64(
+                &db,
+                "SELECT COUNT(*) FROM playback_progress WHERE media_item_id = 1"
+            ),
+            0
+        );
+        assert_eq!(
+            query_i64(
+                &db,
+                "SELECT COUNT(*) FROM watched_episodes WHERE media_item_id = 1"
+            ),
+            0
+        );
+        assert_eq!(
+            query_i64(
+                &db,
+                "SELECT COUNT(*) FROM media_files WHERE media_item_id = 1 AND watched != 0"
+            ),
+            0
+        );
+
+        let detail = db.get_media_detail(1).unwrap();
+        assert_eq!(detail.item.track_status, "none");
+        assert_eq!(detail.item.watch_status, "untracked");
+        assert!(!detail.item.want_to_watch);
+        assert!(detail.item.planned_priority.is_none());
+        assert!(!detail.item.is_favorite);
+        assert!(detail.item.tier.is_none());
+        assert!(detail.item.paused.is_none());
+
+        // Title and its diary entry both remain.
+        let entries = db.list_all_entries(&empty_entries_query()).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].media_exists);
+        assert_eq!(entries[0].body.as_deref(), Some("Loved"));
+
+        drop(db);
+        remove_db_files(&path);
+    }
+
+    #[test]
+    fn ignored_paths_manager_lists_titles_and_unignores() {
+        let (db, path) = test_movie_db("ignored_mgr");
+        assert_eq!(
+            db.list_media_file_paths(&[1]).unwrap(),
+            vec!["C:/movies/movie.mp4".to_string()]
+        );
+        assert!(db.list_ignored_paths().unwrap().is_empty());
+
+        // Keep Files -> ignored path carries the title name.
+        db.remove_media_items(&[1], true).unwrap();
+        assert!(db.list_media_file_paths(&[1]).unwrap().is_empty());
+        let ignored = db.list_ignored_paths().unwrap();
+        assert_eq!(ignored.len(), 1);
+        assert_eq!(ignored[0].file_path, "C:/movies/movie.mp4");
+        assert_eq!(ignored[0].file_name, "movie.mp4");
+        assert_eq!(ignored[0].title.as_deref(), Some("Test Movie"));
+        assert!(!ignored[0].created_at.is_empty());
+
+        // Single un-ignore removes only that path.
+        db.unignore_path("C:/movies/movie.mp4").unwrap();
+        assert!(db.list_ignored_paths().unwrap().is_empty());
+
+        // Per-file ignore stores the title too.
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "INSERT INTO media_items (id, media_type, title, year, added_at)
+                 VALUES (2, 'movie', 'Another Movie', 2021, '2026-01-01T00:00:00Z');
+                 INSERT INTO media_files (media_item_id, file_path, file_name, added_at)
+                 VALUES (2, 'D:/more/another.mkv', 'another.mkv', '2026-01-01T00:00:00Z');",
+            )
+            .unwrap();
+        }
+        let file_id = query_i64(&db, "SELECT MAX(id) FROM media_files");
+        db.ignore_media_file(file_id).unwrap();
+        let ignored = db.list_ignored_paths().unwrap();
+        assert_eq!(ignored.len(), 1);
+        assert_eq!(ignored[0].file_name, "another.mkv");
+        assert_eq!(ignored[0].title.as_deref(), Some("Another Movie"));
+
+        // Legacy/untitled rows show a null title but still un-ignore.
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO ignored_paths (file_path, created_at, title)
+                 VALUES ('E:/legacy/old.mp4', '2026-01-01T00:00:00Z', NULL)",
+                [],
+            )
+            .unwrap();
+        }
+        assert_eq!(db.list_ignored_paths().unwrap().len(), 2);
+        assert_eq!(db.unignore_all_paths().unwrap(), 2);
+        assert!(db.list_ignored_paths().unwrap().is_empty());
 
         drop(db);
         remove_db_files(&path);

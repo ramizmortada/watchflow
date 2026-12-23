@@ -15,6 +15,8 @@ export interface PlaybackContext {
   runtime: number | null;
   /** Local video file behind a torrent stream (subtitle lookup / download). */
   filePath: string | null;
+  /** Download hash behind the stream (torrent hash or `direct-…`); null for local files. */
+  streamHash?: string | null;
   /** TMDB context for streams without a library item (SubDL subtitle search). */
   tmdbId: number | null;
   mediaType: string | null;

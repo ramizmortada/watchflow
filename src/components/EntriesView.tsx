@@ -220,16 +220,22 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
               return (
                 <article
                   key={item.id}
-                  onClick={() => onOpenDetail(item.media_item_id, item.id)}
-                  className="break-inside-avoid group flex cursor-pointer gap-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3.5 transition-colors hover:border-white/20"
+                  onClick={() => {
+                    if (item.media_exists) onOpenDetail(item.media_item_id, item.id);
+                  }}
+                  className={`break-inside-avoid group flex gap-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3.5 transition-colors hover:border-white/20 ${
+                    item.media_exists ? "cursor-pointer" : "cursor-default"
+                  }`}
                 >
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onOpenDetail(item.media_item_id, item.id);
+                      if (item.media_exists) onOpenDetail(item.media_item_id, item.id);
                     }}
-                    className="h-20 w-14 shrink-0 overflow-hidden rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] cursor-pointer"
+                    className={`h-20 w-14 shrink-0 overflow-hidden rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] ${
+                      item.media_exists ? "cursor-pointer" : "cursor-default"
+                    }`}
                   >
                     {posterUrl ? (
                       <img
@@ -256,9 +262,13 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              onOpenDetail(item.media_item_id, item.id);
+                              if (item.media_exists) onOpenDetail(item.media_item_id, item.id);
                             }}
-                            className="truncate text-sm font-medium text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                            className={`truncate text-sm font-medium text-[hsl(var(--foreground))] ${
+                              item.media_exists
+                                ? "hover:underline cursor-pointer"
+                                : "cursor-default"
+                            }`}
                           >
                             {item.title}
                           </button>

@@ -7,6 +7,7 @@ import {
   FileJson,
   FileSpreadsheet,
   Loader2,
+  RotateCcw,
   Upload,
   AlertCircle,
 } from "lucide-react";
@@ -124,6 +125,43 @@ function mapMediaItemToExportShape(item: MediaItem) {
 
 export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
   const queryClient = useQueryClient();
+  const [ignoredBusy, setIgnoredBusy] = useState<string | null>(null);
+  const { data: ignoredPaths = [], isLoading: ignoredLoading } = useQuery({
+    queryKey: ["ignored-paths"],
+    queryFn: () => api.listIgnoredPaths(),
+  });
+
+  async function handleUnignore(filePath: string) {
+    setIgnoredBusy(filePath);
+    try {
+      await api.unignorePath(filePath);
+      await queryClient.invalidateQueries({ queryKey: ["ignored-paths"] });
+      onNotify?.("Shown in library - run Scan Library to add it back");
+    } catch (err) {
+      onNotify?.(
+        `Show in library failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setIgnoredBusy(null);
+    }
+  }
+
+  async function handleUnignoreAll() {
+    setIgnoredBusy("*");
+    try {
+      const count = await api.unignoreAllPaths();
+      await queryClient.invalidateQueries({ queryKey: ["ignored-paths"] });
+      onNotify?.(
+        `Shown ${count} file${count === 1 ? "" : "s"} in library - run Scan Library to add them back`,
+      );
+    } catch (err) {
+      onNotify?.(
+        `Show all failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setIgnoredBusy(null);
+    }
+  }
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Export state
@@ -1283,6 +1321,88 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
                 ))}
               </ul>
             )}
+          </div>
+        )}
+      </div>
+
+      {/* Hidden Files & Titles Card */}
+      <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">
+              Hidden Files &amp; Titles
+            </h3>
+            <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">
+              Titles hidden with &ldquo;Hide from Library (Keep Files)&rdquo; stay on
+              disk but are skipped by scans. Show in library to let the next scan
+              pick them up again.
+            </p>
+          </div>
+          {ignoredPaths.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleUnignoreAll()}
+              disabled={ignoredBusy !== null}
+              className="gap-2"
+            >
+              {ignoredBusy === "*" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="h-3.5 w-3.5" />
+              )}
+              Show All in Library
+            </Button>
+          )}
+        </div>
+        {ignoredLoading ? (
+          <div className="flex items-center gap-2 text-xs text-[hsl(var(--muted-foreground))]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            Loading hidden files...
+          </div>
+        ) : ignoredPaths.length === 0 ? (
+          <p className="text-xs text-[hsl(var(--muted-foreground))]">
+            No hidden files.
+          </p>
+        ) : (
+          <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+            {ignoredPaths.map((entry) => (
+              <div
+                key={entry.file_path}
+                className="flex items-center justify-between gap-3 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-xs font-medium text-[hsl(var(--foreground))]">
+                      {entry.title ?? "Unknown title"}
+                    </span>
+                    <span className="font-mono text-[10px] text-[hsl(var(--muted-foreground))] tabular-nums">
+                      {entry.created_at.slice(0, 10)}
+                    </span>
+                  </div>
+                  <p
+                    className="truncate font-mono text-[11px] text-[hsl(var(--muted-foreground))]"
+                    title={entry.file_path}
+                  >
+                    {entry.file_name}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleUnignore(entry.file_path)}
+                  disabled={ignoredBusy !== null}
+                  className="shrink-0 gap-1.5"
+                >
+                  {ignoredBusy === entry.file_path ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  )}
+                  Show in Library
+                </Button>
+              </div>
+            ))}
           </div>
         )}
       </div>

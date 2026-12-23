@@ -84,7 +84,7 @@ import { AddDownloadDialog } from "@/components/AddDownloadDialog";
 import { Input } from "@/components/ui/input";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Select } from "@/components/ui/select";
-import { Toast, useToast } from "@/components/ui/toast";
+import { showAppToast, Toast, useToast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatBytes, formatDuration, isTorrentPaused, resumeLabel } from "@/lib/utils";
 
@@ -1491,6 +1491,7 @@ export function MediaDetailView({
         kind: "stream",
         url: streamSession.session.stream_url,
         filePath: streamStatus?.file_path ?? null,
+        streamHash: streamSession.session.hash || null,
       },
       { title: streamSession.title, ...(streamSession.playback ?? {}) },
     ).catch((e) => setStreamError(e instanceof Error ? e.message : String(e)));
@@ -2550,6 +2551,11 @@ export function MediaDetailView({
     sortedScreenshots.length > 0 &&
     sortedScreenshots.every((shot) => selectedScreenshots.has(shot.id));
 
+  const diskDeleteNames = [
+    ...files.map((f) => f.file_name),
+    ...matchingTorrents.map((t) => `${t.name} (torrent)`),
+  ];
+
   return (
     <div className="pb-12">
       {/* Hero with backdrop */}
@@ -2821,12 +2827,43 @@ export function MediaDetailView({
                         value={item.track_status}
                         mediaType={item.media_type}
                         wantToWatch={Boolean(item.want_to_watch)}
+                        hasTrackingData={Boolean(
+                          item.track_status !== "none" ||
+                            item.want_to_watch ||
+                            item.tier ||
+                            item.is_favorite ||
+                            item.planned_priority,
+                        )}
                         inProgressLabel="Watching"
                         onChange={async (
                           next: TrackStatus,
                           options?: { wantToWatch?: boolean },
                         ) => {
                           try {
+                            if (next === "none") {
+                              // "Clear Tracking" is the full untrack reset:
+                              // status, want-to-watch, priority, favorite,
+                              // tier, ticks, file flags and resume progress.
+                              // Diary entries stay as snapshots.
+                              await api.clearMediaTracking(item.id);
+                              showAppToast("Tracking cleared");
+                              const stillExists = await api
+                                .getMediaDetail(item.id)
+                                .then(() => true)
+                                .catch(() => false);
+                              if (!stillExists) {
+                                await queryClient.invalidateQueries({
+                                  queryKey: ["media-list"],
+                                });
+                                await queryClient.invalidateQueries({
+                                  queryKey: ["filter-options"],
+                                });
+                                onBack();
+                                return;
+                              }
+                              await refresh();
+                              return;
+                            }
                             if (next === "completed") {
                               // User-initiated Completed ticks the remaining
                               // episodes of a TV show and offers Undo.
@@ -4744,48 +4781,102 @@ export function MediaDetailView({
       <DeleteConfirmDialog
         open={deleteLibraryOpen}
         busy={deletingLibrary}
-        title={`Remove "${title}"`}
-        description="Choose whether to remove this title from your Watchflow library only or also delete its files from disk."
-        keepFilesLabel="Remove from Library Only (Keep Files)"
-        deleteFilesLabel="Delete Files from Disk & Library"
+        title={`What should happen to "${title}"?`}
+        untrackLabel="Clear Tracking"
+        untrackDescription="Reset status, rating, progress and other tracking. The title and files stay in your library."
+        deleteFilesLabel={
+          diskDeleteNames.length > 0 ? "Delete from Disk" : undefined
+        }
+        deleteFilesDescription={
+          diskDeleteNames.length > 0
+            ? `Permanently delete the ${diskDeleteNames.length} ${
+                diskDeleteNames.length === 1 ? "item" : "items"
+              } below. Tracking is not changed.`
+            : undefined
+        }
+        deleteFilesDetail={diskDeleteNames}
         onOpenChange={setDeleteLibraryOpen}
-        onKeepFiles={async () => {
+        onUntrack={async () => {
           if (!item) return;
           setDeletingLibrary(true);
           try {
-            await api.removeMediaItems([item.id], true);
-            await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-            await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+            await api.clearMediaTracking(item.id);
+            const stillExists = await api
+              .getMediaDetail(item.id)
+              .then(() => true)
+              .catch(() => false);
             setDeleteLibraryOpen(false);
-            onBack();
-          } catch (err) {
-            showToast(err instanceof Error ? err.message : String(err));
-          } finally {
-            setDeletingLibrary(false);
-          }
-        }}
-        onDeleteFiles={async () => {
-          if (!item) return;
-          setDeletingLibrary(true);
-          try {
-            if (matchingTorrents.length > 0) {
-              await api.qbtDeleteTorrents(
-                matchingTorrents.map((t) => t.hash),
-                true,
-              );
+            showAppToast("Tracking cleared");
+            if (!stillExists) {
+              await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+              await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+              onBack();
+            } else {
+              await refresh();
             }
-            await api.removeMediaItems([item.id], false);
-            await queryClient.invalidateQueries({ queryKey: ["media-list"] });
-            await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
-            await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-            setDeleteLibraryOpen(false);
-            onBack();
           } catch (err) {
             showToast(err instanceof Error ? err.message : String(err));
           } finally {
             setDeletingLibrary(false);
           }
         }}
+        onDeleteFiles={
+          diskDeleteNames.length > 0
+            ? async () => {
+                if (!item) return;
+                setDeletingLibrary(true);
+                try {
+                  if (matchingTorrents.length > 0) {
+                    await api.qbtDeleteTorrents(
+                      matchingTorrents.map((t) => t.hash),
+                      true,
+                    );
+                  }
+                  const result = await api.deleteMediaFromDisk([item.id]);
+                  await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+                  await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+                  await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+                  await queryClient.invalidateQueries({
+                    queryKey: ["media-detail", item.id],
+                  });
+                  await queryClient.invalidateQueries({ queryKey: ["diary"] });
+                  await queryClient.invalidateQueries({ queryKey: ["entries"] });
+                  await queryClient.invalidateQueries({ queryKey: ["unified-diary"] });
+                  await queryClient.invalidateQueries({ queryKey: ["all-entries"] });
+                  setDeleteLibraryOpen(false);
+                  if (result.failed.length > 0) {
+                    showAppToast({
+                      message: `Deleted files from disk, but ${result.failed.length} file(s) could not be deleted: ${result.failed[0]}`,
+                      variant: "error",
+                      durationMs: 8000,
+                    });
+                  } else {
+                    showAppToast(
+                      `Deleted ${result.deleted_files} file${
+                        result.deleted_files === 1 ? "" : "s"
+                      } from disk`,
+                    );
+                  }
+                  // Delete from Disk is files-only: the title and its tracking
+                  // stay unless it had nothing else on it.
+                  const stillExists = await api
+                    .getMediaDetail(item.id)
+                    .then(() => true)
+                    .catch(() => false);
+                  if (!stillExists) {
+                    await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+                    onBack();
+                  } else {
+                    await refresh();
+                  }
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setDeletingLibrary(false);
+                }
+              }
+            : undefined
+        }
       />
 
       <AddDownloadDialog

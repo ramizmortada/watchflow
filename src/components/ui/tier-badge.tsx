@@ -693,6 +693,7 @@ export function StatusMenu({
   value,
   mediaType,
   wantToWatch = false,
+  hasTrackingData = false,
   inProgressLabel,
   onChange,
   className,
@@ -700,6 +701,8 @@ export function StatusMenu({
   value: TrackStatus | null | undefined;
   mediaType: "movie" | "tv";
   wantToWatch?: boolean;
+  /** Show the untrack action even without a status (e.g. want-to-watch or rating only). */
+  hasTrackingData?: boolean;
   /** Surface-specific label for `in_progress` (title pages say "Watching"; global default stays "Active"). */
   inProgressLabel?: string;
   onChange: (status: TrackStatus, options?: { wantToWatch?: boolean }) => void;
@@ -797,7 +800,7 @@ export function StatusMenu({
                 </button>
               );
             })}
-            {effectiveStatus !== null && (
+            {(effectiveStatus !== null || hasTrackingData) && (
               <>
                 <div className="my-1 border-t border-white/10" />
                 <button
@@ -809,7 +812,7 @@ export function StatusMenu({
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-rose-400 hover:bg-rose-500/15 cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>Remove</span>
+                  <span>Clear Tracking</span>
                 </button>
               </>
             )}

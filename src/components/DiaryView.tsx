@@ -279,8 +279,14 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                         return (
                           <tr
                             key={item.id}
-                            onClick={() => onOpenDetail(item.media_item_id, item.id)}
-                            className="group cursor-pointer transition-colors hover:bg-[hsl(var(--accent))]/30"
+                            onClick={() => {
+                              if (item.media_exists) {
+                                onOpenDetail(item.media_item_id, item.id);
+                              }
+                            }}
+                            className={`group transition-colors hover:bg-[hsl(var(--accent))]/30 ${
+                              item.media_exists ? "cursor-pointer" : "cursor-default"
+                            }`}
                           >
                             {/* DAY */}
                             <td className="px-4 py-2.5">
@@ -301,9 +307,13 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    onOpenDetail(item.media_item_id, item.id);
+                                    if (item.media_exists) {
+                                      onOpenDetail(item.media_item_id, item.id);
+                                    }
                                   }}
-                                  className="h-12 w-8 shrink-0 overflow-hidden rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] cursor-pointer"
+                                  className={`h-12 w-8 shrink-0 overflow-hidden rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] ${
+                                    item.media_exists ? "cursor-pointer" : "cursor-default"
+                                  }`}
                                 >
                                   {posterUrl ? (
                                     <img
@@ -326,9 +336,15 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      onOpenDetail(item.media_item_id, item.id);
+                                      if (item.media_exists) {
+                                        onOpenDetail(item.media_item_id, item.id);
+                                      }
                                     }}
-                                    className="truncate text-sm font-semibold text-[hsl(var(--foreground))] hover:text-[hsl(var(--primary))] cursor-pointer"
+                                    className={`truncate text-sm font-semibold text-[hsl(var(--foreground))] ${
+                                      item.media_exists
+                                        ? "hover:text-[hsl(var(--primary))] cursor-pointer"
+                                        : "cursor-default"
+                                    }`}
                                   >
                                     {item.title}
                                   </button>

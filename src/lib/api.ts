@@ -7,7 +7,9 @@ import type {
   AutoCategorizeResult,
   CustomListDetail,
   CustomListSummary,
+  DeleteMediaFilesResult,
   DetectedPlayer,
+  IgnoredPathItem,
   DiaryQuery,
   DiaryEntryItem,
   DiaryResponse,
@@ -83,6 +85,13 @@ export const api = {
     invoke<ScanResult>("rematch_items", { mediaIds }),
   removeMediaItems: (mediaIds: number[], ignoreFiles = true) =>
     invoke<void>("remove_media_items", { mediaIds, ignoreFiles }),
+  deleteMediaFromDisk: (mediaIds: number[]) =>
+    invoke<DeleteMediaFilesResult>("delete_media_from_disk", { mediaIds }),
+  listIgnoredPaths: () =>
+    invoke<IgnoredPathItem[]>("list_ignored_paths"),
+  unignorePath: (filePath: string) =>
+    invoke<void>("unignore_path", { filePath }),
+  unignoreAllPaths: () => invoke<number>("unignore_all_paths"),
   resetLibrary: () => invoke<void>("reset_library"),
   listMedia: (query: MediaQuery) => invoke<MediaItem[]>("list_media", { query }),
   getMediaDetail: (mediaId: number) =>

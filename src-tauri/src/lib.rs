@@ -431,6 +431,55 @@ fn remove_media_items(
 }
 
 #[tauri::command]
+fn delete_media_from_disk(
+    state: State<AppState>,
+    media_ids: Vec<i64>,
+) -> Result<models::DeleteMediaFilesResult, String> {
+    let paths = state.db.list_media_file_paths(&media_ids)?;
+    let mut deleted_files = 0usize;
+    let mut failed = Vec::new();
+    let mut gone_paths = Vec::new();
+    for p in paths {
+        let path = std::path::Path::new(&p);
+        if !path.exists() {
+            gone_paths.push(p);
+            continue;
+        }
+        match std::fs::remove_file(path) {
+            Ok(()) => {
+                deleted_files += 1;
+                gone_paths.push(p);
+            }
+            Err(e) => failed.push(format!("{}: {}", p, e)),
+        }
+    }
+    // Files-only delete: the title and its tracking stay in the library; only
+    // titles left with no files and no tracking are pruned.
+    state
+        .db
+        .finish_delete_media_files(&media_ids, &gone_paths)?;
+    Ok(models::DeleteMediaFilesResult {
+        deleted_files,
+        failed,
+    })
+}
+
+#[tauri::command]
+fn list_ignored_paths(state: State<AppState>) -> Result<Vec<models::IgnoredPathItem>, String> {
+    state.db.list_ignored_paths()
+}
+
+#[tauri::command]
+fn unignore_path(state: State<AppState>, file_path: String) -> Result<(), String> {
+    state.db.unignore_path(&file_path)
+}
+
+#[tauri::command]
+fn unignore_all_paths(state: State<AppState>) -> Result<usize, String> {
+    state.db.unignore_all_paths()
+}
+
+#[tauri::command]
 async fn rematch_items(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -4429,24 +4478,53 @@ async fn get_stream_buffer_status(
     .await
     .unwrap_or_else(|_| ("connecting".to_string(), 0));
 
-    let Ok(resolved) = stream::resolve_main_video_file(
+    let lc_state = qbt_state.to_ascii_lowercase();
+    if lc_state == "unknown" {
+        return Ok(StreamBufferStatus {
+            ready: false,
+            state: "missing".to_string(),
+            progress_pct: 0.0,
+            download_pct: 0.0,
+            downloaded_bytes: 0,
+            target_buffer_bytes: 20 * 1024 * 1024,
+            download_speed: 0,
+            file_path: None,
+            error_message: Some("This download was removed from Downloads".to_string()),
+        });
+    }
+
+    let resolved = match stream::resolve_main_video_file(
         &state.qbt_client,
         Some(&state.builtin_torrent),
         &state.db,
         &hash_lc,
     )
     .await
-    else {
-        return Ok(StreamBufferStatus {
-            ready: false,
-            state: qbt_state,
-            progress_pct: 0.0,
-            downloaded_bytes: 0,
-            target_buffer_bytes: 20 * 1024 * 1024,
-            download_speed: dl_speed,
-            file_path: None,
-            error_message: None,
-        });
+    {
+        Ok(resolved) => resolved,
+        Err(err) => {
+            let (next_state, message) = if lc_state == "pauseddl" || lc_state == "stoppeddl" {
+                (qbt_state.clone(), "Download is paused".to_string())
+            } else if lc_state == "error" {
+                (qbt_state.clone(), "Download failed".to_string())
+            } else {
+                (
+                    "error".to_string(),
+                    format!("Could not resolve the video file: {}", err),
+                )
+            };
+            return Ok(StreamBufferStatus {
+                ready: false,
+                state: next_state,
+                progress_pct: 0.0,
+                download_pct: 0.0,
+                downloaded_bytes: 0,
+                target_buffer_bytes: 20 * 1024 * 1024,
+                download_speed: dl_speed,
+                file_path: None,
+                error_message: Some(message),
+            });
+        }
     };
 
     let target_buffer_bytes = (resolved.file_size / 33)
@@ -4483,7 +4561,14 @@ async fn get_stream_buffer_status(
         }
     }
 
-    let ready = resolved.file_path.exists()
+    // A paused / failed / still-checking download must not be treated as ready
+    // to play even if enough bytes are already on disk.
+    let blocked = matches!(
+        lc_state.as_str(),
+        "pauseddl" | "stoppeddl" | "error" | "unknown" | "checkingdl"
+    );
+    let ready = !blocked
+        && resolved.file_path.exists()
         && ((downloaded_bytes >= target_buffer_bytes && head_ready)
             || resolved.file_progress >= 0.99);
     let progress_pct = if target_buffer_bytes == 0 {
@@ -4491,16 +4576,24 @@ async fn get_stream_buffer_status(
     } else {
         ((downloaded_bytes as f64 / target_buffer_bytes as f64) * 100.0).min(100.0)
     };
+    let error_message = if lc_state == "pauseddl" || lc_state == "stoppeddl" {
+        Some("Download is paused".to_string())
+    } else if lc_state == "error" {
+        Some("Download failed".to_string())
+    } else {
+        None
+    };
 
     Ok(StreamBufferStatus {
         ready,
         state: qbt_state,
         progress_pct,
+        download_pct: (resolved.file_progress.clamp(0.0, 1.0) * 100.0).min(100.0),
         downloaded_bytes,
         target_buffer_bytes,
         download_speed: dl_speed,
         file_path: Some(resolved.file_path.to_string_lossy().to_string()),
-        error_message: None,
+        error_message,
     })
 }
 
@@ -5861,6 +5954,10 @@ pub fn run() {
             rematch_unmatched,
             rematch_items,
             remove_media_items,
+            delete_media_from_disk,
+            list_ignored_paths,
+            unignore_path,
+            unignore_all_paths,
             reset_library,
             list_media,
             get_media_detail,

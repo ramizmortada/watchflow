@@ -63,6 +63,7 @@ import {
   Star,
   Sun,
   Table2,
+  Trash,
   Trash2,
   Tv,
   User,
@@ -153,6 +154,7 @@ import { ListDetailView } from "@/components/ListDetailView";
 import { AddToListDialog } from "@/components/AddToListDialog";
 import { StatsView } from "@/components/StatsView";
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 const EntryComposerDialog = lazy(() =>
   import("@/components/EntryComposerDialog").then((m) => ({ default: m.EntryComposerDialog })),
 );
@@ -452,6 +454,12 @@ export function App() {
   const [addToListTarget, setAddToListTarget] = useState<{
     items: ListMediaInput[];
     titleLabel?: string;
+  } | null>(null);
+  const [diskDeleteTarget, setDiskDeleteTarget] = useState<{
+    ids: number[];
+    title: string;
+    description: string;
+    fileNames: string[];
   } | null>(null);
   const [downloadsSearch, setDownloadsSearch] = useState("");
   const [downloadsTypeFilter, setDownloadsTypeFilter] = useState<DownloadsTypeFilter>(
@@ -1442,12 +1450,25 @@ export function App() {
         }
       },
     );
+    // Closing the player while streaming stops playback only: the download
+    // keeps going (or stays paused) in Downloads.
+    const unlistenStreamClosed = listen<{ paused?: boolean }>(
+      "player://stream-closed",
+      (event) => {
+        showAppToast(
+          event.payload?.paused
+            ? "Download stays paused in Downloads"
+            : "Download continues in Downloads",
+        );
+      },
+    );
     return () => {
       unlistenChanged.then((fn) => fn());
       unlistenLog.then((fn) => fn());
       unlistenOpenTitle.then((fn) => fn());
       unlistenOpenSettings.then((fn) => fn());
       unlistenEpisodeDownload.then((fn) => fn());
+      unlistenStreamClosed.then((fn) => fn());
     };
   }, [queryClient]);
 
@@ -1792,7 +1813,78 @@ export function App() {
         return next;
       });
       await refreshAllLists();
-      showBulkFeedback(`Ignored ${ids.length} local title(s)`, ids.length);
+      await queryClient.invalidateQueries({ queryKey: ["ignored-paths"] });
+      showBulkFeedback(
+        `Hidden ${ids.length} title(s) from library (files kept)`,
+        ids.length,
+      );
+    } catch (err) {
+      showBulkFeedback(String(err), ids.length, true);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function openDiskDeleteConfirm(
+    targets: { id: number; title: string }[],
+  ) {
+    if (targets.length === 0) return;
+    const names: string[] = [];
+    for (const t of targets) {
+      try {
+        const detail = await api.getMediaDetail(t.id);
+        names.push(...detail.files.map((f) => f.file_name));
+      } catch {
+        // Title may already be gone; the dialog still cleans up the row.
+      }
+    }
+    const title =
+      targets.length === 1
+        ? `Delete "${targets[0].title}" from disk?`
+        : `Delete files for ${targets.length} titles from disk?`;
+    setDiskDeleteTarget({
+      ids: targets.map((t) => t.id),
+      title,
+      description: `Permanently delete the ${names.length} ${
+        names.length === 1 ? "file" : "files"
+      } below. Tracking is not changed.`,
+      fileNames: names,
+    });
+  }
+
+  async function handleDeleteFromDisk(ids: number[]) {
+    if (bulkBusy || ids.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const result = await api.deleteMediaFromDisk(ids);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) next.delete(id);
+        if (next.size === 0) setSelectionMode(false);
+        return next;
+      });
+      setDiskDeleteTarget(null);
+      await refreshAllLists();
+      await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
+      await queryClient.invalidateQueries({ queryKey: ["media-detail"] });
+      await queryClient.invalidateQueries({ queryKey: ["diary"] });
+      await queryClient.invalidateQueries({ queryKey: ["entries"] });
+      await queryClient.invalidateQueries({ queryKey: ["unified-diary"] });
+      await queryClient.invalidateQueries({ queryKey: ["all-entries"] });
+      await queryClient.invalidateQueries({ queryKey: ["ignored-paths"] });
+      if (result.failed.length > 0) {
+        showAppToast({
+          message: `Deleted files from disk, but ${result.failed.length} file(s) could not be deleted: ${result.failed[0]}`,
+          variant: "error",
+          durationMs: 8000,
+        });
+      } else {
+        showAppToast(
+          `Deleted ${result.deleted_files} file${
+            result.deleted_files === 1 ? "" : "s"
+          } from disk`,
+        );
+      }
     } catch (err) {
       showBulkFeedback(String(err), ids.length, true);
     } finally {
@@ -1812,7 +1904,7 @@ export function App() {
         return next;
       });
       await refreshAllLists();
-      showBulkFeedback(`Removed ${ids.length} title(s) from tracking`, ids.length);
+      showBulkFeedback(`Cleared tracking for ${ids.length} title(s)`, ids.length);
     } catch (err) {
       showBulkFeedback(String(err), ids.length, true);
     } finally {
@@ -4460,6 +4552,7 @@ export function App() {
             if (it.id > 0) {
               await api.clearMediaTracking(it.id);
               await refreshAllLists();
+              showAppToast("Tracking cleared");
             }
           }}
           onLogEntry={async (it) => {
@@ -4594,6 +4687,9 @@ export function App() {
           }}
           onToggleSelect={toggleSelectId}
           onRemoveFromLibrary={(it) => handleRemoveFromLibrary([it.id])}
+          onDeleteFromDisk={(it) =>
+            void openDiskDeleteConfirm([{ id: it.id, title: it.title }])
+          }
         />
       )}
 
@@ -4929,12 +5025,12 @@ export function App() {
                 <ListPlus className="h-3.5 w-3.5 text-sky-400" />
               </Button>
             </Tooltip>
-            <Tooltip content="Remove from Tracking" side="top">
+            <Tooltip content="Clear Tracking" side="top">
               <Button
                 size="icon"
                 variant="outline"
                 className="h-8 w-8"
-                aria-label="Remove from Tracking"
+                aria-label="Clear Tracking"
                 disabled={bulkBusy || selectedIds.size === 0}
                 onClick={() => handleBulkClearTracking(Array.from(selectedIds))}
               >
@@ -4942,16 +5038,38 @@ export function App() {
               </Button>
             </Tooltip>
             {hasSelectedFiles && (
-              <Tooltip content="Ignore Local File(s)" side="top">
+              <Tooltip content="Hide from Library (Keep Files)" side="top">
                 <Button
                   size="icon"
                   variant="destructive"
                   className="h-8 w-8"
-                  aria-label="Ignore Local File(s)"
+                  aria-label="Hide from Library (Keep Files)"
                   disabled={bulkBusy || selectedIds.size === 0}
                   onClick={() => handleRemoveFromLibrary(Array.from(selectedIds))}
                 >
                   <EyeOff className="h-3.5 w-3.5" />
+                </Button>
+              </Tooltip>
+            )}
+            {hasSelectedFiles && (
+              <Tooltip content="Delete from Disk" side="top">
+                <Button
+                  size="icon"
+                  variant="destructive"
+                  className="h-8 w-8"
+                  aria-label="Delete from Disk"
+                  disabled={bulkBusy || selectedIds.size === 0}
+                  onClick={() => {
+                    const targets = allItems
+                      .filter(
+                        (item) =>
+                          selectedIds.has(item.id) && item.file_count > 0,
+                      )
+                      .map((item) => ({ id: item.id, title: item.title }));
+                    void openDiskDeleteConfirm(targets);
+                  }}
+                >
+                  <Trash className="h-3.5 w-3.5" />
                 </Button>
               </Tooltip>
             )}
@@ -5097,6 +5215,22 @@ export function App() {
           </DialogContent>
         </Dialog>
       )}
+      <DeleteConfirmDialog
+        open={Boolean(diskDeleteTarget)}
+        busy={bulkBusy}
+        title={diskDeleteTarget?.title ?? ""}
+        description={diskDeleteTarget?.description ?? ""}
+        deleteFilesLabel="Delete from Disk"
+        deleteFilesDetail={diskDeleteTarget?.fileNames}
+        onOpenChange={(open) => {
+          if (!open && !bulkBusy) setDiskDeleteTarget(null);
+        }}
+        onDeleteFiles={() => {
+          if (diskDeleteTarget) {
+            void handleDeleteFromDisk(diskDeleteTarget.ids);
+          }
+        }}
+      />
       <ToastHost />
     </div>
   );

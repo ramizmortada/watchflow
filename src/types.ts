@@ -392,9 +392,23 @@ export interface Entry {
   sync_dirty: boolean;
 }
 
+export interface IgnoredPathItem {
+  file_path: string;
+  file_name: string;
+  title: string | null;
+  created_at: string;
+}
+
+export interface DeleteMediaFilesResult {
+  deleted_files: number;
+  failed: string[];
+}
+
 export interface DiaryEntryItem {
   id: number;
   media_item_id: number;
+  /** False when the title was removed from the library; snapshot fields remain. */
+  media_exists: boolean;
   media_type: "movie" | "tv";
   title: string;
   year: number | null;
@@ -836,7 +850,10 @@ export interface StreamSession {
 export interface StreamBufferStatus {
   ready: boolean;
   state: string;
+  /** Buffer fill toward the amount needed to start streaming (caps at 100). */
   progress_pct: number;
+  /** Overall progress of the download itself (0–100). */
+  download_pct?: number;
   downloaded_bytes: number;
   target_buffer_bytes: number;
   download_speed: number;

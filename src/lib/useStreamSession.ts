@@ -233,7 +233,11 @@ export function useStreamSession({
       });
     };
 
-    const failStream = (message: string, variant: "info" | "error") => {
+    const failStream = (
+      message: string,
+      variant: "info" | "error",
+      offerRetry = true,
+    ) => {
       if (isStale()) return;
       runIdRef.current += 1;
       activeRef.current = null;
@@ -242,7 +246,7 @@ export function useStreamSession({
       setStreamSession(null);
       setStreamStatus(null);
       setLaunchedHash(null);
-      const retry = retryRef.current;
+      const retry = offerRetry ? retryRef.current : null;
       retryRef.current = null;
       showToastRef.current({
         message,
@@ -291,7 +295,12 @@ export function useStreamSession({
           setLaunchedHash(hash);
           try {
             await openInPlayer(
-              { kind: "stream", url: session.session.stream_url, filePath: st.file_path },
+              {
+                kind: "stream",
+                url: session.session.stream_url,
+                filePath: st.file_path,
+                streamHash: session.session.hash || null,
+              },
               { title: session.title, ...(session.playback ?? {}) },
             );
             if (isStale()) return;
@@ -331,10 +340,9 @@ export function useStreamSession({
       const terminal = terminalMessage(st);
       if (terminal) {
         const state = st.state.toLowerCase();
-        failStream(
-          terminal,
-          state === "pauseddl" || state === "stoppeddl" ? "info" : "error",
-        );
+        // A paused download is not a failure: plain info toast, no action button.
+        const paused = state === "pauseddl" || state === "stoppeddl";
+        failStream(terminal, paused ? "info" : "error", !paused);
         return;
       }
 

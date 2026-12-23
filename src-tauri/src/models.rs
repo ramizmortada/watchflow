@@ -706,6 +706,9 @@ pub struct PlaybackMeta {
     /// Local video file behind the playable when it differs from the loaded
     /// source (torrent streams): used for subtitle lookup and downloads.
     pub file_path: Option<String>,
+    /// Download hash backing a stream (torrent hash or `direct-…`): lets the
+    /// player show stream status and pause / resume the download.
+    pub stream_hash: Option<String>,
     /// TMDB id / media type for streams without a library item (torrent /
     /// direct / discover streams): lets SubDL search run while streaming.
     pub tmdb_id: Option<i64>,
@@ -916,9 +919,26 @@ pub struct Entry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IgnoredPathItem {
+    pub file_path: String,
+    pub file_name: String,
+    pub title: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteMediaFilesResult {
+    pub deleted_files: usize,
+    pub failed: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiaryEntryItem {
     pub id: i64,
     pub media_item_id: i64,
+    /// False when the title row has been removed from the library; the entry
+    /// keeps its snapshot fields (title, type, year, poster) instead.
+    pub media_exists: bool,
     pub media_type: String,
     pub title: String,
     pub year: Option<i32>,
@@ -1233,7 +1253,11 @@ pub struct StreamSession {
 pub struct StreamBufferStatus {
     pub ready: bool,
     pub state: String,
+    /// Buffer fill toward the amount needed to start streaming (caps at 100).
     pub progress_pct: f64,
+    /// Overall progress of the download itself (0–100), independent of the buffer target.
+    #[serde(default)]
+    pub download_pct: f64,
     pub downloaded_bytes: u64,
     pub target_buffer_bytes: u64,
     pub download_speed: u64,

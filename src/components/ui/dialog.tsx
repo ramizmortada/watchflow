@@ -28,7 +28,7 @@ export function Dialog({ open, onOpenChange, children }: DialogProps) {
         onClick={() => onOpenChange(false)}
       />
       <div className="relative z-10 flex w-full justify-center pointer-events-none">
-        <div className="pointer-events-auto flex w-full justify-center">{children}</div>
+        <div className="flex w-full justify-center">{children}</div>
       </div>
     </div>,
     document.body,
@@ -47,7 +47,7 @@ export function DialogContent({
   return (
     <div
       className={cn(
-        "relative w-full max-w-xl rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 shadow-[0_16px_48px_rgba(0,0,0,0.55)]",
+        "pointer-events-auto relative w-full max-w-xl rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 shadow-[0_16px_48px_rgba(0,0,0,0.55)]",
         className,
       )}
     >

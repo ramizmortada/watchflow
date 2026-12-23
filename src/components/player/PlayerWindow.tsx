@@ -29,6 +29,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "@/lib/api";
 import type {
   MediaDetail,
+  StreamBufferStatus,
   SubtitleOption,
   TmdbTvEpisode,
   TmdbTvSeason,
@@ -350,6 +351,23 @@ export default function PlayerWindow() {
   const { toast, showToast } = useToast(8000);
   const snapRef = useRef<PlayerSnapshot | null>(null);
   snapRef.current = snap;
+  /** Download hash backing the current stream (torrent hash or `direct-…`). */
+  const streamHash = snap?.playback?.streamHash?.trim() || null;
+  const streamHashRef = useRef<string | null>(null);
+  streamHashRef.current = streamHash;
+  const [streamStatus, setStreamStatus] = useState<StreamBufferStatus | null>(null);
+  const streamStatusRef = useRef<StreamBufferStatus | null>(null);
+  streamStatusRef.current = streamStatus;
+  const [streamBusy, setStreamBusy] = useState(false);
+  const streamBusyRef = useRef(false);
+  /** True when playback was paused automatically because the download paused. */
+  const streamAutoPausedRef = useRef(false);
+  /** Last observed stream category, so OSD / playback sync only fires on transitions. */
+  const streamLastCatRef = useRef<"active" | "paused" | "terminal" | "done" | null>(null);
+  /** Ignore stale `paused` polls briefly after a manual resume. */
+  const streamResumeGraceRef = useRef(0);
+  const snapPausedRef = useRef(false);
+  snapPausedRef.current = snap?.paused ?? false;
   const currentPathRef = useRef<string | null>(null);
   currentPathRef.current = currentPath;
   const closingRef = useRef(false);
@@ -1359,6 +1377,95 @@ export default function PlayerWindow() {
     [],
   );
 
+  // ----- Stream download status & pause / resume -----------------------------
+  // Poll the download behind the stream so pauses / resumes / removal made in
+  // Downloads are reflected here, and keep playback in step with the download.
+  // Closing the player stops playback only; the download keeps going (App shows
+  // a notice via `player://stream-closed`).
+  useEffect(() => {
+    if (status !== "ready" || !streamHash) {
+      setStreamStatus(null);
+      setStreamBusy(false);
+      streamBusyRef.current = false;
+      streamAutoPausedRef.current = false;
+      streamLastCatRef.current = null;
+      streamResumeGraceRef.current = 0;
+      return;
+    }
+    let disposed = false;
+    streamAutoPausedRef.current = false;
+    streamLastCatRef.current = null;
+    streamResumeGraceRef.current = 0;
+    setStreamStatus(null);
+    setStreamBusy(false);
+    streamBusyRef.current = false;
+
+    const applyPlaybackPaused = (next: boolean) => {
+      const current = snapRef.current;
+      if (!current || current.paused === next) return;
+      setSnap((prev) => (prev ? { ...prev, paused: next } : prev));
+      void runCommandQuiet(playerCommands.setPaused(next));
+    };
+
+    const tick = async () => {
+      let st: StreamBufferStatus;
+      try {
+        st = await api.getStreamBufferStatus(streamHash);
+      } catch {
+        return; // Transient error; the next tick retries.
+      }
+      if (disposed) return;
+      setStreamStatus(st);
+      const state = st.state.toLowerCase();
+      const cat: "active" | "paused" | "terminal" | "done" =
+        state === "missing" || state === "error"
+          ? "terminal"
+          : state === "pausedup" || state === "uploading"
+            ? "done"
+            : state === "pauseddl" || state === "stoppeddl"
+              ? "paused"
+              : "active";
+      // Right after a manual resume the backend may still report paused for a
+      // moment; keep showing active instead of flipping back.
+      if (cat === "paused" && Date.now() < streamResumeGraceRef.current) {
+        return;
+      }
+      const prev = streamLastCatRef.current;
+      if (prev === cat) return;
+      streamLastCatRef.current = cat;
+      if (cat === "paused") {
+        // Paused elsewhere (e.g. from Downloads): stop playback so the buffer
+        // is not consumed while the download is stopped.
+        if (!snapPausedRef.current) {
+          streamAutoPausedRef.current = true;
+          applyPlaybackPaused(true);
+        }
+        showOsd("Stream paused - resume download in Downloads");
+      } else if (cat === "active") {
+        if (prev === "paused" && streamAutoPausedRef.current) {
+          streamAutoPausedRef.current = false;
+          applyPlaybackPaused(false);
+          showOsd("Stream resumed");
+        }
+      } else if (cat === "terminal") {
+        streamAutoPausedRef.current = false;
+        applyPlaybackPaused(true);
+        showOsd(
+          st.error_message ||
+            (state === "missing" ? "Download removed" : "Download failed"),
+        );
+      } else if (cat === "done") {
+        streamAutoPausedRef.current = false;
+      }
+    };
+    void tick();
+    const id = window.setInterval(() => void tick(), 1000);
+    return () => {
+      disposed = true;
+      window.clearInterval(id);
+    };
+  }, [status, streamHash, runCommandQuiet, showOsd]);
+
   // OSD toast when mpv's playback speed changes (D3). No speed control exists
   // in the UI yet, so this also covers changes sent through mpv commands and
   // stays ready for the speed control in D4. The first loaded value is only
@@ -1824,6 +1931,9 @@ export default function PlayerWindow() {
 
   const handleTogglePlay = useCallback(() => {
     if (!snap || snap.error) return;
+    // A manual play / pause takes over from the stream auto-pause: an external
+    // resume must no longer start playback on its own.
+    streamAutoPausedRef.current = false;
     const ended = snap.eofReached && !snap.loaded;
     if (ended || (!snap.loaded && !snap.path)) {
       // mpv went idle after the end of the file: replay it from the start
@@ -1841,6 +1951,62 @@ export default function PlayerWindow() {
     // E2: action feedback for every entry point (button, key, mouse).
     showOsd(nextPaused ? "Pause" : "Play");
   }, [snap, currentPath, loadPath, runCommand, showOsd]);
+
+  /**
+   * Pauses / resumes the stream as a whole: playback and the underlying
+   * download (torrent or direct) together, from the footer chip button or the
+   * fullscreen overlay. Clicking Play only toggles playback (`handleTogglePlay`).
+   */
+  const handleToggleStream = useCallback(async () => {
+    const hash = streamHashRef.current;
+    const current = streamStatusRef.current;
+    if (!hash || !current || streamBusyRef.current) return;
+    const state = current.state.toLowerCase();
+    const terminal = state === "missing" || state === "error";
+    const done = state === "pausedup" || state === "uploading";
+    if (terminal || done) return;
+    const isPaused = state === "pauseddl" || state === "stoppeddl";
+    streamBusyRef.current = true;
+    setStreamBusy(true);
+    try {
+      if (isPaused) {
+        const filePath = snapRef.current?.playback?.filePath ?? null;
+        await api.qbtResumeTorrents([hash], filePath ? [filePath] : undefined);
+        streamResumeGraceRef.current = Date.now() + 3000;
+        streamLastCatRef.current = "active";
+        streamAutoPausedRef.current = false;
+        setStreamStatus((prev) =>
+          prev ? { ...prev, state: "downloading", error_message: null } : prev,
+        );
+        const cur = snapRef.current;
+        if (cur && cur.paused) {
+          setSnap((p) => (p ? { ...p, paused: false } : p));
+          void runCommandQuiet(playerCommands.setPaused(false));
+        }
+        showOsd("Stream resumed");
+      } else {
+        await api.qbtPauseTorrents([hash]);
+        streamLastCatRef.current = "paused";
+        streamAutoPausedRef.current = false;
+        setStreamStatus((prev) =>
+          prev
+            ? { ...prev, state: "pausedDL", error_message: "Download is paused" }
+            : prev,
+        );
+        const cur = snapRef.current;
+        if (cur && !cur.paused) {
+          setSnap((p) => (p ? { ...p, paused: true } : p));
+          void runCommandQuiet(playerCommands.setPaused(true));
+        }
+        showOsd("Stream paused");
+      }
+    } catch (err) {
+      showOsd(err instanceof Error ? err.message : String(err));
+    } finally {
+      streamBusyRef.current = false;
+      setStreamBusy(false);
+    }
+  }, [runCommandQuiet, showOsd]);
 
   const handleSeek = useCallback(
     (ms: number) => performSeek(ms, true),
@@ -2004,6 +2170,20 @@ export default function PlayerWindow() {
     closingRef.current = true;
     flushPrefs();
     await flushForClose();
+    // Closing stops playback only: the download keeps going in Downloads, and
+    // the main window says so. Only report streams that are still active or
+    // paused (not finished / removed downloads).
+    const hash = streamHashRef.current;
+    const st = streamStatusRef.current;
+    if (hash && st) {
+      const state = st.state.toLowerCase();
+      const terminal = state === "missing" || state === "error";
+      const done = state === "pausedup" || state === "uploading";
+      if (!terminal && !done) {
+        const paused = state === "pauseddl" || state === "stoppeddl";
+        void emit("player://stream-closed", { paused }).catch(() => {});
+      }
+    }
     try {
       // Rust shuts mpv down and force-destroys the window (no close-requested
       // round-trip), so closing works even while a file is still opening.
@@ -2666,6 +2846,8 @@ export default function PlayerWindow() {
       shortcutsOpen,
       showPlaylist: hasPlaylist,
       showStop: showStartOver,
+      streamStatus,
+      streamBusy,
     };
   }, [
     snap,
@@ -2684,6 +2866,8 @@ export default function PlayerWindow() {
     shortcutsOpen,
     hasPlaylist,
     showStartOver,
+    streamStatus,
+    streamBusy,
   ]);
 
   // Push the current header / footer state to the overlay webviews.
@@ -2709,6 +2893,9 @@ export default function PlayerWindow() {
       switch (name) {
         case "toggle-play":
           handleTogglePlay();
+          break;
+        case "toggle-stream":
+          void handleToggleStream();
           break;
         case "seek":
           if (typeof value === "number") handleSeek(value);
@@ -2773,6 +2960,7 @@ export default function PlayerWindow() {
     };
   }, [
     handleTogglePlay,
+    handleToggleStream,
     handleSeek,
     handleSeekBy,
     handleVolumeChange,
@@ -3379,6 +3567,9 @@ export default function PlayerWindow() {
           onSeekBy={handleSeekBy}
           onVolumeChange={handleVolumeChange}
           onToggleMute={handleToggleMute}
+          streamStatus={streamStatus}
+          streamBusy={streamBusy}
+          onToggleStream={() => void handleToggleStream()}
         />
       )}
     </div>
