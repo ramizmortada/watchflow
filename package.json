@@ -12,6 +12,7 @@
     "check:d3": "node --experimental-strip-types scripts/check-player-d3.mjs",
     "check:d4": "node --experimental-strip-types scripts/check-player-d4.mjs",
     "check:fuzzy": "node --experimental-strip-types scripts/check-fuzzy.mjs",
+    "check:recents": "node --experimental-strip-types scripts/check-command-recents.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
