@@ -3,10 +3,20 @@ use crate::models::*;
 use chrono::Utc;
 
 impl Database {
+    /// Library stats.
+    ///
+    /// `mode`:
+    /// - `library` (default): an all-time snapshot of the collection. The
+    ///   `timeframe` argument is ignored so imports/added dates can never count
+    ///   as watch activity.
+    /// - `diary`: time-based stats. `timeframe` filters diary entries by their
+    ///   effective date (`logged_date`, falling back to `created_at`), and the
+    ///   title-based panels only include titles with a diary entry in range.
     pub fn get_library_stats(
         &self,
         media_type: Option<&str>,
         timeframe: Option<&str>,
+        mode: Option<&str>,
     ) -> Result<LibraryStats, String> {
         let mut all_media = self.list_media(&MediaQuery::default())?;
         let mt_filter = media_type.unwrap_or("all");
@@ -14,6 +24,7 @@ impl Database {
             all_media.retain(|m| m.media_type == mt_filter);
         }
 
+        let diary_mode = mode == Some("diary");
         let now = Utc::now();
         let current_year = now.format("%Y").to_string();
         let past_year_cutoff = (now - chrono::Duration::days(365))
@@ -22,16 +33,21 @@ impl Database {
         let past_30_cutoff = (now - chrono::Duration::days(30))
             .format("%Y-%m-%d")
             .to_string();
-        let tf = timeframe.unwrap_or("all").trim();
+        // Library mode has no timeframe: it is always the full snapshot.
+        let tf = if diary_mode {
+            timeframe.unwrap_or("all").trim()
+        } else {
+            "all"
+        };
 
-        let date_in_timeframe = |raw_date: Option<&str>| -> bool {
+        let date_in_timeframe = |raw_date: &str| -> bool {
             if tf == "all" || tf.is_empty() {
                 return true;
             }
-            let d = match raw_date {
-                Some(s) if s.len() >= 4 => &s[..s.len().min(10)],
-                _ => return false,
-            };
+            let d = &raw_date[..raw_date.len().min(10)];
+            if d.len() < 4 {
+                return false;
+            }
             match tf {
                 "this_year" => d.starts_with(&current_year),
                 "past_year" => d >= past_year_cutoff.as_str(),
@@ -43,23 +59,74 @@ impl Database {
             }
         };
 
-        // Keep only tracked items (or items with files if untracked? No, stats are for tracked titles)
+        // Diary entries with their effective date (logged date, or the entry's
+        // creation date when no logged date was recorded).
+        let entry_rows: Vec<(i64, String, Option<i32>, String, bool, bool)> = {
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT e.media_item_id,
+                            COALESCE(mi.media_type, e.snapshot_media_type, 'movie'),
+                            COALESCE(mi.runtime, e.snapshot_runtime),
+                            CASE WHEN e.logged_date IS NOT NULL AND TRIM(e.logged_date) != ''
+                                 THEN e.logged_date ELSE e.created_at END,
+                            e.is_rewatch, e.is_review
+                     FROM entries e
+                     LEFT JOIN media_items mi ON mi.id = e.media_item_id",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<i32>>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)? != 0,
+                        r.get::<_, i64>(5)? != 0,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.map_err(|e| e.to_string())?);
+            }
+            out
+        };
+
+        // Available timeframe years come from every dated diary entry.
+        let mut years_set: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
+        for (_, _, _, date, _, _) in &entry_rows {
+            if let Ok(yr) = date[..date.len().min(4)].parse::<i32>() {
+                if yr >= 1950 {
+                    years_set.insert(yr);
+                }
+            }
+        }
+
+        let mut entry_media_ids: std::collections::HashSet<i64> = std::collections::HashSet::new();
+        for (media_id, mtype, _, date, _, _) in &entry_rows {
+            if (mt_filter == "movie" || mt_filter == "tv") && mtype != mt_filter {
+                continue;
+            }
+            if date_in_timeframe(date) {
+                entry_media_ids.insert(*media_id);
+            }
+        }
+
+        // Tracked titles for the snapshot panels. Library mode keeps every
+        // tracked title (all-time); diary mode keeps titles logged in range.
         let tracked: Vec<&MediaItem> = all_media
             .iter()
             .filter(|m| {
-                let is_tracked = m.track_status != "none"
-                    || m.want_to_watch
-                    || m.is_favorite
-                    || m.tier.is_some();
-                if !is_tracked {
-                    return false;
+                if diary_mode {
+                    entry_media_ids.contains(&m.id)
+                } else {
+                    m.track_status != "none"
+                        || m.want_to_watch
+                        || m.is_favorite
+                        || m.tier.is_some()
                 }
-                if tf == "all" || tf.is_empty() {
-                    return true;
-                }
-                date_in_timeframe(m.completed_at.as_deref())
-                    || date_in_timeframe(m.last_watched_at.as_deref())
-                    || date_in_timeframe(Some(m.added_at.as_str()))
             })
             .collect();
 
@@ -111,7 +178,7 @@ impl Database {
             match status {
                 "completed" => {
                     completed_count += 1;
-                    if m.media_type == "movie" {
+                    if !diary_mode && m.media_type == "movie" {
                         total_watch_minutes += i64::from(m.runtime.unwrap_or(110));
                     }
                 }
@@ -129,7 +196,9 @@ impl Database {
                 _ => {}
             }
 
-            if m.media_type == "tv" {
+            // In diary mode watch time is estimated from dated entries below;
+            // episode timestamps are not part of the diary.
+            if !diary_mode && m.media_type == "tv" {
                 let eps = m.watched_episodes;
                 episodes_watched += eps;
                 let ep_runtime = i64::from(m.runtime.filter(|&r| r > 0 && r <= 120).unwrap_or(42));
@@ -167,67 +236,34 @@ impl Database {
             }
         }
 
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT COALESCE(mi.media_type, e.snapshot_media_type, 'movie'),
-                        COALESCE(mi.runtime, e.snapshot_runtime),
-                        e.logged_date, e.created_at, e.is_rewatch, e.is_review
-                 FROM entries e
-                 LEFT JOIN media_items mi ON mi.id = e.media_item_id",
-            )
-            .map_err(|e| e.to_string())?;
-
         let mut entries_count = 0i64;
         let mut reviews_count = 0i64;
         let mut rewatches_count = 0i64;
         let mut activity_map: std::collections::BTreeMap<String, i64> =
             std::collections::BTreeMap::new();
-        let mut years_set: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
 
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<i32>>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, i64>(4)? != 0,
-                    r.get::<_, i64>(5)? != 0,
-                ))
-            })
-            .map_err(|e| e.to_string())?;
-
-        for row in rows {
-            let (mtype, runtime, logged_date, created_at, is_rewatch, is_review) =
-                row.map_err(|e| e.to_string())?;
+        for (_, mtype, runtime, effective_date, is_rewatch, is_review) in &entry_rows {
             if (mt_filter == "movie" || mt_filter == "tv") && mtype != mt_filter {
                 continue;
             }
-            let effective_date = logged_date
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| &created_at[..created_at.len().min(10)]);
-
-            if let Ok(yr) = effective_date[..effective_date.len().min(4)].parse::<i32>() {
-                if yr >= 1950 {
-                    years_set.insert(yr);
-                }
-            }
-
-            if !date_in_timeframe(Some(effective_date)) {
+            if !date_in_timeframe(effective_date) {
                 continue;
             }
 
             entries_count += 1;
-            if is_review {
+            if *is_review {
                 reviews_count += 1;
             }
-            if is_rewatch {
+            if *is_rewatch {
                 rewatches_count += 1;
-                if mtype == "movie" {
+                // Library mode keeps counting rewatch movie time on top of the
+                // completed-title runtime; diary mode estimates below.
+                if !diary_mode && mtype == "movie" {
                     total_watch_minutes += i64::from(runtime.unwrap_or(110));
                 }
+            }
+            if diary_mode && mtype == "movie" {
+                total_watch_minutes += i64::from(runtime.unwrap_or(110));
             }
 
             if effective_date.len() >= 7 {

@@ -242,8 +242,11 @@ pub(crate) fn get_library_stats(
     state: State<AppState>,
     media_type: Option<String>,
     timeframe: Option<String>,
+    mode: Option<String>,
 ) -> Result<models::LibraryStats, String> {
-    state
-        .db
-        .get_library_stats(media_type.as_deref(), timeframe.as_deref())
+    state.db.get_library_stats(
+        media_type.as_deref(),
+        timeframe.as_deref(),
+        mode.as_deref(),
+    )
 }

@@ -8,19 +8,29 @@ import {
 } from "@/lib/search";
 import { fetchPeopleSearch } from "@/lib/searchRecovery";
 import { rankByQuery, rerankByQuery } from "@/lib/fuzzy";
-import {
-  ArrowUpDown,
-  Search,
-  User,
-  X,
-} from "lucide-react";
+import { ArrowUpDown, Search, User, X } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
-import { buildDirectorSummaries } from "@/lib/directorStats";
+import {
+  buildDirectorSummaries,
+  buildWatchActivityYears,
+  collectActivityYears,
+  DEFAULT_DIRECTOR_FILTERS,
+  filterDirectorSummaries,
+  sortDirectorSummaries,
+  type DirectorFilters,
+  type DirectorProgressFilter,
+  type DirectorSort,
+} from "@/lib/directorStats";
+import { countryLabel, type FacetOption } from "@/lib/tmdbFacets";
 import type { MediaItem } from "@/types";
+import { Button } from "@/components/ui/button";
+import { FacetCombobox } from "@/components/ui/facet-combobox";
+import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { PaginationBar } from "@/components/ui/pagination-bar";
+import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { cn } from "@/lib/utils";
 
 interface DirectorsViewProps {
@@ -29,12 +39,18 @@ interface DirectorsViewProps {
   onOpenDirector: (director: string) => void;
 }
 
-type DirectorSort =
-  | "count_desc"
-  | "watched_desc"
-  | "pct_desc"
-  | "name_asc"
-  | "name_desc";
+const SORT_ICONS = {
+  count_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+  watched_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+  pct_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+  pct_asc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+  latest_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+  recent_watched_desc: (
+    <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />
+  ),
+  name_asc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+  name_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+};
 
 export function DirectorsView({
   items,
@@ -44,6 +60,11 @@ export function DirectorsView({
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<DirectorSort>("count_desc");
+  const [typeFilter, setTypeFilter] = useState<"all" | "movie" | "tv">("all");
+  const [filters, setFilters] = useState<DirectorFilters>({
+    ...DEFAULT_DIRECTOR_FILTERS,
+    genres: [],
+  });
   const [page, setPage] = useState(1);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const [pageSize, setPageSize] = useState(24);
@@ -84,44 +105,98 @@ export function DirectorsView({
     };
   }, []);
 
-  const directors = useMemo(
-    () => buildDirectorSummaries(items, mediaType),
-    [items, mediaType],
+  // Diary dates drive the watched-year filter; titles without diary entries
+  // fall back to their own watch timestamps.
+  const { data: diaryActivity = [] } = useQuery({
+    queryKey: ["diary-activity"],
+    queryFn: () => api.listDiaryActivity(),
+  });
+  const watchYears = useMemo(
+    () => buildWatchActivityYears(items, diaryActivity),
+    [items, diaryActivity],
   );
 
+  const effectiveMediaType = mediaType !== "all" ? mediaType : typeFilter;
+  const directors = useMemo(
+    () => buildDirectorSummaries(items, effectiveMediaType),
+    [items, effectiveMediaType],
+  );
+
+  const genreOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const dir of directors) {
+      const seen = new Set<string>();
+      for (const item of dir.items) {
+        for (const genre of item.genres ?? []) {
+          if (seen.has(genre)) continue;
+          seen.add(genre);
+          counts.set(genre, (counts.get(genre) ?? 0) + 1);
+        }
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ name, count }));
+  }, [directors]);
+
+  const countryOptions = useMemo<FacetOption[]>(() => {
+    const codes = new Set<string>();
+    for (const dir of directors) {
+      for (const item of dir.items) {
+        for (const raw of item.origin_country ?? []) {
+          if (raw) codes.add(raw.toUpperCase());
+        }
+      }
+    }
+    return [...codes]
+      .map((code) => ({ value: code, label: countryLabel(code) }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [directors]);
+
+  const releaseYears = useMemo(() => {
+    const years = new Set<number>();
+    for (const dir of directors) {
+      for (const item of dir.items) {
+        if (item.year != null) years.add(item.year);
+      }
+    }
+    return [...years].sort((a, b) => b - a);
+  }, [directors]);
+
+  const activityYears = useMemo(
+    () => collectActivityYears(items, watchYears),
+    [items, watchYears],
+  );
+
+  const activeFilterCount =
+    (typeFilter !== "all" ? 1 : 0) +
+    (filters.genres.length > 0 ? 1 : 0) +
+    (filters.country !== "all" ? 1 : 0) +
+    (filters.progress !== "all" ? 1 : 0) +
+    (filters.year !== "all" ? 1 : 0) +
+    (filters.watchedYear !== "all" ? 1 : 0);
+
+  const clearFilters = () => {
+    setTypeFilter("all");
+    setFilters({ ...DEFAULT_DIRECTOR_FILTERS, genres: [] });
+  };
+
   const filtered = useMemo(() => {
-    const base = [...directors].sort((a, b) => {
-      if (sortBy === "name_asc") return a.name.localeCompare(b.name);
-      if (sortBy === "name_desc") return b.name.localeCompare(a.name);
-      if (sortBy === "watched_desc") {
-        return (
-          b.watchedCount - a.watchedCount ||
-          b.watchedPct - a.watchedPct ||
-          b.items.length - a.items.length ||
-          a.name.localeCompare(b.name)
-        );
-      }
-      if (sortBy === "pct_desc") {
-        return (
-          b.watchedPct - a.watchedPct ||
-          b.watchedCount - a.watchedCount ||
-          b.items.length - a.items.length ||
-          a.name.localeCompare(b.name)
-        );
-      }
-      return b.items.length - a.items.length || a.name.localeCompare(b.name);
-    });
+    const base = sortDirectorSummaries(
+      filterDirectorSummaries(directors, filters, watchYears),
+      sortBy,
+    );
     if (!search.trim()) return base;
     // Relevance first; the selected sort stays as the tie-break.
     return rankByQuery(base, search, (d) => ({
       title: d.name,
       altTitles: d.items.map((i) => i.title),
     })).map((r) => r.item);
-  }, [directors, search, sortBy]);
+  }, [directors, filters, search, sortBy, watchYears]);
 
   useEffect(() => {
     setPage(1);
-  }, [search, sortBy, mediaType, pageSize]);
+  }, [search, sortBy, mediaType, typeFilter, filters, pageSize, watchYears]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -175,10 +250,10 @@ export function DirectorsView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-5">
-      {/* Sticky Toolbar */}
-      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex h-16 shrink-0 flex-nowrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 backdrop-blur-md">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-56">
+      {/* Sticky Toolbar: shared filter controls directly in the header */}
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-2 backdrop-blur-md">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <div className="relative w-44">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
             <Input
               value={search}
@@ -201,28 +276,113 @@ export function DirectorsView({
 
           <Select
             size="sm"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as DirectorSort)}
-            className="w-52"
-            icons={{
-              count_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-              watched_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-              pct_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-              name_asc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-              name_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
-            }}
+            value={typeFilter}
+            onChange={(e) =>
+              setTypeFilter(e.target.value as "all" | "movie" | "tv")
+            }
+            className="w-[104px]"
           >
-            <option value="count_desc">Sort: Most Titles</option>
-            <option value="watched_desc">Sort: Most Watched</option>
-            <option value="pct_desc">Sort: Highest Completion</option>
-            <option value="name_asc">Sort: Name (A–Z)</option>
-            <option value="name_desc">Sort: Name (Z–A)</option>
+            <option value="all">All Types</option>
+            <option value="movie">Movies</option>
+            <option value="tv">TV Shows</option>
           </Select>
+
+          <GenreMultiSelect
+            selected={filters.genres}
+            onChange={(genres) => setFilters((prev) => ({ ...prev, genres }))}
+            options={genreOptions}
+            align="right"
+          />
+
+          <FacetCombobox
+            value={filters.country}
+            onChange={(country) => setFilters((prev) => ({ ...prev, country }))}
+            options={countryOptions}
+            allLabel="All Countries"
+            searchPlaceholder="Search countries..."
+            showFlags
+            align="left"
+            className="w-[132px]"
+            popoverClassName="w-64"
+          />
+
+          <YearDecadePicker
+            value={filters.year}
+            onChange={(year) => setFilters((prev) => ({ ...prev, year }))}
+            availableYears={releaseYears}
+            align="right"
+          />
+
+          <Select
+            size="sm"
+            value={filters.watchedYear}
+            onChange={(e) =>
+              setFilters((prev) => ({ ...prev, watchedYear: e.target.value }))
+            }
+            className="w-[152px]"
+          >
+            <option value="all">Watched: Any Time</option>
+            {activityYears.map((year) => (
+              <option key={year} value={String(year)}>
+                Watched: {year}
+              </option>
+            ))}
+          </Select>
+
+          <Select
+            size="sm"
+            value={filters.progress}
+            onChange={(e) =>
+              setFilters((prev) => ({
+                ...prev,
+                progress: e.target.value as DirectorProgressFilter,
+              }))
+            }
+            className="w-[112px]"
+          >
+            <option value="all">All Progress</option>
+            <option value="unwatched">Unwatched</option>
+            <option value="partial">Partial</option>
+            <option value="complete">All Watched</option>
+          </Select>
+
+          {activeFilterCount > 0 && (
+            <Tooltip content="Clear filters" side="bottom">
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Clear filters"
+                className="h-8 w-8 p-0"
+                onClick={clearFilters}
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </Tooltip>
+          )}
         </div>
 
-        <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-          {filtered.length} {filtered.length === 1 ? "director" : "directors"}
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <Select
+            size="sm"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as DirectorSort)}
+            className="w-44"
+            icons={SORT_ICONS}
+          >
+            <option value="count_desc">Most Titles</option>
+            <option value="watched_desc">Most Watched</option>
+            <option value="pct_desc">Highest Completion</option>
+            <option value="pct_asc">Lowest Completion</option>
+            <option value="latest_desc">Latest Release</option>
+            <option value="recent_watched_desc">Recently Watched</option>
+            <option value="name_asc">Name (A–Z)</option>
+            <option value="name_desc">Name (Z–A)</option>
+          </Select>
+
+          <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+            {filtered.length} {filtered.length === 1 ? "director" : "directors"}
+          </span>
+        </div>
       </div>
 
       <div
@@ -272,8 +432,8 @@ export function DirectorsView({
                     </div>
                   </Tooltip>
                   <div className="text-xs leading-snug text-[hsl(var(--muted-foreground))] tabular-nums">
-                    {dir.items.length} {dir.items.length === 1 ? "title" : "titles"} ·{" "}
-                    {dir.watchedCount} watched · {dir.watchedPct}%
+                    {dir.items.length} {dir.items.length === 1 ? "title" : "titles"} •{" "}
+                    {dir.watchedCount} watched • {dir.watchedPct}%
                   </div>
                   <div
                     className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-white/5"

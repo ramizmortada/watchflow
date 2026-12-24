@@ -465,6 +465,7 @@ pub fn run() {
             commands::entries::list_entries_for_media,
             commands::entries::get_unified_diary,
             commands::entries::list_all_entries,
+            commands::entries::list_diary_activity,
             commands::entries::import_tracker_item,
             commands::entries::import_watched_episodes,
             commands::entries::save_text_file,

@@ -480,6 +480,29 @@ impl Database {
         })
     }
 
+    /// All diary rows with just the fields needed to derive watch dates.
+    /// Not capped by the list views' 500-row limit.
+    pub fn list_diary_activity(&self) -> Result<Vec<DiaryActivityRow>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT media_item_id, logged_date, created_at FROM entries")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(DiaryActivityRow {
+                    media_item_id: r.get(0)?,
+                    logged_date: r.get(1)?,
+                    created_at: r.get(2)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
     pub fn list_all_entries(&self, query: &EntriesQuery) -> Result<Vec<DiaryEntryItem>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let order_sql = if query.sort_by.as_deref() == Some("oldest") {

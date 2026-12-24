@@ -414,6 +414,13 @@ export interface DiaryEntryItem {
   updated_at: string;
 }
 
+/** Lightweight diary row for time-based activity (no body/poster payload). */
+export interface DiaryActivityRow {
+  media_item_id: number;
+  logged_date: string | null;
+  created_at: string;
+}
+
 export interface SaveEntryInput {
   entry_id?: number | null;
   media_item_id: number;

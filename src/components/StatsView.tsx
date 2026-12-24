@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   BookOpen,
@@ -10,6 +10,7 @@ import {
   Tv,
   User,
 } from "lucide-react";
+import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Select } from "@/components/ui/select";
 import { TierIcon } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -24,6 +25,33 @@ interface StatsViewProps {
   onOpenTier?: (tier: Tier | "unrated") => void;
   onOpenGenre?: (genre: string) => void;
   onOpenDirector?: (director: string) => void;
+}
+
+type StatsMode = "library" | "diary";
+
+const STATS_VIEW_KEY = "watchflow_stats_view";
+
+interface SavedStatsView {
+  mode: StatsMode;
+  timeframe: string;
+}
+
+function loadSavedStatsView(): SavedStatsView {
+  const defaults: SavedStatsView = { mode: "library", timeframe: "all" };
+  try {
+    const raw = localStorage.getItem(STATS_VIEW_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<SavedStatsView>;
+    return {
+      mode: parsed.mode === "diary" ? "diary" : "library",
+      timeframe:
+        typeof parsed.timeframe === "string" && parsed.timeframe.trim()
+          ? parsed.timeframe
+          : "all",
+    };
+  } catch {
+    return defaults;
+  }
 }
 
 const TIER_BAR_COLOR: Record<Tier, string> = {
@@ -41,11 +69,29 @@ export function StatsView({
   onOpenGenre,
   onOpenDirector,
 }: StatsViewProps) {
-  const [timeframe, setTimeframe] = useState<string>("all");
+  const [savedView] = useState<SavedStatsView>(() => loadSavedStatsView());
+  const [mode, setMode] = useState<StatsMode>(savedView.mode);
+  const [timeframe, setTimeframe] = useState<string>(savedView.timeframe);
+  const diaryMode = mode === "diary";
+
+  // Remember the selected mode and diary timeframe across tab navigation and
+  // restarts, matching how Discover/Settings keep their view state.
+  useEffect(() => {
+    try {
+      localStorage.setItem(STATS_VIEW_KEY, JSON.stringify({ mode, timeframe }));
+    } catch {
+      // ignore storage errors
+    }
+  }, [mode, timeframe]);
 
   const { data: stats, isLoading } = useQuery({
-    queryKey: ["library-stats", mediaType, timeframe],
-    queryFn: () => api.getLibraryStats({ mediaType, timeframe }),
+    queryKey: ["library-stats", mediaType, mode, diaryMode ? timeframe : "all"],
+    queryFn: () =>
+      api.getLibraryStats({
+        mediaType,
+        mode,
+        timeframe: diaryMode ? timeframe : "all",
+      }),
   });
 
   const completionPct = useMemo(() => {
@@ -144,27 +190,47 @@ export function StatsView({
   return (
     <div className="space-y-6 pb-16">
       {/* F2: standard sticky full-bleed toolbar row — the page name lives in
-          the header pill. The timeframe control stays left-aligned at a stable
-          width so switching options never shifts the row. */}
+          the header pill. Library is an all-time snapshot; Diary filters by
+          diary entry dates only, so imports never look like watch activity. */}
       <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex h-16 flex-nowrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 backdrop-blur-md">
-        <div className="w-44 shrink-0">
-          <Select
+        <div className="flex min-w-0 items-center gap-2">
+          <SegmentedTabs
             size="sm"
-            value={timeframe}
-            onChange={(e) => setTimeframe(e.target.value)}
-            className="w-full"
-          >
-            <option value="all">All Time</option>
-            <option value="this_year">This Year</option>
-            <option value="past_year">Past 12 Months</option>
-            <option value="past_30_days">Past 30 Days</option>
-            {(stats?.available_years ?? []).map((yr) => (
-              <option key={yr} value={String(yr)}>
-                {yr}
-              </option>
-            ))}
-          </Select>
+            ariaLabel="Stats mode"
+            value={mode}
+            onChange={setMode}
+            className="shrink-0"
+            items={[
+              { id: "library", label: "Library" },
+              { id: "diary", label: "Diary" },
+            ]}
+          />
+          {diaryMode && (
+            <div className="w-44 shrink-0">
+              <Select
+                size="sm"
+                value={timeframe}
+                onChange={(e) => setTimeframe(e.target.value)}
+                className="w-full"
+              >
+                <option value="all">All Time</option>
+                <option value="this_year">This Year</option>
+                <option value="past_year">Past 12 Months</option>
+                <option value="past_30_days">Past 30 Days</option>
+                {(stats?.available_years ?? []).map((yr) => (
+                  <option key={yr} value={String(yr)}>
+                    {yr}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
         </div>
+        <span className="truncate text-xs text-[hsl(var(--muted-foreground))]">
+          {diaryMode
+            ? "Filtered by diary entry dates"
+            : "All-time library snapshot"}
+        </span>
       </div>
 
       {isLoading || !stats ? (
@@ -182,7 +248,7 @@ export function StatsView({
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/60 p-4">
               <div className="flex items-center justify-between text-xs text-[hsl(var(--muted-foreground))]">
-                <span>Tracked Titles</span>
+                <span>{diaryMode ? "Diary Titles" : "Tracked Titles"}</span>
                 <Film className="h-3.5 w-3.5 text-emerald-400" />
               </div>
               <div className="mt-2 text-2xl font-semibold tabular-nums text-[hsl(var(--foreground))]">
@@ -202,7 +268,9 @@ export function StatsView({
                 {formatDuration(stats.total_watch_minutes)}
               </div>
               <div className="mt-1 text-[11px] text-[hsl(var(--muted-foreground))]">
-                {Math.round(stats.total_watch_minutes / 60)}h total
+                {diaryMode
+                  ? "Estimated from dated movie entries"
+                  : `${Math.round(stats.total_watch_minutes / 60)}h total`}
               </div>
             </div>
 
@@ -215,7 +283,9 @@ export function StatsView({
                 {stats.completed_count}
               </div>
               <div className="mt-1 text-[11px] text-[hsl(var(--muted-foreground))]">
-                {completionPct}% of tracked · {stats.episodes_watched} eps
+                {diaryMode
+                  ? `${completionPct}% of logged titles`
+                  : `${completionPct}% of tracked · ${stats.episodes_watched} eps`}
               </div>
             </div>
 

@@ -192,8 +192,8 @@ export default function DownloadsToolbar(props: DownloadsToolbarProps) {
               {!isQbt && appSettings && (
                 <SegmentedTabs
                   iconOnly
+                  size="sm"
                   ariaLabel="Download speed limit"
-                  className="h-8"
                   value={(appSettings.speed_profile || "high") as "low" | "medium" | "high"}
                   onChange={async (id) => {
                     const label =

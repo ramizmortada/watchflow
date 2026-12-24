@@ -10,6 +10,7 @@ import type {
   DeleteMediaFilesResult,
   DetectedPlayer,
   IgnoredPathItem,
+  DiaryActivityRow,
   DiaryQuery,
   DiaryEntryItem,
   DiaryResponse,
@@ -157,6 +158,8 @@ export const api = {
     invoke<DiaryResponse>("get_unified_diary", { query }),
   listAllEntries: (query: EntriesQuery) =>
     invoke<DiaryEntryItem[]>("list_all_entries", { query }),
+  listDiaryActivity: () =>
+    invoke<DiaryActivityRow[]>("list_diary_activity"),
   importTrackerItem: (params: {
     tmdbId?: number | null;
     externalId?: string | null;
@@ -958,10 +961,12 @@ export const api = {
   getLibraryStats: (params?: {
     mediaType?: "all" | "movie" | "tv";
     timeframe?: string;
+    mode?: "library" | "diary";
   }) =>
     invoke<LibraryStats>("get_library_stats", {
       mediaType: params?.mediaType ?? "all",
       timeframe: params?.timeframe ?? "all",
+      mode: params?.mode ?? "library",
     }),
 };
 

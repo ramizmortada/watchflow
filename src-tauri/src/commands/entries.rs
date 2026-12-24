@@ -65,6 +65,13 @@ pub(crate) fn list_all_entries(
     state.db.list_all_entries(&query)
 }
 
+#[tauri::command]
+pub(crate) fn list_diary_activity(
+    state: State<AppState>,
+) -> Result<Vec<models::DiaryActivityRow>, String> {
+    state.db.list_diary_activity()
+}
+
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn import_tracker_item(

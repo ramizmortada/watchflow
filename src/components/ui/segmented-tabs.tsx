@@ -21,6 +21,8 @@ export interface SegmentedTabsProps<T extends string> {
   iconOnly?: boolean;
   ariaLabel?: string;
   className?: string;
+  /** `sm` matches the compact 32px Select/Input filters; `md` is the default. */
+  size?: "sm" | "md";
 }
 
 export function SegmentedTabs<T extends string>({
@@ -31,13 +33,16 @@ export function SegmentedTabs<T extends string>({
   iconOnly = false,
   ariaLabel,
   className,
+  size = "md",
 }: SegmentedTabsProps<T>) {
+  const compact = size === "sm";
   return (
     <div
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        "h-9 items-center gap-0.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-1",
+        "items-center gap-0.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]",
+        compact ? "h-8 p-0.5" : "h-9 p-1",
         fullWidth ? "flex w-full" : "inline-flex",
         className,
       )}
@@ -55,8 +60,15 @@ export function SegmentedTabs<T extends string>({
             aria-label={iconOnly ? tip : undefined}
             onClick={() => onChange(id)}
             className={cn(
-              "inline-flex h-7 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed",
-              iconOnly ? "min-w-7 gap-0 px-0" : "px-3",
+              "inline-flex items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed",
+              compact ? "h-6" : "h-7",
+              iconOnly
+                ? compact
+                  ? "min-w-6 gap-0 px-0"
+                  : "min-w-7 gap-0 px-0"
+                : compact
+                  ? "px-2.5"
+                  : "px-3",
               fullWidth && "flex-1 min-w-0",
               active
                 ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] shadow-sm"

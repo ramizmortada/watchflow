@@ -946,6 +946,15 @@ pub struct DiaryEntryItem {
     pub updated_at: String,
 }
 
+/// Lightweight diary row used for time-based activity (Directors watched-year
+/// filter, stats). Carries no body/poster payload.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiaryActivityRow {
+    pub media_item_id: i64,
+    pub logged_date: Option<String>,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveEntryInput {
     pub entry_id: Option<i64>,
