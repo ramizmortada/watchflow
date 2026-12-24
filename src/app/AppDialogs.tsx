@@ -51,8 +51,7 @@ interface AppDialogsProps {
   mediaTypeFilter: MediaTypeFilter;
   openDetail: (id: number, logId?: number) => void;
   externalTorrentSource: string | null;
-  setExternalTorrentSource: Dispatch<SetStateAction<string | null>>;
-  setExternalTorrentQueue: Dispatch<SetStateAction<string[]>>;
+  onExternalTorrentClose: () => void;
   queryClient: QueryClient;
   switchTab: (nextTab: NavTab, nextStatus?: string, nextMood?: string) => void;
   logTarget: EntryComposerTarget | null;
@@ -121,8 +120,7 @@ export function AppDialogs({
   mediaTypeFilter,
   openDetail,
   externalTorrentSource,
-  setExternalTorrentSource,
-  setExternalTorrentQueue,
+  onExternalTorrentClose,
   queryClient,
   switchTab,
   logTarget,
@@ -179,15 +177,7 @@ export function AppDialogs({
       {/* Add External Magnet Link or .torrent File */}
       <AddExternalTorrentDialog
         source={externalTorrentSource}
-        onClose={() => {
-          setExternalTorrentSource(null);
-          setExternalTorrentQueue((prev) => {
-            if (prev.length === 0) return prev;
-            const [next, ...rest] = prev;
-            setExternalTorrentSource(next);
-            return rest;
-          });
-        }}
+        onClose={onExternalTorrentClose}
         onAdded={async (mode) => {
           await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
           if (mode === "download" || mode === "stream") {

@@ -7,7 +7,6 @@
   useState,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { api } from "@/lib/api";
@@ -16,7 +15,6 @@ import {
   type PlaybackMeta,
   type QuickPlayContext,
 } from "@/lib/playback";
-import type { GitHubDownloadStats } from "@/lib/github";
 import type {
   DiscoverDetailTarget,
   DiscoverItem,
@@ -129,6 +127,7 @@ import {
 } from "@/app/libraryViewModel";
 import { useLibrarySelection } from "@/app/useLibrarySelection";
 import { useAppEventListeners } from "@/app/useAppEventListeners";
+import type { SettingsFocusSection } from "@/app/appEventPolicy";
 
 export function App() {
   const queryClient = useQueryClient();
@@ -185,7 +184,6 @@ export function App() {
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
-  type SettingsFocusSection = "torrents" | "yts" | "controls";
   const [settingsSection, setSettingsSection] = useState<SettingsFocusSection | null>(null);
   const [selectedListId, setSelectedListId] = useState<number | null>(null);
   const { data: customListsForHeader = [] } = useQuery({
@@ -235,6 +233,7 @@ export function App() {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [scanTarget, setScanTarget] = useState<"movie" | "tv" | "all" | null>(null);
   const scanning = scanTarget !== null;
+  const silentScanRef = useRef(false);
   const {
     notice,
     applyingPosters,
@@ -305,8 +304,6 @@ export function App() {
   const [logTarget, setLogTarget] = useState<EntryComposerTarget | null>(null);
   const [globalLogOpen, setGlobalLogOpen] = useState(false);
   const [addFolderOpen, setAddFolderOpen] = useState(false);
-  const [externalTorrentSource, setExternalTorrentSource] = useState<string | null>(null);
-  const [, setExternalTorrentQueue] = useState<string[]>([]);
   const [aiOpen, setAiOpen] = useState(false);
   const [filtersPopoverOpen, setFiltersPopoverOpen] = useState(false);
   const filtersPopoverRef = useRef<HTMLDivElement>(null);
@@ -341,9 +338,6 @@ export function App() {
   const gridClass = aiOpen
     ? "grid grid-cols-2 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
     : "grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6";
-  const [appVersion, setAppVersion] = useState("");
-  const [downloadStats, setDownloadStats] = useState<GitHubDownloadStats | null>(null);
-  const [isMaximized, setIsMaximized] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateUpToDateFlash, setUpdateUpToDateFlash] = useState(false);
@@ -608,39 +602,6 @@ export function App() {
     await runProfileTransition(() => api.createProfile(name, copyCurrent, true));
   }
 
-  const autoScannedCompletedHashesRef = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    let shouldScan = false;
-    for (const t of qbtTorrents) {
-      if (!t.is_media || t.progress < 1 || t.media_item_id !== null) continue;
-      const hash = t.hash.toLowerCase();
-      if (!autoScannedCompletedHashesRef.current.has(hash)) {
-        autoScannedCompletedHashesRef.current.add(hash);
-        shouldScan = true;
-      }
-    }
-    if (shouldScan) {
-      handleScan(undefined, { silent: true })
-        .then(() => {
-          queryClient.invalidateQueries({ queryKey: ["media-detail"] });
-          queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
-        })
-        .catch(() => {});
-    }
-  }, [qbtTorrents, queryClient]);
-
-  useEffect(() => {
-    const unlistenSync = listen("qbt-library-synced", () => {
-      queryClient.invalidateQueries({ queryKey: ["media-list"] });
-      queryClient.invalidateQueries({ queryKey: ["media-detail"] });
-      queryClient.invalidateQueries({ queryKey: ["filter-options"] });
-    });
-    return () => {
-      unlistenSync.then((fn) => fn());
-    };
-  }, [queryClient]);
-
   const incompletePrefixes = useMemo(
     () => incompleteTorrentPrefixes(qbtTorrents),
     [qbtTorrents],
@@ -749,26 +710,33 @@ export function App() {
   );
 
   const {
-    silentScanRef,
-    openTitleRef,
-    openSettingsRef,
+    appVersion,
+    downloadStats,
+    isMaximized,
+    externalTorrentSource,
+    dismissExternalTorrent,
     detailDownloadTarget,
-    setDetailDownloadTarget,
+    clearDetailDownloadTarget,
   } = useAppEventListeners({
     folders,
+    qbtTorrents,
     handleScan,
+    silentScanRef,
     queryClient,
-    setAppVersion,
-    setAvailableUpdate,
-    setDownloadStats,
-    setExternalTorrentSource,
-    setExternalTorrentQueue,
-    setGlobalLogOpen,
-    setLogTarget,
-    setIsMaximized,
     showNotice,
     clearNotice,
-    setUpdateDialogOpen,
+    onUpdateAvailable: (upd) => {
+      setAvailableUpdate(upd);
+      setUpdateDialogOpen(true);
+    },
+    commands: {
+      openTitle: openTitleFromPlayer,
+      openSettings: openSettingsFromPlayer,
+      openEntryComposer: (target) => {
+        setLogTarget(target);
+        setGlobalLogOpen(true);
+      },
+    },
   });
 
   const { toWatchItems, rewatchItems, recentlyAdded } = useMemo(
@@ -1083,7 +1051,6 @@ export function App() {
       if (mainRef.current) mainRef.current.scrollTop = 0;
     });
   }
-  openTitleRef.current = openTitleFromPlayer;
 
   function openDiscoverDetail(target: DiscoverDetailTarget) {
     setTargetLogId(null);
@@ -1165,7 +1132,6 @@ export function App() {
     setSettingsSection(section ?? null);
     switchTab("settings");
   }
-  openSettingsRef.current = openSettingsFromPlayer;
 
   // Support Alt+Left / Alt+Right and selection shortcuts
   useEffect(() => {
@@ -1410,7 +1376,7 @@ export function App() {
               discoverTarget={discoverDetailTarget}
               targetLogId={targetLogId}
               downloadTarget={detailDownloadTarget}
-              onDownloadTargetConsumed={() => setDetailDownloadTarget(null)}
+              onDownloadTargetConsumed={clearDetailDownloadTarget}
               onBack={goBack}
               onFilterByDirector={openDirectorPage}
               onFilterByGenre={openGenreFilter}
@@ -1723,8 +1689,7 @@ export function App() {
         mediaTypeFilter={mediaTypeFilter}
         openDetail={openDetail}
         externalTorrentSource={externalTorrentSource}
-        setExternalTorrentSource={setExternalTorrentSource}
-        setExternalTorrentQueue={setExternalTorrentQueue}
+        onExternalTorrentClose={dismissExternalTorrent}
         queryClient={queryClient}
         switchTab={switchTab}
         logTarget={logTarget}

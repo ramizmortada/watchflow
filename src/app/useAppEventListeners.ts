@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import type { Dispatch, RefObject, SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
@@ -11,65 +11,127 @@ import { showAppToast } from "@/components/ui/toast";
 import { getGitHubDownloadStats, type GitHubDownloadStats } from "@/lib/github";
 import type { EpisodeDownloadTarget } from "@/components/MediaDetailView";
 import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
-import type { ScanProgress, ScanResult, WatchedFolder } from "@/types";
+import type {
+  ScanProgress,
+  ScanResult,
+  TorrentItem,
+  WatchedFolder,
+} from "@/types";
 import type { NoticeInput } from "./noticeChannel";
+import {
+  LIBRARY_FS_DEBOUNCE_MS,
+  entryComposerTargetFromMedia,
+  libraryFacetsRefreshKeys,
+  playerEpisodeDownloadRequest,
+  playerOpenTitleId,
+  playerSettingsSection,
+  playerStreamClosedMessage,
+  qbtAutoScanRefreshKeys,
+  qbtLibrarySyncedRefreshKeys,
+  scanProgressActions,
+  type QueryKey,
+  type SettingsFocusSection,
+} from "./appEventPolicy";
 
-type SettingsFocusSection = "torrents" | "yts" | "controls";
-type Setter<T> = Dispatch<SetStateAction<T>>;
+export interface AppEventCommands {
+  openTitle: (id: number) => void;
+  openSettings: (section?: SettingsFocusSection) => void;
+  openEntryComposer: (target: EntryComposerTarget) => void;
+}
 
 export interface AppEventListenersParams {
   folders: WatchedFolder[];
+  qbtTorrents: TorrentItem[];
   handleScan: (
     mediaType?: "movie" | "tv",
     options?: { silent?: boolean },
   ) => Promise<ScanResult | null>;
+  silentScanRef: RefObject<boolean>;
   queryClient: QueryClient;
-  setAppVersion: Setter<string>;
-  setAvailableUpdate: Setter<Update | null>;
-  setDownloadStats: Setter<GitHubDownloadStats | null>;
-  setExternalTorrentSource: Setter<string | null>;
-  setExternalTorrentQueue: Setter<string[]>;
-  setGlobalLogOpen: Setter<boolean>;
-  setLogTarget: Setter<EntryComposerTarget | null>;
-  setIsMaximized: Setter<boolean>;
   showNotice: (input: NoticeInput) => void;
   clearNotice: () => void;
-  setUpdateDialogOpen: Setter<boolean>;
+  onUpdateAvailable: (update: Update) => void;
+  commands: AppEventCommands;
 }
 
 export interface AppEventListenersResult {
-  silentScanRef: RefObject<boolean>;
-  openTitleRef: RefObject<(id: number) => void>;
-  openSettingsRef: RefObject<(section?: SettingsFocusSection) => void>;
+  appVersion: string;
+  downloadStats: GitHubDownloadStats | null;
+  isMaximized: boolean;
+  externalTorrentSource: string | null;
+  dismissExternalTorrent: () => void;
   detailDownloadTarget: EpisodeDownloadTarget | null;
-  setDetailDownloadTarget: Setter<EpisodeDownloadTarget | null>;
+  clearDetailDownloadTarget: () => void;
+}
+
+function invalidateKeys(
+  queryClient: QueryClient,
+  keys: readonly QueryKey[],
+): void {
+  for (const key of keys) {
+    queryClient.invalidateQueries({ queryKey: key });
+  }
 }
 
 /**
  * Startup and event-listener effects for `App`: external torrent intake,
- * scan progress, startup version/update checks, library change listeners,
- * and the built-in player bridge. Hooks run unconditionally in the same
- * order as the original inline block; state stays owned by `App`.
+ * scan progress, startup version/update checks, state written only by those
+ * events (version, download stats, maximize state, external torrent source,
+ * detail download target), background scan triggers, library change
+ * listeners, the qBittorrent sync bridge, and the built-in player bridge.
+ * Event-driven invalidation keys and player payload parsing come from the
+ * pure `appEventPolicy` module; inbound player commands go through one sink.
  */
 export function useAppEventListeners(
   params: AppEventListenersParams,
 ): AppEventListenersResult {
   const {
     folders,
+    qbtTorrents,
     handleScan,
+    silentScanRef,
     queryClient,
-    setAppVersion,
-    setAvailableUpdate,
-    setDownloadStats,
-    setExternalTorrentSource,
-    setExternalTorrentQueue,
-    setGlobalLogOpen,
-    setLogTarget,
-    setIsMaximized,
     showNotice,
     clearNotice,
-    setUpdateDialogOpen,
+    onUpdateAvailable,
+    commands,
   } = params;
+
+  const [appVersion, setAppVersion] = useState("");
+  const [downloadStats, setDownloadStats] = useState<GitHubDownloadStats | null>(
+    null,
+  );
+  const [isMaximized, setIsMaximized] = useState(false);
+  const [externalTorrentSource, setExternalTorrentSource] = useState<
+    string | null
+  >(null);
+  const [, setExternalTorrentQueue] = useState<string[]>([]);
+  const [detailDownloadTarget, setDetailDownloadTarget] =
+    useState<EpisodeDownloadTarget | null>(null);
+
+  const commandsRef = useRef(commands);
+  const hasAutoScannedRef = useRef(false);
+  const autoScannedCompletedHashesRef = useRef<Set<string>>(new Set());
+  const downloadNonceRef = useRef(0);
+
+  const dismissExternalTorrent = useCallback(() => {
+    setExternalTorrentSource(null);
+    setExternalTorrentQueue((prev) => {
+      if (prev.length === 0) return prev;
+      const [next, ...rest] = prev;
+      setExternalTorrentSource(next);
+      return rest;
+    });
+  }, []);
+
+  const clearDetailDownloadTarget = useCallback(() => {
+    setDetailDownloadTarget(null);
+  }, []);
+
+  // Keep the player command sink current without resubscribing listeners.
+  useEffect(() => {
+    commandsRef.current = commands;
+  }, [commands]);
 
   // Listen for external magnet: links or .torrent files (cold start & warm launch)
   useEffect(() => {
@@ -93,9 +155,12 @@ export function useAppEventListeners(
       .then((pending) => enqueue(pending))
       .catch(() => {});
 
-    const unlistenPromise = listen<string[]>("external-torrent-received", (event) => {
-      enqueue(event.payload);
-    });
+    const unlistenPromise = listen<string[]>(
+      "external-torrent-received",
+      (event) => {
+        enqueue(event.payload);
+      },
+    );
 
     return () => {
       void unlistenPromise.then((fn) => fn());
@@ -106,38 +171,20 @@ export function useAppEventListeners(
   useEffect(() => {
     const unlistenPromise = listen<ScanProgress>("scan-progress", (event) => {
       const p = event.payload;
-      if (silentScanRef.current) {
-        if (p.stage === "scanning") {
-          return;
+      for (const action of scanProgressActions(p, silentScanRef.current)) {
+        if (action.type === "invalidate") {
+          invalidateKeys(queryClient, action.keys);
+        } else if (action.type === "show") {
+          showNotice(action.notice);
+        } else {
+          clearNotice();
         }
-        if (p.stage === "done") {
-          queryClient.invalidateQueries({ queryKey: ["media-list"] });
-          queryClient.invalidateQueries({ queryKey: ["filter-options"] });
-          const nothingChanged =
-            p.total === 0 && p.message.includes("(0 new, 0 matched on TMDB)");
-          if (nothingChanged) {
-            clearNotice();
-            return;
-          }
-        }
-      }
-      showNotice(p);
-      if (p.stage === "matching" && (p.current === 0 || p.current % 4 === 0)) {
-        queryClient.invalidateQueries({ queryKey: ["media-list"] });
-        queryClient.invalidateQueries({ queryKey: ["filter-options"] });
-      }
-      if (p.stage === "done") {
-        queryClient.invalidateQueries({ queryKey: ["media-list"] });
-        queryClient.invalidateQueries({ queryKey: ["filter-options"] });
       }
     });
     return () => {
       unlistenPromise.then((u) => u());
     };
   }, [queryClient, showNotice, clearNotice]);
-
-  const hasAutoScannedRef = useRef(false);
-  const silentScanRef = useRef(false);
 
   // Fetch app version, track window maximize state, and silently check for updates once on startup
   useEffect(() => {
@@ -152,8 +199,7 @@ export function useAppEventListeners(
     check()
       .then((upd) => {
         if (upd) {
-          setAvailableUpdate(upd);
-          setUpdateDialogOpen(true);
+          onUpdateAvailable(upd);
         }
       })
       .catch(() => {});
@@ -174,8 +220,7 @@ export function useAppEventListeners(
   // Refresh when background language/country backfill finishes
   useEffect(() => {
     const unlistenPromise = listen("library-facets-updated", () => {
-      queryClient.invalidateQueries({ queryKey: ["media-list"] });
-      queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
+      invalidateKeys(queryClient, libraryFacetsRefreshKeys());
     });
     return () => {
       unlistenPromise.then((u) => u());
@@ -189,7 +234,7 @@ export function useAppEventListeners(
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         handleScan(undefined, { silent: true });
-      }, 2000);
+      }, LIBRARY_FS_DEBOUNCE_MS);
     });
     return () => {
       if (timer) clearTimeout(timer);
@@ -197,50 +242,66 @@ export function useAppEventListeners(
     };
   }, [queryClient]);
 
+  // Auto-scan silently once when a media torrent completes in qBittorrent
+  useEffect(() => {
+    let shouldScan = false;
+    for (const t of qbtTorrents) {
+      if (!t.is_media || t.progress < 1 || t.media_item_id !== null) continue;
+      const hash = t.hash.toLowerCase();
+      if (!autoScannedCompletedHashesRef.current.has(hash)) {
+        autoScannedCompletedHashesRef.current.add(hash);
+        shouldScan = true;
+      }
+    }
+    if (shouldScan) {
+      handleScan(undefined, { silent: true })
+        .then(() => {
+          invalidateKeys(queryClient, qbtAutoScanRefreshKeys());
+        })
+        .catch(() => {});
+    }
+  }, [qbtTorrents, queryClient]);
+
+  // Refresh library views when qBittorrent finishes syncing the library
+  useEffect(() => {
+    const unlistenSync = listen("qbt-library-synced", () => {
+      invalidateKeys(queryClient, qbtLibrarySyncedRefreshKeys());
+    });
+    return () => {
+      unlistenSync.then((fn) => fn());
+    };
+  }, [queryClient]);
+
   // The built-in player writes bookmarks / completions from its own window:
   // refresh the library when it changes something, open the global entry
   // composer in this window when the completion toast asks for "Log entry",
-  // and open a title's page when the player header title is clicked (D7).
-  const openTitleRef = useRef<(id: number) => void>(() => {});
-  // E3: the player's Shortcuts panel asks the main window to open
-  // Settings → Controls so bindings can be edited there.
-  const openSettingsRef = useRef<(section?: SettingsFocusSection) => void>(() => {});
-  // E4: a player playlist / countdown "Find download" request for a missing
-  // episode; MediaDetailView jumps to that episode's download options once.
-  const [detailDownloadTarget, setDetailDownloadTarget] =
-    useState<EpisodeDownloadTarget | null>(null);
-  const downloadNonceRef = useRef(0);
+  // open a title's page when the player header title is clicked (D7), open
+  // Settings → Controls from the Shortcuts panel (E3), and pre-filter the
+  // download options on the episode requested from the playlist / countdown
+  // "Find download" action (E4).
   useEffect(() => {
     const unlistenChanged = listen("player://library-changed", () => {
       queryClient.invalidateQueries();
     });
-    const unlistenOpenTitle = listen<{ mediaItemId: number }>(
+    const unlistenOpenTitle = listen<{ mediaItemId?: number }>(
       "player://open-title",
       (event) => {
-        const mediaItemId = event.payload?.mediaItemId;
+        const mediaItemId = playerOpenTitleId(event.payload);
         if (mediaItemId == null) return;
-        openTitleRef.current(mediaItemId);
+        commandsRef.current.openTitle(mediaItemId);
       },
     );
-    const unlistenLog = listen<{ mediaItemId: number }>(
+    const unlistenLog = listen<{ mediaItemId?: number }>(
       "player://log-entry",
       (event) => {
-        const mediaItemId = event.payload?.mediaItemId;
+        const mediaItemId = playerOpenTitleId(event.payload);
         if (mediaItemId == null) return;
         api
           .getMediaDetail(mediaItemId)
           .then((detail) => {
-            const it = detail.item;
-            setLogTarget({
-              mediaItemId: it.id,
-              mediaType: it.media_type === "tv" ? "tv" : "movie",
-              title: it.title,
-              year: it.year,
-              posterLocalPath: it.poster_local_path,
-              currentStatus: it.track_status,
-              currentTier: it.tier,
-            });
-            setGlobalLogOpen(true);
+            commandsRef.current.openEntryComposer(
+              entryComposerTargetFromMedia(detail.item),
+            );
           })
           .catch(() => {});
       },
@@ -252,27 +313,22 @@ export function useAppEventListeners(
       season?: number;
       episode?: number;
     }>("player://open-episode-download", (event) => {
-      const { mediaItemId, season, episode } = event.payload ?? {};
-      if (mediaItemId == null || season == null || episode == null) return;
+      const request = playerEpisodeDownloadRequest(event.payload);
+      if (!request) return;
       void api.focusMainWindow().catch(() => {});
-      openTitleRef.current(mediaItemId);
+      commandsRef.current.openTitle(request.mediaItemId);
       downloadNonceRef.current += 1;
       setDetailDownloadTarget({
-        mediaItemId,
-        season,
-        episode,
+        mediaItemId: request.mediaItemId,
+        season: request.season,
+        episode: request.episode,
         nonce: downloadNonceRef.current,
       });
     });
     const unlistenOpenSettings = listen<{ section?: string }>(
       "player://open-settings",
       (event) => {
-        const section = event.payload?.section;
-        if (section === "torrents" || section === "yts" || section === "controls") {
-          openSettingsRef.current(section);
-        } else {
-          openSettingsRef.current();
-        }
+        commandsRef.current.openSettings(playerSettingsSection(event.payload));
       },
     );
     // Closing the player while streaming stops playback only: the download
@@ -280,11 +336,7 @@ export function useAppEventListeners(
     const unlistenStreamClosed = listen<{ paused?: boolean }>(
       "player://stream-closed",
       (event) => {
-        showAppToast(
-          event.payload?.paused
-            ? "Download stays paused in Downloads"
-            : "Download continues in Downloads",
-        );
+        showAppToast(playerStreamClosedMessage(event.payload?.paused));
       },
     );
     return () => {
@@ -296,11 +348,14 @@ export function useAppEventListeners(
       unlistenStreamClosed.then((fn) => fn());
     };
   }, [queryClient]);
+
   return {
-    silentScanRef,
-    openTitleRef,
-    openSettingsRef,
+    appVersion,
+    downloadStats,
+    isMaximized,
+    externalTorrentSource,
+    dismissExternalTorrent,
     detailDownloadTarget,
-    setDetailDownloadTarget,
+    clearDetailDownloadTarget,
   };
 }

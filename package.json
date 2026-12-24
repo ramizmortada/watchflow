@@ -26,6 +26,7 @@
     "check:library-view": "node --experimental-strip-types scripts/check-library-view.mjs",
     "check:library-selection": "node --experimental-strip-types scripts/check-library-selection.mjs",
     "check:notice-channel": "node --experimental-strip-types scripts/check-notice-channel.mjs",
+    "check:app-events": "node --experimental-strip-types scripts/check-app-events.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
