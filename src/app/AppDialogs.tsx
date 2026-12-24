@@ -26,7 +26,6 @@ import {
 import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
 import type {
   AppSettings,
-  DiscoverDetailTarget,
   ListMediaInput,
   MediaItem,
   ProfileInfo,
@@ -85,11 +84,7 @@ interface AddToListPromptProps {
   setAddToListTarget: Dispatch<
     SetStateAction<{ items: ListMediaInput[]; titleLabel?: string } | null>
   >;
-  setSelectedId: Dispatch<SetStateAction<number | null>>;
-  setDiscoverDetailTarget: Dispatch<SetStateAction<DiscoverDetailTarget | null>>;
-  setDirectorTarget: Dispatch<SetStateAction<string | null>>;
-  setSelectedListId: Dispatch<SetStateAction<number | null>>;
-  switchTab: (nextTab: NavTab, nextStatus?: string, nextMood?: string) => void;
+  openList: (listId: number) => void;
 }
 
 interface UpdateAvailableDialogProps {
@@ -247,7 +242,7 @@ export function AppDialogs({
 }
 
 export function AddToListPrompt({
-  addToListTarget, setAddToListTarget, setSelectedId, setDiscoverDetailTarget, setDirectorTarget, setSelectedListId, switchTab,
+  addToListTarget, setAddToListTarget, openList,
 }: AddToListPromptProps) {
   return (
     <AddToListDialog
@@ -255,13 +250,7 @@ export function AddToListPrompt({
       onOpenChange={(o) => !o && setAddToListTarget(null)}
       items={addToListTarget?.items ?? []}
       titleLabel={addToListTarget?.titleLabel}
-      onOpenList={(listId) => {
-        setSelectedId(null);
-        setDiscoverDetailTarget(null);
-        setDirectorTarget(null);
-        setSelectedListId(listId);
-        switchTab("lists");
-      }}
+      onOpenList={openList}
     />
   );
 }

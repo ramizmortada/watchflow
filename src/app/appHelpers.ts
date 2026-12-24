@@ -117,6 +117,8 @@ export type NavEntry = {
   selectedId: number | null;
   discoverDetailTarget: DiscoverDetailTarget | null;
   directorTarget: string | null;
+  /** Open custom list when `tab === "lists"`; part of history so Back/Forward restore it. */
+  selectedListId?: number | null;
   scrollTop?: number;
 };
 

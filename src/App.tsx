@@ -904,9 +904,11 @@ export function App() {
 
   function pushNav(next: NavEntry) {
     const currentScroll = mainRef.current?.scrollTop ?? 0;
+    const nextListId = next.selectedListId ?? null;
     setSelectedId(next.selectedId);
     setDiscoverDetailTarget(next.discoverDetailTarget);
     setDirectorTarget(next.directorTarget);
+    setSelectedListId(nextListId);
     setTab(next.tab);
     setNavHistory((prev) => {
       const cur = prev[navIndex];
@@ -914,6 +916,7 @@ export function App() {
         cur &&
         cur.tab === next.tab &&
         cur.selectedId === next.selectedId &&
+        (cur.selectedListId ?? null) === nextListId &&
         cur.directorTarget === next.directorTarget &&
         cur.discoverDetailTarget?.tmdbId === next.discoverDetailTarget?.tmdbId &&
         cur.discoverDetailTarget?.imdbId === next.discoverDetailTarget?.imdbId &&
@@ -936,6 +939,7 @@ export function App() {
     setSelectedId(entry.selectedId);
     setDiscoverDetailTarget(entry.discoverDetailTarget);
     setDirectorTarget(entry.directorTarget);
+    setSelectedListId(entry.selectedListId ?? null);
     setTab(entry.tab);
     const targetScroll = entry.scrollTop ?? 0;
     requestAnimationFrame(() => {
@@ -962,10 +966,16 @@ export function App() {
       applyNavEntry(targetEntry);
       return;
     }
-    if (selectedId !== null || discoverDetailTarget !== null || directorTarget !== null) {
+    if (
+      selectedId !== null ||
+      discoverDetailTarget !== null ||
+      directorTarget !== null ||
+      selectedListId !== null
+    ) {
       setSelectedId(null);
       setDiscoverDetailTarget(null);
       setDirectorTarget(null);
+      setSelectedListId(null);
     }
   }
 
@@ -995,6 +1005,7 @@ export function App() {
       selectedId: id,
       discoverDetailTarget: null,
       directorTarget: null,
+      selectedListId: tab === "lists" ? selectedListId : null,
     });
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = 0;
@@ -1013,6 +1024,7 @@ export function App() {
       selectedId: id,
       discoverDetailTarget: null,
       directorTarget: null,
+      selectedListId: null,
     });
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = 0;
@@ -1033,6 +1045,7 @@ export function App() {
           ? { ...target, inLibraryId: resolvedLibraryId }
           : target,
       directorTarget: null,
+      selectedListId: tab === "lists" ? selectedListId : null,
     });
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = 0;
@@ -1045,6 +1058,7 @@ export function App() {
       selectedId: null,
       discoverDetailTarget: null,
       directorTarget: dir,
+      selectedListId: tab === "lists" ? selectedListId : null,
     });
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = 0;
@@ -1064,6 +1078,7 @@ export function App() {
       selectedId: null,
       discoverDetailTarget: null,
       directorTarget: null,
+      selectedListId: null,
     });
     if (nextStatus !== undefined) {
       setWatchStatus(nextStatus);
@@ -1085,6 +1100,22 @@ export function App() {
     const saved = scrollPositionsRef.current[nextKey] ?? 0;
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = saved;
+    });
+  }
+
+  function openList(listId: number) {
+    if (selectionMode || selectedIds.size > 0) {
+      clearSelection();
+    }
+    pushNav({
+      tab: "lists",
+      selectedId: null,
+      discoverDetailTarget: null,
+      directorTarget: null,
+      selectedListId: listId,
+    });
+    requestAnimationFrame(() => {
+      if (mainRef.current) mainRef.current.scrollTop = 0;
     });
   }
 
@@ -1147,7 +1178,7 @@ export function App() {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("mouseup", onMouseUp);
     };
-  }, [selectedId, tab, watchStatus, selectionMode, filteredItems, navIndex, navHistory]);
+  }, [selectedId, tab, watchStatus, selectionMode, filteredItems, navIndex, navHistory, selectedListId]);
 
   function filterByYear(y: number) {
     setSelectedId(null);
@@ -1401,10 +1432,10 @@ export function App() {
               <ListDetailView
                 listId={selectedListId}
                 mediaType={mediaTypeFilter}
-                onBack={() => setSelectedListId(null)}
+                onBack={goBack}
                 onOpenTitle={(id) => openDetail(id)}
                 onOpenPerson={(name) => openDirectorPage(name)}
-                onOpenList={(id) => setSelectedListId(id)}
+                onOpenList={openList}
                 onQuickPlay={handleQuickPlay}
                 findDownloadForItem={findDownloadForItem}
                 onContextMenu={(e, item) =>
@@ -1414,7 +1445,7 @@ export function App() {
               />
             ) : (
               <ListsView
-                onOpenList={(id) => setSelectedListId(id)}
+                onOpenList={openList}
                 onOpenImportIntoList={() => {
                   switchTab("settings");
                 }}
@@ -1512,12 +1543,8 @@ export function App() {
           else setMediaTypeFilter(mediaType);
           switchTab("library", status, "all");
         }}
-        onOpenList={(id) => {
-          setSelectedListId(id);
-          switchTab("lists");
-        }}
+        onOpenList={openList}
         onOpenLists={() => {
-          setSelectedListId(null);
           switchTab("lists");
         }}
         onOpenEntries={() => switchTab("entries")}
@@ -1728,11 +1755,7 @@ export function App() {
       <AddToListPrompt
         addToListTarget={addToListTarget}
         setAddToListTarget={setAddToListTarget}
-        setSelectedId={setSelectedId}
-        setDiscoverDetailTarget={setDiscoverDetailTarget}
-        setDirectorTarget={setDirectorTarget}
-        setSelectedListId={setSelectedListId}
-        switchTab={switchTab}
+        openList={openList}
       />
       <NoticeToast
         notice={notice}
