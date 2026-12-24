@@ -227,6 +227,7 @@ pub(super) fn entry_input(status: Option<&str>, tier: Option<&str>, body: Option
         body: body.map(str::to_string),
         is_review: None,
         has_spoilers: None,
+        tags: None,
     }
 }
 

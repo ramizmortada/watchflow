@@ -855,6 +855,30 @@ impl Database {
             let _ = conn.execute("ALTER TABLE ignored_paths ADD COLUMN title TEXT", []);
         }
 
+        for (table, column, ddl) in [
+            (
+                "entries",
+                "tags_json",
+                "ALTER TABLE entries ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'",
+            ),
+            (
+                "custom_lists",
+                "tags_json",
+                "ALTER TABLE custom_lists ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'",
+            ),
+        ] {
+            let cols: Vec<String> = conn
+                .prepare(&format!("PRAGMA table_info({})", table))
+                .and_then(|mut s| {
+                    let rows = s.query_map([], |r| r.get::<_, String>(1))?;
+                    Ok(rows.flatten().collect())
+                })
+                .unwrap_or_default();
+            if !cols.iter().any(|c| c == column) {
+                let _ = conn.execute(ddl, []);
+            }
+        }
+
         Ok(conn)
     }
 

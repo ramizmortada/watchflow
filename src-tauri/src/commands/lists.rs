@@ -21,12 +21,14 @@ pub(crate) fn create_custom_list(
     state: State<AppState>,
     name: String,
     description: Option<String>,
+    tags: Option<Vec<String>>,
     list_mode: String,
     list_type: Option<String>,
 ) -> Result<models::CustomListSummary, String> {
     state.db.create_custom_list(
         &name,
         description.as_deref(),
+        tags.as_deref(),
         &list_mode,
         list_type.as_deref().unwrap_or("media"),
     )
@@ -38,6 +40,7 @@ pub(crate) fn update_custom_list(
     list_id: i64,
     name: String,
     description: Option<String>,
+    tags: Option<Vec<String>>,
     list_mode: String,
     default_view_mode: Option<String>,
     default_group_by: Option<String>,
@@ -46,6 +49,7 @@ pub(crate) fn update_custom_list(
         list_id,
         &name,
         description.as_deref(),
+        tags.as_deref(),
         &list_mode,
         default_view_mode.as_deref(),
         default_group_by.as_deref(),

@@ -52,6 +52,9 @@ import type {
   TrackStatusOutcome,
   PlannedPriority,
   Tier,
+  LetterboxdExportFiles,
+  ImportDiaryEntryInput,
+  ImportDiaryEntriesResult,
   WatchedEpisode,
   UnifiedTorrentOption,
   WantToDownloadItem,
@@ -208,6 +211,13 @@ export const api = {
     }),
   saveTextFile: (path: string, content: string) =>
     invoke<void>("save_text_file", { path, content }),
+  readLetterboxdExport: (path: string) =>
+    invoke<LetterboxdExportFiles>("read_letterboxd_export", { path }),
+  importDiaryEntries: (
+    inputs: ImportDiaryEntryInput[],
+    mode: "skip" | "fill",
+  ) =>
+    invoke<ImportDiaryEntriesResult>("import_diary_entries", { inputs, mode }),
   getWatchedEpisodes: (mediaItemId: number) =>
     invoke<WatchedEpisode[]>("get_watched_episodes", { mediaItemId }),
   markEpisodeWatched: (params: {
@@ -864,12 +874,14 @@ export const api = {
   createCustomList: (params: {
     name: string;
     description?: string | null;
+    tags?: string[];
     listMode: "standard" | "ranked";
     listType?: "media" | "person";
   }) =>
     invoke<CustomListSummary>("create_custom_list", {
       name: params.name,
       description: params.description ?? null,
+      tags: params.tags ?? null,
       listMode: params.listMode,
       listType: params.listType ?? "media",
     }),
@@ -877,6 +889,7 @@ export const api = {
     listId: number;
     name: string;
     description?: string | null;
+    tags?: string[];
     listMode: "standard" | "ranked";
     defaultViewMode?: string | null;
     defaultGroupBy?: string | null;
@@ -885,6 +898,7 @@ export const api = {
       listId: params.listId,
       name: params.name,
       description: params.description ?? null,
+      tags: params.tags ?? null,
       listMode: params.listMode,
       defaultViewMode: params.defaultViewMode ?? null,
       defaultGroupBy: params.defaultGroupBy ?? null,

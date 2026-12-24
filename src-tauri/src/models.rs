@@ -902,6 +902,7 @@ pub struct Entry {
     pub body: Option<String>,
     pub is_review: bool,
     pub has_spoilers: bool,
+    pub tags: Vec<String>,
     pub entry_kind: String, // "log" | "note" | "review"
     pub created_at: String,
     pub updated_at: String,
@@ -941,6 +942,7 @@ pub struct DiaryEntryItem {
     pub body: Option<String>,
     pub is_review: bool,
     pub has_spoilers: bool,
+    pub tags: Vec<String>,
     pub entry_kind: String,
     pub created_at: String,
     pub updated_at: String,
@@ -967,6 +969,7 @@ pub struct SaveEntryInput {
     pub body: Option<String>,
     pub is_review: Option<bool>,
     pub has_spoilers: Option<bool>,
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1020,6 +1023,37 @@ pub struct ImportEpisodeInput {
     pub episode_number: i32,
     pub episode_title: Option<String>,
     pub watched_at: Option<String>,
+}
+
+/// Text CSVs read from a Letterboxd export (zip, unpacked folder, or a single
+/// CSV file). Keys are forward-slash relative paths such as `watched.csv` or
+/// `lists/2015.csv`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LetterboxdExportFiles {
+    pub source_name: String,
+    pub files: BTreeMap<String, String>,
+    pub ignored: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportDiaryEntryInput {
+    pub media_item_id: i64,
+    pub logged_date: Option<String>,
+    pub date_precision: Option<String>,
+    pub is_rewatch: Option<bool>,
+    pub tier: Option<String>,
+    pub body: Option<String>,
+    pub is_review: Option<bool>,
+    pub has_spoilers: Option<bool>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportDiaryEntriesResult {
+    pub inserted: usize,
+    pub updated: usize,
+    pub skipped: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1250,6 +1284,7 @@ pub struct CustomListSummary {
     pub name: String,
     pub slug: String,
     pub description: Option<String>,
+    pub tags: Vec<String>,
     pub list_mode: String, // "standard" | "ranked"
     pub list_type: String, // "media" | "person"
     pub default_view_mode: String,

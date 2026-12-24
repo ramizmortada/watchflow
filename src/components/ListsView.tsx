@@ -69,13 +69,14 @@ export function ListsView({
     if (!search.trim()) return base;
     return rankByQuery(base, search, (l) => ({
       title: l.name,
-      notes: l.description ? [l.description] : [],
+      notes: [...(l.description ? [l.description] : []), ...(l.tags ?? [])],
     })).map((r) => r.item);
   }, [lists, search, filter]);
 
   const handleCreate = async (params: {
     name: string;
     description: string;
+    tags: string[];
     listMode: ListMode;
     listType: ListType;
   }) => {

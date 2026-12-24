@@ -46,6 +46,7 @@ function toEditableEntry(item: DiaryEntryItem): Entry {
     body: item.body,
     is_review: item.is_review,
     has_spoilers: item.has_spoilers,
+    tags: item.tags ?? [],
     entry_kind: item.entry_kind,
     created_at: item.created_at,
     updated_at: item.updated_at,

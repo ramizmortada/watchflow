@@ -75,6 +75,7 @@ function toEditableEntry(item: DiaryEntryItem): Entry {
     body: item.body,
     is_review: item.is_review,
     has_spoilers: item.has_spoilers,
+    tags: item.tags ?? [],
     entry_kind: item.entry_kind,
     created_at: item.created_at,
     updated_at: item.updated_at,
@@ -403,17 +404,33 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
 
                             {/* NOTE */}
                             <td className="hidden md:table-cell px-3 py-2.5">
-                              {hasBody ? (
-                                <Tooltip
-                                  content={item.body ?? ""}
-                                  side="top"
-                                  className="block"
-                                  multiline
-                                >
-                                  <p className="max-w-xs lg:max-w-md line-clamp-2 text-xs text-[hsl(var(--muted-foreground))]">
-                                    {item.body}
-                                  </p>
-                                </Tooltip>
+                              {hasBody || (item.tags && item.tags.length > 0) ? (
+                                <div className="space-y-1">
+                                  {hasBody && (
+                                    <Tooltip
+                                      content={item.body ?? ""}
+                                      side="top"
+                                      className="block"
+                                      multiline
+                                    >
+                                      <p className="max-w-xs lg:max-w-md line-clamp-2 text-xs text-[hsl(var(--muted-foreground))]">
+                                        {item.body}
+                                      </p>
+                                    </Tooltip>
+                                  )}
+                                  {item.tags && item.tags.length > 0 && (
+                                    <div className="flex flex-wrap gap-1">
+                                      {item.tags.map((tag) => (
+                                        <span
+                                          key={tag}
+                                          className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
+                                        >
+                                          {tag}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
                               ) : (
                                 <span className="block text-center text-xs text-[hsl(var(--muted-foreground))]/60">
                                   —

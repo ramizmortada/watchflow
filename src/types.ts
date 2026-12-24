@@ -239,6 +239,7 @@ export interface CustomList {
   name: string;
   slug: string;
   description: string | null;
+  tags: string[];
   list_mode: ListMode;
   list_type: ListType;
   default_view_mode: ListViewMode;
@@ -374,6 +375,7 @@ export interface Entry {
   body: string | null;
   is_review: boolean;
   has_spoilers: boolean;
+  tags: string[];
   entry_kind: EntryKind;
   created_at: string;
   updated_at: string;
@@ -409,6 +411,7 @@ export interface DiaryEntryItem {
   body: string | null;
   is_review: boolean;
   has_spoilers: boolean;
+  tags: string[];
   entry_kind: EntryKind;
   created_at: string;
   updated_at: string;
@@ -432,6 +435,32 @@ export interface SaveEntryInput {
   body?: string | null;
   is_review?: boolean;
   has_spoilers?: boolean;
+  tags?: string[];
+}
+
+/** Text CSVs returned by `read_letterboxd_export` (keys like `watched.csv`, `lists/2015.csv`). */
+export interface LetterboxdExportFiles {
+  source_name: string;
+  files: Record<string, string>;
+  ignored: string[];
+}
+
+export interface ImportDiaryEntryInput {
+  media_item_id: number;
+  logged_date?: string | null;
+  date_precision?: DatePrecision | null;
+  is_rewatch?: boolean;
+  tier?: Tier | null;
+  body?: string | null;
+  is_review?: boolean;
+  has_spoilers?: boolean;
+  tags?: string[];
+}
+
+export interface ImportDiaryEntriesResult {
+  inserted: number;
+  updated: number;
+  skipped: number;
 }
 
 export interface RewatchInfo {

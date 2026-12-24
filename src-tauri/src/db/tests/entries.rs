@@ -420,3 +420,350 @@ fn bidirectional_imdb_tmdb_lookup_prevents_duplicates() {
     drop(db);
     remove_db_files(&path);
 }
+
+fn diary_input(date: &str, tier: Option<&str>, body: Option<&str>) -> ImportDiaryEntryInput {
+    ImportDiaryEntryInput {
+        media_item_id: 1,
+        logged_date: Some(date.to_string()),
+        date_precision: None,
+        is_rewatch: None,
+        tier: tier.map(str::to_string),
+        body: body.map(str::to_string),
+        is_review: None,
+        has_spoilers: None,
+        tags: None,
+    }
+}
+
+#[test]
+fn import_diary_entries_dedupes_same_title_and_date() {
+    let (db, path) = test_movie_db("diary_dedupe");
+
+    let first = db
+        .import_diary_entries(
+            &[
+                diary_input("2021-05-01", Some("loved"), Some("First watch")),
+                diary_input("2021-05-01", Some("disliked"), Some("Duplicate")),
+            ],
+            "skip",
+        )
+        .unwrap();
+    assert_eq!(first, ImportDiaryEntriesResult { inserted: 1, updated: 0, skipped: 1 });
+
+    // Re-importing the same day skips and never changes tier or body.
+    let again = db
+        .import_diary_entries(&[diary_input("2021-05-01", Some("disliked"), Some("Replaced?"))], "skip")
+        .unwrap();
+    assert_eq!(again, ImportDiaryEntriesResult { inserted: 0, updated: 0, skipped: 1 });
+
+    // A rewatch on another date is a real second entry.
+    let rewatch = db
+        .import_diary_entries(
+            &[diary_input("2022-07-04", None, None)],
+            "skip",
+        )
+        .unwrap();
+    assert_eq!(rewatch, ImportDiaryEntriesResult { inserted: 1, updated: 0, skipped: 0 });
+
+    let entries = db.list_entries_for_media(1).unwrap();
+    assert_eq!(entries.len(), 2);
+    let kept = entries
+        .iter()
+        .find(|e| e.logged_date.as_deref() == Some("2021-05-01"))
+        .unwrap();
+    assert_eq!(kept.tier.as_deref(), Some("loved"));
+    assert_eq!(kept.body.as_deref(), Some("First watch"));
+    assert_eq!(kept.date_precision.as_deref(), Some("day"));
+    assert_eq!(kept.status.as_deref(), Some("completed"));
+    assert!(kept.sync_dirty);
+    // Snapshots are filled on insert.
+    let (snap_title, snap_type): (String, String) = db
+        .conn
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT snapshot_title, snapshot_media_type FROM entries WHERE logged_date = '2021-05-01'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(snap_title, "Test Movie");
+    assert_eq!(snap_type, "movie");
+
+    // The title itself is not touched by the diary batch import.
+    assert_eq!(query_string(&db, "SELECT track_status FROM media_items WHERE id = 1"), "none");
+
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn import_diary_entries_fill_mode_only_fills_missing_fields() {
+    let (db, path) = test_movie_db("diary_fill");
+
+    // Existing entry with no tier and no body.
+    db.save_entry(&entry_input(None, None, None), &[]).unwrap();
+
+    let filled = db
+        .import_diary_entries(
+            &[ImportDiaryEntryInput {
+                media_item_id: 1,
+                logged_date: Some("2026-12-22".to_string()),
+                date_precision: None,
+                is_rewatch: Some(true),
+                tier: Some("liked".to_string()),
+                body: Some("  A review that was missing  ".to_string()),
+                is_review: Some(true),
+                has_spoilers: Some(true),
+                tags: Some(vec!["sci-fi".to_string(), "  #Rewatch ".to_string(), "sci-fi".to_string()]),
+            }],
+            "fill",
+        )
+        .unwrap();
+    assert_eq!(filled, ImportDiaryEntriesResult { inserted: 0, updated: 1, skipped: 0 });
+
+    let entries = db.list_entries_for_media(1).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].tier.as_deref(), Some("liked"));
+    assert_eq!(entries[0].body.as_deref(), Some("A review that was missing"));
+    assert!(entries[0].is_review);
+    assert!(entries[0].has_spoilers);
+    assert!(entries[0].is_rewatch);
+    assert_eq!(entries[0].tags, vec!["sci-fi".to_string(), "Rewatch".to_string()]);
+    assert_eq!(entries[0].entry_kind, "review");
+
+    // Another fill with different values must not overwrite what is now set.
+    let second = db
+        .import_diary_entries(
+            &[diary_input("2026-12-22", Some("disliked"), Some("Different review"))],
+            "fill",
+        )
+        .unwrap();
+    assert_eq!(second, ImportDiaryEntriesResult { inserted: 0, updated: 0, skipped: 1 });
+
+    let entries = db.list_entries_for_media(1).unwrap();
+    assert_eq!(entries[0].tier.as_deref(), Some("liked"));
+    assert_eq!(entries[0].body.as_deref(), Some("A review that was missing"));
+
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn diary_import_keeps_existing_tier_and_completed_watchlist_guard() {
+    let (db, path) = test_movie_db("diary_title_guard");
+
+    // Existing entry has a tier but no body: fill adds only the body.
+    db.save_entry(&entry_input(Some("completed"), Some("favorite"), None), &[]).unwrap();
+    let filled = db
+        .import_diary_entries(&[diary_input("2026-12-22", Some("disliked"), Some("Review body"))], "fill")
+        .unwrap();
+    assert_eq!(filled.updated, 1);
+    let entries = db.list_entries_for_media(1).unwrap();
+    assert_eq!(entries[0].tier.as_deref(), Some("favorite"));
+    assert_eq!(entries[0].body.as_deref(), Some("Review body"));
+
+    // Completed stays completed and is never put back on Want to Watch.
+    db.apply_imported_tracker_fields(
+        1,
+        Some("completed"),
+        None,
+        None,
+        Some("loved"),
+        None,
+        Some("2024-01-02"),
+        false,
+    )
+    .unwrap();
+    db.apply_imported_tracker_fields(1, None, Some(true), None, None, None, None, false)
+        .unwrap();
+    let row = item_row(&db, 1);
+    assert_eq!(row.0, "completed");
+    assert_eq!(row.1, 0);
+    assert_eq!(row.7.as_deref(), Some("loved"));
+
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn entry_and_list_tags_round_trip() {
+    let (db, path) = test_movie_db("tags_round_trip");
+
+    // Save stores trimmed, deduped tags; editing without tags keeps them.
+    let mut input = entry_input(None, None, None);
+    input.tags = Some(vec![
+        " Sci-Fi ".to_string(),
+        "#sci-fi".to_string(),
+        "   ".to_string(),
+        "Rewatch".to_string(),
+    ]);
+    let saved = db.save_entry(&input, &[]).unwrap();
+    let entries = db.list_entries_for_media(1).unwrap();
+    assert_eq!(entries[0].tags, vec!["Sci-Fi".to_string(), "Rewatch".to_string()]);
+
+    let mut edit = entry_input(Some("completed"), None, None);
+    edit.entry_id = Some(saved.entry_id);
+    db.save_entry(&edit, &[]).unwrap();
+    assert_eq!(
+        db.list_entries_for_media(1).unwrap()[0].tags,
+        vec!["Sci-Fi".to_string(), "Rewatch".to_string()]
+    );
+
+    // Explicit empty list clears tags in the editors.
+    edit.entry_id = Some(saved.entry_id);
+    edit.tags = Some(vec![]);
+    db.save_entry(&edit, &[]).unwrap();
+    assert!(db.list_entries_for_media(1).unwrap()[0].tags.is_empty());
+
+    // Diary listings expose tags too.
+    let mut imported = diary_input("2025-01-01", Some("liked"), Some("With tags"));
+    imported.tags = Some(vec!["festival".to_string()]);
+    db.import_diary_entries(&[imported], "skip").unwrap();
+    let all = db
+        .list_all_entries(&EntriesQuery {
+            media_type: None,
+            entry_type: None,
+            status: None,
+            tier: None,
+            sort_by: None,
+            search: None,
+        })
+        .unwrap();
+    let tagged = all
+        .iter()
+        .find(|e| e.logged_date.as_deref() == Some("2025-01-01"))
+        .unwrap();
+    assert_eq!(tagged.tags, vec!["festival".to_string()]);
+
+    // Lists store tags on create/update and copy them on duplicate.
+    let list = db
+        .create_custom_list(
+            "Tagged List",
+            None,
+            Some(&["favorites".to_string(), " mini ".to_string()]),
+            "standard",
+            "media",
+        )
+        .unwrap();
+    assert_eq!(list.tags, vec!["favorites".to_string(), "mini".to_string()]);
+
+    let updated = db
+        .update_custom_list(
+            list.id,
+            "Tagged List",
+            None,
+            Some(&["new-tag".to_string()]),
+            "standard",
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(updated.tags, vec!["new-tag".to_string()]);
+
+    let dup = db.duplicate_custom_list(list.id, None).unwrap();
+    assert_eq!(dup.tags, vec!["new-tag".to_string()]);
+
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn imported_rating_and_ranked_list_items_apply() {
+    let (db, path) = test_movie_db("rating_ranked_list");
+
+    // A new title can be completed with a mapped tier in one import call.
+    let rated_id = db
+        .ensure_imported_media_item(
+            None,
+            Some("letterboxd:rated-one:2020"),
+            "movie",
+            "Rated One",
+            Some(2020),
+            None,
+        )
+        .unwrap();
+    let updated = db
+        .apply_imported_tracker_fields(
+            rated_id,
+            Some("completed"),
+            Some(false),
+            None,
+            Some("loved"),
+            None,
+            Some("2024-01-15"),
+            true,
+        )
+        .unwrap();
+    assert!(updated);
+    let row = item_row(&db, rated_id);
+    assert_eq!(row.0, "completed");
+    assert_eq!(row.1, 0);
+    assert_eq!(row.3.as_deref(), Some("2024-01-15"));
+    assert_eq!(row.7.as_deref(), Some("loved"));
+
+    // Re-importing with skip_existing leaves the existing tier untouched.
+    let skipped = db
+        .apply_imported_tracker_fields(
+            rated_id,
+            Some("completed"),
+            Some(false),
+            None,
+            Some("disliked"),
+            None,
+            None,
+            true,
+        )
+        .unwrap();
+    assert!(!skipped);
+    assert_eq!(item_row(&db, rated_id).7.as_deref(), Some("loved"));
+
+    // Ranked custom list keeps explicit sort order and notes, and drops duplicates.
+    let list = db
+        .create_custom_list(
+            "Mini Favorites",
+            Some("A synthetic ranked list"),
+            Some(&["favorites".to_string()]),
+            "ranked",
+            "media",
+        )
+        .unwrap();
+    assert_eq!(list.list_mode, "ranked");
+    assert_eq!(list.tags, vec!["favorites".to_string()]);
+
+    let second_id = {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO media_items (media_type, title, added_at)
+             VALUES ('movie', 'Second Movie', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    };
+
+    let inserted = db
+        .add_media_ids_to_list(
+            list.id,
+            &[
+                (second_id, Some("Second note".to_string()), None, Some(2)),
+                (1, Some("First note".to_string()), None, Some(1)),
+                (1, Some("Duplicate ignored".to_string()), None, Some(3)),
+            ],
+        )
+        .unwrap();
+    assert_eq!(inserted, 2);
+
+    let detail = db.get_custom_list_detail(list.id).unwrap();
+    let order: Vec<(i64, i64)> = detail
+        .items
+        .iter()
+        .map(|item| (item.media_item_id, item.sort_order))
+        .collect();
+    assert_eq!(order, vec![(1, 1), (second_id, 2)]);
+    assert_eq!(detail.items[0].notes.as_deref(), Some("First note"));
+    assert_eq!(detail.items[1].notes.as_deref(), Some("Second note"));
+
+    drop(db);
+    remove_db_files(&path);
+}

@@ -397,6 +397,7 @@ export function ListDetailView({
   const handleUpdateList = async (params: {
     name: string;
     description: string;
+    tags: string[];
     listMode: ListMode;
     listType: ListType;
   }) => {
@@ -406,6 +407,7 @@ export function ListDetailView({
         listId,
         name: params.name,
         description: params.description,
+        tags: params.tags,
         listMode: params.listMode,
       });
       await invalidateList();
@@ -1097,6 +1099,18 @@ export function ListDetailView({
                 {list.description}
               </p>
             )}
+            {list.tags && list.tags.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {list.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1670,6 +1684,7 @@ export function ListDetailView({
         initialValues={{
           name: list.name,
           description: list.description ?? "",
+          tags: list.tags ?? [],
           listMode: list.list_mode,
           listType: list.list_type,
         }}

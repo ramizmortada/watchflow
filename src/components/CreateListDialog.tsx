@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { formatTagInput, parseTagInput } from "@/lib/tags";
 import type { ListMode, ListType } from "@/types";
 import { cn } from "@/lib/utils";
 
@@ -18,6 +19,7 @@ interface CreateListDialogProps {
   onSubmit: (params: {
     name: string;
     description: string;
+    tags: string[];
     listMode: ListMode;
     listType: ListType;
   }) => Promise<void>;
@@ -25,6 +27,7 @@ interface CreateListDialogProps {
   initialValues?: {
     name: string;
     description: string;
+    tags?: string[];
     listMode: ListMode;
     listType?: ListType;
   };
@@ -45,6 +48,7 @@ export function CreateListDialog({
   const effectiveType: ListType = initialValues?.listType ?? listType;
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [tagsInput, setTagsInput] = useState("");
   const [isRanked, setIsRanked] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,6 +56,7 @@ export function CreateListDialog({
     if (open) {
       setName(initialValues?.name ?? "");
       setDescription(initialValues?.description ?? "");
+      setTagsInput(formatTagInput(initialValues?.tags));
       setIsRanked(initialValues?.listMode === "ranked");
       setError(null);
     }
@@ -69,6 +74,7 @@ export function CreateListDialog({
       await onSubmit({
         name: clean,
         description: description.trim(),
+        tags: parseTagInput(tagsInput),
         listMode: isRanked ? "ranked" : "standard",
         listType: effectiveType,
       });
@@ -116,6 +122,17 @@ export function CreateListDialog({
               placeholder="Brief note or theme for this list..."
               rows={3}
               className="w-full rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-1 focus:ring-[hsl(var(--ring))]"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+              Tags (Optional)
+            </label>
+            <Input
+              value={tagsInput}
+              onChange={(e) => setTagsInput(e.target.value)}
+              placeholder="Comma-separated, e.g. favorites, sci-fi"
             />
           </div>
 

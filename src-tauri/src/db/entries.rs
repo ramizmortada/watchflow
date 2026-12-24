@@ -16,6 +16,114 @@ pub fn derive_entry_kind(body: Option<&str>, tier: Option<&str>, is_review: bool
     }
 }
 
+fn normalize_diary_tier(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim)
+        .filter(|t| matches!(*t, "favorite" | "loved" | "liked" | "mixed" | "disliked"))
+}
+
+fn normalize_diary_body(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|b| !b.is_empty())
+}
+
+/// Trims tags, drops empties, strips a leading `#`, and removes duplicates
+/// case-insensitively while preserving first-seen order.
+pub fn normalize_tag_list(raw: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for tag in raw {
+        let clean = tag.trim().trim_start_matches('#').trim();
+        if clean.is_empty() {
+            continue;
+        }
+        if seen.insert(clean.to_lowercase()) {
+            out.push(clean.to_string());
+        }
+    }
+    out
+}
+
+pub fn tags_from_json(raw: Option<&str>) -> Vec<String> {
+    raw.and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+        .map(|list| normalize_tag_list(&list))
+        .unwrap_or_default()
+}
+
+pub fn tags_to_json(tags: &[String]) -> String {
+    serde_json::to_string(&normalize_tag_list(tags)).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Existing entry fields inspected by the "fill missing info only" import mode.
+#[derive(Debug, Clone)]
+pub struct ExistingDiaryFields {
+    pub tier: Option<String>,
+    pub body: Option<String>,
+    pub is_review: bool,
+    pub has_spoilers: bool,
+    pub is_rewatch: bool,
+    pub tags: Vec<String>,
+}
+
+/// Fields the fill mode would write. Only fields that are blank/false on the
+/// existing entry are ever set; non-empty values are never replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiaryFillUpdate {
+    pub tier: Option<String>,
+    pub body: Option<String>,
+    pub is_review: bool,
+    pub has_spoilers: bool,
+    pub is_rewatch: bool,
+    pub tags: Vec<String>,
+}
+
+pub fn compute_diary_fill(
+    existing: &ExistingDiaryFields,
+    input: &ImportDiaryEntryInput,
+) -> Option<DiaryFillUpdate> {
+    let tier_blank = existing
+        .tier
+        .as_deref()
+        .map(|t| t.trim().is_empty())
+        .unwrap_or(true);
+    let body_blank = existing
+        .body
+        .as_deref()
+        .map(|b| b.trim().is_empty())
+        .unwrap_or(true);
+
+    let tier = if tier_blank {
+        normalize_diary_tier(input.tier.as_deref()).map(str::to_string)
+    } else {
+        None
+    };
+    let body = if body_blank {
+        normalize_diary_body(input.body.as_deref()).map(str::to_string)
+    } else {
+        None
+    };
+    let body_present = !body_blank || body.is_some();
+    let is_review = body_present && !existing.is_review && input.is_review.unwrap_or(false);
+    let has_spoilers = body_present && !existing.has_spoilers && input.has_spoilers.unwrap_or(false);
+    let is_rewatch = !existing.is_rewatch && input.is_rewatch.unwrap_or(false);
+    let tags = if existing.tags.is_empty() {
+        normalize_tag_list(input.tags.as_deref().unwrap_or(&[]))
+    } else {
+        Vec::new()
+    };
+
+    if tier.is_none() && body.is_none() && !is_review && !has_spoilers && !is_rewatch && tags.is_empty() {
+        None
+    } else {
+        Some(DiaryFillUpdate {
+            tier,
+            body,
+            is_review,
+            has_spoilers,
+            is_rewatch,
+            tags,
+        })
+    }
+}
+
 fn format_month_label(ym: &str) -> String {
     if ym.len() < 7 {
         return ym.to_string();
@@ -91,6 +199,7 @@ impl Database {
         let is_rewatch = input.is_rewatch.unwrap_or(false);
         let is_review = input.is_review.unwrap_or(false);
         let has_spoilers = input.has_spoilers.unwrap_or(false);
+        let tags_json: Option<String> = input.tags.as_ref().map(|t| tags_to_json(t));
 
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         // Snapshot of the title for this entry; None when the title has been
@@ -115,9 +224,10 @@ impl Database {
                      body = ?6,
                      is_review = ?7,
                      has_spoilers = ?8,
-                     updated_at = ?9,
+                     tags_json = COALESCE(?9, tags_json),
+                     updated_at = ?10,
                      sync_dirty = 1
-                 WHERE id = ?10",
+                 WHERE id = ?11",
                 params![
                     status,
                     logged_date,
@@ -127,6 +237,7 @@ impl Database {
                     body,
                     if is_review { 1 } else { 0 },
                     if has_spoilers { 1 } else { 0 },
+                    tags_json,
                     now,
                     eid
                 ],
@@ -142,8 +253,8 @@ impl Database {
                     (media_item_id, status, logged_date, date_precision, is_rewatch, tier, body,
                      is_review, has_spoilers, created_at, updated_at, sync_dirty,
                      snapshot_title, snapshot_media_type, snapshot_year,
-                     snapshot_poster_local_path, snapshot_runtime)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, 1, ?11, ?12, ?13, ?14, ?15)",
+                     snapshot_poster_local_path, snapshot_runtime, tags_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, 1, ?11, ?12, ?13, ?14, ?15, ?16)",
                 params![
                     input.media_item_id,
                     status,
@@ -159,7 +270,8 @@ impl Database {
                     snapshot.1,
                     snapshot.2,
                     snapshot.3,
-                    snapshot.4
+                    snapshot.4,
+                    tags_json.clone().unwrap_or_else(|| "[]".to_string())
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -269,7 +381,8 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT id, media_item_id, status, logged_date, date_precision, is_rewatch,
-                        tier, body, is_review, has_spoilers, created_at, updated_at, sync_dirty
+                        tier, body, is_review, has_spoilers, created_at, updated_at, sync_dirty,
+                        tags_json
                  FROM entries
                  WHERE media_item_id = ?1
                  ORDER BY COALESCE(logged_date, created_at) DESC, created_at DESC",
@@ -293,6 +406,7 @@ impl Database {
                     body,
                     is_review,
                     has_spoilers: r.get::<_, i64>(9)? != 0,
+                    tags: tags_from_json(r.get::<_, Option<String>>(13)?.as_deref()),
                     entry_kind,
                     created_at: r.get(10)?,
                     updated_at: r.get(11)?,
@@ -318,7 +432,7 @@ impl Database {
                         COALESCE(mi.poster_local_path, e.snapshot_poster_local_path),
                         e.status, e.logged_date, e.date_precision, e.is_rewatch,
                         e.tier, e.body, e.is_review, e.has_spoilers, e.created_at, e.updated_at,
-                        CASE WHEN mi.id IS NULL THEN 0 ELSE 1 END
+                        CASE WHEN mi.id IS NULL THEN 0 ELSE 1 END, e.tags_json
                  FROM entries e
                  LEFT JOIN media_items mi ON mi.id = e.media_item_id
                  WHERE e.status IS NOT NULL AND e.status != ''
@@ -350,6 +464,7 @@ impl Database {
                     body,
                     is_review,
                     has_spoilers: r.get::<_, i64>(13)? != 0,
+                    tags: tags_from_json(r.get::<_, Option<String>>(17)?.as_deref()),
                     entry_kind,
                     created_at: r.get(14)?,
                     updated_at: r.get(15)?,
@@ -518,7 +633,7 @@ impl Database {
                     COALESCE(mi.poster_local_path, e.snapshot_poster_local_path),
                     e.status, e.logged_date, e.date_precision, e.is_rewatch,
                     e.tier, e.body, e.is_review, e.has_spoilers, e.created_at, e.updated_at,
-                    CASE WHEN mi.id IS NULL THEN 0 ELSE 1 END
+                    CASE WHEN mi.id IS NULL THEN 0 ELSE 1 END, e.tags_json
              FROM entries e
              LEFT JOIN media_items mi ON mi.id = e.media_item_id
              {}
@@ -549,6 +664,7 @@ impl Database {
                     body,
                     is_review,
                     has_spoilers: r.get::<_, i64>(13)? != 0,
+                    tags: tags_from_json(r.get::<_, Option<String>>(17)?.as_deref()),
                     entry_kind,
                     created_at: r.get(14)?,
                     updated_at: r.get(15)?,
@@ -653,13 +769,17 @@ impl Database {
                 )
             })
             .unwrap_or(prev_status.as_str());
-        let next_want = want_to_watch.unwrap_or(if next_status == "completed" {
+        // Completed titles never go back on Want to Watch (a watchlist import
+        // that runs over an already-watched title keeps it Completed).
+        let next_want = if next_status == "completed" {
             false
-        } else if next_status == "planned" {
-            true
         } else {
-            prev_want != 0
-        });
+            want_to_watch.unwrap_or(if next_status == "planned" {
+                true
+            } else {
+                prev_want != 0
+            })
+        };
         let is_planned = next_status == "planned" || next_want;
         let next_priority: Option<&str> = if is_planned {
             planned_priority
@@ -717,6 +837,179 @@ impl Database {
         )
         .map_err(|e| e.to_string())?;
         Ok(true)
+    }
+
+    /// Batch-imports diary rows (Letterboxd diary, later reviews) without
+    /// touching any title status/tier — title fields are applied separately by
+    /// the tracker import. Dedupe key: same title + effective logged date
+    /// (`COALESCE(NULLIF(logged_date, ''), created_at date)`).
+    ///
+    /// - `mode == "skip"` (default): an existing matching entry is untouched.
+    /// - `mode == "fill"`: existing matching entries only receive fields they
+    ///   are missing (tier, body, review/spoiler/rewatch flags); non-empty
+    ///   values are never replaced.
+    pub fn import_diary_entries(
+        &self,
+        inputs: &[ImportDiaryEntryInput],
+        mode: &str,
+    ) -> Result<ImportDiaryEntriesResult, String> {
+        let fill_mode = mode == "fill";
+        let now = Utc::now().to_rfc3339();
+        let today = now[..10].to_string();
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut result = ImportDiaryEntriesResult::default();
+
+        for input in inputs {
+            let body = normalize_diary_body(input.body.as_deref());
+            if let Some(b) = body {
+                if b.len() > 20_000 {
+                    return Err("Entry body too long (max 20,000 chars).".to_string());
+                }
+            }
+            let tier = normalize_diary_tier(input.tier.as_deref());
+            let logged = input
+                .logged_date
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let effective = logged.unwrap_or(today.as_str());
+            let precision = logged.map(|d| {
+                input
+                    .date_precision
+                    .as_deref()
+                    .filter(|p| matches!(*p, "day" | "month" | "year"))
+                    .unwrap_or(if d.len() == 4 {
+                        "year"
+                    } else if d.len() == 7 {
+                        "month"
+                    } else {
+                        "day"
+                    })
+            });
+
+            let snapshot: Option<(String, String, Option<i32>, Option<String>, Option<i32>)> = tx
+                .query_row(
+                    "SELECT title, media_type, year, poster_local_path, runtime
+                     FROM media_items WHERE id = ?1",
+                    params![input.media_item_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let Some(snapshot) = snapshot else {
+                result.skipped += 1;
+                continue;
+            };
+
+            let existing: Option<(i64, Option<String>, Option<String>, bool, bool, bool, Option<String>)> = tx
+                .query_row(
+                    "SELECT id, tier, body, is_review, has_spoilers, is_rewatch, tags_json
+                     FROM entries
+                     WHERE media_item_id = ?1
+                       AND COALESCE(NULLIF(TRIM(logged_date), ''), substr(created_at, 1, 10)) = ?2
+                     ORDER BY id LIMIT 1",
+                    params![input.media_item_id, effective],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get::<_, i64>(3)? != 0,
+                            r.get::<_, i64>(4)? != 0,
+                            r.get::<_, i64>(5)? != 0,
+                            r.get(6)?,
+                        ))
+                    },
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+
+            let imported_tags = normalize_tag_list(input.tags.as_deref().unwrap_or(&[]));
+
+            if let Some((entry_id, prev_tier, prev_body, prev_is_review, prev_has_spoilers, prev_is_rewatch, prev_tags_json)) = existing {
+                if !fill_mode {
+                    result.skipped += 1;
+                    continue;
+                }
+                let existing_fields = ExistingDiaryFields {
+                    tier: prev_tier.clone(),
+                    body: prev_body.clone(),
+                    is_review: prev_is_review,
+                    has_spoilers: prev_has_spoilers,
+                    is_rewatch: prev_is_rewatch,
+                    tags: tags_from_json(prev_tags_json.as_deref()),
+                };
+                let Some(fill) = compute_diary_fill(&existing_fields, input) else {
+                    result.skipped += 1;
+                    continue;
+                };
+                let next_tier = fill.tier.clone().or(prev_tier);
+                let next_body = fill.body.clone().or(prev_body);
+                let next_is_review = prev_is_review || fill.is_review;
+                let next_has_spoilers = prev_has_spoilers || fill.has_spoilers;
+                let next_is_rewatch = prev_is_rewatch || fill.is_rewatch;
+                let next_tags_json = if fill.tags.is_empty() {
+                    prev_tags_json.unwrap_or_else(|| "[]".to_string())
+                } else {
+                    tags_to_json(&fill.tags)
+                };
+                tx.execute(
+                    "UPDATE entries
+                     SET tier = ?1, body = ?2, is_review = ?3, has_spoilers = ?4,
+                         is_rewatch = ?5, tags_json = ?6, updated_at = ?7, sync_dirty = 1
+                     WHERE id = ?8",
+                    params![
+                        next_tier,
+                        next_body,
+                        if next_is_review { 1 } else { 0 },
+                        if next_has_spoilers { 1 } else { 0 },
+                        if next_is_rewatch { 1 } else { 0 },
+                        next_tags_json,
+                        now,
+                        entry_id
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+                result.updated += 1;
+                continue;
+            }
+
+            let is_rewatch = input.is_rewatch.unwrap_or(false);
+            let is_review = input.is_review.unwrap_or(false) && body.is_some();
+            let has_spoilers = input.has_spoilers.unwrap_or(false) && body.is_some();
+            tx.execute(
+                "INSERT INTO entries
+                    (media_item_id, status, logged_date, date_precision, is_rewatch, tier, body,
+                     is_review, has_spoilers, created_at, updated_at, sync_dirty,
+                     snapshot_title, snapshot_media_type, snapshot_year,
+                     snapshot_poster_local_path, snapshot_runtime, tags_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, 1, ?11, ?12, ?13, ?14, ?15, ?16)",
+                params![
+                    input.media_item_id,
+                    Some("completed"),
+                    logged,
+                    precision,
+                    if is_rewatch { 1 } else { 0 },
+                    tier,
+                    body,
+                    if is_review { 1 } else { 0 },
+                    if has_spoilers { 1 } else { 0 },
+                    now,
+                    snapshot.0,
+                    snapshot.1,
+                    snapshot.2,
+                    snapshot.3,
+                    snapshot.4,
+                    tags_to_json(&imported_tags)
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            result.inserted += 1;
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(result)
     }
 
     pub fn import_watched_episodes(

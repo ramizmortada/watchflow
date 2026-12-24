@@ -31,6 +31,7 @@ import {
   type ParsedMusubiListsFile,
 } from "@/lib/musubi";
 import { parseTraktFile, type ParsedTraktFile } from "@/lib/trakt";
+import { LetterboxdImportPlan } from "@/components/settings/LetterboxdImportPlan";
 import type { MediaItem, PlannedPriority, Tier, TrackStatus } from "@/types";
 
 type ExportScope = "all" | "movie" | "tv";
@@ -1143,13 +1144,20 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
           </div>
         )}
 
+        {platform === "letterboxd" ? (
+          <LetterboxdImportPlan
+            onNotify={onNotify}
+            onRunningChange={setImporting}
+          />
+        ) : (
+          <>
         {/* File Picker & Options */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-3">
             <input
               ref={fileInputRef}
               type="file"
-              accept={platform === "letterboxd" ? ".csv" : ".json,.csv"}
+              accept=".json,.csv"
               onChange={handleFileSelected}
               disabled={importing}
               className="hidden"
@@ -1342,6 +1350,8 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
               </ul>
             )}
           </div>
+        )}
+          </>
         )}
       </div>
 

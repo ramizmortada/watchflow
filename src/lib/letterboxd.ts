@@ -3,7 +3,7 @@
  */
 
 import type { Tier } from "@/types";
-import { mapRatingToTier } from "@/lib/tiers";
+import { mapRatingToTier } from "./tiers.ts";
 
 export interface ParsedImportItem {
   title: string;

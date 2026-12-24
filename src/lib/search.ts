@@ -98,6 +98,6 @@ export function mediaFuzzyFields(item: MediaItem): FuzzyFields {
 export function entryFuzzyFields(item: DiaryEntryItem): FuzzyFields {
   return {
     title: item.title,
-    notes: item.body ? [item.body] : [],
+    notes: [...(item.body ? [item.body] : []), ...(item.tags ?? [])],
   };
 }

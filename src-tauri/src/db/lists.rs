@@ -1,3 +1,4 @@
+use super::entries::{tags_from_json, tags_to_json};
 use super::Database;
 use crate::models::*;
 use rusqlite::{params, Connection};
@@ -77,6 +78,7 @@ impl Database {
                 "SELECT cl.id, cl.name, cl.slug, cl.description, cl.list_mode,
                         COALESCE(cl.list_type, 'media') AS list_type,
                         cl.default_view_mode, cl.default_group_by, cl.created_at, cl.updated_at,
+                        COALESCE(cl.tags_json, '[]') AS tags_json,
                         CASE
                           WHEN COALESCE(cl.list_type, 'media') = 'person' THEN
                             (SELECT COUNT(*) FROM custom_list_people clp WHERE clp.list_id = cl.id)
@@ -87,18 +89,20 @@ impl Database {
                  WHERE cl.id = ?1",
                 params![list_id],
                 |r| {
+                    let tags_json: String = r.get(10)?;
                     Ok(CustomListSummary {
                         id: r.get(0)?,
                         name: r.get(1)?,
                         slug: r.get(2)?,
                         description: r.get(3)?,
+                        tags: tags_from_json(Some(tags_json.as_str())),
                         list_mode: r.get(4)?,
                         list_type: r.get(5)?,
                         default_view_mode: r.get(6)?,
                         default_group_by: r.get(7)?,
                         created_at: r.get(8)?,
                         updated_at: r.get(9)?,
-                        item_count: r.get(10)?,
+                        item_count: r.get(11)?,
                         preview_posters: Vec::new(),
                     })
                 },
@@ -166,6 +170,7 @@ impl Database {
         &self,
         name: &str,
         description: Option<&str>,
+        tags: Option<&[String]>,
         list_mode: &str,
         list_type: &str,
     ) -> Result<CustomListSummary, String> {
@@ -176,6 +181,7 @@ impl Database {
         let clean_desc = description
             .map(|d| d.trim().to_string())
             .filter(|d| !d.is_empty());
+        let clean_tags = tags_to_json(tags.unwrap_or(&[]));
         let mode = Self::normalize_list_mode(list_mode);
         let ltype = Self::normalize_list_type(list_type);
         let default_view = "minimal";
@@ -185,9 +191,9 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let slug = self.next_unique_list_slug(&conn, clean_name)?;
         conn.execute(
-            "INSERT INTO custom_lists (name, slug, description, list_mode, list_type, default_view_mode, default_group_by, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![clean_name, slug, clean_desc, mode, ltype, default_view, default_group, now, now],
+            "INSERT INTO custom_lists (name, slug, description, list_mode, list_type, default_view_mode, default_group_by, created_at, updated_at, tags_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![clean_name, slug, clean_desc, mode, ltype, default_view, default_group, now, now, clean_tags],
         )
         .map_err(|e| e.to_string())?;
         let id = conn.last_insert_rowid();
@@ -199,6 +205,7 @@ impl Database {
         list_id: i64,
         name: &str,
         description: Option<&str>,
+        tags: Option<&[String]>,
         list_mode: &str,
         default_view_mode: Option<&str>,
         default_group_by: Option<&str>,
@@ -228,12 +235,16 @@ impl Database {
                 )
             })
             .unwrap_or(existing.default_group_by);
+        let clean_tags = match tags {
+            Some(list) => tags_to_json(list),
+            None => tags_to_json(&existing.tags),
+        };
 
         conn.execute(
             "UPDATE custom_lists
-             SET name = ?1, description = ?2, list_mode = ?3, default_view_mode = ?4, default_group_by = ?5, updated_at = ?6
-             WHERE id = ?7",
-            params![clean_name, clean_desc, mode, view_mode, group_by, now, list_id],
+             SET name = ?1, description = ?2, list_mode = ?3, default_view_mode = ?4, default_group_by = ?5, updated_at = ?6, tags_json = ?7
+             WHERE id = ?8",
+            params![clean_name, clean_desc, mode, view_mode, group_by, now, clean_tags, list_id],
         )
         .map_err(|e| e.to_string())?;
         self.fetch_list_summary_by_id(&conn, list_id)
@@ -261,8 +272,8 @@ impl Database {
         let slug = self.next_unique_list_slug(&conn, &target_name)?;
 
         conn.execute(
-            "INSERT INTO custom_lists (name, slug, description, list_mode, list_type, default_view_mode, default_group_by, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO custom_lists (name, slug, description, list_mode, list_type, default_view_mode, default_group_by, created_at, updated_at, tags_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 target_name,
                 slug,
@@ -272,7 +283,8 @@ impl Database {
                 src.default_view_mode,
                 src.default_group_by,
                 now,
-                now
+                now,
+                tags_to_json(&src.tags)
             ],
         )
         .map_err(|e| e.to_string())?;

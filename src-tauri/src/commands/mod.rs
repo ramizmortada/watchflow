@@ -6,6 +6,7 @@ pub(crate) mod discover;
 pub(crate) mod entries;
 pub(crate) mod files;
 pub(crate) mod folders;
+pub(crate) mod import;
 pub(crate) mod library;
 pub(crate) mod lists;
 pub(crate) mod metadata;
