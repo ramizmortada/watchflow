@@ -16,6 +16,8 @@ export interface ListSummaryCardProps {
   /** Hover actions are only rendered where the card supports managing lists. */
   onDuplicate?: (e: MouseEvent, list: CustomListSummary) => void;
   onDelete?: (e: MouseEvent, list: CustomListSummary) => void;
+  /** When provided, list tags become buttons that filter by that tag. */
+  onTagClick?: (tag: string) => void;
 }
 
 /**
@@ -26,6 +28,7 @@ export function ListSummaryCard({
   onOpen,
   onDuplicate,
   onDelete,
+  onTagClick,
 }: ListSummaryCardProps) {
   const isPerson = list.list_type === "person";
   const hasActions = Boolean(onDuplicate || onDelete);
@@ -99,6 +102,34 @@ export function ListSummaryCard({
             <p className="mt-1 line-clamp-2 text-xs text-[hsl(var(--muted-foreground))]">
               {list.description}
             </p>
+          )}
+          {list.tags && list.tags.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {list.tags.map((tag) =>
+                onTagClick ? (
+                  <button
+                    key={tag}
+                    type="button"
+                    title={`Filter lists tagged "${tag}"`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTagClick(tag);
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:border-[hsl(var(--primary))]/50 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                  >
+                    {tag}
+                  </button>
+                ) : (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
+                  >
+                    {tag}
+                  </span>
+                ),
+              )}
+            </div>
           )}
         </div>
 

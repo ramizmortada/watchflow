@@ -53,8 +53,10 @@ export function DialogContent({
     >
       {onClose && (
         <button
+          type="button"
           onClick={onClose}
-          className="absolute right-4 top-4 rounded-md p-1 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+          aria-label="Close"
+          className="absolute right-5 top-[26px] flex h-7 w-7 items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
@@ -77,7 +79,7 @@ export function DialogTitle({
 }: React.HTMLAttributes<HTMLHeadingElement>) {
   return (
     <h2
-      className={cn("text-lg font-medium tracking-tight", className)}
+      className={cn("pr-8 text-lg font-medium tracking-tight", className)}
       {...props}
     />
   );

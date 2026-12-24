@@ -30,7 +30,7 @@ export interface LibraryPlaybackSectionProps {
   launchAtStartup: LibraryPlaybackStartup;
 }
 
-/** Library & Playback settings section: player choice and library toggles. */
+/** Playback settings section: player choice and playback toggles. */
 export function LibraryPlaybackSection({
   playback,
   update,
@@ -44,9 +44,12 @@ export function LibraryPlaybackSection({
   return (
       <div id="settings-playback" className="scroll-mt-6 space-y-6">
           <div className="space-y-1">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Library &amp; Playback</h2>
+            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              <PlaySquare className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+              Playback
+            </h2>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Folder icons and default video player.
+              Default video player and playback options.
             </p>
           </div>
 

@@ -53,6 +53,7 @@ export interface LetterboxdImportPlan {
 /** Where an individual Letterboxd list should land. */
 export type LetterboxdListDestination =
   | "import"
+  | "existing"
   | "want_to_watch"
   | "completed"
   | "skip";
@@ -62,10 +63,39 @@ export const LETTERBOXD_LIST_DESTINATIONS: ReadonlyArray<{
   label: string;
 }> = [
   { value: "import", label: "Import as new list" },
+  { value: "existing", label: "Add to existing list…" },
   { value: "want_to_watch", label: "Want to Watch" },
   { value: "completed", label: "Completed" },
   { value: "skip", label: "Skip" },
 ];
+
+/** Destinations offered for a standalone Letterboxd list CSV. */
+export const LETTERBOXD_SINGLE_LIST_DESTINATIONS: ReadonlyArray<{
+  value: LetterboxdListDestination;
+  label: string;
+}> = [
+  { value: "import", label: "Create a new list" },
+  { value: "existing", label: "Add to existing list" },
+  { value: "want_to_watch", label: "Want to Watch" },
+  { value: "completed", label: "Completed" },
+];
+
+/**
+ * True when the export is just one Letterboxd list CSV — no watched, diary,
+ * watchlist, ratings or reviews sections carry rows.
+ */
+export function isSingleLetterboxdListArchive(
+  archive: ParsedLetterboxdArchive,
+): boolean {
+  return (
+    archive.lists.length === 1 &&
+    archive.watched.length === 0 &&
+    archive.diary.length === 0 &&
+    archive.watchlist.length === 0 &&
+    archive.ratings.length === 0 &&
+    archive.reviews.length === 0
+  );
+}
 
 export interface FilmIdentity {
   title: string;
@@ -240,6 +270,93 @@ export function orderedListItems(
       sortOrder: maxPosition + 1 + index,
     })),
   ];
+}
+
+// ---------- appending to an existing list ----------
+
+/** First free sort order for appending to a list (existing orders never move). */
+export function nextSortOrder(existingSortOrders: Iterable<number>): number {
+  let max = -1;
+  for (const order of existingSortOrders) {
+    if (Number.isFinite(order) && order > max) max = order;
+  }
+  return max + 1;
+}
+
+/** Film identities already present in an existing list (title + year). */
+export function existingListFilmKeySet(
+  items: Array<{ title: string; year?: number | null }>,
+): Set<string> {
+  const keys = new Set<string>();
+  for (const item of items) {
+    keys.add(filmKey({ title: item.title, year: item.year ?? null }));
+  }
+  return keys;
+}
+
+export interface AppendPlanEntry {
+  item: ParsedLetterboxdListItem;
+  /** Explicit sort order for new rows; null when already in the list. */
+  sortOrder: number | null;
+  alreadyInList: boolean;
+}
+
+export interface AppendPlan {
+  entries: AppendPlanEntry[];
+  toAdd: number;
+  alreadyInList: number;
+  /** Duplicate rows removed from the Letterboxd list itself. */
+  duplicates: number;
+}
+
+/**
+ * Pure preview/plan for appending a Letterboxd list to an existing list.
+ * Existing items keep their order; new items are appended in Letterboxd import
+ * order (position order for ranked lists, file order for normal lists),
+ * continuing from the target list's next free sort order. The target list's
+ * own mode/name/description/tags are never changed.
+ */
+export function planAppendToList(
+  list: Pick<ParsedLetterboxdList, "items">,
+  existingFilmKeys: ReadonlySet<string>,
+  existingSortOrders: Iterable<number>,
+): AppendPlan {
+  const ordered = orderedListItems(list);
+  const base = nextSortOrder(existingSortOrders);
+  const entries: AppendPlanEntry[] = [];
+  let toAdd = 0;
+  let alreadyInList = 0;
+  for (const { item } of ordered) {
+    if (existingFilmKeys.has(filmKey(item))) {
+      alreadyInList += 1;
+      entries.push({ item, sortOrder: null, alreadyInList: true });
+    } else {
+      entries.push({
+        item,
+        sortOrder: base + toAdd,
+        alreadyInList: false,
+      });
+      toAdd += 1;
+    }
+  }
+  return {
+    entries,
+    toAdd,
+    alreadyInList,
+    duplicates: list.items.length - ordered.length,
+  };
+}
+
+/** Picker label: list name, mode, and title count. */
+export function existingListTargetLabel(list: {
+  name: string;
+  list_mode: string;
+  item_count: number;
+}): string {
+  const mode = list.list_mode === "ranked" ? "Ranked" : "Normal";
+  return `${list.name} — ${mode} · ${list.item_count} ${
+    list.item_count === 1 ? "title" : "titles"
+  }`;
 }
 
 // ---------- plan ----------

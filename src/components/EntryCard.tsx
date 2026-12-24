@@ -48,6 +48,8 @@ export interface EntryCardProps {
   onOpen: (mediaItemId: number, entryId?: number) => void;
   /** Hover actions (share/edit/delete) rendered top-right when provided. */
   actions?: ReactNode;
+  /** When provided, tags become buttons that toggle the tag filter. */
+  onTagClick?: (tag: string) => void;
   /** Clamp long review bodies on compact surfaces like Home. */
   clampBody?: boolean;
 }
@@ -55,7 +57,13 @@ export interface EntryCardProps {
 /**
  * Diary entry card shared by the Entries page and Home's Recent Reviews section.
  */
-export function EntryCard({ item, onOpen, actions, clampBody = false }: EntryCardProps) {
+export function EntryCard({
+  item,
+  onOpen,
+  actions,
+  onTagClick,
+  clampBody = false,
+}: EntryCardProps) {
   const posterUrl = localImageUrl(item.poster_local_path);
   const hasBody = Boolean(item.body && item.body.trim().length > 0);
   const open = () => {
@@ -157,14 +165,29 @@ export function EntryCard({ item, onOpen, actions, clampBody = false }: EntryCar
 
         {item.tags && item.tags.length > 0 && (
           <div className="flex flex-wrap gap-1">
-            {item.tags.map((tag) => (
-              <span
-                key={tag}
-                className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
-              >
-                {tag}
-              </span>
-            ))}
+            {item.tags.map((tag) =>
+              onTagClick ? (
+                <button
+                  key={tag}
+                  type="button"
+                  title={`Filter entries by "${tag}"`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTagClick(tag);
+                  }}
+                  className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:border-[hsl(var(--primary))]/50 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                >
+                  {tag}
+                </button>
+              ) : (
+                <span
+                  key={tag}
+                  className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
+                >
+                  {tag}
+                </span>
+              ),
+            )}
           </div>
         )}
       </div>

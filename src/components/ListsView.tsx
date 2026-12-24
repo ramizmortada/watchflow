@@ -14,8 +14,14 @@ import { Input } from "@/components/ui/input";
 import { CreateListDialog } from "@/components/CreateListDialog";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { ListSummaryCard } from "@/components/ListSummaryCard";
+import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { api } from "@/lib/api";
 import { rankByQuery } from "@/lib/fuzzy";
+import {
+  collectTagOptions,
+  matchesTagFilter,
+  toggleTagFilter,
+} from "@/lib/tags";
 import type { CustomListSummary, ListMode, ListType } from "@/types";
 import { cn } from "@/lib/utils";
 
@@ -23,6 +29,9 @@ interface ListsViewProps {
   onOpenList: (listId: number) => void;
   onOpenImportIntoList?: () => void;
   onNotify?: (msg: string) => void;
+  /** Controlled tag filter so list-detail tag clicks can navigate here filtered. */
+  selectedTags: string[];
+  onSelectedTagsChange: (tags: string[]) => void;
 }
 
 type ListsFilter = "all" | "media" | "person" | "ranked";
@@ -31,6 +40,8 @@ export function ListsView({
   onOpenList,
   onOpenImportIntoList,
   onNotify,
+  selectedTags,
+  onSelectedTagsChange,
 }: ListsViewProps) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
@@ -59,11 +70,17 @@ export function ListsView({
     queryFn: () => api.listCustomLists(),
   });
 
+  const tagOptions = useMemo(
+    () => collectTagOptions(lists.map((l) => l.tags)),
+    [lists],
+  );
+
   const filtered = useMemo(() => {
     const base = lists.filter((l) => {
       if (filter === "media" && l.list_type !== "media") return false;
       if (filter === "person" && l.list_type !== "person") return false;
       if (filter === "ranked" && l.list_mode !== "ranked") return false;
+      if (!matchesTagFilter(l.tags, selectedTags)) return false;
       return true;
     });
     if (!search.trim()) return base;
@@ -71,7 +88,7 @@ export function ListsView({
       title: l.name,
       notes: [...(l.description ? [l.description] : []), ...(l.tags ?? [])],
     })).map((r) => r.item);
-  }, [lists, search, filter]);
+  }, [lists, search, filter, selectedTags]);
 
   const handleCreate = async (params: {
     name: string;
@@ -116,8 +133,8 @@ export function ListsView({
     <div className="space-y-6">
       {/* F2: standard sticky full-bleed toolbar row (filters + actions) — the
           page name lives in the header pill. Wraps cleanly on narrow widths. */}
-      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex h-16 flex-nowrap items-center gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 backdrop-blur-md">
-        <div className="relative min-w-[220px] flex-1 max-w-sm">
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex min-h-16 flex-wrap items-center gap-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-2 backdrop-blur-md">
+        <div className="relative min-w-[180px] flex-1 max-w-sm">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
           <Input
             value={search}
@@ -127,7 +144,7 @@ export function ListsView({
           />
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 p-1">
+        <div className="flex shrink-0 items-center gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 p-1">
           {(
             [
               { id: "all", label: "All" },
@@ -152,7 +169,17 @@ export function ListsView({
           ))}
         </div>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <GenreMultiSelect
+          selected={selectedTags}
+          onChange={onSelectedTagsChange}
+          options={tagOptions}
+          title="Tags"
+          allLabel="All Tags"
+          emptyLabel="No tags yet"
+          align="left"
+        />
+
+        <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
           {onOpenImportIntoList && (
             <Button variant="outline" size="sm" onClick={onOpenImportIntoList}>
               <Upload className="h-3.5 w-3.5" />
@@ -230,7 +257,9 @@ export function ListsView({
           <p className="mt-1 max-w-sm text-xs text-[hsl(var(--muted-foreground))]">
             {lists.length === 0
               ? "Create a Titles List or Artists List to organize your favorites."
-              : "Try clearing your search or filter."}
+              : selectedTags.length > 0
+                ? "Try clearing the tag filter, search, or type filter."
+                : "Try clearing your search or filter."}
           </p>
           {lists.length === 0 && (
             <div className="mt-4 flex items-center gap-2">
@@ -267,6 +296,9 @@ export function ListsView({
               onOpen={onOpenList}
               onDuplicate={handleDuplicate}
               onDelete={(_e, target) => setDeleteTarget(target)}
+              onTagClick={(tag) =>
+                onSelectedTagsChange(toggleTagFilter(selectedTags, tag))
+              }
             />
           ))}
         </div>

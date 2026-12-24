@@ -192,6 +192,7 @@ export function App() {
   const scrollPositionsRef = useRef<Record<string, number>>({});
   const [settingsSection, setSettingsSection] = useState<SettingsFocusSection | null>(null);
   const [selectedListId, setSelectedListId] = useState<number | null>(null);
+  const [listTagFilter, setListTagFilter] = useState<string[]>([]);
   const { data: customListsForHeader = [] } = useQuery({
     queryKey: ["custom-lists"],
     queryFn: () => api.listCustomLists(),
@@ -1066,6 +1067,9 @@ export function App() {
   }
 
   function switchTab(nextTab: NavTab, nextStatus?: string, nextMood?: string) {
+    if (nextTab === "lists") {
+      setListTagFilter([]);
+    }
     if (mainRef.current && selectedId === null && !discoverDetailTarget && !directorTarget) {
       const prevKey = `${tab}:${mediaTypeFilter}:${libraryType}:${watchStatus}:${mood}`;
       scrollPositionsRef.current[prevKey] = mainRef.current.scrollTop;
@@ -1117,6 +1121,28 @@ export function App() {
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = 0;
     });
+  }
+
+  /** Opens the Lists page filtered by a tag clicked on a list detail page. */
+  function openTagInLists(tag: string) {
+    if (selectionMode || selectedIds.size > 0) {
+      clearSelection();
+    }
+    setListTagFilter([tag]);
+    pushNav({
+      tab: "lists",
+      selectedId: null,
+      discoverDetailTarget: null,
+      directorTarget: null,
+      selectedListId: null,
+    });
+    requestAnimationFrame(() => {
+      if (mainRef.current) mainRef.current.scrollTop = 0;
+    });
+  }
+
+  function notifyMessage(message: string) {
+    showNotice({ stage: "done", message, current: 0, total: 0 });
   }
 
   // E3: opens Settings at a specific section when the built-in player asks.
@@ -1442,6 +1468,8 @@ export function App() {
                   setContextMenu({ x: e.clientX, y: e.clientY, item })
                 }
                 wishlistKeySet={wishlistKeySet}
+                onNotify={notifyMessage}
+                onOpenTag={openTagInLists}
               />
             ) : (
               <ListsView
@@ -1449,6 +1477,9 @@ export function App() {
                 onOpenImportIntoList={() => {
                   switchTab("settings");
                 }}
+                onNotify={notifyMessage}
+                selectedTags={listTagFilter}
+                onSelectedTagsChange={setListTagFilter}
               />
             )
           ) : tab === "stats" ? (

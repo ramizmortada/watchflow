@@ -53,7 +53,10 @@ export function GenreMultiSelect({
     };
   }, [isOpen]);
 
-  const selectedSet = React.useMemo(() => new Set(selected), [selected]);
+  const selectedKeys = React.useMemo(
+    () => new Set(selected.map((s) => s.toLowerCase())),
+    [selected],
+  );
 
   const displayLabel = React.useMemo(() => {
     if (selected.length === 0) return allLabel;
@@ -62,8 +65,9 @@ export function GenreMultiSelect({
   }, [selected, allLabel]);
 
   function toggleGenre(name: string) {
-    if (selectedSet.has(name)) {
-      onChange(selected.filter((g) => g !== name));
+    const key = name.toLowerCase();
+    if (selectedKeys.has(key)) {
+      onChange(selected.filter((g) => g.toLowerCase() !== key));
     } else {
       onChange([...selected, name]);
     }
@@ -112,7 +116,7 @@ export function GenreMultiSelect({
               </p>
             ) : (
               options.map(({ name, count }) => {
-                const isSelected = selectedSet.has(name);
+                const isSelected = selectedKeys.has(name.toLowerCase());
                 return (
                   <button
                     key={name}

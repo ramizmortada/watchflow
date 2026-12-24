@@ -13,11 +13,17 @@ import {
 import { api } from "@/lib/api";
 import { rankByQuery } from "@/lib/fuzzy";
 import { entryFuzzyFields } from "@/lib/search";
+import {
+  collectTagOptions,
+  matchesTagFilter,
+  toggleTagFilter,
+} from "@/lib/tags";
 import type { DiaryEntryItem, Entry, Tier } from "@/types";
 import { EntryCard } from "@/components/EntryCard";
 import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import {
   EntrySortSelect,
   EntryTypeFilterSelect,
@@ -60,6 +66,7 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [tierFilter, setTierFilter] = useState<"all" | Tier | "unrated">("all");
   const [sortBy, setSortBy] = useState<"newest" | "oldest">("newest");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<DiaryEntryItem | null>(null);
@@ -87,12 +94,22 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
   });
 
   const searchActive = search.trim().length > 0;
+  const tagsActive = selectedTags.length > 0;
+  const tagOptions = useMemo(
+    () => collectTagOptions(entries.map((entry) => entry.tags)),
+    [entries],
+  );
+  const tagFilteredEntries = useMemo(
+    () =>
+      entries.filter((entry) => matchesTagFilter(entry.tags, selectedTags)),
+    [entries, selectedTags],
+  );
   const visibleEntries = useMemo(
     () =>
       searchActive
-        ? rankByQuery(entries, search, entryFuzzyFields).map((r) => r.item)
-        : entries,
-    [entries, search, searchActive],
+        ? rankByQuery(tagFilteredEntries, search, entryFuzzyFields).map((r) => r.item)
+        : tagFilteredEntries,
+    [tagFilteredEntries, search, searchActive],
   );
 
   async function confirmDelete() {
@@ -161,6 +178,16 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
 
           <TierFilterSelect value={tierFilter} onChange={setTierFilter} />
 
+          <GenreMultiSelect
+            selected={selectedTags}
+            onChange={setSelectedTags}
+            options={tagOptions}
+            title="Tags"
+            allLabel="All Tags"
+            emptyLabel="No tags yet"
+            align="left"
+          />
+
           <EntrySortSelect
             value={sortBy}
             onChange={setSortBy}
@@ -196,14 +223,18 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
                 ? "No entries yet"
                 : searchActive
                   ? `No entries match “${search.trim()}”`
-                  : "No entries for these filters"}
+                  : tagsActive
+                    ? "No entries for these tags"
+                    : "No entries for these filters"}
             </p>
             <p className="max-w-sm text-xs text-[hsl(var(--muted-foreground))]">
               {entries.length === 0
                 ? "Save a review, note, or watch log — even without a date — to see it here."
                 : searchActive
                   ? "Try a different spelling or clear the search."
-                  : "Try clearing a filter to see more entries."}
+                  : tagsActive
+                    ? "Try clearing the tag filter to see more entries."
+                    : "Try clearing a filter to see more entries."}
             </p>
           </div>
         ) : (
@@ -213,6 +244,9 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
                 key={item.id}
                 item={item}
                 onOpen={onOpenDetail}
+                onTagClick={(tag) =>
+                  setSelectedTags((prev) => toggleTagFilter(prev, tag))
+                }
                 actions={
                   <>
                     <Tooltip content="Share Image" side="top">

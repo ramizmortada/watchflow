@@ -12,6 +12,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  EyeOff,
   Film,
   FolderPlus,
   Globe,
@@ -47,6 +48,7 @@ import { PlayerMouseSettings } from "@/components/PlayerMouseSettings";
 import { useSettingsDraft } from "@/components/settings/useSettingsDraft";
 import { useLaunchAtStartup } from "@/components/settings/useLaunchAtStartup";
 import { LibraryPlaybackSection } from "@/components/settings/LibraryPlaybackSection";
+import { HiddenFilesSection } from "@/components/settings/HiddenFilesSection";
 import type { ProfileInfo, ScanResult } from "@/types";
 
 interface SettingsViewProps {
@@ -365,12 +367,13 @@ export function SettingsView({
   const settingsNavItems = [
     { id: "settings-profiles", label: "Profiles", icon: Users },
     { id: "settings-folders", label: "Folders & Scan", icon: FolderPlus },
-    { id: "settings-playback", label: "Library & Playback", icon: PlaySquare },
+    { id: "settings-hidden", label: "Hidden Files & Titles", icon: EyeOff },
+    { id: "settings-playback", label: "Playback", icon: PlaySquare },
     { id: "settings-subtitles", label: "Subtitles", icon: Subtitles },
-    { id: "settings-controls", label: "Controls", icon: Keyboard },
+    { id: "settings-controls", label: "Player Controls", icon: Keyboard },
     { id: "settings-api", label: "API Configuration", icon: KeyRound },
-    { id: "settings-torrents", label: "Downloads", icon: Download },
-    { id: "settings-yts", label: "Search Providers", icon: Globe },
+    { id: "settings-yts", label: "Indexers & Add-ons", icon: Globe },
+    { id: "settings-torrents", label: "Downloads & Torrents", icon: Download },
     { id: "settings-data", label: "Import & Export", icon: Upload },
     ...(showDebuggingSettings
       ? [{ id: "settings-debugging", label: "Debugging", icon: Bug }]
@@ -495,7 +498,7 @@ export function SettingsView({
         onScroll={handleSettingsScroll}
         className="min-w-0 flex-1 overflow-y-auto px-8 pt-10 pb-16"
       >
-      <div className="mx-auto max-w-3xl space-y-16 pb-12">
+      <div className="mx-auto max-w-3xl space-y-32 pb-12">
       {/* Profiles */}
       <div id="settings-profiles" className="scroll-mt-10 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -836,6 +839,8 @@ export function SettingsView({
       </div>
       </div>
 
+      <HiddenFilesSection onNotify={(msg) => setMessage(msg)} />
+
       <LibraryPlaybackSection
         playback={{
           playerMode: draft.playerMode,
@@ -1128,183 +1133,6 @@ export function SettingsView({
           </div>
         </div>
 
-        {/* Downloads & Torrents */}
-        <div id="settings-torrents" className="scroll-mt-6 space-y-5">
-          <div className="space-y-1">
-            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
-              <Download className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-              Downloads &amp; Torrents
-            </h2>
-            <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Built-in torrent engine settings, speed presets, and file handling.
-            </p>
-          </div>
-
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                Default Download Folder (Games, Programs &amp; Other)
-              </label>
-              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                Movies and TV Shows automatically default to your watched Library folders above.
-              </p>
-              <div className="flex gap-2">
-                <Input
-                  value={defaultDownloadDir}
-                  onChange={(e) => update({ defaultDownloadDir: e.target.value })}
-                  placeholder="Default: Downloads\Watchflow"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={async () => {
-                    const selected = await openDialog({
-                      directory: true,
-                      multiple: false,
-                    });
-                    if (typeof selected === "string" && selected.trim()) {
-                      update({ defaultDownloadDir: selected });
-                    }
-                  }}
-                >
-                  Browse
-                </Button>
-              </div>
-            </div>
-            <div className="space-y-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-medium text-[hsl(var(--foreground))]">
-                    Traffic Limits
-                  </div>
-                  <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                    Switch between Low, Medium, and High anytime from the Downloads toolbar.
-                  </div>
-                </div>
-                <div className="inline-flex h-7 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
-                  {(["low", "medium", "high"] as const).map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => update({ speedProfile: p })}
-                      className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium capitalize transition-colors cursor-pointer ${
-                        speedProfile === p
-                          ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                          : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-[120px_1fr_1fr_1fr] items-center gap-2 text-xs">
-                <div />
-                <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">Low</div>
-                <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">Medium</div>
-                <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">High</div>
-
-                <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Download speed</div>
-                <SpeedLimitSelect value={speedLowDlKbps} onChange={(value) => update({ speedLowDlKbps: value })} />
-                <SpeedLimitSelect value={speedMediumDlKbps} onChange={(value) => update({ speedMediumDlKbps: value })} />
-                <Select size="sm" value="0" disabled>
-                  <option value="0">Unlimited</option>
-                </Select>
-
-                <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Upload speed</div>
-                <SpeedLimitSelect value={speedLowUlKbps} onChange={(value) => update({ speedLowUlKbps: value })} />
-                <SpeedLimitSelect value={speedMediumUlKbps} onChange={(value) => update({ speedMediumUlKbps: value })} />
-                <Select size="sm" value="0" disabled>
-                  <option value="0">Unlimited</option>
-                </Select>
-              </div>
-            </div>
-            <div
-              role="switch"
-              aria-checked={closeToTray}
-              tabIndex={0}
-              onClick={() => update((current) => ({ closeToTray: !current.closeToTray }))}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  update((current) => ({ closeToTray: !current.closeToTray }));
-                }
-              }}
-              className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5 cursor-pointer select-none"
-            >
-              <div>
-                <div className="text-xs font-medium text-[hsl(var(--foreground))]">
-                  Keep downloading in system tray when closing window
-                </div>
-                <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                  Clicking X hides Watchflow to the tray so active downloads continue. Use Quit in the tray menu to exit.
-                </div>
-              </div>
-              <span
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                  closeToTray ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                    closeToTray ? "translate-x-4" : "translate-x-0.5"
-                  }`}
-                />
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
-              <div>
-                <p className="text-xs font-medium text-[hsl(var(--foreground))]">
-                  Release Notification Quality
-                </p>
-                <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                  Only notify for Notifying titles when a torrent matches this quality.
-                </p>
-              </div>
-              <Select
-                size="sm"
-                value={notificationQuality}
-                onChange={(e) =>
-                  update({
-                    notificationQuality: e.target.value as
-                      | "any"
-                      | "720p+"
-                      | "1080p+"
-                      | "1080p"
-                      | "2160p"
-                      | "720p",
-                  })
-                }
-              >
-                <option value="any">Any quality</option>
-                <option value="720p+">720p or higher</option>
-                <option value="1080p+">1080p or higher</option>
-                <option value="1080p">1080p only</option>
-                <option value="2160p">4K (2160p) only</option>
-                <option value="720p">720p only</option>
-              </Select>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
-              <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Handle <code className="text-[hsl(var(--foreground))]">.torrent</code> files and{" "}
-                <code className="text-[hsl(var(--foreground))]">magnet:</code> links from your browser.
-              </p>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  void api.openDefaultAppsSettings();
-                }}
-              >
-                Windows Default Apps
-              </Button>
-            </div>
-          </div>
-        </div>
-
         {/* Search Providers */}
         <div id="settings-yts" className="scroll-mt-6 space-y-5">
           <div className="space-y-1">
@@ -1483,6 +1311,183 @@ export function SettingsView({
                 ))}
               </div>
             )}
+          </div>
+        </div>
+
+        {/* Downloads & Torrents */}
+        <div id="settings-torrents" className="scroll-mt-6 space-y-5">
+          <div className="space-y-1">
+            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              <Download className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+              Downloads &amp; Torrents
+            </h2>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Built-in torrent engine settings, speed presets, and file handling.
+            </p>
+          </div>
+
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                Default Download Folder (Games, Programs &amp; Other)
+              </label>
+              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                Movies and TV Shows automatically default to your watched Library folders above.
+              </p>
+              <div className="flex gap-2">
+                <Input
+                  value={defaultDownloadDir}
+                  onChange={(e) => update({ defaultDownloadDir: e.target.value })}
+                  placeholder="Default: Downloads\Watchflow"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    const selected = await openDialog({
+                      directory: true,
+                      multiple: false,
+                    });
+                    if (typeof selected === "string" && selected.trim()) {
+                      update({ defaultDownloadDir: selected });
+                    }
+                  }}
+                >
+                  Browse
+                </Button>
+              </div>
+            </div>
+            <div className="space-y-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-medium text-[hsl(var(--foreground))]">
+                    Traffic Limits
+                  </div>
+                  <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                    Switch between Low, Medium, and High anytime from the Downloads toolbar.
+                  </div>
+                </div>
+                <div className="inline-flex h-7 items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
+                  {(["low", "medium", "high"] as const).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => update({ speedProfile: p })}
+                      className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium capitalize transition-colors cursor-pointer ${
+                        speedProfile === p
+                          ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                          : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-[120px_1fr_1fr_1fr] items-center gap-2 text-xs">
+                <div />
+                <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">Low</div>
+                <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">Medium</div>
+                <div className="text-[11px] font-medium text-[hsl(var(--muted-foreground))]">High</div>
+
+                <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Download speed</div>
+                <SpeedLimitSelect value={speedLowDlKbps} onChange={(value) => update({ speedLowDlKbps: value })} />
+                <SpeedLimitSelect value={speedMediumDlKbps} onChange={(value) => update({ speedMediumDlKbps: value })} />
+                <Select size="sm" value="0" disabled>
+                  <option value="0">Unlimited</option>
+                </Select>
+
+                <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Upload speed</div>
+                <SpeedLimitSelect value={speedLowUlKbps} onChange={(value) => update({ speedLowUlKbps: value })} />
+                <SpeedLimitSelect value={speedMediumUlKbps} onChange={(value) => update({ speedMediumUlKbps: value })} />
+                <Select size="sm" value="0" disabled>
+                  <option value="0">Unlimited</option>
+                </Select>
+              </div>
+            </div>
+            <div
+              role="switch"
+              aria-checked={closeToTray}
+              tabIndex={0}
+              onClick={() => update((current) => ({ closeToTray: !current.closeToTray }))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  update((current) => ({ closeToTray: !current.closeToTray }));
+                }
+              }}
+              className="flex items-center justify-between gap-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5 cursor-pointer select-none"
+            >
+              <div>
+                <div className="text-xs font-medium text-[hsl(var(--foreground))]">
+                  Keep downloading in system tray when closing window
+                </div>
+                <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                  Clicking X hides Watchflow to the tray so active downloads continue. Use Quit in the tray menu to exit.
+                </div>
+              </div>
+              <span
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  closeToTray ? "bg-[hsl(var(--primary))]" : "bg-zinc-700"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    closeToTray ? "translate-x-4" : "translate-x-0.5"
+                  }`}
+                />
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
+              <div>
+                <p className="text-xs font-medium text-[hsl(var(--foreground))]">
+                  Release Notification Quality
+                </p>
+                <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                  Only notify for Notifying titles when a torrent matches this quality.
+                </p>
+              </div>
+              <Select
+                size="sm"
+                value={notificationQuality}
+                onChange={(e) =>
+                  update({
+                    notificationQuality: e.target.value as
+                      | "any"
+                      | "720p+"
+                      | "1080p+"
+                      | "1080p"
+                      | "2160p"
+                      | "720p",
+                  })
+                }
+              >
+                <option value="any">Any quality</option>
+                <option value="720p+">720p or higher</option>
+                <option value="1080p+">1080p or higher</option>
+                <option value="1080p">1080p only</option>
+                <option value="2160p">4K (2160p) only</option>
+                <option value="720p">720p only</option>
+              </Select>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 px-3.5 py-2.5">
+              <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                Handle <code className="text-[hsl(var(--foreground))]">.torrent</code> files and{" "}
+                <code className="text-[hsl(var(--foreground))]">magnet:</code> links from your browser.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  void api.openDefaultAppsSettings();
+                }}
+              >
+                Windows Default Apps
+              </Button>
+            </div>
           </div>
         </div>
 

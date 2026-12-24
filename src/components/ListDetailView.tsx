@@ -1,6 +1,7 @@
 import type * as React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   DndContext,
   DragOverlay,
@@ -25,6 +26,7 @@ import {
   Check,
   CheckSquare,
   Copy,
+  Download,
   Edit3,
   FileJson,
   FileSpreadsheet,
@@ -38,12 +40,20 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  Upload,
   Users,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -53,6 +63,7 @@ import { CreateListDialog } from "@/components/CreateListDialog";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { AddTitlesToListDialog } from "@/components/AddTitlesToListDialog";
 import { AddToListDialog } from "@/components/AddToListDialog";
+import { LetterboxdImportPlan } from "@/components/settings/LetterboxdImportPlan";
 import { api, localImageUrl } from "@/lib/api";
 import { rankByQuery } from "@/lib/fuzzy";
 import type { QuickPlayContext } from "@/lib/playback";
@@ -185,6 +196,8 @@ interface ListDetailViewProps {
   onContextMenu?: (e: React.MouseEvent, item: CustomListItemView["media"]) => void;
   wishlistKeySet: Set<string>;
   onNotify?: (msg: string) => void;
+  /** Clicking a list tag opens the Lists page filtered by that tag. */
+  onOpenTag?: (tag: string) => void;
 }
 
 export function ListDetailView({
@@ -199,6 +212,7 @@ export function ListDetailView({
   onContextMenu,
   wishlistKeySet,
   onNotify,
+  onOpenTag,
 }: ListDetailViewProps) {
   const queryClient = useQueryClient();
   const { prefs, updatePrefs, resetFilters } = useListPrefs(listId);
@@ -222,6 +236,9 @@ export function ListDetailView({
   const [addTitlesOpen, setAddTitlesOpen] = useState(false);
   const [addDefaultTier, setAddDefaultTier] = useState<Tier | null>(null);
   const [addToOtherListOpen, setAddToOtherListOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportBusy, setExportBusy] = useState<"json" | "csv" | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   // Selection mode for bulk actions
   const [selectionMode, setSelectionMode] = useState(false);
@@ -440,7 +457,9 @@ export function ListDetailView({
   };
 
   const handleExport = async (format: "json" | "csv") => {
-    if (!list) return;
+    if (!list || exportBusy) return;
+    setExportBusy(format);
+    try {
     let content = "";
     if (isPersonList) {
       if (format === "json") {
@@ -523,8 +542,26 @@ export function ListDetailView({
     }
 
     const safeSlug = list.slug || "custom-list";
-    await api.saveTextFile(`${safeSlug}.${format}`, content);
+    const picked = await saveDialog({
+      title: `Export "${list.name}"`,
+      defaultPath: `${safeSlug}.${format}`,
+      filters: [
+        format === "json"
+          ? { name: "JSON", extensions: ["json"] }
+          : { name: "CSV", extensions: ["csv"] },
+      ],
+    });
+    if (!picked) return;
+    await api.saveTextFile(picked, content);
+    setExportOpen(false);
     onNotify?.(`Exported "${list.name}" as ${format.toUpperCase()}.`);
+    } catch (err) {
+      onNotify?.(
+        `Export failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setExportBusy(null);
+    }
   };
 
   const activeSelectionOrder = useMemo(
@@ -1101,14 +1138,26 @@ export function ListDetailView({
             )}
             {list.tags && list.tags.length > 0 && (
               <div className="flex flex-wrap gap-1">
-                {list.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
-                  >
-                    {tag}
-                  </span>
-                ))}
+                {list.tags.map((tag) =>
+                  onOpenTag ? (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => onOpenTag(tag)}
+                      title={`Show lists tagged "${tag}"`}
+                      className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:border-[hsl(var(--primary))]/50 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                    >
+                      {tag}
+                    </button>
+                  ) : (
+                    <span
+                      key={tag}
+                      className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
+                    >
+                      {tag}
+                    </span>
+                  ),
+                )}
               </div>
             )}
           </div>
@@ -1124,6 +1173,16 @@ export function ListDetailView({
               <Plus className="h-3.5 w-3.5" />
               {isPersonList ? "Add Artists" : "Add Titles"}
             </Button>
+            {!isPersonList && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setImportOpen(true)}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Import from Letterboxd
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
               <Edit3 className="h-3.5 w-3.5" />
               Edit
@@ -1135,18 +1194,10 @@ export function ListDetailView({
             <Button
               size="sm"
               variant="outline"
-              onClick={() => handleExport("json")}
+              onClick={() => setExportOpen(true)}
             >
-              <FileJson className="h-3.5 w-3.5" />
-              JSON
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => handleExport("csv")}
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              CSV
+              <Download className="h-3.5 w-3.5" />
+              Export
             </Button>
             <Button
               size="sm"
@@ -1162,7 +1213,7 @@ export function ListDetailView({
 
       {/* Borderless Filters & Controls Bar */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[180px] flex-1">
+        <div className="relative min-w-[160px] flex-1 max-w-xs">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
           <Input
             value={search}
@@ -1174,9 +1225,9 @@ export function ListDetailView({
           />
         </div>
 
-        {isPersonList ? (
-          availableDepartments.length > 0 && (
-            <div className="w-40">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+          {isPersonList ? (
+            availableDepartments.length > 0 && (
               <Select
                 size="sm"
                 value={departmentFilter}
@@ -1189,28 +1240,27 @@ export function ListDetailView({
                   </option>
                 ))}
               </Select>
-            </div>
-          )
-        ) : (
-          <>
-            <StatusFilterSelect
-              value={statusFilter}
-              onChange={(value) => updatePrefs({ statusFilter: value })}
-              mediaType={mediaType}
-            />
+            )
+          ) : (
+            <>
+              <StatusFilterSelect
+                value={statusFilter}
+                onChange={(value) => updatePrefs({ statusFilter: value })}
+                mediaType={mediaType}
+              />
 
-            <GenreMultiSelect
-              selected={selectedGenres}
-              onChange={(genres) => updatePrefs({ selectedGenres: genres })}
-              options={availableGenreOptions}
-              align="left"
-            />
-          </>
-        )}
+              <GenreMultiSelect
+                selected={selectedGenres}
+                onChange={(genres) => updatePrefs({ selectedGenres: genres })}
+                options={availableGenreOptions}
+                align="left"
+              />
+            </>
+          )}
 
-        <div className="w-36">
           <Select
             size="sm"
+            align="right"
             value={sortBy}
             onChange={(e) => updatePrefs({ sortBy: e.target.value as ListSortBy })}
           >
@@ -1228,32 +1278,31 @@ export function ListDetailView({
               </>
             )}
           </Select>
-        </div>
 
-        <Tooltip
-          content={sortOrder === "asc" ? "Sort Ascending" : "Sort Descending"}
-          side="top"
-        >
-          <Button
-            type="button"
-            size="icon"
-            variant="outline"
-            className="h-8 w-8"
-            onClick={() =>
-              updatePrefs((p) => ({ ...p, sortOrder: p.sortOrder === "asc" ? "desc" : "asc" }))
-            }
+          <Tooltip
+            content={sortOrder === "asc" ? "Sort Ascending" : "Sort Descending"}
+            side="top"
           >
-            {sortOrder === "asc" ? (
-              <ArrowUp className="h-3.5 w-3.5" />
-            ) : (
-              <ArrowDown className="h-3.5 w-3.5" />
-            )}
-          </Button>
-        </Tooltip>
+            <Button
+              type="button"
+              size="icon"
+              variant="outline"
+              className="h-8 w-8"
+              onClick={() =>
+                updatePrefs((p) => ({ ...p, sortOrder: p.sortOrder === "asc" ? "desc" : "asc" }))
+              }
+            >
+              {sortOrder === "asc" ? (
+                <ArrowUp className="h-3.5 w-3.5" />
+              ) : (
+                <ArrowDown className="h-3.5 w-3.5" />
+              )}
+            </Button>
+          </Tooltip>
 
-        <div className="w-40">
           <Select
             size="sm"
+            align="right"
             value={groupBy}
             onChange={(e) => updatePrefs({ groupBy: e.target.value as ListGroupBy })}
           >
@@ -1269,92 +1318,92 @@ export function ListDetailView({
               </>
             )}
           </Select>
-        </div>
 
-        <div className="flex items-center gap-0.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
-          <Tooltip content="Grid View" side="top">
-            <button
-              type="button"
-              onClick={() => updatePrefs({ viewMode: "grid" })}
-              className={cn(
-                "flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
-                viewMode === "grid"
-                  ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                  : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-              )}
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
-          <Tooltip content="Notes View" side="top">
-            <button
-              type="button"
-              onClick={() => updatePrefs({ viewMode: "notes" })}
-              className={cn(
-                "flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
-                viewMode === "notes"
-                  ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                  : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-              )}
-            >
-              <FileText className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
-        </div>
+          <div className="flex items-center gap-0.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5">
+            <Tooltip content="Grid View" side="top">
+              <button
+                type="button"
+                onClick={() => updatePrefs({ viewMode: "grid" })}
+                className={cn(
+                  "flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
+                  viewMode === "grid"
+                    ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                    : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+            <Tooltip content="Notes View" side="top">
+              <button
+                type="button"
+                onClick={() => updatePrefs({ viewMode: "notes" })}
+                className={cn(
+                  "flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
+                  viewMode === "notes"
+                    ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                    : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                <FileText className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+          </div>
 
-        {list.list_mode === "standard" && !isTieredView && !hasActiveFilters && (
+          {list.list_mode === "standard" && !isTieredView && !hasActiveFilters && (
+            <Tooltip
+              content={reorderMode ? "Done Reordering" : "Reorder Items"}
+              side="top"
+            >
+              <Button
+                type="button"
+                size="icon"
+                variant={reorderMode ? "default" : "outline"}
+                className="h-8 w-8"
+                onClick={() => setReorderMode((v) => !v)}
+              >
+                <GripVertical className="h-3.5 w-3.5" />
+              </Button>
+            </Tooltip>
+          )}
+
           <Tooltip
-            content={reorderMode ? "Done Reordering" : "Reorder Items"}
+            content={
+              selectionMode
+                ? `Exit Selection (${selectedIds.size})`
+                : "Select Items"
+            }
             side="top"
           >
             <Button
               type="button"
               size="icon"
-              variant={reorderMode ? "default" : "outline"}
+              variant={selectionMode ? "default" : "outline"}
               className="h-8 w-8"
-              onClick={() => setReorderMode((v) => !v)}
+              onClick={() => {
+                setSelectionMode((v) => !v);
+                setSelectedIds(new Set());
+                setLastSelectedIdx(null);
+              }}
             >
-              <GripVertical className="h-3.5 w-3.5" />
+              <CheckSquare className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
-        )}
 
-        <Tooltip
-          content={
-            selectionMode
-              ? `Exit Selection (${selectedIds.size})`
-              : "Select Items"
-          }
-          side="top"
-        >
-          <Button
-            type="button"
-            size="icon"
-            variant={selectionMode ? "default" : "outline"}
-            className="h-8 w-8"
-            onClick={() => {
-              setSelectionMode((v) => !v);
-              setSelectedIds(new Set());
-              setLastSelectedIdx(null);
-            }}
-          >
-            <CheckSquare className="h-3.5 w-3.5" />
-          </Button>
-        </Tooltip>
-
-        {hasActiveFilters && (
-          <Tooltip content="Reset Filters" side="top">
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              className="h-8 w-8"
-              onClick={resetFilters}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </Button>
-          </Tooltip>
-        )}
+          {hasActiveFilters && (
+            <Tooltip content="Reset Filters" side="top">
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8"
+                onClick={resetFilters}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </Button>
+            </Tooltip>
+          )}
+        </div>
       </div>
 
       {/* Content */}
@@ -1701,6 +1750,88 @@ export function ListDetailView({
         onOpenChange={setDeleteOpen}
         onDeleteFiles={handleConfirmDelete}
       />
+
+      <Dialog
+        open={exportOpen}
+        onOpenChange={(open) => {
+          if (!exportBusy) setExportOpen(open);
+        }}
+      >
+        <DialogContent
+          className="max-w-md"
+          onClose={() => {
+            if (!exportBusy) setExportOpen(false);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Export "{list.name}"</DialogTitle>
+            <DialogDescription>
+              Choose a format, then pick where to save the file.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              disabled={exportBusy !== null}
+              onClick={() => void handleExport("json")}
+              className="flex items-start gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-3 text-left transition-colors hover:border-[hsl(var(--primary))]/50 hover:bg-[hsl(var(--accent))]/40 disabled:opacity-60 cursor-pointer"
+            >
+              <FileJson className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-[hsl(var(--foreground))]">
+                  {exportBusy === "json" ? "Opening save dialog..." : "JSON"}
+                </span>
+                <span className="mt-0.5 block text-[11px] text-[hsl(var(--muted-foreground))]">
+                  Full list data, items, ranks, tiers and notes.
+                </span>
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={exportBusy !== null}
+              onClick={() => void handleExport("csv")}
+              className="flex items-start gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-3 text-left transition-colors hover:border-[hsl(var(--primary))]/50 hover:bg-[hsl(var(--accent))]/40 disabled:opacity-60 cursor-pointer"
+            >
+              <FileSpreadsheet className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-[hsl(var(--foreground))]">
+                  {exportBusy === "csv" ? "Opening save dialog..." : "CSV"}
+                </span>
+                <span className="mt-0.5 block text-[11px] text-[hsl(var(--muted-foreground))]">
+                  Spreadsheet-friendly rows for Excel or Sheets.
+                </span>
+              </span>
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {!isPersonList && (
+        <Dialog open={importOpen} onOpenChange={setImportOpen}>
+          <DialogContent
+            className="max-h-[85vh] max-w-3xl overflow-y-auto"
+            onClose={() => setImportOpen(false)}
+          >
+            <DialogHeader>
+              <DialogTitle>
+                Import from Letterboxd into "{list.name}"
+              </DialogTitle>
+              <DialogDescription>
+                Pick a Letterboxd export, choose its lists, and add them to
+                this list.
+              </DialogDescription>
+            </DialogHeader>
+            <LetterboxdImportPlan
+              targetList={{
+                id: list.id,
+                name: list.name,
+                listMode: list.list_mode,
+              }}
+              onNotify={onNotify}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
 
       <AddTitlesToListDialog
         open={addTitlesOpen}

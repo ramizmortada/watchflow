@@ -20,11 +20,18 @@ import {
   dedupeListItems,
   diaryEntryKey,
   effectiveWatchDate,
+  existingListFilmKeySet,
+  existingListTargetLabel,
   filmKey,
+  isSingleLetterboxdListArchive,
   latestDiaryDateByFilm,
+  LETTERBOXD_SINGLE_LIST_DESTINATIONS,
+  LETTERBOXD_LIST_DESTINATIONS,
   letterboxdFallbackId,
   listIsRanked,
+  nextSortOrder,
   orderedListItems,
+  planAppendToList,
 } from "../src/lib/letterboxdPlan.ts";
 import { parseTagInput } from "../src/lib/tags.ts";
 
@@ -223,9 +230,42 @@ const singleWatched = parseLetterboxdArchive({ "some-export.csv": watchedCsv });
 eq(singleWatched.watched.length, 3, "single watched csv fallback");
 eq(singleWatched.lists.length, 0, "single watched csv not a list");
 
+// ---------- single-list CSV detection + destinations ----------
+eq(isSingleLetterboxdListArchive(singleList), true, "single list csv detected");
+eq(isSingleLetterboxdListArchive(singleWatched), false, "single watched csv not a list archive");
+eq(isSingleLetterboxdListArchive(archive), false, "multi-section archive not single-list");
+const listWithEmptyOtherSections = parseLetterboxdArchive({
+  "watched.csv": "Date,Name,Year,Letterboxd URI\n",
+  "diary.csv": "Date,Name,Year,Letterboxd URI,Rating,Rewatch,Tags,Watched Date\n",
+  "watchlist.csv": "Date,Name,Year,Letterboxd URI\n",
+  "ratings.csv": "Date,Name,Year,Letterboxd URI,Rating\n",
+  "reviews.csv": "Date,Name,Year,Letterboxd URI,Rating,Rewatch,Review,Tags,Watched Date\n",
+  "lists/faves.csv": listCsv,
+});
+eq(isSingleLetterboxdListArchive(listWithEmptyOtherSections), true,
+  "list csv with empty section files detected as single-list");
+eq(
+  LETTERBOXD_SINGLE_LIST_DESTINATIONS.map((d) => d.value),
+  ["import", "existing", "want_to_watch", "completed"],
+  "single-list destinations offered",
+);
+eq(
+  LETTERBOXD_SINGLE_LIST_DESTINATIONS.some((d) => d.value === "skip"),
+  false,
+  "single-list destinations omit skip",
+);
+eq(
+  LETTERBOXD_SINGLE_LIST_DESTINATIONS.every((d) =>
+    LETTERBOXD_LIST_DESTINATIONS.some((all) => all.value === d.value),
+  ),
+  true,
+  "single-list destinations are a subset of list destinations",
+);
+
 const emptyArchive = parseLetterboxdArchive({ "watched.csv": "Date,Name,Year,Letterboxd URI\n" });
 eq(emptyArchive.watched.length, 0, "empty archive watched");
 eq(emptyArchive.warnings.length, 1, "empty archive warns");
+eq(isSingleLetterboxdListArchive(emptyArchive), false, "empty archive not single-list");
 
 // ---------- plan ----------
 const plan = buildLetterboxdImportPlan(archive);
@@ -428,6 +468,51 @@ eq(orderedStandard.map((o) => o.item.title), ["C", "A"],
 eq(orderedStandard.map((o) => o.sortOrder), [0, 1],
   "standard list uses 0-based sort order");
 eq(dedupeListItems(standardFixtureList.items).length, 2, "dedupeListItems drops duplicate films");
+
+// Appending to an existing list: next sort order, existing film keys, preview.
+eq(nextSortOrder([]), 0, "nextSortOrder starts at 0 for an empty list");
+eq(nextSortOrder([0, 3, 1]), 4, "nextSortOrder continues after the max sort order");
+eq(nextSortOrder([-1, 7]), 8, "nextSortOrder ignores empty-list sentinel and uses max");
+const appendExistingKeys = existingListFilmKeySet([
+  { title: "C", year: 2002 },
+  { title: "A", year: 2000 },
+]);
+eq(appendExistingKeys.has(filmKey({ title: "c", year: 2002 })), true,
+  "existingListFilmKeySet matches normalized title + year");
+const appendStandardPlan = planAppendToList(standardFixtureList, appendExistingKeys, [0, 1]);
+eq(appendStandardPlan.toAdd, 0, "append plan: all standard-list films already in list");
+eq(appendStandardPlan.alreadyInList, 2, "append plan counts already-in-list films");
+eq(appendStandardPlan.duplicates, 1, "append plan counts duplicate rows in the source list");
+const appendPartialPlan = planAppendToList(
+  standardFixtureList,
+  existingListFilmKeySet([{ title: "C", year: 2002 }]),
+  [2, 4],
+);
+eq(appendPartialPlan.toAdd, 1, "append plan counts new films to add");
+eq(appendPartialPlan.alreadyInList, 1, "append plan counts skipped existing films");
+eq(appendPartialPlan.entries.filter((e) => !e.alreadyInList).map((e) => e.sortOrder), [5],
+  "append plan: normal target gets next rank number");
+const appendRankedPlan = planAppendToList(
+  rankedFixtureList,
+  existingListFilmKeySet([{ title: "A", year: 2000 }]),
+  [0, 2],
+);
+eq(
+  appendRankedPlan.entries.filter((e) => !e.alreadyInList).map((e) => [e.item.title, e.sortOrder]),
+  [["B", 3], ["C", 4]],
+  "append plan: ranked source keeps Letterboxd order with next rank numbers",
+);
+eq(appendRankedPlan.duplicates, 1, "append plan: ranked duplicate rows counted");
+eq(
+  existingListTargetLabel({ name: "Favorites", list_mode: "ranked", item_count: 3 }),
+  "Favorites — Ranked · 3 titles",
+  "existing list target label shows ranked mode and title count",
+);
+eq(
+  existingListTargetLabel({ name: "Watch Next", list_mode: "standard", item_count: 1 }),
+  "Watch Next — Normal · 1 title",
+  "existing list target label shows normal mode and singular title",
+);
 
 // Archive mixing ratings, reviews, a ranked list and an unranked list.
 const phase2Archive = parseLetterboxdArchive({

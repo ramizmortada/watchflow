@@ -7,14 +7,12 @@ import {
   FileJson,
   FileSpreadsheet,
   Loader2,
-  RotateCcw,
   Upload,
   AlertCircle,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
-import { Tooltip } from "@/components/ui/tooltip";
 import {
   downloadFile,
   exportLibraryToCSV,
@@ -127,43 +125,6 @@ function mapMediaItemToExportShape(item: MediaItem) {
 
 export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
   const queryClient = useQueryClient();
-  const [ignoredBusy, setIgnoredBusy] = useState<string | null>(null);
-  const { data: ignoredPaths = [], isLoading: ignoredLoading } = useQuery({
-    queryKey: ["ignored-paths"],
-    queryFn: () => api.listIgnoredPaths(),
-  });
-
-  async function handleUnignore(filePath: string) {
-    setIgnoredBusy(filePath);
-    try {
-      await api.unignorePath(filePath);
-      await queryClient.invalidateQueries({ queryKey: ["ignored-paths"] });
-      onNotify?.("Shown in library - run Scan Library to add it back");
-    } catch (err) {
-      onNotify?.(
-        `Show in library failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    } finally {
-      setIgnoredBusy(null);
-    }
-  }
-
-  async function handleUnignoreAll() {
-    setIgnoredBusy("*");
-    try {
-      const count = await api.unignoreAllPaths();
-      await queryClient.invalidateQueries({ queryKey: ["ignored-paths"] });
-      onNotify?.(
-        `Shown ${count} file${count === 1 ? "" : "s"} in library - run Scan Library to add them back`,
-      );
-    } catch (err) {
-      onNotify?.(
-        `Show all failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    } finally {
-      setIgnoredBusy(null);
-    }
-  }
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Export state
@@ -994,90 +955,70 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
   };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
-          Import &amp; Export
-        </h2>
-        <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
-          Back up your tracked library or import watch history from supported services.
-        </p>
-      </div>
+    <div className="space-y-10">
+      <h2 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+        Import &amp; Export
+      </h2>
 
-      {/* Export Library Card */}
-      <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">
-              Export Library
-            </h3>
-            <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">
-              Download your tracked Movies &amp; Shows as JSON or CSV.
-            </p>
-          </div>
-
-          <div className="w-full sm:w-48">
+      {/* Export Library */}
+      <section>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">
+            Export Library
+          </h3>
+          <div className="flex flex-wrap items-center gap-2">
             <Select
+              size="sm"
+              className="w-44"
               value={exportScope}
               onChange={(e) => setExportScope(e.target.value as ExportScope)}
               disabled={exportingFormat !== null}
             >
-              <option value="all">All (Movies &amp; Shows)</option>
-              <option value="movie">Movies Only</option>
-              <option value="tv">Shows Only</option>
+              <option value="all">Movies &amp; Shows</option>
+              <option value="movie">Movies only</option>
+              <option value="tv">Shows only</option>
             </Select>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => handleExport("json")}
+              disabled={exportingFormat !== null}
+              className="gap-2"
+            >
+              {exportingFormat === "json" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileJson className="h-3.5 w-3.5 text-emerald-400" />
+              )}
+              Export JSON
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => handleExport("csv")}
+              disabled={exportingFormat !== null}
+              className="gap-2"
+            >
+              {exportingFormat === "csv" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="h-3.5 w-3.5 text-sky-400" />
+              )}
+              Export CSV
+            </Button>
           </div>
         </div>
+      </section>
 
-        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handleExport("json")}
-            disabled={exportingFormat !== null}
-            className="gap-2"
-          >
-            {exportingFormat === "json" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <FileJson className="h-3.5 w-3.5 text-emerald-400" />
-            )}
-            Export JSON
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handleExport("csv")}
-            disabled={exportingFormat !== null}
-            className="gap-2"
-          >
-            {exportingFormat === "csv" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <FileSpreadsheet className="h-3.5 w-3.5 text-sky-400" />
-            )}
-            Export CSV
-          </Button>
-        </div>
-      </div>
-
-      {/* Import History Card */}
-      <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 p-5 space-y-5">
+      {/* Import History */}
+      <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">
-              Import History
-            </h3>
-            <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">
-              {IS_DEV
-                ? "Import Movies, Shows, Lists, or Entries from Musubi (Dev), Letterboxd, or Trakt.tv."
-                : "Import Movies & Shows from Letterboxd or Trakt.tv exports."}
-            </p>
-          </div>
+          <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">
+            Import History
+          </h3>
 
           {/* Platform Switcher */}
-          <div className="inline-flex rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-1 gap-1">
+          <div className="inline-flex rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-0.5 gap-0.5">
             {(
               [
                 ...(IS_DEV
@@ -1089,18 +1030,18 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
             ).map((tab) => (
               <button
                 key={tab.id}
-              type="button"
-              disabled={importing}
-              onClick={() => handlePlatformChange(tab.id)}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                platform === tab.id
-                  ? "bg-[hsl(var(--card))] text-[hsl(var(--foreground))] shadow-sm border border-[hsl(var(--border))]"
-                  : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+                type="button"
+                disabled={importing}
+                onClick={() => handlePlatformChange(tab.id)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  platform === tab.id
+                    ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                    : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -1180,22 +1121,22 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
           </div>
 
           {platform !== "musubi" && (
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                Import destination:
+                Destination
               </span>
-              <div className="w-full sm:w-52">
-                <Select
-                  value={destination}
-                  onChange={(e) =>
-                    setDestination(e.target.value as ImportDestination)
-                  }
-                  disabled={importing}
-                >
-                  <option value="completed">Watched (Completed)</option>
-                  <option value="want_to_watch">Want to Watch</option>
-                </Select>
-              </div>
+              <Select
+                size="sm"
+                className="w-52"
+                value={destination}
+                onChange={(e) =>
+                  setDestination(e.target.value as ImportDestination)
+                }
+                disabled={importing}
+              >
+                <option value="completed">Watched (Completed)</option>
+                <option value="want_to_watch">Want to Watch</option>
+              </Select>
             </div>
           )}
 
@@ -1212,52 +1153,51 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
                 Skip items already in library
               </label>
 
-              <div className="space-y-2 pt-1">
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
-                  <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                    Also add to Custom List:
-                  </span>
-                  <div className="w-full sm:w-64">
-                    <Select
-                      value={targetListOption}
-                      onChange={(e) => setTargetListOption(e.target.value)}
-                      disabled={importing}
-                    >
-                      <option value="none">None (Library / Tracking only)</option>
-                      <option value="new">+ Create New List...</option>
-                      {customLists.map((l) => (
-                        <option key={l.id} value={String(l.id)}>
-                          {l.name} ({l.item_count})
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                </div>
-
-                {targetListOption === "new" && (
-                  <div className="flex flex-wrap items-center gap-2 pl-0 sm:pl-36">
-                    <input
-                      type="text"
-                      value={newListName}
-                      onChange={(e) => setNewListName(e.target.value)}
-                      placeholder="New list name (optional)..."
-                      disabled={importing}
-                      className="h-8 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2.5 text-xs text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))]"
-                    />
-                    <Select
-                      value={newListMode}
-                      onChange={(e) =>
-                        setNewListMode(e.target.value as "standard" | "ranked")
-                      }
-                      disabled={importing}
-                      className="w-32"
-                    >
-                      <option value="standard">Standard</option>
-                      <option value="ranked">Ranked</option>
-                    </Select>
-                  </div>
-                )}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                  Add to list
+                </span>
+                <Select
+                  size="sm"
+                  className="w-60"
+                  value={targetListOption}
+                  onChange={(e) => setTargetListOption(e.target.value)}
+                  disabled={importing}
+                >
+                  <option value="none">None</option>
+                  <option value="new">+ New list…</option>
+                  {customLists.map((l) => (
+                    <option key={l.id} value={String(l.id)}>
+                      {l.name} ({l.item_count})
+                    </option>
+                  ))}
+                </Select>
               </div>
+
+              {targetListOption === "new" && (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <input
+                    type="text"
+                    value={newListName}
+                    onChange={(e) => setNewListName(e.target.value)}
+                    placeholder="New list name (optional)"
+                    disabled={importing}
+                    className="h-8 w-44 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 text-xs text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]"
+                  />
+                  <Select
+                    size="sm"
+                    value={newListMode}
+                    onChange={(e) =>
+                      setNewListMode(e.target.value as "standard" | "ranked")
+                    }
+                    disabled={importing}
+                    className="w-28"
+                  >
+                    <option value="standard">Standard</option>
+                    <option value="ranked">Ranked</option>
+                  </Select>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -1272,23 +1212,23 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
 
         {/* Preview Summary */}
         {previewSummary && (
-          <div className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3 space-y-2">
+          <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-4 space-y-3">
             <div className="text-xs font-medium text-[hsl(var(--foreground))]">
               Ready to import ({previewSummary.totalImportable} title
-              {previewSummary.totalImportable === 1 ? "" : "s"}):
+              {previewSummary.totalImportable === 1 ? "" : "s"})
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1.5">
               {previewSummary.lines.map((line) => (
                 <span
                   key={line}
-                  className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2 py-0.5 text-xs text-[hsl(var(--muted-foreground))]"
+                  className="inline-flex items-center rounded-md bg-[hsl(var(--card))] px-2 py-0.5 text-[11px] text-[hsl(var(--muted-foreground))]"
                 >
                   {line}
                 </span>
               ))}
             </div>
 
-            <div className="pt-1 flex items-center gap-2">
+            <div className="flex items-center gap-2">
               <Button
                 variant="default"
                 size="sm"
@@ -1331,7 +1271,7 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
 
         {/* Result Summary */}
         {result && (
-          <div className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3 space-y-2 text-xs">
+          <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-4 space-y-2 text-xs">
             <div className="flex items-center gap-2 font-medium text-[hsl(var(--foreground))]">
               <CheckCircle2 className="h-4 w-4 text-emerald-400" />
               <span>
@@ -1353,88 +1293,7 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
         )}
           </>
         )}
-      </div>
-
-      {/* Hidden Files & Titles Card */}
-      <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">
-              Hidden Files &amp; Titles
-            </h3>
-            <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">
-              Titles hidden with &ldquo;Hide from Library (Keep Files)&rdquo; stay on
-              disk but are skipped by scans. Show in library to let the next scan
-              pick them up again.
-            </p>
-          </div>
-          {ignoredPaths.length > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void handleUnignoreAll()}
-              disabled={ignoredBusy !== null}
-              className="gap-2"
-            >
-              {ignoredBusy === "*" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RotateCcw className="h-3.5 w-3.5" />
-              )}
-              Show All in Library
-            </Button>
-          )}
-        </div>
-        {ignoredLoading ? (
-          <div className="flex items-center gap-2 text-xs text-[hsl(var(--muted-foreground))]">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Loading hidden files...
-          </div>
-        ) : ignoredPaths.length === 0 ? (
-          <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            No hidden files.
-          </p>
-        ) : (
-          <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
-            {ignoredPaths.map((entry) => (
-              <div
-                key={entry.file_path}
-                className="flex items-center justify-between gap-3 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-xs font-medium text-[hsl(var(--foreground))]">
-                      {entry.title ?? "Unknown title"}
-                    </span>
-                    <span className="font-mono text-[10px] text-[hsl(var(--muted-foreground))] tabular-nums">
-                      {entry.created_at.slice(0, 10)}
-                    </span>
-                  </div>
-                  <Tooltip content={entry.file_path} side="top" className="block w-full" multiline>
-                    <p className="truncate font-mono text-[11px] text-[hsl(var(--muted-foreground))]">
-                      {entry.file_name}
-                    </p>
-                  </Tooltip>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void handleUnignore(entry.file_path)}
-                  disabled={ignoredBusy !== null}
-                  className="shrink-0 gap-1.5"
-                >
-                  {ignoredBusy === entry.file_path ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  )}
-                  Show in Library
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      </section>
     </div>
   );
 }

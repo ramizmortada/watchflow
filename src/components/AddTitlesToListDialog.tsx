@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Film, Loader2, Plus, Search, Tv, Users } from "lucide-react";
+import {
+  Check,
+  Film,
+  LayoutGrid,
+  Loader2,
+  Plus,
+  Search,
+  Tv,
+  Users,
+} from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -45,6 +54,12 @@ interface AddTitlesToListDialogProps {
   onAdded?: (count: number) => void;
 }
 
+const MEDIA_TYPE_FILTERS = [
+  { id: "all", label: "All", Icon: LayoutGrid },
+  { id: "movie", label: "Movies", Icon: Film },
+  { id: "tv", label: "TV Shows", Icon: Tv },
+] as const;
+
 export function AddTitlesToListDialog({
   open,
   onOpenChange,
@@ -59,10 +74,9 @@ export function AddTitlesToListDialog({
 }: AddTitlesToListDialogProps) {
   const isPersonList = listType === "person";
   const queryClient = useQueryClient();
-  const [source, setSource] = useState<"library" | "tmdb">("library");
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [tmdbType, setTmdbType] = useState<"all" | "movie" | "tv">("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | "movie" | "tv">("all");
   const [selectedMedia, setSelectedMedia] = useState<Map<string, ListMediaInput>>(
     new Map(),
   );
@@ -83,34 +97,30 @@ export function AddTitlesToListDialog({
     if (!open) {
       setSearch("");
       setDebouncedSearch("");
+      setTypeFilter("all");
       setSelectedMedia(new Map());
       setSelectedPeople(new Map());
       setSubmitting(false);
     }
   }, [open]);
 
-  // The library tab loads the (shared, cached) library once and ranks it
-  // locally, so typing never hits the backend.
+  // The library loads once (shared, cached) and is ranked locally, so typing
+  // never hits the backend for library matches.
   const { data: libraryAll = [], isLoading: loadingLibrary } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
     queryFn: () => api.listMedia({ sort_by: "added_desc" }),
-    enabled: open && !isPersonList && source === "library",
+    enabled: open && !isPersonList,
     staleTime: 2 * 60 * 1000,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
   });
 
-  const libraryItems = useMemo(() => {
-    if (!search.trim()) return libraryAll;
-    return rankByQuery(libraryAll, search, mediaFuzzyFields).map((r) => r.item);
-  }, [libraryAll, search]);
-
   const { data: tmdbRes, isLoading: loadingTmdb } = useQuery({
-    queryKey: discoverMediaQueryKey(debouncedSearch, tmdbType, { page: 1 }),
+    queryKey: discoverMediaQueryKey(debouncedSearch, typeFilter, { page: 1 }),
     queryFn: () =>
-      fetchDiscoverSearch(queryClient, debouncedSearch, tmdbType, { page: 1 }),
-    enabled: open && !isPersonList && source === "tmdb",
+      fetchDiscoverSearch(queryClient, debouncedSearch, typeFilter, { page: 1 }),
+    enabled: open && !isPersonList,
     ...TMDB_SEARCH_QUERY_OPTIONS,
   });
 
@@ -121,6 +131,41 @@ export function AddTitlesToListDialog({
     enabled: open && isPersonList,
     ...TMDB_SEARCH_QUERY_OPTIONS,
   });
+
+  const libraryTmdbKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of libraryAll) {
+      if (item.tmdb_id != null) {
+        set.add(`${item.media_type}:${item.tmdb_id}`);
+      }
+    }
+    return set;
+  }, [libraryAll]);
+
+  const libraryItems = useMemo(() => {
+    const typed =
+      typeFilter === "all"
+        ? libraryAll
+        : libraryAll.filter((item) => item.media_type === typeFilter);
+    if (!search.trim()) return typed;
+    return rankByQuery(typed, search, mediaFuzzyFields).map((r) => r.item);
+  }, [libraryAll, search, typeFilter]);
+
+  // TMDB results merged into the same list, without titles already shown from
+  // the library (by library reference or TMDB identity).
+  const tmdbItems = useMemo(() => {
+    const out: DiscoverItem[] = [];
+    const seen = new Set<string>();
+    for (const item of tmdbRes?.items ?? []) {
+      if (typeFilter !== "all" && item.media_type !== typeFilter) continue;
+      if (item.in_library_id != null) continue;
+      const key = `${item.media_type}:${item.tmdb_id}`;
+      if (libraryTmdbKeys.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out;
+  }, [tmdbRes, typeFilter, libraryTmdbKeys]);
 
   const toggleMedia = (key: string, input: ListMediaInput) => {
     setSelectedMedia((prev) => {
@@ -172,8 +217,15 @@ export function AddTitlesToListDialog({
     }
   };
 
-  const tmdbItems = useMemo(() => tmdbRes?.items ?? [], [tmdbRes]);
   const peopleItems = useMemo(() => peopleRes?.items ?? [], [peopleRes]);
+  const hasQuery = search.trim().length > 0;
+  const loadingInitial = loadingLibrary && loadingTmdb && tmdbItems.length === 0;
+  const libraryResults = libraryItems.slice(0, 80);
+  const noMediaResults =
+    !loadingLibrary &&
+    !loadingTmdb &&
+    libraryResults.length === 0 &&
+    tmdbItems.length === 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -187,57 +239,8 @@ export function AddTitlesToListDialog({
         </DialogHeader>
 
         <div className="space-y-3">
-          {/* Source tabs & search */}
+          {/* Unified search + type icons */}
           <div className="flex flex-wrap items-center gap-2">
-            {!isPersonList && (
-              <div className="flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-1">
-                <button
-                  type="button"
-                  onClick={() => setSource("library")}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                    source === "library"
-                      ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                      : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-                  )}
-                >
-                  Library
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSource("tmdb")}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                    source === "tmdb"
-                      ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                      : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-                  )}
-                >
-                  TMDB Discover
-                </button>
-              </div>
-            )}
-
-            {!isPersonList && source === "tmdb" && (
-              <div className="flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-1">
-                {(["all", "movie", "tv"] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setTmdbType(t)}
-                    className={cn(
-                      "rounded-md px-2 py-1 text-[11px] uppercase transition-colors cursor-pointer",
-                      tmdbType === t
-                        ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                        : "text-[hsl(var(--muted-foreground))]",
-                    )}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
-            )}
-
             <div className="relative min-w-[200px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
               <Input
@@ -246,17 +249,38 @@ export function AddTitlesToListDialog({
                 placeholder={
                   isPersonList
                     ? "Search directors, actors, crew on TMDB..."
-                    : source === "library"
-                      ? "Search your library..."
-                      : "Search TMDB movies & shows..."
+                    : "Search your library and TMDB..."
                 }
                 className="pl-8"
                 autoFocus
               />
             </div>
+
+            {!isPersonList && (
+              <div className="flex items-center gap-0.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-1">
+                {MEDIA_TYPE_FILTERS.map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={typeFilter === id}
+                    onClick={() => setTypeFilter(id)}
+                    className={cn(
+                      "flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
+                      typeFilter === id
+                        ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                        : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Results */}
+          {/* Unified results */}
           <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
             {isPersonList ? (
               loadingPeople ? (
@@ -339,20 +363,26 @@ export function AddTitlesToListDialog({
                   );
                 })
               )
-            ) : source === "library" ? (
-              loadingLibrary ? (
-                <div className="flex items-center justify-center py-10 text-xs text-[hsl(var(--muted-foreground))]">
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Loading library...
-                </div>
-              ) : libraryItems.length === 0 ? (
-                <p className="py-10 text-center text-xs text-[hsl(var(--muted-foreground))]">
-                  {libraryAll.length === 0
-                    ? "No library titles found."
-                    : "No library titles match your search."}
-                </p>
-              ) : (
-                libraryItems.slice(0, 80).map((item: MediaItem) => {
+            ) : loadingInitial ? (
+              <div className="flex items-center justify-center py-10 text-xs text-[hsl(var(--muted-foreground))]">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Loading titles...
+              </div>
+            ) : noMediaResults ? (
+              <p className="py-10 text-center text-xs text-[hsl(var(--muted-foreground))]">
+                {hasQuery
+                  ? "No titles in your library or on TMDB match your search."
+                  : "No titles found."}
+              </p>
+            ) : (
+              <>
+                {libraryResults.length > 0 && (
+                  <div className="flex items-center justify-between px-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                    <span>In your library</span>
+                    <span className="font-mono">{libraryResults.length}</span>
+                  </div>
+                )}
+                {libraryResults.map((item: MediaItem) => {
                   const alreadyIn = existingMediaIds.has(item.id);
                   const key = `lib:${item.id}`;
                   const checked = selectedMedia.has(key);
@@ -400,6 +430,7 @@ export function AddTitlesToListDialog({
                         <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
                           {item.media_type === "tv" ? "TV Show" : "Movie"}
                           {item.year ? ` · ${item.year}` : ""}
+                          {" · In library"}
                         </p>
                       </div>
                       <span className="shrink-0 text-xs">
@@ -415,87 +446,91 @@ export function AddTitlesToListDialog({
                       </span>
                     </button>
                   );
-                })
-              )
-            ) : loadingTmdb ? (
-              <div className="flex items-center justify-center py-10 text-xs text-[hsl(var(--muted-foreground))]">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Searching TMDB...
-              </div>
-            ) : tmdbItems.length === 0 ? (
-              <p className="py-10 text-center text-xs text-[hsl(var(--muted-foreground))]">
-                No TMDB results found.
-              </p>
-            ) : (
-              tmdbItems.map((item: DiscoverItem) => {
-                const tmdbKey = `${item.media_type}:${item.tmdb_id}`;
-                const alreadyIn = existingTmdbKeys.has(tmdbKey);
-                const key = `tmdb:${tmdbKey}`;
-                const checked = selectedMedia.has(key);
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    disabled={alreadyIn}
-                    onClick={() =>
-                      toggleMedia(key, {
-                        media_item_id: item.in_library_id ?? null,
-                        tmdb_id: item.tmdb_id,
-                        media_type: item.media_type,
-                        title: item.title,
-                        year: item.year ?? null,
-                        overview: item.overview ?? null,
-                      })
-                    }
-                    className={cn(
-                      "flex w-full items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors",
-                      alreadyIn
-                        ? "border-[hsl(var(--border))]/50 bg-[hsl(var(--background))]/30 opacity-55 cursor-not-allowed"
-                        : checked
-                          ? "border-emerald-500/60 bg-emerald-500/10 cursor-pointer"
-                          : "border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 hover:bg-[hsl(var(--accent))]/35 cursor-pointer",
-                    )}
-                  >
-                    <div className="h-11 w-8 shrink-0 overflow-hidden rounded bg-[hsl(var(--muted))]/40">
-                      {item.poster_url ? (
-                        <img
-                          src={item.poster_url}
-                          alt=""
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-[hsl(var(--muted-foreground))]">
-                          {item.media_type === "tv" ? (
-                            <Tv className="h-3.5 w-3.5" />
-                          ) : (
-                            <Film className="h-3.5 w-3.5" />
-                          )}
-                        </div>
+                })}
+
+                {tmdbItems.length > 0 && (
+                  <div className="flex items-center justify-between px-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                    <span>{hasQuery ? "From TMDB" : "Discover on TMDB"}</span>
+                    <span className="font-mono">{tmdbItems.length}</span>
+                  </div>
+                )}
+                {tmdbItems.map((item: DiscoverItem) => {
+                  const tmdbKey = `${item.media_type}:${item.tmdb_id}`;
+                  const alreadyIn = existingTmdbKeys.has(tmdbKey);
+                  const key = `tmdb:${tmdbKey}`;
+                  const checked = selectedMedia.has(key);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={alreadyIn}
+                      onClick={() =>
+                        toggleMedia(key, {
+                          media_item_id: item.in_library_id ?? null,
+                          tmdb_id: item.tmdb_id,
+                          media_type: item.media_type,
+                          title: item.title,
+                          year: item.year ?? null,
+                          overview: item.overview ?? null,
+                        })
+                      }
+                      className={cn(
+                        "flex w-full items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors",
+                        alreadyIn
+                          ? "border-[hsl(var(--border))]/50 bg-[hsl(var(--background))]/30 opacity-55 cursor-not-allowed"
+                          : checked
+                            ? "border-emerald-500/60 bg-emerald-500/10 cursor-pointer"
+                            : "border-[hsl(var(--border))] bg-[hsl(var(--background))]/50 hover:bg-[hsl(var(--accent))]/35 cursor-pointer",
                       )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
-                        {item.title}
-                      </p>
-                      <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                        {item.media_type === "tv" ? "TV Show" : "Movie"}
-                        {item.year ? ` · ${item.year}` : ""}
-                      </p>
-                    </div>
-                    <span className="shrink-0 text-xs">
-                      {alreadyIn ? (
-                        <span className="text-[11px] text-emerald-400">In list</span>
-                      ) : checked ? (
-                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-black">
-                          <Check className="h-3 w-3" strokeWidth={2.5} />
-                        </span>
-                      ) : (
-                        <Plus className="h-4 w-4 text-[hsl(var(--muted-foreground))]" />
-                      )}
-                    </span>
-                  </button>
-                );
-              })
+                    >
+                      <div className="h-11 w-8 shrink-0 overflow-hidden rounded bg-[hsl(var(--muted))]/40">
+                        {item.poster_url ? (
+                          <img
+                            src={item.poster_url}
+                            alt=""
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-[hsl(var(--muted-foreground))]">
+                            {item.media_type === "tv" ? (
+                              <Tv className="h-3.5 w-3.5" />
+                            ) : (
+                              <Film className="h-3.5 w-3.5" />
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                          {item.title}
+                        </p>
+                        <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                          {item.media_type === "tv" ? "TV Show" : "Movie"}
+                          {item.year ? ` · ${item.year}` : ""}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-xs">
+                        {alreadyIn ? (
+                          <span className="text-[11px] text-emerald-400">In list</span>
+                        ) : checked ? (
+                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-black">
+                            <Check className="h-3 w-3" strokeWidth={2.5} />
+                          </span>
+                        ) : (
+                          <Plus className="h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {(loadingLibrary || loadingTmdb) && (
+                  <div className="flex items-center justify-center gap-2 py-3 text-[11px] text-[hsl(var(--muted-foreground))]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    {loadingTmdb ? "Searching TMDB..." : "Loading library..."}
+                  </div>
+                )}
+              </>
             )}
           </div>
 

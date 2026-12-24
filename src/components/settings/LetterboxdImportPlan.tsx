@@ -1,20 +1,25 @@
-import { useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  ChevronsUpDown,
   Download,
   Loader2,
+  Search,
   Upload,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 import {
   parseLetterboxdArchive,
   type ParsedLetterboxdArchive,
   type ParsedLetterboxdDiaryItem,
+  type ParsedLetterboxdList,
   type ParsedLetterboxdReview,
 } from "@/lib/letterboxdArchive";
 import {
@@ -23,17 +28,23 @@ import {
   completionDateForFilm,
   datePrecisionOf,
   effectiveWatchDate,
+  existingListFilmKeySet,
   filmKey,
+  isSingleLetterboxdListArchive,
   LETTERBOXD_LIST_DESTINATIONS,
+  LETTERBOXD_SINGLE_LIST_DESTINATIONS,
   letterboxdFallbackId,
   listIsRanked,
+  nextSortOrder,
   orderedListItems,
+  planAppendToList,
   type LetterboxdFilmEntry,
   type LetterboxdImportPlan,
   type LetterboxdListDestination,
   type LetterboxdSelection,
 } from "@/lib/letterboxdPlan";
 import type {
+  CustomListSummary,
   ImportDiaryEntryInput,
   ListMediaInput,
   TmdbSearchCandidate,
@@ -42,10 +53,16 @@ import type {
 
 const IMPORT_CONCURRENCY = 6;
 
-interface LetterboxdImportPlanProps {
+export interface LetterboxdImportPlanProps {
   onNotify?: (msg: string) => void;
   /** Lets the parent disable platform switching while an import is running. */
   onRunningChange?: (running: boolean) => void;
+  /**
+   * When set, the UI imports only Letterboxd lists into this existing list:
+   * list sections are preselected, non-list sections are hidden, and the
+   * destination is fixed to this list.
+   */
+  targetList?: { id: number; name: string; listMode: "standard" | "ranked" };
 }
 
 interface TitleSectionResult {
@@ -86,6 +103,7 @@ interface ListImportResult {
   name: string;
   destination: ActiveListDestination;
   listId: number | null;
+  targetListName?: string;
   itemsAdded: number;
   itemsSkipped: number;
   itemsFailed: number;
@@ -198,11 +216,233 @@ function listDestinationLabel(destination: ActiveListDestination): string {
   return option?.label ?? destination;
 }
 
+/**
+ * Searchable combobox for picking an existing custom list. Shows list name,
+ * mode and title count, and filters as the user types.
+ */
+function ListTargetCombobox({
+  value,
+  options,
+  onChange,
+  disabled,
+}: {
+  value: number | null;
+  options: CustomListSummary[];
+  onChange: (targetId: number | null) => void;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+        setQuery("");
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        setQuery("");
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const selected = options.find((list) => list.id === value) ?? null;
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter(
+      (list) =>
+        list.name.toLowerCase().includes(q) ||
+        (list.list_mode === "ranked" ? "ranked" : "standard normal").includes(q) ||
+        (list.tags ?? []).some((tag) => tag.toLowerCase().includes(q)),
+    );
+  }, [options, query]);
+
+  return (
+    <div ref={rootRef} className="relative w-full sm:w-60">
+      <button
+        type="button"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => {
+          if (disabled) return;
+          setOpen((v) => !v);
+          setQuery("");
+        }}
+        className={cn(
+          "flex h-8 w-full items-center justify-between gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 text-xs font-medium transition-colors hover:bg-[hsl(var(--accent))] disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
+          selected
+            ? "text-[hsl(var(--foreground))]"
+            : "text-[hsl(var(--muted-foreground))]",
+        )}
+      >
+        <span className="truncate">{selected ? selected.name : "Choose a list"}</span>
+        <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" />
+      </button>
+
+      {open && (
+        <div className="absolute right-0 z-50 mt-1.5 w-full min-w-0 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--popover))] p-1.5 shadow-xl">
+          <div className="relative mb-1.5">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
+            <input
+              autoFocus
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search lists"
+              className="h-8 w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] pl-8 pr-2.5 text-xs text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))] transition-colors focus:outline-none focus:border-[hsl(var(--muted-foreground))]/40"
+            />
+          </div>
+          <div
+            role="listbox"
+            className="max-h-56 space-y-0.5 overflow-y-auto pr-0.5"
+          >
+            {filtered.length === 0 ? (
+              <p className="px-2 py-3 text-center text-[11px] text-[hsl(var(--muted-foreground))]">
+                {query.trim() ? `No lists match "${query.trim()}"` : "No lists yet"}
+              </p>
+            ) : (
+              filtered.map((list) => {
+                const isSelected = list.id === value;
+                return (
+                  <button
+                    key={list.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    onClick={() => {
+                      onChange(list.id);
+                      setOpen(false);
+                      setQuery("");
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                      isSelected
+                        ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                        : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/60 hover:text-[hsl(var(--foreground))]"
+                    }`}
+                  >
+                    <span className="min-w-0 truncate">{list.name}</span>
+                    <span className="flex shrink-0 items-center gap-2 text-[10px] text-[hsl(var(--muted-foreground))]">
+                      <span className="font-mono tabular-nums">{list.item_count}</span>
+                      {isSelected && (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--foreground))]" />
+                      )}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Target picker + add/skip preview for one Letterboxd list whose destination
+ * is an existing custom list. In targeted list-page mode the target is locked
+ * and only the preview + "Add to this list" marker are shown.
+ */
+function ExistingTargetControl({
+  sourceList,
+  targetId,
+  targetName,
+  targetOptions,
+  onTargetChange,
+  locked,
+  importing,
+}: {
+  sourceList: ParsedLetterboxdList;
+  targetId: number | null;
+  targetName?: string;
+  targetOptions: CustomListSummary[];
+  onTargetChange: (targetId: number | null) => void;
+  locked?: boolean;
+  importing: boolean;
+}) {
+  const { data: detail } = useQuery({
+    queryKey: ["custom-list-detail", targetId],
+    queryFn: () => api.getCustomListDetail(targetId as number),
+    enabled: targetId != null,
+  });
+
+  const preview = useMemo(() => {
+    if (!detail || targetId == null) return null;
+    return planAppendToList(
+      sourceList,
+      existingListFilmKeySet(
+        detail.items.map((item) => ({
+          title: item.media.title,
+          year: item.media.year,
+        })),
+      ),
+      detail.items.map((item) => item.sort_order),
+    );
+  }, [detail, sourceList, targetId]);
+
+  const previewText = preview ? (
+    <span>
+      {preview.toAdd} new · {preview.alreadyInList} already in list
+      {preview.duplicates > 0
+        ? ` · ${preview.duplicates} duplicate${preview.duplicates === 1 ? "" : "s"} ignored`
+        : ""}
+    </span>
+  ) : null;
+
+  if (locked) {
+    return (
+      <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[hsl(var(--muted-foreground))]">
+        <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-300">
+          Add to this list{targetName ? `: ${targetName}` : ""}
+        </span>
+        {previewText}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex w-full flex-col items-end gap-1.5">
+      <ListTargetCombobox
+        value={targetId}
+        options={targetOptions}
+        onChange={onTargetChange}
+        disabled={importing || targetOptions.length === 0}
+      />
+      {targetOptions.length === 0 ? (
+        <span className="text-right text-[11px] text-[hsl(var(--muted-foreground))]">
+          No lists yet — create a new list instead.
+        </span>
+      ) : (
+        previewText && (
+          <span className="text-right text-[11px] text-[hsl(var(--muted-foreground))] tabular-nums">
+            {previewText}
+          </span>
+        )
+      )}
+    </div>
+  );
+}
+
 export function LetterboxdImportPlan({
   onNotify,
   onRunningChange,
+  targetList,
 }: LetterboxdImportPlanProps) {
   const queryClient = useQueryClient();
+  const targeted = Boolean(targetList);
 
   const [sourceName, setSourceName] = useState("");
   const [archive, setArchive] = useState<ParsedLetterboxdArchive | null>(null);
@@ -211,8 +451,22 @@ export function LetterboxdImportPlan({
   const [listDestinations, setListDestinations] = useState<
     Record<number, LetterboxdListDestination>
   >({});
+  const [existingTargets, setExistingTargets] = useState<
+    Record<number, number | null>
+  >({});
   const [skipExisting, setSkipExisting] = useState(true);
   const [diaryMode, setDiaryMode] = useState<"skip" | "fill">("skip");
+
+  const { data: customLists = [] } = useQuery({
+    queryKey: ["custom-lists"],
+    queryFn: () => api.listCustomLists(),
+    enabled: !targeted && Boolean(archive),
+    staleTime: 30 * 1000,
+  });
+  const mediaListOptions = useMemo(
+    () => customLists.filter((l) => l.list_type === "media"),
+    [customLists],
+  );
 
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -229,9 +483,19 @@ export function LetterboxdImportPlan({
     if (archive) {
       archive.lists.forEach((_, index) => {
         const isChecked = Boolean(checked[`list:${index}`]);
-        const destination = listDestinations[index] ?? "import";
+        const destination = targeted ? "existing" : listDestinations[index] ?? "import";
         if (isChecked && destination !== "skip") listIndexes.push(index);
       });
+    }
+    if (targeted) {
+      return {
+        watched: false,
+        diary: false,
+        watchlist: false,
+        ratings: false,
+        reviews: false,
+        lists: listIndexes,
+      };
     }
     return {
       watched: Boolean(checked["watched"]),
@@ -241,7 +505,30 @@ export function LetterboxdImportPlan({
       reviews: Boolean(checked["reviews"]),
       lists: listIndexes,
     };
-  }, [archive, checked, listDestinations]);
+  }, [archive, checked, listDestinations, targeted]);
+
+  const singleListCsv = useMemo(
+    () => Boolean(archive && isSingleLetterboxdListArchive(archive)),
+    [archive],
+  );
+  const singleListSource =
+    singleListCsv && archive ? archive.lists[0] : undefined;
+  const singleListCount = useMemo(
+    () => (singleListSource ? orderedListItems(singleListSource).length : 0),
+    [singleListSource],
+  );
+  const singleListDestination: LetterboxdListDestination =
+    listDestinations[0] ?? "import";
+  const singleListTargetId = existingTargets[0] ?? null;
+
+  const missingExistingTarget = useMemo(() => {
+    if (targeted || !archive) return false;
+    return selection.lists.some(
+      (index) =>
+        (listDestinations[index] ?? "import") === "existing" &&
+        existingTargets[index] == null,
+    );
+  }, [archive, existingTargets, listDestinations, selection.lists, targeted]);
 
   const selectedFilms = useMemo(() => {
     if (!archive) return [] as LetterboxdFilmEntry[];
@@ -273,13 +560,18 @@ export function LetterboxdImportPlan({
     setSourceName("");
     setChecked({});
     setListDestinations({});
+    setExistingTargets({});
     try {
       const read = await api.readLetterboxdExport(path);
       const nextArchive = parseLetterboxdArchive(read.files, read.ignored);
       const nextPlan = buildLetterboxdImportPlan(nextArchive);
+      const singleListCsv = isSingleLetterboxdListArchive(nextArchive);
       const initialChecked: Record<string, boolean> = {};
       for (const section of nextPlan.sections) {
-        initialChecked[section.id] = section.enabled && section.defaultChecked;
+        initialChecked[section.id] =
+          targeted || singleListCsv
+            ? section.kind === "list" && section.count > 0
+            : section.enabled && section.defaultChecked;
       }
       setSourceName(
         read.source_name || path.split(/[\\/]/).pop() || "Letterboxd export",
@@ -396,6 +688,25 @@ export function LetterboxdImportPlan({
       if (film.inWatchlist) watchlist.failed += 1;
       if (film.inRatings) ratings.failed += 1;
       if (film.inReviews) reviews.failed += 1;
+    };
+
+    // Per-target snapshot so several Letterboxd lists can append to the same
+    // existing list in one run without reusing sort orders or duplicating rows.
+    const targetSnapshots = new Map<
+      number,
+      { name: string; existingMediaIds: Set<number>; sortOrders: number[] }
+    >();
+    const ensureTargetSnapshot = async (targetId: number) => {
+      const cached = targetSnapshots.get(targetId);
+      if (cached) return cached;
+      const detail = await api.getCustomListDetail(targetId);
+      const snapshot = {
+        name: detail.list.name,
+        existingMediaIds: new Set(detail.items.map((i) => i.media_item_id)),
+        sortOrders: detail.items.map((i) => i.sort_order),
+      };
+      targetSnapshots.set(targetId, snapshot);
+      return snapshot;
     };
 
     try {
@@ -621,7 +932,9 @@ export function LetterboxdImportPlan({
       for (const index of selection.lists) {
         const list = archive.lists[index];
         if (!list) continue;
-        const rawDestination = listDestinations[index] ?? "import";
+        const rawDestination = targeted
+          ? "existing"
+          : listDestinations[index] ?? "import";
         const destination: ActiveListDestination =
           rawDestination === "skip" ? "import" : rawDestination;
         setProgress({
@@ -669,6 +982,44 @@ export function LetterboxdImportPlan({
               const inserted = await api.addItemsToList(created.id, items);
               listResult.itemsAdded = inserted;
               listResult.itemsSkipped = items.length - inserted;
+            }
+          } else if (destination === "existing") {
+            const targetId = targeted
+              ? targetList?.id ?? null
+              : existingTargets[index] ?? null;
+            if (targetId == null) {
+              throw new Error("Choose a list to add to.");
+            }
+            const snapshot = await ensureTargetSnapshot(targetId);
+            listResult.listId = targetId;
+            listResult.targetListName = snapshot.name;
+
+            const items: ListMediaInput[] = [];
+            for (const { item } of ordered) {
+              const info = filmResults.get(filmKey(item));
+              if (!info || info.mediaId === null) {
+                listResult.itemsFailed += 1;
+                continue;
+              }
+              if (snapshot.existingMediaIds.has(info.mediaId)) {
+                // Already in the target list: skip and leave that row untouched.
+                listResult.itemsSkipped += 1;
+                continue;
+              }
+              const sortOrder = nextSortOrder(snapshot.sortOrders);
+              snapshot.sortOrders.push(sortOrder);
+              snapshot.existingMediaIds.add(info.mediaId);
+              if (info.isLocal) listResult.localItems += 1;
+              items.push({
+                media_item_id: info.mediaId,
+                notes: item.notes ?? null,
+                sort_order: sortOrder,
+              });
+            }
+            if (items.length > 0) {
+              const inserted = await api.addItemsToList(targetId, items);
+              listResult.itemsAdded = inserted;
+              listResult.itemsSkipped += items.length - inserted;
             }
           } else {
             // Want to Watch / Completed destinations track each list film.
@@ -778,8 +1129,15 @@ export function LetterboxdImportPlan({
           parts.push(`${createdLists} list${createdLists === 1 ? "" : "s"} created`);
         }
         const listItems = listResults.reduce((sum, l) => sum + l.itemsAdded, 0);
+        const addedToExisting = listResults.some(
+          (l) => l.destination === "existing",
+        );
         if (listItems > 0) {
-          parts.push(`${listItems} list items imported`);
+          parts.push(
+            addedToExisting
+              ? `${listItems} list item${listItems === 1 ? "" : "s"} added to lists`
+              : `${listItems} list items imported`,
+          );
         }
       }
       const localSuffix =
@@ -800,36 +1158,38 @@ export function LetterboxdImportPlan({
   };
 
   const unmatchedPreview = result ? result.localTitles.slice(0, 12) : [];
+  const showSkipExisting =
+    !targeted &&
+    (!singleListCsv ||
+      singleListDestination === "want_to_watch" ||
+      singleListDestination === "completed");
+  const visibleWarnings =
+    plan && singleListCsv && !targeted
+      ? plan.warnings.filter((warning) => !warning.startsWith("Unrecognised CSV"))
+      : plan?.warnings ?? [];
 
   return (
     <div className="space-y-4">
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void handleChooseFile()}
-            disabled={importing || loading}
-            className="gap-2"
-          >
-            {loading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Upload className="h-3.5 w-3.5" />
-            )}
-            {sourceName ? "Change Export" : "Choose Letterboxd Export (.zip or .csv)"}
-          </Button>
-          {sourceName && (
-            <span className="text-xs text-[hsl(var(--foreground))] font-mono truncate max-w-xs">
-              {sourceName}
-            </span>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => void handleChooseFile()}
+          disabled={importing || loading}
+          className="gap-2"
+        >
+          {loading ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Upload className="h-3.5 w-3.5" />
           )}
-        </div>
-        <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-          Upload the Letterboxd export ZIP once — Watchflow reads watched, diary,
-          watchlist, ratings, reviews and lists from it. Imports write to the
-          active profile&apos;s library.
-        </p>
+          {sourceName ? "Change File" : "Choose Letterboxd File"}
+        </Button>
+        {sourceName && (
+          <span className="truncate font-mono text-xs text-[hsl(var(--muted-foreground))] max-w-xs">
+            {sourceName}
+          </span>
+        )}
       </div>
 
       {error && (
@@ -840,40 +1200,106 @@ export function LetterboxdImportPlan({
       )}
 
       {plan && archive && (
-        <div className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3 space-y-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div className="text-xs font-medium text-[hsl(var(--foreground))]">
-              Import plan — {sourceName}
+        <div className="space-y-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-4">
+          {!(singleListCsv && !targeted) && (
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <div className="text-sm font-medium text-[hsl(var(--foreground))]">
+                {targeted ? "Import Letterboxd list" : `Import plan — ${sourceName}`}
+              </div>
+              <div className="text-[11px] text-[hsl(var(--muted-foreground))] tabular-nums">
+                {plan.uniqueFilms} unique film
+                {plan.uniqueFilms === 1 ? "" : "s"} found{" · "}
+                {selectedFilms.length} in selected sections
+              </div>
             </div>
-            <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
-              {plan.uniqueFilms} unique film{plan.uniqueFilms === 1 ? "" : "s"} found
-              {" · "}
-              {selectedFilms.length} in selected sections
-            </div>
-          </div>
+          )}
 
-          {plan.warnings.length > 0 && (
+          {visibleWarnings.length > 0 && (
             <ul className="space-y-1 text-[11px] text-amber-300">
-              {plan.warnings.map((warning, idx) => (
+              {visibleWarnings.map((warning, idx) => (
                 <li key={idx}>{warning}</li>
               ))}
             </ul>
           )}
 
-          <div className="divide-y divide-[hsl(var(--border))]/60 rounded-md border border-[hsl(var(--border))]/70">
+          {targeted && targetList && (
+            <div className="rounded-md border border-emerald-500/25 bg-emerald-500/[0.07] px-3 py-2 text-[11px] text-[hsl(var(--muted-foreground))]">
+              Importing into{" "}
+              <span className="font-medium text-[hsl(var(--foreground))]">
+                {targetList.name}
+              </span>
+              . Only lists are imported.
+            </div>
+          )}
+
+          {singleListCsv && !targeted && singleListSource ? (
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                  {singleListSource.name}
+                </div>
+                <div className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                  {singleListCount} film{singleListCount === 1 ? "" : "s"}
+                </div>
+              </div>
+              <div className="flex w-full flex-col gap-2 sm:w-60">
+                <Select
+                  size="sm"
+                  className="w-full"
+                  menuClassName="w-full min-w-full"
+                  value={singleListDestination}
+                  onChange={(e) =>
+                    setListDestination(
+                      0,
+                      e.target.value as LetterboxdListDestination,
+                    )
+                  }
+                  disabled={importing || singleListCount === 0}
+                >
+                  {LETTERBOXD_SINGLE_LIST_DESTINATIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </Select>
+                {singleListDestination === "existing" && (
+                  <ExistingTargetControl
+                    sourceList={singleListSource}
+                    targetId={singleListTargetId}
+                    targetOptions={mediaListOptions}
+                    onTargetChange={(id) =>
+                      setExistingTargets((prev) => ({ ...prev, 0: id }))
+                    }
+                    importing={importing}
+                  />
+                )}
+              </div>
+            </div>
+          ) : (
+          <div className="divide-y divide-[hsl(var(--border))]/50">
             {plan.sections
-              .filter((section) => section.enabled || section.count > 0)
+              .filter((section) =>
+                targeted
+                  ? section.kind === "list"
+                  : section.kind !== "list"
+                    ? section.count > 0
+                    : section.enabled || section.count > 0,
+              )
               .map((section) => {
                 const isChecked = Boolean(checked[section.id]);
                 const listIndex = section.listIndex;
                 const destination =
                   section.kind === "list" && listIndex !== undefined
-                    ? listDestinations[listIndex] ?? "import"
+                    ? targeted
+                      ? "existing"
+                      : listDestinations[listIndex] ?? "import"
                     : null;
+                const sourceList =
+                  listIndex !== undefined ? archive.lists[listIndex] : undefined;
                 return (
                   <div
                     key={section.id}
-                    className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs ${
+                    className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5 text-xs first:pt-0 last:pb-0 ${
                       section.enabled
                         ? "text-[hsl(var(--foreground))]"
                         : "text-[hsl(var(--muted-foreground))]"
@@ -899,37 +1325,72 @@ export function LetterboxdImportPlan({
                       </span>
                     </label>
                     {section.kind === "list" && listIndex !== undefined ? (
-                      <Select
-                        size="sm"
-                        value={destination ?? "import"}
-                        onChange={(e) =>
-                          setListDestination(
-                            listIndex,
-                            e.target.value as LetterboxdListDestination,
-                          )
-                        }
-                        disabled={importing || section.count === 0}
-                        className="min-w-[176px]"
-                      >
-                        {LETTERBOXD_LIST_DESTINATIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.value === "import"
-                              ? section.ranked
-                                ? "Import as new ranked list"
-                                : "Import as new list"
-                              : option.label}
-                          </option>
-                        ))}
-                      </Select>
+                      targeted ? (
+                        <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                          Add to this list
+                        </span>
+                      ) : (
+                        <Select
+                          size="sm"
+                          value={destination ?? "import"}
+                          onChange={(e) =>
+                            setListDestination(
+                              listIndex,
+                              e.target.value as LetterboxdListDestination,
+                            )
+                          }
+                          disabled={importing || section.count === 0}
+                          className="w-full sm:w-60"
+                          menuClassName="w-full min-w-full"
+                        >
+                          {LETTERBOXD_LIST_DESTINATIONS.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.value === "import"
+                                ? "Import as new list"
+                                : option.label}
+                            </option>
+                          ))}
+                        </Select>
+                      )
                     ) : (
                       <span className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2 py-0.5 text-[11px] text-[hsl(var(--muted-foreground))]">
                         → {section.destination}
                       </span>
                     )}
+                    {section.kind === "list" &&
+                      listIndex !== undefined &&
+                      sourceList &&
+                      destination === "existing" && (
+                        <ExistingTargetControl
+                          sourceList={sourceList}
+                          targetId={
+                            targeted
+                              ? targetList?.id ?? null
+                              : existingTargets[listIndex] ?? null
+                          }
+                          targetName={targeted ? targetList?.name : undefined}
+                          targetOptions={mediaListOptions}
+                          onTargetChange={(id) =>
+                            setExistingTargets((prev) => ({
+                              ...prev,
+                              [listIndex]: id,
+                            }))
+                          }
+                          locked={targeted}
+                          importing={importing}
+                        />
+                      )}
                   </div>
                 );
               })}
           </div>
+          )}
+
+          {targeted && archive.lists.length === 0 && (
+            <p className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 px-3 py-2 text-xs text-[hsl(var(--muted-foreground))]">
+              This Letterboxd export has no lists to import.
+            </p>
+          )}
 
           {archive.ignored.length > 0 && (
             <details className="text-[11px] text-[hsl(var(--muted-foreground))]">
@@ -946,25 +1407,36 @@ export function LetterboxdImportPlan({
             </details>
           )}
 
-          <div className="space-y-2 pt-1">
-            <label className="flex items-center gap-2 text-xs text-[hsl(var(--foreground))] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={skipExisting}
-                onChange={(e) => setSkipExisting(e.target.checked)}
-                disabled={importing}
-                className="rounded border-[hsl(var(--border))] accent-[hsl(var(--primary))]"
-              />
-              Skip titles already in library (keeps your existing status and tier)
-            </label>
+          {(showSkipExisting || targeted || selection.diary || selection.reviews) && (
+            <div className="space-y-2.5">
+              {showSkipExisting && (
+                <label className="flex items-center gap-2 text-xs text-[hsl(var(--foreground))] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={skipExisting}
+                    onChange={(e) => setSkipExisting(e.target.checked)}
+                    disabled={importing}
+                    className="rounded border-[hsl(var(--border))] accent-[hsl(var(--primary))]"
+                  />
+                  Skip titles already in library
+                </label>
+              )}
 
-            {selection.diary && (
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
-                <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                  Diary duplicates (same title + same watched date):
-                </span>
-                <div className="w-full sm:w-56">
+              {targeted && (
+                <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                  Titles already in the list are skipped; existing items are never
+                  changed.
+                </p>
+              )}
+
+              {selection.diary && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                    Duplicate diary entries
+                  </span>
                   <Select
+                    size="sm"
+                    className="w-full sm:w-60"
                     value={diaryMode}
                     onChange={(e) =>
                       setDiaryMode(e.target.value as "skip" | "fill")
@@ -975,23 +1447,28 @@ export function LetterboxdImportPlan({
                     <option value="fill">Fill missing info only</option>
                   </Select>
                 </div>
-              </div>
-            )}
+              )}
 
-            {selection.reviews && (
-              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                Reviews merge into the matching diary entry (same film + watch
-                date) and only fill missing info.
-              </p>
-            )}
-          </div>
+              {selection.reviews && (
+                <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                  Reviews merge into the matching diary entry (same film + watch
+                  date) and only fill missing info.
+                </p>
+              )}
+            </div>
+          )}
 
-          <div className="pt-1 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="default"
               size="sm"
               onClick={() => void handleRunImport()}
-              disabled={importing || loading || selectedFilms.length === 0}
+              disabled={
+                importing ||
+                loading ||
+                selectedFilms.length === 0 ||
+                missingExistingTarget
+              }
               className="gap-2"
             >
               {importing ? (
@@ -999,9 +1476,22 @@ export function LetterboxdImportPlan({
               ) : (
                 <Download className="h-3.5 w-3.5" />
               )}
-              {importing ? "Importing..." : "Import selected"}
+              {importing
+                ? "Importing..."
+                : targeted
+                  ? "Add to this list"
+                  : singleListCsv
+                    ? "Import list"
+                    : "Import selected"}
             </Button>
-            {selectedFilms.length > 0 && (
+            {missingExistingTarget && (
+              <span className="text-[11px] text-amber-300">
+                {singleListCsv && !targeted
+                  ? "Pick an existing list first."
+                  : "Pick an existing list for each selected list first."}
+              </span>
+            )}
+            {selectedFilms.length > 0 && !(singleListCsv && !targeted) && (
               <span className="text-[11px] text-[hsl(var(--muted-foreground))]">
                 {selectedFilms.length} film{selectedFilms.length === 1 ? "" : "s"} selected
                 {selection.diary ? ` · ${archive.diary.length} diary rows` : ""}
@@ -1035,7 +1525,7 @@ export function LetterboxdImportPlan({
       )}
 
       {result && (
-        <div className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3 space-y-2 text-xs">
+        <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-4 space-y-2 text-xs">
           <div className="flex items-center gap-2 font-medium text-[hsl(var(--foreground))]">
             <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
             <span>
@@ -1105,7 +1595,9 @@ export function LetterboxdImportPlan({
                   ? `failed — ${list.error}`
                   : list.destination === "import"
                     ? `${list.listId !== null ? "new list created" : "list not created"} · ${list.itemsAdded} items added · ${list.itemsSkipped} skipped`
-                    : `${listDestinationLabel(list.destination)} · ${list.itemsAdded} imported · ${list.itemsSkipped} skipped`}
+                    : list.destination === "existing"
+                      ? `added to "${list.targetListName ?? "existing list"}" · ${list.itemsAdded} added · ${list.itemsSkipped} skipped`
+                      : `${listDestinationLabel(list.destination)} · ${list.itemsAdded} imported · ${list.itemsSkipped} skipped`}
                 {list.localItems > 0 ? ` · ${list.localItems} local` : ""}
                 {list.itemsFailed > 0 ? ` · ${list.itemsFailed} failed` : ""}
               </div>

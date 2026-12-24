@@ -15,12 +15,19 @@ import {
 import { api, localImageUrl } from "@/lib/api";
 import { rankByQuery } from "@/lib/fuzzy";
 import { entryFuzzyFields } from "@/lib/search";
+import {
+  collectTagOptions,
+  matchesTagFilter,
+  toggleTagFilter,
+} from "@/lib/tags";
+import { cn } from "@/lib/utils";
 import type { DiaryEntryItem, Entry, Tier } from "@/types";
 import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { Select } from "@/components/ui/select";
+import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { EntryTypeFilterSelect } from "@/components/ui/entry-filter-selects";
 import { TierBadge, TierFilterSelect } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -89,6 +96,7 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
   const [tierFilter, setTierFilter] = useState<"all" | Tier | "unrated">("all");
   const [selectedMonth, setSelectedMonth] = useState<string>("all");
   const [rewatchesOnly, setRewatchesOnly] = useState(false);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<DiaryEntryItem | null>(null);
@@ -110,8 +118,20 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
   });
 
   const searchActive = search.trim().length > 0;
+  const tagsActive = selectedTags.length > 0;
+  const tagOptions = useMemo(
+    () => collectTagOptions((diary?.items ?? []).map((item) => item.tags)),
+    [diary],
+  );
+  const tagFilteredItems = useMemo(
+    () =>
+      (diary?.items ?? []).filter((item) =>
+        matchesTagFilter(item.tags, selectedTags),
+      ),
+    [diary, selectedTags],
+  );
   const grouped = useMemo(() => {
-    const items = diary?.items ?? [];
+    const items = tagFilteredItems;
     if (searchActive) {
       // Relevance first, shown as one flat "Search results" group.
       const ranked = rankByQuery(items, search, entryFuzzyFields).map((r) => r.item);
@@ -130,7 +150,7 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
       map.get(ym)!.push(item);
     }
     return groups;
-  }, [diary, search, searchActive]);
+  }, [tagFilteredItems, search, searchActive]);
 
   async function confirmDelete() {
     if (!deleteTarget) return;
@@ -191,6 +211,16 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
 
           <TierFilterSelect value={tierFilter} onChange={setTierFilter} />
 
+          <GenreMultiSelect
+            selected={selectedTags}
+            onChange={setSelectedTags}
+            options={tagOptions}
+            title="Tags"
+            allLabel="All Tags"
+            emptyLabel="No tags yet"
+            align="left"
+          />
+
           <Select
             size="sm"
             value={selectedMonth}
@@ -248,11 +278,15 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
             <p className="text-sm font-medium text-[hsl(var(--foreground))]">
               {searchActive
                 ? `No diary entries match “${search.trim()}”`
-                : "No diary entries yet"}
+                : tagsActive
+                  ? "No diary entries for these tags"
+                  : "No diary entries yet"}
             </p>
             <p className="max-w-sm text-xs text-[hsl(var(--muted-foreground))]">
               {searchActive ? (
                 "Try a different spelling or clear the search."
+              ) : tagsActive ? (
+                "Try clearing the tag filter to see more entries."
               ) : (
                 <>
                   Click <span className="text-[hsl(var(--primary))]">New Entry</span> or right-click any movie or show to log it.
@@ -420,14 +454,37 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                                   )}
                                   {item.tags && item.tags.length > 0 && (
                                     <div className="flex flex-wrap gap-1">
-                                      {item.tags.map((tag) => (
-                                        <span
-                                          key={tag}
-                                          className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
-                                        >
-                                          {tag}
-                                        </span>
-                                      ))}
+                                      {item.tags.map((tag) => {
+                                        const active = selectedTags.some(
+                                          (t) =>
+                                            t.toLowerCase() === tag.toLowerCase(),
+                                        );
+                                        return (
+                                          <button
+                                            key={tag}
+                                            type="button"
+                                            title={
+                                              active
+                                                ? `Remove tag filter "${tag}"`
+                                                : `Filter diary by "${tag}"`
+                                            }
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setSelectedTags((prev) =>
+                                                toggleTagFilter(prev, tag),
+                                              );
+                                            }}
+                                            className={cn(
+                                              "inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer",
+                                              active
+                                                ? "border-[hsl(var(--primary))]/60 bg-[hsl(var(--primary))]/15 text-[hsl(var(--foreground))]"
+                                                : "border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:border-[hsl(var(--primary))]/50 hover:text-[hsl(var(--foreground))]",
+                                            )}
+                                          >
+                                            {tag}
+                                          </button>
+                                        );
+                                      })}
                                     </div>
                                   )}
                                 </div>
