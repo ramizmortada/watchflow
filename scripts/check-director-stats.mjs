@@ -2,6 +2,7 @@
 // Usage: npm run check:director-stats
 import {
   buildDirectorSummaries,
+  isDirectorTitle,
   isFeatureFilm,
   isWatchedTitle,
 } from "../src/lib/directorStats.ts";
@@ -47,6 +48,16 @@ eq(
   false,
   "TV series is not a feature film",
 );
+eq(
+  isDirectorTitle(item({ media_type: "tv", runtime: 60 })),
+  true,
+  "TV series is included in director titles",
+);
+eq(
+  isDirectorTitle(item({ runtime: 25 })),
+  false,
+  "short film is excluded from director titles",
+);
 eq(isWatchedTitle(item({ track_status: "completed" })), true, "completed is watched");
 eq(isWatchedTitle(item({ watch_status: "watched" })), true, "legacy watched is watched");
 eq(isWatchedTitle(item({ track_status: "planned" })), false, "planned is not watched");
@@ -62,16 +73,25 @@ const summaries = buildDirectorSummaries(items);
 eq(
   summaries.map((s) => ({
     name: s.name,
-    films: s.items.length,
+    titles: s.items.length,
     watched: s.watchedCount,
     pct: s.watchedPct,
   })),
   [
-    { name: "Jane Doe", films: 3, watched: 1, pct: 33 },
-    { name: "John Roe", films: 1, watched: 0, pct: 0 },
+    { name: "Jane Doe", titles: 4, watched: 2, pct: 50 },
+    { name: "John Roe", titles: 1, watched: 0, pct: 0 },
   ],
-  "summaries count only feature films and dedupe shared credits",
+  "summaries count feature films and TV, exclude shorts, dedupe shared credits",
 );
-eq(buildDirectorSummaries(items, "tv").length, 0, "tv media filter yields no film directors");
+eq(
+  buildDirectorSummaries(items, "tv").map((s) => ({
+    name: s.name,
+    titles: s.items.length,
+    watched: s.watchedCount,
+    pct: s.watchedPct,
+  })),
+  [{ name: "Jane Doe", titles: 1, watched: 1, pct: 100 }],
+  "tv media filter yields TV directors",
+);
 
 console.log(`OK: ${passed} director stats checks passed`);

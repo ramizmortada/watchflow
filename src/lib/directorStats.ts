@@ -5,22 +5,29 @@ export const FEATURE_FILM_MIN_RUNTIME = 40;
 
 export interface DirectorSummary {
   name: string;
-  /** Feature films in the library directed by this person. */
+  /** Feature films and TV shows in the library directed/created by this person. */
   items: MediaItem[];
-  /** Feature films marked completed/watched. */
+  /** Titles marked completed/watched. */
   watchedCount: number;
   /** Watched percentage, rounded to the nearest whole number (0–100). */
   watchedPct: number;
 }
 
 /**
- * Feature film = a movie in the library. TV entries store creators/directors in
- * the same `director` field, and shorts (< 40 min) are not feature films; the
- * runtime check is skipped when TMDB did not provide a runtime.
+ * Feature film = a movie in the library. Shorts (< 40 min) are not feature
+ * films; the runtime check is skipped when TMDB did not provide a runtime.
  */
 export function isFeatureFilm(item: MediaItem): boolean {
   if (item.media_type !== "movie") return false;
   return item.runtime == null || item.runtime >= FEATURE_FILM_MIN_RUNTIME;
+}
+
+/**
+ * Titles counted for the Directors directory: feature films plus TV shows
+ * (TV entries store creators/directors in the same `director` field).
+ */
+export function isDirectorTitle(item: MediaItem): boolean {
+  return item.media_type === "tv" || isFeatureFilm(item);
 }
 
 export function isWatchedTitle(item: MediaItem): boolean {
@@ -28,19 +35,17 @@ export function isWatchedTitle(item: MediaItem): boolean {
 }
 
 /**
- * Build the Directors directory from library feature films only. A director
- * appears if they have at least one feature film in the library.
+ * Build the Directors directory from library feature films and TV shows. A
+ * director appears if they have at least one counted title in the library.
  */
 export function buildDirectorSummaries(
   items: MediaItem[],
   mediaType: "all" | "movie" | "tv" = "all",
 ): DirectorSummary[] {
-  if (mediaType === "tv") return [];
-
   const map = new Map<string, MediaItem[]>();
   for (const item of items) {
     if (mediaType !== "all" && item.media_type !== mediaType) continue;
-    if (!isFeatureFilm(item)) continue;
+    if (!isDirectorTitle(item)) continue;
     if (!item.director) continue;
     const names = item.director
       .split(",")

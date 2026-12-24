@@ -212,7 +212,7 @@ export function DirectorsView({
               name_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
             }}
           >
-            <option value="count_desc">Sort: Most Films</option>
+            <option value="count_desc">Sort: Most Titles</option>
             <option value="watched_desc">Sort: Most Watched</option>
             <option value="pct_desc">Sort: Highest Completion</option>
             <option value="name_asc">Sort: Name (A–Z)</option>
@@ -272,7 +272,7 @@ export function DirectorsView({
                     </div>
                   </Tooltip>
                   <div className="text-xs leading-snug text-[hsl(var(--muted-foreground))] tabular-nums">
-                    {dir.items.length} {dir.items.length === 1 ? "film" : "films"} ·{" "}
+                    {dir.items.length} {dir.items.length === 1 ? "title" : "titles"} ·{" "}
                     {dir.watchedCount} watched · {dir.watchedPct}%
                   </div>
                   <div
