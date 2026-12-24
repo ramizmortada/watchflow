@@ -669,6 +669,120 @@ fn entry_and_list_tags_round_trip() {
 }
 
 #[test]
+fn tag_management_lists_renames_and_deletes() {
+    let (db, path) = test_movie_db("tag_management");
+
+    // Entry whose only content is tags (no body, tier, or status).
+    let mut only_tags = entry_input(None, None, None);
+    only_tags.tags = Some(vec!["Sci-Fi".to_string(), "Rewatch".to_string()]);
+    let saved = db.save_entry(&only_tags, &[]).unwrap();
+    let entry_id = saved.entry_id;
+
+    // Diary entry carrying both casings plus the future merged name.
+    let mut second = diary_input("2025-02-02", Some("liked"), Some("Body"));
+    second.tags = Some(vec![
+        "sci-fi".to_string(),
+        "Science Fiction".to_string(),
+    ]);
+    db.import_diary_entries(&[second], "skip").unwrap();
+
+    let list = db
+        .create_custom_list(
+            "Tagged",
+            None,
+            Some(&["sci-fi".to_string(), "Favorites".to_string()]),
+            "standard",
+            "media",
+        )
+        .unwrap();
+
+    let tag_pairs = |db: &Database| -> Vec<(String, i64)> {
+        db.list_all_tags()
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.name, t.count))
+            .collect()
+    };
+    assert_eq!(
+        tag_pairs(&db),
+        vec![
+            ("Sci-Fi".to_string(), 3),
+            ("Favorites".to_string(), 1),
+            ("Rewatch".to_string(), 1),
+            ("Science Fiction".to_string(), 1),
+        ]
+    );
+
+    // Rename merges case-insensitively and dedupes on items that had both names.
+    db.rename_tag("sci-fi", "Science Fiction").unwrap();
+    assert_eq!(
+        tag_pairs(&db),
+        vec![
+            ("Science Fiction".to_string(), 3),
+            ("Favorites".to_string(), 1),
+            ("Rewatch".to_string(), 1),
+        ]
+    );
+    let entry = db.list_entries_for_media(1).unwrap().into_iter().next().unwrap();
+    assert_eq!(entry.id, entry_id);
+    assert_eq!(
+        entry.tags,
+        vec!["Science Fiction".to_string(), "Rewatch".to_string()]
+    );
+    assert!(entry.body.is_none());
+    assert!(entry.tier.is_none());
+    let lists = db.list_custom_lists().unwrap();
+    let list_tags = &lists.iter().find(|l| l.id == list.id).unwrap().tags;
+    assert_eq!(
+        list_tags,
+        &vec!["Science Fiction".to_string(), "Favorites".to_string()]
+    );
+
+    // The merge keeps a single copy even on the diary entry that had both tags.
+    let diary_entry = db
+        .list_entries_for_media(1)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.id != entry_id)
+        .unwrap();
+    assert_eq!(diary_entry.tags, vec!["Science Fiction".to_string()]);
+
+    // Case-only rename updates the stored casing.
+    db.rename_tag("rewatch", "ReWatch").unwrap();
+    assert!(tag_pairs(&db).iter().any(|(name, count)| name == "ReWatch" && *count == 1));
+    assert!(!tag_pairs(&db).iter().any(|(name, _)| name == "Rewatch"));
+
+    // Unknown / empty tags are rejected.
+    assert!(db.rename_tag("", "x").is_err());
+    assert!(db.rename_tag("rewatch", "  ").is_err());
+    assert!(db.rename_tag("missing", "x").is_err());
+    assert!(db.delete_tag("missing").is_err());
+
+    // Deleting a tag strips it from entries and lists, leaving the rest intact.
+    db.delete_tag("science fiction").unwrap();
+    assert_eq!(
+        tag_pairs(&db),
+        vec![
+            ("Favorites".to_string(), 1),
+            ("ReWatch".to_string(), 1),
+        ]
+    );
+    db.delete_tag("ReWatch").unwrap();
+    let entry = db.list_entries_for_media(1).unwrap().into_iter().next().unwrap();
+    // A tag-only entry still exists, just without tags.
+    assert_eq!(entry.id, entry_id);
+    assert!(entry.tags.is_empty());
+    assert!(entry.body.is_none());
+    assert_eq!(
+        tag_pairs(&db),
+        vec![("Favorites".to_string(), 1)]
+    );
+
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
 fn imported_rating_and_ranked_list_items_apply() {
     let (db, path) = test_movie_db("rating_ranked_list");
 

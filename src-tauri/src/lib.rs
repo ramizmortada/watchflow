@@ -576,6 +576,9 @@ pub fn run() {
             commands::lists::reorder_list_people,
             commands::lists::bulk_set_list_person_tier,
             commands::lists::get_library_stats,
+            commands::tags::list_all_tags,
+            commands::tags::rename_tag,
+            commands::tags::delete_tag,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

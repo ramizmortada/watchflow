@@ -8,7 +8,8 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatTagInput, parseTagInput } from "@/lib/tags";
+import { TagInput } from "@/components/ui/tag-input";
+import { useTagOptions } from "@/lib/useTagOptions";
 import type { ListMode, ListType } from "@/types";
 import { cn } from "@/lib/utils";
 
@@ -48,15 +49,16 @@ export function CreateListDialog({
   const effectiveType: ListType = initialValues?.listType ?? listType;
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [tagsInput, setTagsInput] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const [isRanked, setIsRanked] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const tagSuggestions = useTagOptions(open);
 
   useEffect(() => {
     if (open) {
       setName(initialValues?.name ?? "");
       setDescription(initialValues?.description ?? "");
-      setTagsInput(formatTagInput(initialValues?.tags));
+      setTags(initialValues?.tags ?? []);
       setIsRanked(initialValues?.listMode === "ranked");
       setError(null);
     }
@@ -74,7 +76,7 @@ export function CreateListDialog({
       await onSubmit({
         name: clean,
         description: description.trim(),
-        tags: parseTagInput(tagsInput),
+        tags,
         listMode: isRanked ? "ranked" : "standard",
         listType: effectiveType,
       });
@@ -129,10 +131,11 @@ export function CreateListDialog({
             <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
               Tags (Optional)
             </label>
-            <Input
-              value={tagsInput}
-              onChange={(e) => setTagsInput(e.target.value)}
-              placeholder="Comma-separated, e.g. favorites, sci-fi"
+            <TagInput
+              value={tags}
+              onChange={setTags}
+              suggestions={tagSuggestions}
+              placeholder="e.g. favorites, sci-fi"
             />
           </div>
 

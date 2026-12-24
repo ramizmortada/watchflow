@@ -18,8 +18,9 @@ import {
 import { api, localImageUrl } from "@/lib/api";
 import { rankByQuery } from "@/lib/fuzzy";
 import { getMediaTypeLabel, getStatusLabel } from "@/lib/mediaStatus";
-import { formatTagInput, parseTagInput } from "@/lib/tags";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
+import { useTagOptions } from "@/lib/useTagOptions";
+import { TagInput } from "@/components/ui/tag-input";
 import type {
   DatePrecision,
   Entry,
@@ -80,9 +81,10 @@ export function EntryComposerDialog({
   const [suggestedWatchNum, setSuggestedWatchNum] = useState<number | null>(null);
   const [tier, setTier] = useState<Tier | null>(null);
   const [body, setBody] = useState("");
-  const [tagInput, setTagInput] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const tagSuggestions = useTagOptions(open);
 
   const activeTarget = target ?? pickedTarget;
 
@@ -129,7 +131,7 @@ export function EntryComposerDialog({
       setSuggestedWatchNum(null);
       setTier(initialEntry.tier ?? null);
       setBody(initialEntry.body ?? "");
-      setTagInput(formatTagInput(initialEntry.tags));
+      setTags(initialEntry.tags ?? []);
       return;
     }
 
@@ -146,7 +148,7 @@ export function EntryComposerDialog({
     );
     setTier(target?.currentTier ?? null);
     setBody("");
-    setTagInput("");
+    setTags([]);
     setIsRewatch(false);
     setSuggestedWatchNum(null);
   }, [open, target, initialEntry]);
@@ -193,7 +195,7 @@ export function EntryComposerDialog({
         body: mode === "log" ? null : body.trim() ? body : null,
         is_review: mode === "review" && body.trim().length > 0,
         has_spoilers: false,
-        tags: parseTagInput(tagInput),
+        tags,
       });
       const invalidate = () =>
         Promise.all([
@@ -608,24 +610,12 @@ export function EntryComposerDialog({
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
                     Tags
                   </span>
-                  <Input
-                    value={tagInput}
-                    onChange={(e) => setTagInput(e.target.value)}
-                    placeholder="Comma-separated, e.g. sci-fi, rewatch, 2024"
-                    className="h-9 text-xs"
+                  <TagInput
+                    value={tags}
+                    onChange={setTags}
+                    suggestions={tagSuggestions}
+                    placeholder="e.g. sci-fi, rewatch, 2024"
                   />
-                  {parseTagInput(tagInput).length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {parseTagInput(tagInput).map((tag) => (
-                        <span
-                          key={tag}
-                          className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
               </>
             )}

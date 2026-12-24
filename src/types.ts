@@ -234,6 +234,11 @@ export type ListType = "media" | "person";
 export type ListViewMode = "minimal" | "detailed" | "mini" | "notes";
 export type ListGroupBy = "none" | "curator_tier" | "status" | "media_type" | "decade" | "department";
 
+export interface TagSummary {
+  name: string;
+  count: number;
+}
+
 export interface CustomList {
   id: number;
   name: string;

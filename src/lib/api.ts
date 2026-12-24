@@ -40,6 +40,7 @@ import type {
   StreamBufferStatus,
   StreamSession,
   SubtitleOption,
+  TagSummary,
   TmdbPeopleResponse,
   TmdbPersonProfile,
   TmdbPosterOption,
@@ -869,6 +870,10 @@ export const api = {
   deleteProfile: (id: string) =>
     invoke<import("@/types").ProfilesManifest>("delete_profile", { id }),
   listCustomLists: () => invoke<CustomListSummary[]>("list_custom_lists"),
+  listAllTags: () => invoke<TagSummary[]>("list_all_tags"),
+  renameTag: (oldTag: string, newTag: string) =>
+    invoke<void>("rename_tag", { oldTag, newTag }),
+  deleteTag: (tag: string) => invoke<void>("delete_tag", { tag }),
   getCustomListDetail: (listId: number) =>
     invoke<CustomListDetail>("get_custom_list_detail", { listId }),
   createCustomList: (params: {

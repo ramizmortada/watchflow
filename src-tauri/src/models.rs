@@ -1279,6 +1279,12 @@ pub struct TmdbTitleDetail {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TagSummary {
+    pub name: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomListSummary {
     pub id: i64,
     pub name: String,

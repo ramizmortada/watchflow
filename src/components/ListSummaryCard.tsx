@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
 import { Copy, Film, ListOrdered, Trash2, Users } from "lucide-react";
 import { Tooltip } from "@/components/ui/tooltip";
+import { TagList } from "@/components/ui/tag-chip";
 import { localImageUrl } from "@/lib/api";
 import type { CustomListSummary } from "@/types";
 
@@ -18,6 +19,8 @@ export interface ListSummaryCardProps {
   onDelete?: (e: MouseEvent, list: CustomListSummary) => void;
   /** When provided, list tags become buttons that filter by that tag. */
   onTagClick?: (tag: string) => void;
+  /** Active tag filter for highlighting matching chips. */
+  selectedTags?: string[];
 }
 
 /**
@@ -29,6 +32,7 @@ export function ListSummaryCard({
   onDuplicate,
   onDelete,
   onTagClick,
+  selectedTags,
 }: ListSummaryCardProps) {
   const isPerson = list.list_type === "person";
   const hasActions = Boolean(onDuplicate || onDelete);
@@ -103,34 +107,19 @@ export function ListSummaryCard({
               {list.description}
             </p>
           )}
-          {list.tags && list.tags.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1">
-              {list.tags.map((tag) =>
-                onTagClick ? (
-                  <button
-                    key={tag}
-                    type="button"
-                    title={`Filter lists tagged "${tag}"`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onTagClick(tag);
-                    }}
-                    onKeyDown={(e) => e.stopPropagation()}
-                    className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:border-[hsl(var(--primary))]/50 hover:text-[hsl(var(--foreground))] cursor-pointer"
-                  >
-                    {tag}
-                  </button>
-                ) : (
-                  <span
-                    key={tag}
-                    className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
-                  >
-                    {tag}
-                  </span>
-                ),
-              )}
-            </div>
-          )}
+          <TagList
+            tags={list.tags}
+            onTagClick={onTagClick}
+            selected={selectedTags}
+            stopPropagation
+            onTagKeyDown={(e) => e.stopPropagation()}
+            titleFor={(tag, active) =>
+              active
+                ? `Remove tag filter "${tag}"`
+                : `Filter lists tagged "${tag}"`
+            }
+            className="mt-2"
+          />
         </div>
 
         <div className="flex items-center justify-between pt-1 text-[11px] text-[hsl(var(--muted-foreground))]">

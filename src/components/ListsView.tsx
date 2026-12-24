@@ -14,12 +14,15 @@ import { Input } from "@/components/ui/input";
 import { CreateListDialog } from "@/components/CreateListDialog";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { ListSummaryCard } from "@/components/ListSummaryCard";
-import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
+import { ManageTagsDialog } from "@/components/ManageTagsDialog";
+import { TagFilter } from "@/components/ui/tag-filter";
 import { api } from "@/lib/api";
 import { rankByQuery } from "@/lib/fuzzy";
 import {
   collectTagOptions,
   matchesTagFilter,
+  removeTag,
+  renameTagInList,
   toggleTagFilter,
 } from "@/lib/tags";
 import type { CustomListSummary, ListMode, ListType } from "@/types";
@@ -53,6 +56,7 @@ export function ListsView({
   const [creating, setCreating] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<CustomListSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [manageTagsOpen, setManageTagsOpen] = useState(false);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -169,14 +173,12 @@ export function ListsView({
           ))}
         </div>
 
-        <GenreMultiSelect
+        <TagFilter
           selected={selectedTags}
           onChange={onSelectedTagsChange}
           options={tagOptions}
-          title="Tags"
-          allLabel="All Tags"
-          emptyLabel="No tags yet"
           align="left"
+          onManage={() => setManageTagsOpen(true)}
         />
 
         <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
@@ -296,6 +298,7 @@ export function ListsView({
               onOpen={onOpenList}
               onDuplicate={handleDuplicate}
               onDelete={(_e, target) => setDeleteTarget(target)}
+              selectedTags={selectedTags}
               onTagClick={(tag) =>
                 onSelectedTagsChange(toggleTagFilter(selectedTags, tag))
               }
@@ -310,6 +313,17 @@ export function ListsView({
         listType={createType}
         onSubmit={handleCreate}
         isSubmitting={creating}
+      />
+
+      <ManageTagsDialog
+        open={manageTagsOpen}
+        onOpenChange={setManageTagsOpen}
+        onRenamed={(oldTag, newTag) =>
+          onSelectedTagsChange(renameTagInList(selectedTags, oldTag, newTag))
+        }
+        onDeleted={(tag) =>
+          onSelectedTagsChange(removeTag(selectedTags, tag))
+        }
       />
 
       <DeleteConfirmDialog

@@ -16,14 +16,17 @@ import { entryFuzzyFields } from "@/lib/search";
 import {
   collectTagOptions,
   matchesTagFilter,
+  removeTag,
+  renameTagInList,
   toggleTagFilter,
 } from "@/lib/tags";
 import type { DiaryEntryItem, Entry, Tier } from "@/types";
 import { EntryCard } from "@/components/EntryCard";
 import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
+import { ManageTagsDialog } from "@/components/ManageTagsDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
+import { TagFilter } from "@/components/ui/tag-filter";
 import {
   EntrySortSelect,
   EntryTypeFilterSelect,
@@ -73,6 +76,7 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
   const [deleteTarget, setDeleteTarget] = useState<DiaryEntryItem | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [shareTarget, setShareTarget] = useState<DiaryEntryItem | null>(null);
+  const [manageTagsOpen, setManageTagsOpen] = useState(false);
 
   const shareCard = useMemo(
     () => (shareTarget ? shareCardFromDiaryEntry(shareTarget) : null),
@@ -178,14 +182,12 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
 
           <TierFilterSelect value={tierFilter} onChange={setTierFilter} />
 
-          <GenreMultiSelect
+          <TagFilter
             selected={selectedTags}
             onChange={setSelectedTags}
             options={tagOptions}
-            title="Tags"
-            allLabel="All Tags"
-            emptyLabel="No tags yet"
             align="left"
+            onManage={() => setManageTagsOpen(true)}
           />
 
           <EntrySortSelect
@@ -244,6 +246,7 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
                 key={item.id}
                 item={item}
                 onOpen={onOpenDetail}
+                selectedTags={selectedTags}
                 onTagClick={(tag) =>
                   setSelectedTags((prev) => toggleTagFilter(prev, tag))
                 }
@@ -307,6 +310,17 @@ export function EntriesView({ mediaType, onOpenDetail }: EntriesViewProps) {
           if (!o) setShareTarget(null);
         }}
         card={shareCard}
+      />
+
+      <ManageTagsDialog
+        open={manageTagsOpen}
+        onOpenChange={setManageTagsOpen}
+        onRenamed={(oldTag, newTag) =>
+          setSelectedTags((prev) => renameTagInList(prev, oldTag, newTag))
+        }
+        onDeleted={(tag) =>
+          setSelectedTags((prev) => removeTag(prev, tag))
+        }
       />
 
       <EntryComposerDialog

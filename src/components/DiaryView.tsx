@@ -18,16 +18,19 @@ import { entryFuzzyFields } from "@/lib/search";
 import {
   collectTagOptions,
   matchesTagFilter,
+  removeTag,
+  renameTagInList,
   toggleTagFilter,
 } from "@/lib/tags";
-import { cn } from "@/lib/utils";
 import type { DiaryEntryItem, Entry, Tier } from "@/types";
 import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
+import { ManageTagsDialog } from "@/components/ManageTagsDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { Select } from "@/components/ui/select";
-import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
+import { TagFilter } from "@/components/ui/tag-filter";
+import { TagList } from "@/components/ui/tag-chip";
 import { EntryTypeFilterSelect } from "@/components/ui/entry-filter-selects";
 import { TierBadge, TierFilterSelect } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -102,6 +105,7 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
   const [editingItem, setEditingItem] = useState<DiaryEntryItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DiaryEntryItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [manageTagsOpen, setManageTagsOpen] = useState(false);
 
   // Search runs client-side over the fetched diary (title + body, fuzzy), so
   // typing never re-queries the backend.
@@ -211,14 +215,12 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
 
           <TierFilterSelect value={tierFilter} onChange={setTierFilter} />
 
-          <GenreMultiSelect
+          <TagFilter
             selected={selectedTags}
             onChange={setSelectedTags}
             options={tagOptions}
-            title="Tags"
-            allLabel="All Tags"
-            emptyLabel="No tags yet"
             align="left"
+            onManage={() => setManageTagsOpen(true)}
           />
 
           <Select
@@ -452,41 +454,21 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                                       </p>
                                     </Tooltip>
                                   )}
-                                  {item.tags && item.tags.length > 0 && (
-                                    <div className="flex flex-wrap gap-1">
-                                      {item.tags.map((tag) => {
-                                        const active = selectedTags.some(
-                                          (t) =>
-                                            t.toLowerCase() === tag.toLowerCase(),
-                                        );
-                                        return (
-                                          <button
-                                            key={tag}
-                                            type="button"
-                                            title={
-                                              active
-                                                ? `Remove tag filter "${tag}"`
-                                                : `Filter diary by "${tag}"`
-                                            }
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              setSelectedTags((prev) =>
-                                                toggleTagFilter(prev, tag),
-                                              );
-                                            }}
-                                            className={cn(
-                                              "inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer",
-                                              active
-                                                ? "border-[hsl(var(--primary))]/60 bg-[hsl(var(--primary))]/15 text-[hsl(var(--foreground))]"
-                                                : "border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:border-[hsl(var(--primary))]/50 hover:text-[hsl(var(--foreground))]",
-                                            )}
-                                          >
-                                            {tag}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
+                                  <TagList
+                                    tags={item.tags}
+                                    selected={selectedTags}
+                                    stopPropagation
+                                    titleFor={(tag, active) =>
+                                      active
+                                        ? `Remove tag filter "${tag}"`
+                                        : `Filter diary by "${tag}"`
+                                    }
+                                    onTagClick={(tag) =>
+                                      setSelectedTags((prev) =>
+                                        toggleTagFilter(prev, tag),
+                                      )
+                                    }
+                                  />
                                 </div>
                               ) : (
                                 <span className="block text-center text-xs text-[hsl(var(--muted-foreground))]/60">
@@ -545,6 +527,17 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
         }}
         target={editTarget}
         initialEntry={editingItem ? toEditableEntry(editingItem) : null}
+      />
+
+      <ManageTagsDialog
+        open={manageTagsOpen}
+        onOpenChange={setManageTagsOpen}
+        onRenamed={(oldTag, newTag) =>
+          setSelectedTags((prev) => renameTagInList(prev, oldTag, newTag))
+        }
+        onDeleted={(tag) =>
+          setSelectedTags((prev) => removeTag(prev, tag))
+        }
       />
 
       <DeleteConfirmDialog

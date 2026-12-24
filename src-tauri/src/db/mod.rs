@@ -11,6 +11,7 @@ mod playback;
 mod settings;
 mod stats;
 mod status;
+mod tags;
 mod torrents;
 mod tracking;
 mod wishlist;

@@ -12,6 +12,7 @@ import { localImageUrl } from "@/lib/api";
 import { getStatusLabel } from "@/lib/mediaStatus";
 import type { DiaryEntryItem, TrackStatus } from "@/types";
 import { TierBadge } from "@/components/ui/tier-badge";
+import { TagList } from "@/components/ui/tag-chip";
 import { cn } from "@/lib/utils";
 
 function StatusChip({ status, mediaType }: { status: TrackStatus; mediaType: "movie" | "tv" }) {
@@ -50,6 +51,8 @@ export interface EntryCardProps {
   actions?: ReactNode;
   /** When provided, tags become buttons that toggle the tag filter. */
   onTagClick?: (tag: string) => void;
+  /** Active tag filter for highlighting matching chips. */
+  selectedTags?: string[];
   /** Clamp long review bodies on compact surfaces like Home. */
   clampBody?: boolean;
 }
@@ -62,6 +65,7 @@ export function EntryCard({
   onOpen,
   actions,
   onTagClick,
+  selectedTags,
   clampBody = false,
 }: EntryCardProps) {
   const posterUrl = localImageUrl(item.poster_local_path);
@@ -163,33 +167,17 @@ export function EntryCard({
           </p>
         )}
 
-        {item.tags && item.tags.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {item.tags.map((tag) =>
-              onTagClick ? (
-                <button
-                  key={tag}
-                  type="button"
-                  title={`Filter entries by "${tag}"`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onTagClick(tag);
-                  }}
-                  className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:border-[hsl(var(--primary))]/50 hover:text-[hsl(var(--foreground))] cursor-pointer"
-                >
-                  {tag}
-                </button>
-              ) : (
-                <span
-                  key={tag}
-                  className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
-                >
-                  {tag}
-                </span>
-              ),
-            )}
-          </div>
-        )}
+        <TagList
+          tags={item.tags}
+          onTagClick={onTagClick}
+          selected={selectedTags}
+          stopPropagation
+          titleFor={(tag, active) =>
+            active
+              ? `Remove tag filter "${tag}"`
+              : `Filter entries by "${tag}"`
+          }
+        />
       </div>
     </article>
   );

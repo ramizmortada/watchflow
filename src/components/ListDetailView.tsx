@@ -56,6 +56,7 @@ import {
 } from "@/components/ui/dialog";
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
+import { TagList } from "@/components/ui/tag-chip";
 import { Tooltip } from "@/components/ui/tooltip";
 import { TierIcon } from "@/components/ui/tier-badge";
 import { MediaCard, mediaFromLibraryItem } from "@/components/MediaCard";
@@ -1136,30 +1137,11 @@ export function ListDetailView({
                 {list.description}
               </p>
             )}
-            {list.tags && list.tags.length > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {list.tags.map((tag) =>
-                  onOpenTag ? (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => onOpenTag(tag)}
-                      title={`Show lists tagged "${tag}"`}
-                      className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:border-[hsl(var(--primary))]/50 hover:text-[hsl(var(--foreground))] cursor-pointer"
-                    >
-                      {tag}
-                    </button>
-                  ) : (
-                    <span
-                      key={tag}
-                      className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))]"
-                    >
-                      {tag}
-                    </span>
-                  ),
-                )}
-              </div>
-            )}
+            <TagList
+              tags={list.tags}
+              onTagClick={onOpenTag}
+              titleFor={(tag) => `Show lists tagged "${tag}"`}
+            />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

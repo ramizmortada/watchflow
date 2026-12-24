@@ -18,8 +18,13 @@ export function formatTagInput(tags?: string[] | null): string {
   return (tags ?? []).join(", ");
 }
 
-function normalizeTagKey(tag: string): string {
+export function normalizeTagKey(tag: string): string {
   return tag.trim().replace(/^#+/, "").trim().toLowerCase();
+}
+
+/** Clean a single tag the same way the backends do, keeping its casing. */
+export function cleanTag(tag: string): string {
+  return tag.trim().replace(/^#+/, "").trim();
 }
 
 export interface TagOption {
@@ -73,5 +78,81 @@ export function toggleTagFilter(selected: string[], tag: string): string[] {
   if (!key) return selected;
   const exists = selected.some((t) => normalizeTagKey(t) === key);
   if (exists) return selected.filter((t) => normalizeTagKey(t) !== key);
-  return [...selected, tag.trim().replace(/^#+/, "").trim()];
+  return [...selected, cleanTag(tag)];
+}
+
+/** Append comma-separated tags to an existing list, skipping duplicates. */
+export function addTags(current: string[], raw: string): string[] {
+  const seen = new Set(current.map(normalizeTagKey));
+  const out = [...current];
+  for (const tag of parseTagInput(raw)) {
+    const key = normalizeTagKey(tag);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+  }
+  return out;
+}
+
+/** Remove a tag from a list case-insensitively. */
+export function removeTag(current: string[], tag: string): string[] {
+  const key = normalizeTagKey(tag);
+  if (!key) return current;
+  return current.filter((t) => normalizeTagKey(t) !== key);
+}
+
+/** Whether a tag list contains the given tag (case-insensitive). */
+export function hasTag(tags: string[] | null | undefined, tag: string): boolean {
+  const key = normalizeTagKey(tag);
+  if (!key || !tags) return false;
+  return tags.some((t) => normalizeTagKey(t) === key);
+}
+
+/**
+ * Rename a tag inside one item's tag list. Matching rows take the new casing;
+ * if another tag with the same new key already exists it is merged/deduped.
+ */
+export function renameTagInList(
+  tags: string[] | null | undefined,
+  oldTag: string,
+  newTag: string,
+): string[] {
+  const oldKey = normalizeTagKey(oldTag);
+  const newName = cleanTag(newTag);
+  const newKey = normalizeTagKey(newName);
+  if (!oldKey || !newKey) return [...(tags ?? [])];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of tags ?? []) {
+    const key = normalizeTagKey(raw);
+    const next = key === oldKey ? newName : cleanTag(raw);
+    const nextKey = normalizeTagKey(next);
+    if (!nextKey || seen.has(nextKey)) continue;
+    seen.add(nextKey);
+    out.push(next);
+  }
+  return out;
+}
+
+/** Suggestions for a tag input: exclude already-picked tags, filter by query. */
+export function filterTagSuggestions(
+  options: TagOption[],
+  query: string,
+  selected: string[],
+): TagOption[] {
+  const q = normalizeTagKey(query);
+  const selectedKeys = new Set(selected.map(normalizeTagKey));
+  return options.filter((option) => {
+    const key = normalizeTagKey(option.name);
+    if (!key || selectedKeys.has(key)) return false;
+    return !q || key.includes(q);
+  });
+}
+
+/** Use the existing tag casing when it matches case-insensitively. */
+export function canonicalTag(options: TagOption[], name: string): string {
+  const key = normalizeTagKey(name);
+  if (!key) return "";
+  const match = options.find((option) => normalizeTagKey(option.name) === key);
+  return match ? match.name : cleanTag(name);
 }

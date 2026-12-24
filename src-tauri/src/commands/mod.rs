@@ -20,6 +20,7 @@ pub(crate) mod startup;
 pub(crate) mod streams;
 pub(crate) mod subtitles;
 pub(crate) mod system;
+pub(crate) mod tags;
 pub(crate) mod tmdb;
 pub(crate) mod torrents;
 pub(crate) mod wishlist;
