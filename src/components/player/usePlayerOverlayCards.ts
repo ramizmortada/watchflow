@@ -3,7 +3,6 @@ import { useEffect, useMemo } from "react";
 import type { ToastContent } from "@/components/ui/toast";
 import { playerApi, playerCommands } from "@/lib/player/api";
 import { layoutOverlayCards, type OverlayCardSpec } from "@/lib/player/overlayCards";
-import type { EpisodeTarget } from "@/lib/player/playlist";
 import { episodeCode } from "./NextEpisodeCard";
 import {
   CARDS_OVERLAY_ID,
@@ -11,10 +10,11 @@ import {
   FULLSCREEN_HEADER_ZONE,
   type PlayerStatus,
 } from "./playerWindowHelpers";
+import type { PlaylistCountdown } from "./usePlayerPlaylist";
 
 export interface PlayerOverlayCardsParams {
   toast: ToastContent | null;
-  countdown: { key: string; target: EpisodeTarget; remaining: number } | null;
+  countdown: PlaylistCountdown;
   handleFindEpisodeDownload: (season: number, episode: number) => void;
   handlePlayNextNow: () => void;
   handleCancelCountdown: () => void;

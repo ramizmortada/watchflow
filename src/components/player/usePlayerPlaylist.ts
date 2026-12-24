@@ -3,6 +3,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type Dispatch,
   type SetStateAction,
 } from "react";
@@ -33,43 +34,42 @@ type EpisodeCache = {
   seasons: Record<number, TmdbTvEpisode[]>;
 };
 
-type CountdownState = {
+export type PlaylistCountdown = {
   key: string;
   target: EpisodeTarget;
   remaining: number;
 } | null;
 
+/**
+ * Mutable bridge for consumers that run before this hook's call site in
+ * `PlayerWindow` (auto-hide predicates, `loadPath`).
+ */
+export interface PlayerPlaylistBridge {
+  /** True while the countdown card is showing (read by early auto-hide predicates). */
+  countdownActive: boolean;
+  /** Clears a running countdown without suppressing auto-advance (manual loads). */
+  clearCountdown: () => void;
+}
+
 export interface PlayerPlaylistParams {
-  snap: PlayerSnapshot | null;
-  status: PlayerStatus;
-  panel: PlayerPanel;
-  setPanel: Dispatch<SetStateAction<PlayerPanel>>;
-  snapRef: { current: PlayerSnapshot | null };
-  trackerRef: { current: PlaybackTracker | null };
-  loadPath: (
-    path: string,
-    title?: string | null,
-    playback?: PlaybackContext | null,
-    startPaused?: boolean,
-  ) => Promise<void>;
-  showOsd: (text: string, overlayChrome?: boolean) => void;
-  playlistDetail: MediaDetail | null;
-  setPlaylistDetail: Dispatch<SetStateAction<MediaDetail | null>>;
-  playlistWatched: WatchedEpisode[];
-  setPlaylistWatched: Dispatch<SetStateAction<WatchedEpisode[]>>;
-  playlistSeasons: TmdbTvSeason[];
-  setPlaylistSeasons: Dispatch<SetStateAction<TmdbTvSeason[]>>;
-  playlistSeason: number | null;
-  setPlaylistSeason: Dispatch<SetStateAction<number | null>>;
-  episodeCache: EpisodeCache;
-  setEpisodeCache: Dispatch<SetStateAction<EpisodeCache>>;
-  libraryTick: number;
-  setLibraryTick: Dispatch<SetStateAction<number>>;
-  countdown: CountdownState;
-  setCountdown: Dispatch<SetStateAction<CountdownState>>;
-  countdownRef: { current: CountdownState };
-  advanceSuppressedRef: { current: string | null };
-  cancelAutoAdvanceRef: { current: () => void };
+  player: {
+    snap: PlayerSnapshot | null;
+    status: PlayerStatus;
+    panel: PlayerPanel;
+    setPanel: Dispatch<SetStateAction<PlayerPanel>>;
+    snapRef: { current: PlayerSnapshot | null };
+    trackerRef: { current: PlaybackTracker | null };
+  };
+  actions: {
+    loadPath: (
+      path: string,
+      title?: string | null,
+      playback?: PlaybackContext | null,
+      startPaused?: boolean,
+    ) => Promise<void>;
+    showOsd: (text: string, overlayChrome?: boolean) => void;
+  };
+  bridge: { current: PlayerPlaylistBridge };
 }
 
 export interface PlayerPlaylistResult {
@@ -79,47 +79,58 @@ export interface PlayerPlaylistResult {
   playlistSeasonValue: number;
   playlistRows: PlaylistRow[];
   playlistLoading: boolean;
+  countdown: PlaylistCountdown;
   handleSelectPlaylistRow: (row: PlaylistRow) => void;
+  handlePlaylistSeasonChange: (season: number) => void;
   handleFindEpisodeDownload: (season: number, episode: number) => void;
   handleNextEpisode: () => void;
   handlePrevEpisode: () => void;
   handlePlayNextNow: () => void;
   handleCancelCountdown: () => void;
+  cancelCountdownOnEsc: () => boolean;
 }
 
 /**
  * Playlist (E4) and next/previous episode targets (E5) for the dedicated player
- * window. Split out of `PlayerWindow.tsx`; the caller owns the playlist and
- * countdown state so hook order there stays unchanged.
+ * window. The hook owns the playlist data and next-episode countdown state.
  */
 export function usePlayerPlaylist(params: PlayerPlaylistParams): PlayerPlaylistResult {
-  const {
-    snap,
-    status,
-    panel,
-    setPanel,
-    snapRef,
-    trackerRef,
-    loadPath,
-    showOsd,
-    playlistDetail,
-    setPlaylistDetail,
-    playlistWatched,
-    setPlaylistWatched,
-    playlistSeasons,
-    setPlaylistSeasons,
-    playlistSeason,
-    setPlaylistSeason,
-    episodeCache,
-    setEpisodeCache,
-    libraryTick,
-    setLibraryTick,
-    countdown,
-    setCountdown,
-    countdownRef,
-    advanceSuppressedRef,
-    cancelAutoAdvanceRef,
-  } = params;
+  const { player, actions, bridge } = params;
+  const { snap, status, panel, setPanel, snapRef, trackerRef } = player;
+  const { loadPath, showOsd } = actions;
+
+  // Playlist/countdown state (previously declared in PlayerWindow).
+  const [playlistDetail, setPlaylistDetail] = useState<MediaDetail | null>(null);
+  const [playlistWatched, setPlaylistWatched] = useState<WatchedEpisode[]>([]);
+  const [playlistSeasons, setPlaylistSeasons] = useState<TmdbTvSeason[]>([]);
+  const [playlistSeason, setPlaylistSeason] = useState<number | null>(null);
+  const [episodeCache, setEpisodeCache] = useState<EpisodeCache>({ tmdbId: 0, seasons: {} });
+  /** Bumped when the library changes so playlist data refreshes. */
+  const [libraryTick, setLibraryTick] = useState(0);
+  // E5: end-of-episode countdown. `key` identifies the playable it belongs to.
+  const [countdown, setCountdown] = useState<PlaylistCountdown>(null);
+  const countdownRef = useRef(countdown);
+  countdownRef.current = countdown;
+  /** Playable key whose auto-advance was cancelled (Cancel / Esc / Undo). */
+  const advanceSuppressedRef = useRef<string | null>(null);
+  /** Stable hook the tracker's Undo action calls to stop the countdown. */
+  const cancelAutoAdvanceRef = useRef<() => void>(() => {});
+
+  // Keep the early-consumer bridge flag in sync before React re-renders so
+  // auto-hide predicates evaluated before this hook's call site read the right
+  // value; the 1s tick keeps using the functional updater below (it never
+  // changes whether the card is showing).
+  const applyCountdown = useCallback(
+    (next: PlaylistCountdown) => {
+      bridge.current.countdownActive = next !== null;
+      setCountdown(next);
+    },
+    [bridge],
+  );
+  const clearCountdown = useCallback(() => {
+    applyCountdown(null);
+  }, [applyCountdown]);
+  bridge.current.clearCountdown = clearCountdown;
 
   // ----- Playlist (E4) & next/previous targets (E5) --------------------------
   const playbackCtx = snap?.playback ?? null;
@@ -425,7 +436,7 @@ export function usePlayerPlaylist(params: PlayerPlaylistParams): PlayerPlaylistR
   /** Cancels a running countdown and suppresses auto-advance for this playable. */
   cancelAutoAdvanceRef.current = () => {
     if (currentPlaybackKey) advanceSuppressedRef.current = currentPlaybackKey;
-    setCountdown(null);
+    applyCountdown(null);
   };
 
   // E5: start the countdown once the episode reaches its completion tail or EOF.
@@ -439,12 +450,12 @@ export function usePlayerPlaylist(params: PlayerPlaylistParams): PlayerPlaylistR
     if (countdownRef.current?.key === currentPlaybackKey) return;
     const inTail = isCompletion(snap.positionMs, snap.durationMs, eof);
     if (!eof && !inTail) return;
-    setCountdown({
+    applyCountdown({
       key: currentPlaybackKey,
       target: nextEpisodeTarget,
       remaining: NEXT_EPISODE_COUNTDOWN_SECONDS,
     });
-  }, [status, snap, hasPlaylist, nextEpisodeTarget, currentPlaybackKey]);
+  }, [status, snap, hasPlaylist, nextEpisodeTarget, currentPlaybackKey, applyCountdown]);
 
   // Tick the countdown once per second while it is showing.
   const countdownKey = countdown?.key ?? null;
@@ -462,19 +473,19 @@ export function usePlayerPlaylist(params: PlayerPlaylistParams): PlayerPlaylistR
   useEffect(() => {
     if (!countdown || countdown.remaining > 0) return;
     const { target, key } = countdown;
-    setCountdown(null);
+    applyCountdown(null);
     if (!target.filePath) {
       advanceSuppressedRef.current = key;
       return;
     }
     loadEpisodeTarget(target, `Next episode · ${episodeCode(target.season, target.episode)}`);
-  }, [countdown, loadEpisodeTarget]);
+  }, [countdown, loadEpisodeTarget, applyCountdown]);
 
   // Play now / Find download / Cancel handlers for the countdown card.
   const handlePlayNextNow = useCallback(() => {
     const cd = countdownRef.current;
     if (!cd) return;
-    setCountdown(null);
+    applyCountdown(null);
     if (!cd.target.filePath) {
       advanceSuppressedRef.current = cd.key;
       handleFindEpisodeDownload(cd.target.season, cd.target.episode);
@@ -484,10 +495,21 @@ export function usePlayerPlaylist(params: PlayerPlaylistParams): PlayerPlaylistR
       cd.target,
       `Next episode · ${episodeCode(cd.target.season, cd.target.episode)}`,
     );
-  }, [handleFindEpisodeDownload, loadEpisodeTarget]);
+  }, [handleFindEpisodeDownload, loadEpisodeTarget, applyCountdown]);
+
+  const handlePlaylistSeasonChange = useCallback((season: number) => {
+    setPlaylistSeason(season);
+  }, []);
 
   const handleCancelCountdown = useCallback(() => {
     cancelAutoAdvanceRef.current();
+  }, []);
+
+  /** Esc cancels a showing countdown; returns false when none is showing. */
+  const cancelCountdownOnEsc = useCallback(() => {
+    if (!countdownRef.current) return false;
+    cancelAutoAdvanceRef.current();
+    return true;
   }, []);
 
   return {
@@ -497,11 +519,14 @@ export function usePlayerPlaylist(params: PlayerPlaylistParams): PlayerPlaylistR
     playlistSeasonValue,
     playlistRows,
     playlistLoading,
+    countdown,
     handleSelectPlaylistRow,
+    handlePlaylistSeasonChange,
     handleFindEpisodeDownload,
     handleNextEpisode,
     handlePrevEpisode,
     handlePlayNextNow,
     handleCancelCountdown,
+    cancelCountdownOnEsc,
   };
 }

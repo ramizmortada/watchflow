@@ -10,13 +10,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "@/lib/api";
-import type {
-  MediaDetail,
-  StreamBufferStatus,
-  TmdbTvEpisode,
-  TmdbTvSeason,
-  WatchedEpisode,
-} from "@/types";
+import type { StreamBufferStatus } from "@/types";
 import {
   SUBTITLE_STYLE_DEFAULTS,
   applySubtitleStyleToSettings,
@@ -52,7 +46,6 @@ import {
   resolveMouseKeymap,
   type MouseKeymap,
 } from "@/lib/player/mouse";
-import type { EpisodeTarget } from "@/lib/player/playlist";
 import { hasOpenPicker } from "@/lib/ui/pickers";
 import {
   audioTracks,
@@ -108,7 +101,7 @@ import {
 } from "./PlayerStatusViews";
 import { usePlayerOverlayCards } from "./usePlayerOverlayCards";
 import { usePlayerChrome } from "./usePlayerChrome";
-import { usePlayerPlaylist } from "./usePlayerPlaylist";
+import { usePlayerPlaylist, type PlayerPlaylistBridge } from "./usePlayerPlaylist";
 import { usePlayerSubtitles } from "./usePlayerSubtitles";
 
 
@@ -267,31 +260,13 @@ export default function PlayerWindow() {
   const runShortcutRef = useRef<(action: RunnerAction) => void>(() => {});
   /** Dispatching a mouse gesture from the Rust watcher (E1). */
   const runMouseGestureRef = useRef<(gesture: string) => void>(() => {});
-  // E4: playlist data for the tracked TV episode being played.
-  const [playlistDetail, setPlaylistDetail] = useState<MediaDetail | null>(null);
-  const [playlistWatched, setPlaylistWatched] = useState<WatchedEpisode[]>([]);
-  const [playlistSeasons, setPlaylistSeasons] = useState<TmdbTvSeason[]>([]);
-  const [playlistSeason, setPlaylistSeason] = useState<number | null>(null);
-  const [episodeCache, setEpisodeCache] = useState<{
-    tmdbId: number;
-    seasons: Record<number, TmdbTvEpisode[]>;
-  }>({ tmdbId: 0, seasons: {} });
-  const episodeCacheRef = useRef(episodeCache);
-  episodeCacheRef.current = episodeCache;
-  /** Bumped when the library changes so playlist data refreshes. */
-  const [libraryTick, setLibraryTick] = useState(0);
-  // E5: end-of-episode countdown. `key` identifies the playable it belongs to.
-  const [countdown, setCountdown] = useState<{
-    key: string;
-    target: EpisodeTarget;
-    remaining: number;
-  } | null>(null);
-  const countdownRef = useRef(countdown);
-  countdownRef.current = countdown;
-  /** Playable key whose auto-advance was cancelled (Cancel / Esc / Undo). */
-  const advanceSuppressedRef = useRef<string | null>(null);
-  /** Stable hook the tracker's Undo action calls to stop the countdown. */
-  const cancelAutoAdvanceRef = useRef<() => void>(() => {});
+  // E4/E5: the playlist hook owns playlist data and countdown state; the
+  // bridge lets earlier consumers (auto-hide predicates, loadPath) read
+  // whether a countdown is showing and clear it on manual loads.
+  const playlistBridgeRef = useRef<PlayerPlaylistBridge>({
+    countdownActive: false,
+    clearCountdown: () => {},
+  });
   const appWindow = useMemo(() => getCurrentWindow(), []);
 
   /**
@@ -710,7 +685,7 @@ export default function PlayerWindow() {
     !dragOver &&
     panel === null &&
     !toast &&
-    !countdown &&
+    !playlistBridgeRef.current.countdownActive &&
     !fullscreenOverlay;
 
   // Mini player (D4): the hover bar may hide itself only while playback is
@@ -727,7 +702,7 @@ export default function PlayerWindow() {
     !loadingFile &&
     panel === null &&
     !toast &&
-    !countdown;
+    !playlistBridgeRef.current.countdownActive;
   miniCanHideRef.current = miniCanHide;
 
   const clearHideTimer = useCallback(() => {
@@ -1070,7 +1045,7 @@ export default function PlayerWindow() {
       setCurrentPath(path);
       setPanel(null);
       // E5: any manual load stops a running countdown.
-      setCountdown(null);
+      playlistBridgeRef.current.clearCountdown();
       setPendingSeek(null);
       subsAddedForRef.current = null;
       subsGenRef.current += 1;
@@ -1522,11 +1497,10 @@ export default function PlayerWindow() {
       if (isTypingTarget(event.target)) return;
       if (event.key === "Escape") {
         if (hasOpenPicker()) return;
-        if (countdownRef.current) {
+        if (cancelCountdownOnEsc()) {
           // E5: Esc cancels the next-episode countdown (and suppresses it for
           // this playable) before closing an open panel or leaving fullscreen.
           event.preventDefault();
-          cancelAutoAdvanceRef.current();
           return;
         }
         if (panel !== null) {
@@ -1596,7 +1570,7 @@ export default function PlayerWindow() {
         void emit("player://log-entry", { mediaItemId }).catch(() => {});
         void api.focusMainWindow().catch(() => {});
       },
-      onUndoCompletion: () => cancelAutoAdvanceRef.current(),
+      onUndoCompletion: () => handleCancelCountdown(),
     });
   }
 
@@ -1961,38 +1935,19 @@ export default function PlayerWindow() {
     playlistSeasonValue,
     playlistRows,
     playlistLoading,
+    countdown,
     handleSelectPlaylistRow,
+    handlePlaylistSeasonChange,
     handleFindEpisodeDownload,
     handleNextEpisode,
     handlePrevEpisode,
     handlePlayNextNow,
     handleCancelCountdown,
+    cancelCountdownOnEsc,
   } = usePlayerPlaylist({
-    snap,
-    status,
-    panel,
-    setPanel,
-    snapRef,
-    trackerRef,
-    loadPath,
-    showOsd,
-    playlistDetail,
-    setPlaylistDetail,
-    playlistWatched,
-    setPlaylistWatched,
-    playlistSeasons,
-    setPlaylistSeasons,
-    playlistSeason,
-    setPlaylistSeason,
-    episodeCache,
-    setEpisodeCache,
-    libraryTick,
-    setLibraryTick,
-    countdown,
-    setCountdown,
-    countdownRef,
-    advanceSuppressedRef,
-    cancelAutoAdvanceRef,
+    player: { snap, status, panel, setPanel, snapRef, trackerRef },
+    actions: { loadPath, showOsd },
+    bridge: playlistBridgeRef,
   });
 
   usePlayerOverlayCards({
@@ -2395,7 +2350,7 @@ export default function PlayerWindow() {
         <PlaylistPanel
           seasons={playlistSeasonList}
           season={playlistSeasonValue}
-          onSeasonChange={setPlaylistSeason}
+          onSeasonChange={handlePlaylistSeasonChange}
           rows={playlistRows}
           loading={playlistLoading}
           onSelect={handleSelectPlaylistRow}

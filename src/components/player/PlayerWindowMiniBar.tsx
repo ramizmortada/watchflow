@@ -1,14 +1,14 @@
 import { Maximize2, Pause, Play, X } from "lucide-react";
 
 import type { PlayerSnapshot } from "@/lib/player/api";
-import type { EpisodeTarget } from "@/lib/player/playlist";
 import NextEpisodeCard from "./NextEpisodeCard";
+import type { PlaylistCountdown } from "./usePlayerPlaylist";
 
 export interface PlayerWindowMiniBarProps {
   mini: boolean;
   showChrome: boolean;
   miniBarShown: boolean;
-  countdown: { key: string; target: EpisodeTarget; remaining: number } | null;
+  countdown: PlaylistCountdown;
   headerTitle: string;
   handlePlayNextNow: () => void;
   handleFindEpisodeDownload: (season: number, episode: number) => void;
