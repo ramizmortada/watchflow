@@ -302,6 +302,9 @@ pub fn subtitle_style_commands(settings: &crate::models::AppSettings) -> Vec<Val
         json!(["set_property", "sub-border-size", style.subtitle_outline_size]),
         json!(["set_property", "sub-border-color", outline]),
         json!(["set_property", "sub-back-color", background]),
+        // outline-and-shadow (mpv's default) only uses sub-back-color for a
+        // thin shadow; a background box makes background opacity apply.
+        json!(["set_property", "sub-border-style", "background-box"]),
         json!(["set_property", "sub-pos", style.subtitle_position]),
         json!(["set_property", "sub-bold", style.subtitle_bold]),
         json!(["set_property", "sub-italic", style.subtitle_italic]),

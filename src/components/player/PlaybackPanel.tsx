@@ -158,10 +158,10 @@ export default function PlaybackPanel({
           {PLAYER_SPEEDS.map((preset) => {
             const active = Math.abs(speed - preset) < 0.005;
             return (
-              <Tooltip key={preset} content={`Play at ${formatSpeed(preset)}×`} side="top">
-                <button
-                  type="button"
-                  onClick={() => onSpeedChange(preset)}
+              <button
+                key={preset}
+                type="button"
+                onClick={() => onSpeedChange(preset)}
                   disabled={disabled}
                   aria-pressed={active}
                   className={cn(
@@ -173,7 +173,6 @@ export default function PlaybackPanel({
                 >
                   {formatSpeed(preset)}×
                 </button>
-              </Tooltip>
             );
           })}
         </div>
@@ -182,79 +181,66 @@ export default function PlaybackPanel({
       <div className="mt-5">
         <SectionLabel>Seek</SectionLabel>
         <div className="grid grid-cols-2 gap-2">
-          <Tooltip content="Back 1 minute" side="top" className="flex w-full">
-            <button
-              type="button"
-              onClick={() => onSeekBy(-60)}
-              disabled={disabled}
-              className={seekButton}
-            >
-              <Rewind className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
-              -1 min
-            </button>
-          </Tooltip>
-          <Tooltip content="Forward 1 minute" side="top" className="flex w-full">
-            <button
-              type="button"
-              onClick={() => onSeekBy(60)}
-              disabled={disabled}
-              className={seekButton}
-            >
-              +1 min
-              <FastForward className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
-            </button>
-          </Tooltip>
-          <Tooltip content="Back 5 seconds" side="top" className="flex w-full">
-            <button
-              type="button"
-              onClick={() => onSeekBy(-5)}
-              disabled={disabled}
-              className={seekButton}
-            >
-              <RotateCcw className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
-              -5 s
-            </button>
-          </Tooltip>
-          <Tooltip content="Forward 5 seconds" side="top" className="flex w-full">
-            <button
-              type="button"
-              onClick={() => onSeekBy(5)}
-              disabled={disabled}
-              className={seekButton}
-            >
-              +5 s
-              <RotateCw className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
-            </button>
-          </Tooltip>
-          <Tooltip content="Previous frame (pauses)" side="top" className="flex w-full">
-            <button
-              type="button"
-              onClick={() => onFrameStep(-1)}
-              disabled={disabled}
-              className={seekButton}
-            >
-              <StepBack className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
-              Prev frame
-            </button>
-          </Tooltip>
-          <Tooltip content="Next frame (pauses)" side="top" className="flex w-full">
-            <button
-              type="button"
-              onClick={() => onFrameStep(1)}
-              disabled={disabled}
-              className={seekButton}
-            >
-              Next frame
-              <StepForward className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
-            </button>
-          </Tooltip>
+          <button
+            type="button"
+            onClick={() => onSeekBy(-60)}
+            disabled={disabled}
+            className={seekButton}
+          >
+            <Rewind className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+            -1 min
+          </button>
+          <button
+            type="button"
+            onClick={() => onSeekBy(60)}
+            disabled={disabled}
+            className={seekButton}
+          >
+            +1 min
+            <FastForward className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onSeekBy(-5)}
+            disabled={disabled}
+            className={seekButton}
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+            -5 s
+          </button>
+          <button
+            type="button"
+            onClick={() => onSeekBy(5)}
+            disabled={disabled}
+            className={seekButton}
+          >
+            +5 s
+            <RotateCw className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onFrameStep(-1)}
+            disabled={disabled}
+            className={seekButton}
+          >
+            <StepBack className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+            Prev frame
+          </button>
+          <button
+            type="button"
+            onClick={() => onFrameStep(1)}
+            disabled={disabled}
+            className={seekButton}
+          >
+            Next frame
+            <StepForward className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+          </button>
         </div>
         <p className="mt-2 text-[11px] text-zinc-500">Frame steps pause playback.</p>
       </div>
 
       <div className="mt-5">
         <SectionLabel>Screenshot</SectionLabel>
-        <Tooltip content="Save a PNG of the current frame (with subtitles)" side="top" className="flex w-full">
           <button
             type="button"
             onClick={onTakeScreenshot}
@@ -268,7 +254,6 @@ export default function PlaybackPanel({
             )}
             {screenshotBusy ? "Saving screenshot…" : "Take screenshot"}
           </button>
-        </Tooltip>
         <div className="mt-2 rounded-lg border border-white/5 bg-white/[0.03] p-2.5">
           <div className="flex items-start gap-2">
             <FolderOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" strokeWidth={1.75} />

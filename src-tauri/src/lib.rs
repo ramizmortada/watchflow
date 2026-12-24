@@ -491,6 +491,7 @@ pub fn run() {
             commands::player::detect_video_players,
             commands::files::open_in_explorer,
             commands::files::get_file_thumbnail,
+            commands::files::read_image_data_url,
             commands::tmdb::search_tmdb,
             commands::metadata::search_metadata_candidates,
             commands::metadata::get_metadata_title_detail,

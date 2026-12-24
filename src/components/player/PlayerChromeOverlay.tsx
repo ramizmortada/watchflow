@@ -63,7 +63,6 @@ function HeaderOverlay() {
             <button
               type="button"
               onClick={() => send("open-title")}
-              title="Open title page"
               className="min-w-0 cursor-pointer truncate rounded text-left text-[13px] font-medium tracking-tight text-zinc-200 transition-colors hover:text-white hover:underline hover:underline-offset-2 focus-visible:outline-none"
             >
               {state.title}
@@ -80,7 +79,6 @@ function HeaderOverlay() {
           type="button"
           onClick={() => send("mini")}
           aria-label="Mini player"
-          title="Mini player - small always-on-top window"
           className={iconButton}
         >
           <PictureInPicture2 className="h-4 w-4" strokeWidth={1.75} />
@@ -89,7 +87,6 @@ function HeaderOverlay() {
           type="button"
           onClick={() => send("toggle-fullscreen")}
           aria-label="Exit fullscreen"
-          title="Exit fullscreen"
           className={iconButton}
         >
           <Minimize2 className="h-4 w-4" strokeWidth={1.75} />
@@ -99,7 +96,6 @@ function HeaderOverlay() {
           type="button"
           onClick={() => send("minimize")}
           aria-label="Minimize"
-          title="Minimize"
           className={iconButton}
         >
           <Minus className="h-4 w-4" strokeWidth={1.75} />
@@ -108,7 +104,6 @@ function HeaderOverlay() {
           type="button"
           onClick={() => send("toggle-maximize")}
           aria-label={state?.isMaximized ? "Restore" : "Maximize"}
-          title={state?.isMaximized ? "Restore" : "Maximize"}
           className={iconButton}
         >
           {state?.isMaximized ? (
@@ -121,7 +116,6 @@ function HeaderOverlay() {
           type="button"
           onClick={() => send("close")}
           aria-label="Close player"
-          title="Close player"
           className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-red-500/90 hover:text-white focus-visible:outline-none"
         >
           <X className="h-4 w-4" strokeWidth={1.75} />

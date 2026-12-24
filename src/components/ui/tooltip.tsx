@@ -8,6 +8,17 @@ export interface TooltipProps {
   delayMs?: number;
   children: React.ReactNode;
   className?: string;
+  /**
+   * Optional element that bounds the bubble instead of the viewport. The
+   * player uses this so tooltips stay inside the header / footer bar strip
+   * (the native video host above the webview would otherwise cover them).
+   */
+  boundaryRef?: React.RefObject<HTMLElement | null>;
+  /**
+   * Tight bubble for short bars (the 72 px player footer): smaller padding,
+   * text and gap so the bubble fits above the trigger without covering it.
+   */
+  compact?: boolean;
 }
 
 export function Tooltip({
@@ -16,6 +27,8 @@ export function Tooltip({
   delayMs = 150,
   children,
   className,
+  boundaryRef,
+  compact = false,
 }: TooltipProps) {
   const [open, setOpen] = React.useState(false);
   const [coords, setCoords] = React.useState<{
@@ -60,8 +73,9 @@ export function Tooltip({
 
     const triggerRect = triggerEl.getBoundingClientRect();
     const tipRect = tipEl.getBoundingClientRect();
-    const gap = 6;
-    const pad = 8;
+    const gap = compact ? 4 : 6;
+    const padX = compact ? 4 : 8;
+    const padY = compact ? 2 : 8;
 
     let top = triggerRect.top - tipRect.height - gap;
     let left = triggerRect.left + (triggerRect.width - tipRect.width) / 2;
@@ -76,14 +90,20 @@ export function Tooltip({
       left = triggerRect.right + gap;
     }
 
-    // Clamp cleanly inside viewport boundaries
-    const maxLeft = Math.max(pad, window.innerWidth - tipRect.width - pad);
-    const maxTop = Math.max(pad, window.innerHeight - tipRect.height - pad);
-    left = Math.min(Math.max(pad, left), maxLeft);
-    top = Math.min(Math.max(pad, top), maxTop);
+    // Clamp cleanly inside the boundary element (when given) or the viewport
+    const boundary = boundaryRef?.current;
+    const rect = boundary?.getBoundingClientRect();
+    const minLeft = rect ? rect.left : 0;
+    const minTop = rect ? rect.top : 0;
+    const maxRight = rect ? rect.right : window.innerWidth;
+    const maxBottom = rect ? rect.bottom : window.innerHeight;
+    const maxLeft = Math.max(minLeft + padX, maxRight - tipRect.width - padX);
+    const maxTop = Math.max(minTop + padY, maxBottom - tipRect.height - padY);
+    left = Math.min(Math.max(minLeft + padX, left), maxLeft);
+    top = Math.min(Math.max(minTop + padY, top), maxTop);
 
     setCoords({ top, left, ready: true });
-  }, [open, side, content]);
+  }, [open, side, content, boundaryRef, compact]);
 
   function handleShow() {
     if (!content) return;
@@ -123,7 +143,8 @@ export function Tooltip({
             role="tooltip"
             style={{ top: coords.top, left: coords.left }}
             className={cn(
-              "pointer-events-none fixed z-[100] max-w-xs rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--popover))] px-2.5 py-1 text-[11px] font-medium text-[hsl(var(--foreground))] shadow-lg whitespace-nowrap",
+              "pointer-events-none fixed z-[100] max-w-xs rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--popover))] font-medium text-[hsl(var(--foreground))] shadow-lg whitespace-nowrap",
+              compact ? "px-2 py-0.5 text-[10px] leading-tight" : "px-2.5 py-1 text-[11px]",
               !coords.ready && "opacity-0",
             )}
           >

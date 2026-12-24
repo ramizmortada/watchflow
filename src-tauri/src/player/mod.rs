@@ -37,7 +37,7 @@ pub use probe::{
     build_spawn_args, dev_mpv_path, mpv_version, probe, resolve_mpv, sidecar_file_name, MpvSource,
     PlayerProbe,
 };
-pub use seek_thumbs::{get_seek_thumbnail, shutdown_thumb_worker};
+pub use seek_thumbs::get_seek_thumbnail;
 #[allow(unused_imports)]
 pub use session::{
     apply_subtitle_style, attach_session, crashed_snapshot, current_snapshot, ensure_idle_session,

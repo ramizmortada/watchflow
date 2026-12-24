@@ -9,6 +9,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  Settings,
   Users,
   X,
 } from "lucide-react";
@@ -84,6 +85,7 @@ export interface DownloadOptionsTabProps {
   torrentErrorObj: Error | null;
   torrentSeasonFilter: string;
   torrentSeasons: number[];
+  onOpenSettings: () => void;
 }
 
 export function DownloadOptionsTab({
@@ -132,6 +134,7 @@ export function DownloadOptionsTab({
   torrentErrorObj,
   torrentSeasonFilter,
   torrentSeasons,
+  onOpenSettings,
 }: DownloadOptionsTabProps) {
   return (
     <>
@@ -323,6 +326,18 @@ export function DownloadOptionsTab({
                   ) : (
                     <RefreshCw className="h-3.5 w-3.5" />
                   )}
+                </Button>
+              </Tooltip>
+              <Tooltip content="Search Providers settings" side="bottom">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 w-8 p-0"
+                  onClick={onOpenSettings}
+                  aria-label="Search Providers settings"
+                >
+                  <Settings className="h-3.5 w-3.5" />
                 </Button>
               </Tooltip>
             </div>

@@ -70,7 +70,6 @@ export default function PlayerWindowMiniBar(props: PlayerWindowMiniBarProps) {
             type="button"
             onClick={handleTogglePlay}
             aria-label={snap?.paused ? "Play" : "Pause"}
-            title={snap?.paused ? "Play" : "Pause"}
             className="inline-flex h-7 w-8 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none"
           >
             {snap?.paused ? (
@@ -83,7 +82,6 @@ export default function PlayerWindowMiniBar(props: PlayerWindowMiniBarProps) {
             type="button"
             onClick={() => void setMiniMode(false)}
             aria-label="Restore player"
-            title="Restore player"
             className="inline-flex h-7 w-8 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none"
           >
             <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -92,7 +90,6 @@ export default function PlayerWindowMiniBar(props: PlayerWindowMiniBarProps) {
             type="button"
             onClick={handleClose}
             aria-label="Close player"
-            title="Close player"
             className="inline-flex h-7 w-8 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-200 transition-colors hover:bg-red-500/90 hover:text-white focus-visible:outline-none"
           >
             <X className="h-3.5 w-3.5" strokeWidth={1.75} />

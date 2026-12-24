@@ -653,16 +653,11 @@ export function deriveMoodCounts(
 }
 
 export interface HomeSections {
-  toWatchItems: MediaItem[];
   rewatchItems: MediaItem[];
-  recentlyAdded: MediaItem[];
 }
 
 export function deriveHomeSections(items: MediaItem[]): HomeSections {
   return {
-    toWatchItems: items
-      .filter((i) => i.want_to_watch || i.track_status === "planned")
-      .slice(0, 12),
     rewatchItems: items
       .filter(
         (i) =>
@@ -670,7 +665,6 @@ export function deriveHomeSections(items: MediaItem[]): HomeSections {
           i.planned_priority === "up_next",
       )
       .slice(0, 12),
-    recentlyAdded: items.slice(0, 12),
   };
 }
 

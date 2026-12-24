@@ -90,7 +90,7 @@ export interface DownloadOptionsSectionParams {
 
 export interface DownloadOptionsSectionResult {
   /** Ready-to-spread props for `DownloadOptionsTab`. */
-  tab: DownloadOptionsTabProps;
+  tab: Omit<DownloadOptionsTabProps, "onOpenSettings">;
   /** Ready-to-spread add-download slice for `DetailDialogs`. */
   addDialog: {
     addError: string | null;
@@ -550,7 +550,7 @@ export function useDownloadOptionsSection(
     }
   }
 
-  const tab: DownloadOptionsTabProps = {
+  const tab: Omit<DownloadOptionsTabProps, "onOpenSettings"> = {
     availableProviders,
     customTorrentQuery,
     downloadSectionRef,

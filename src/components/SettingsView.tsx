@@ -60,6 +60,35 @@ interface SettingsViewProps {
   onOpenOnboarding?: () => void;
 }
 
+const SETTINGS_VIEW_MEMORY_KEY = "watchflow_settings_view";
+
+interface SavedSettingsView {
+  section: string;
+  scrollTop: number;
+}
+
+function loadSettingsViewMemory(): SavedSettingsView | null {
+  try {
+    const raw = localStorage.getItem(SETTINGS_VIEW_MEMORY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedSettingsView>;
+    if (typeof parsed.section !== "string" || !Number.isFinite(parsed.scrollTop)) {
+      return null;
+    }
+    return { section: parsed.section, scrollTop: Math.max(0, parsed.scrollTop as number) };
+  } catch {
+    return null;
+  }
+}
+
+function saveSettingsViewMemory(view: SavedSettingsView) {
+  try {
+    localStorage.setItem(SETTINGS_VIEW_MEMORY_KEY, JSON.stringify(view));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 const SPEED_PRESET_OPTIONS = [
   { value: 64, label: "64 KB/s" },
   { value: 128, label: "128 KB/s" },
@@ -145,7 +174,12 @@ export function SettingsView({
     queryFn: api.detectVideoPlayers,
   });
 
-  const [activeSection, setActiveSection] = useState<string>("settings-folders");
+  const savedSettingsViewRef = useRef<SavedSettingsView | null>(
+    focusSection ? null : loadSettingsViewMemory(),
+  );
+  const [activeSection, setActiveSection] = useState<string>(
+    () => savedSettingsViewRef.current?.section || "settings-folders",
+  );
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [torznabTesting, setTorznabTesting] = useState(false);
@@ -345,15 +379,74 @@ export function SettingsView({
   ] as const;
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const restoredSettingsViewRef = useRef(false);
+  const settingsViewFlushTimerRef = useRef<number | null>(null);
+  const pendingSettingsViewRef = useRef<SavedSettingsView | null>(null);
+
+  // Restore the last section/scroll after the lazy page has rendered. When
+  // arriving via an explicit focusSection, that target wins instead.
+  useEffect(() => {
+    if (focusSection) {
+      restoredSettingsViewRef.current = true;
+      return;
+    }
+    const saved = savedSettingsViewRef.current;
+    let innerFrame = 0;
+    const outerFrame = requestAnimationFrame(() => {
+      innerFrame = requestAnimationFrame(() => {
+        const container = scrollContainerRef.current;
+        if (container && saved) {
+          container.scrollTop = saved.scrollTop;
+          setActiveSection(saved.section);
+        }
+        restoredSettingsViewRef.current = true;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(outerFrame);
+      cancelAnimationFrame(innerFrame);
+      restoredSettingsViewRef.current = true;
+    };
+    // Restore once per mount; focusSection arriving later scrolls explicitly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const flushSettingsView = () => {
+    if (settingsViewFlushTimerRef.current !== null) {
+      window.clearTimeout(settingsViewFlushTimerRef.current);
+      settingsViewFlushTimerRef.current = null;
+    }
+    if (pendingSettingsViewRef.current) {
+      saveSettingsViewMemory(pendingSettingsViewRef.current);
+      pendingSettingsViewRef.current = null;
+    }
+  };
+
+  useEffect(() => flushSettingsView, []);
+
+  const persistSettingsView = (section: string, immediate = false) => {
+    pendingSettingsViewRef.current = {
+      section,
+      scrollTop: scrollContainerRef.current?.scrollTop ?? 0,
+    };
+    if (immediate) {
+      flushSettingsView();
+      return;
+    }
+    if (settingsViewFlushTimerRef.current === null) {
+      settingsViewFlushTimerRef.current = window.setTimeout(flushSettingsView, 120);
+    }
+  };
 
   const scrollToSettingsSection = (id: string) => {
     setActiveSection(id);
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    persistSettingsView(id, true);
   };
 
   const handleSettingsScroll = () => {
     const container = scrollContainerRef.current;
-    if (!container) return;
+    if (!container || !restoredSettingsViewRef.current) return;
     const containerTop = container.getBoundingClientRect().top;
     const threshold = containerTop + 120;
     let currentId: string = settingsNavItems[0].id;
@@ -368,6 +461,7 @@ export function SettingsView({
       currentId = settingsNavItems[settingsNavItems.length - 1].id;
     }
     setActiveSection((prev) => (prev === currentId ? prev : currentId));
+    persistSettingsView(currentId);
   };
 
   return (

@@ -3,6 +3,7 @@ import { CheckCircle2, Loader2, RefreshCw } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Button } from "@/components/ui/button";
 import { HomeShelf } from "@/components/HomeShelf";
+import { HomeActivity } from "@/components/HomeActivity";
 import { MediaCard, mediaFromLibraryItem } from "@/components/MediaCard";
 import { MediaGridSkeleton } from "@/components/ui/skeleton";
 import type { QuickPlayContext } from "@/lib/playback";
@@ -11,10 +12,12 @@ import type {
   MediaItem,
   ScanResult,
   TorrentItem,
+  TrackStatus,
   WatchedFolder,
 } from "@/types";
-import type { MediaTypeFilter, NavTab } from "./appHelpers";
+import type { NavTab } from "./appHelpers";
 import type { ContextMenuRequest } from "./discoverTitleActions";
+import { recentlyCompletedTitles } from "./homeActivityModel";
 
 interface HomePageProps {
   isLoading: boolean;
@@ -30,9 +33,11 @@ interface HomePageProps {
   aiOpen: boolean;
   handleQuickPlay: (filePath: string, context?: QuickPlayContext) => void;
   openDetail: (id: number, logId?: number) => void;
-  toWatchItems: MediaItem[];
   rewatchItems: MediaItem[];
-  recentlyAdded: MediaItem[];
+  openLibrary: (status: "all" | TrackStatus, mediaType: "all" | "movie" | "tv") => void;
+  onOpenList: (listId: number) => void;
+  onOpenLists: () => void;
+  onOpenEntries: () => void;
   gridClass: string;
   wishlistKeySet: Set<string>;
   findDownloadForItem: (item: MediaItem) => TorrentItem | undefined;
@@ -43,8 +48,6 @@ interface HomePageProps {
   selectionMode: boolean;
   selectedIds: Set<number>;
   toggleSelectId: (id: number, shiftKey?: boolean) => void;
-  setLibraryType: Dispatch<SetStateAction<MediaTypeFilter>>;
-  switchTab: (nextTab: NavTab, nextStatus?: string, nextMood?: string) => void;
 }
 
 export function HomePage({
@@ -58,9 +61,11 @@ export function HomePage({
   aiOpen,
   handleQuickPlay,
   openDetail,
-  toWatchItems,
   rewatchItems,
-  recentlyAdded,
+  openLibrary,
+  onOpenList,
+  onOpenLists,
+  onOpenEntries,
   gridClass,
   wishlistKeySet,
   findDownloadForItem,
@@ -71,9 +76,8 @@ export function HomePage({
   selectionMode,
   selectedIds,
   toggleSelectId,
-  setLibraryType,
-  switchTab,
 }: HomePageProps) {
+  const recentlyCompleted = recentlyCompletedTitles(allItems, 12);
   return (
     <div className="space-y-8 pb-12">
       {isLoading && allItems.length === 0 ? (
@@ -194,38 +198,6 @@ export function HomePage({
             onOpenDetail={openDetail}
           />
 
-          {toWatchItems.length > 0 && (
-            <section className="space-y-3">
-              <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
-                To Watch
-              </h2>
-              <div className={gridClass}>
-                {toWatchItems.map((item) => (
-                  <MediaCard
-                    key={item.id}
-                    media={mediaFromLibraryItem(item, {
-                      inWishlist:
-                        item.tmdb_id != null &&
-                        wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
-                    })}
-                    downloadMatch={findDownloadForItem(item)}
-                    onSelect={() => openDetail(item.id)}
-                    onQuickPlay={handleQuickPlay}
-                    onContextMenu={(e) =>
-                      setContextMenu({ x: e.clientX, y: e.clientY, item })
-                    }
-                    onSelectYear={filterByYear}
-                    onSelectDirector={filterByDirector}
-                    onToggleGenre={filterByGenre}
-                    selectionMode={selectionMode}
-                    selected={selectedIds.has(item.id)}
-                    onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-
           {rewatchItems.length > 0 && (
             <section className="space-y-3">
               <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
@@ -258,47 +230,54 @@ export function HomePage({
             </section>
           )}
 
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
-                Recently Added
-              </h2>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setLibraryType("all");
-                  switchTab("library", "all");
-                }}
-              >
-                Browse All
-              </Button>
-            </div>
-            <div className={gridClass}>
-              {recentlyAdded.map((item) => (
-                <MediaCard
-                  key={item.id}
-                  media={mediaFromLibraryItem(item, {
-                    inWishlist:
-                      item.tmdb_id != null &&
-                      wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
-                  })}
-                  downloadMatch={findDownloadForItem(item)}
-                  onSelect={() => openDetail(item.id)}
-                  onQuickPlay={handleQuickPlay}
-                  onContextMenu={(e) =>
-                    setContextMenu({ x: e.clientX, y: e.clientY, item })
-                  }
-                  onSelectYear={filterByYear}
-                  onSelectDirector={filterByDirector}
-                  onToggleGenre={filterByGenre}
-                  selectionMode={selectionMode}
-                  selected={selectedIds.has(item.id)}
-                  onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
-                />
-              ))}
-            </div>
-          </section>
+          {recentlyCompleted.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-medium text-[hsl(var(--foreground))]">
+                  Recently Completed
+                </h2>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => openLibrary("completed", "all")}
+                >
+                  View all
+                </Button>
+              </div>
+              <div className={gridClass}>
+                {recentlyCompleted.map((item) => (
+                  <MediaCard
+                    key={item.id}
+                    media={mediaFromLibraryItem(item, {
+                      inWishlist:
+                        item.tmdb_id != null &&
+                        wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
+                    })}
+                    downloadMatch={findDownloadForItem(item)}
+                    onSelect={() => openDetail(item.id)}
+                    onQuickPlay={handleQuickPlay}
+                    onContextMenu={(e) =>
+                      setContextMenu({ x: e.clientX, y: e.clientY, item })
+                    }
+                    onSelectYear={filterByYear}
+                    onSelectDirector={filterByDirector}
+                    onToggleGenre={filterByGenre}
+                    selectionMode={selectionMode}
+                    selected={selectedIds.has(item.id)}
+                    onToggleSelect={(shiftKey) => toggleSelectId(item.id, shiftKey)}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          <HomeActivity
+            allItems={allItems}
+            onOpenDetail={openDetail}
+            onOpenList={onOpenList}
+            onOpenLists={onOpenLists}
+            onOpenEntries={onOpenEntries}
+          />
         </>
       )}
     </div>

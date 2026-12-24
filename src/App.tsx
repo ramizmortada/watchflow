@@ -327,6 +327,7 @@ export function App() {
   const [sidebarSections, setSidebarSections] = useState<{
     moodsOpen: boolean;
     libraryOpen: boolean;
+    browseOpen: boolean;
     priorityOpen: boolean;
     tiersOpen: boolean;
   }>(() => {
@@ -337,6 +338,7 @@ export function App() {
         return {
           moodsOpen: parsed.moodsOpen ?? true,
           libraryOpen: parsed.libraryOpen ?? true,
+          browseOpen: parsed.browseOpen ?? true,
           priorityOpen: parsed.priorityOpen ?? true,
           tiersOpen: parsed.tiersOpen ?? true,
         };
@@ -344,10 +346,17 @@ export function App() {
     } catch {
       // ignore
     }
-    return { moodsOpen: true, libraryOpen: true, priorityOpen: true, tiersOpen: true };
+    return {
+      moodsOpen: true,
+      libraryOpen: true,
+      browseOpen: true,
+      priorityOpen: true,
+      tiersOpen: true,
+    };
   });
   const moodsOpen = sidebarSections.moodsOpen;
   const libraryOpen = sidebarSections.libraryOpen;
+  const browseOpen = sidebarSections.browseOpen;
   const priorityOpen = sidebarSections.priorityOpen;
   const tiersOpen = sidebarSections.tiersOpen;
   const setMoodsOpen = (updater: boolean | ((prev: boolean) => boolean)) =>
@@ -359,6 +368,11 @@ export function App() {
     setSidebarSections((s) => ({
       ...s,
       libraryOpen: typeof updater === "function" ? updater(s.libraryOpen) : updater,
+    }));
+  const setBrowseOpen = (updater: boolean | ((prev: boolean) => boolean)) =>
+    setSidebarSections((s) => ({
+      ...s,
+      browseOpen: typeof updater === "function" ? updater(s.browseOpen) : updater,
     }));
   const setPriorityOpen = (updater: boolean | ((prev: boolean) => boolean)) =>
     setSidebarSections((s) => ({
@@ -692,7 +706,7 @@ export function App() {
     },
   });
 
-  const { toWatchItems, rewatchItems, recentlyAdded } = useMemo(
+  const { rewatchItems } = useMemo(
     () => deriveHomeSections(allItems),
     [allItems],
   );
@@ -1233,6 +1247,8 @@ export function App() {
         sidebarCounts={sidebarCounts}
         libraryOpen={libraryOpen}
         setLibraryOpen={setLibraryOpen}
+        browseOpen={browseOpen}
+        setBrowseOpen={setBrowseOpen}
         mood={mood}
         watchStatus={watchStatus}
         setLibraryType={setLibraryType}
@@ -1327,6 +1343,10 @@ export function App() {
               onBack={goBack}
               onFilterByDirector={openDirectorPage}
               onFilterByGenre={openGenreFilter}
+              onOpenSettings={() => {
+                setSettingsSection("yts");
+                switchTab("settings");
+              }}
             />
           ) : directorTarget !== null ? (
             <DirectorView
@@ -1479,9 +1499,23 @@ export function App() {
         aiOpen={aiOpen}
         handleQuickPlay={handleQuickPlay}
         openDetail={openDetail}
-        toWatchItems={toWatchItems}
         rewatchItems={rewatchItems}
-        recentlyAdded={recentlyAdded}
+        openLibrary={(status, mediaType) => {
+          // Plain library pages read the sidebar type; filtered pages
+          // (completed, to_watch, ...) read the header type filter.
+          if (status === "all") setLibraryType(mediaType);
+          else setMediaTypeFilter(mediaType);
+          switchTab("library", status, "all");
+        }}
+        onOpenList={(id) => {
+          setSelectedListId(id);
+          switchTab("lists");
+        }}
+        onOpenLists={() => {
+          setSelectedListId(null);
+          switchTab("lists");
+        }}
+        onOpenEntries={() => switchTab("entries")}
         gridClass={gridClass}
         wishlistKeySet={wishlistKeySet}
         findDownloadForItem={findDownloadForItem}
@@ -1492,8 +1526,6 @@ export function App() {
         selectionMode={selectionMode}
         selectedIds={selectedIds}
         toggleSelectId={toggleSelectId}
-        setLibraryType={setLibraryType}
-        switchTab={switchTab}
       />
           ) : selectedId === null &&
             discoverDetailTarget === null &&

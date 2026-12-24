@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   BookMarked,
   Captions,
@@ -18,6 +18,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { chapterAt } from "@/lib/player/chapters";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { StreamBufferStatus } from "@/types";
 import SeekBar, { type SeekHoverInfo } from "./SeekBar";
 import { useSeekPreview } from "./useSeekPreview";
@@ -61,6 +62,11 @@ function streamStatusLabel(status: StreamBufferStatus): string {
 
 const iconButton =
   "inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent";
+
+// The tooltip bubble is clamped to the footer bar strip (the native video host
+// covers the stage above it). Disabled buttons ignore pointer events so the
+// wrapper span still receives hover and shows the tooltip.
+const tooltipClass = "shrink-0 [&>button:disabled]:pointer-events-none";
 
 export function formatTime(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) ms = 0;
@@ -106,6 +112,7 @@ export default function ControlBar({
   } = state;
   const [hoverMs, setHoverMs] = useState<number | null>(null);
   const [hoverInfo, setHoverInfo] = useState<SeekHoverInfo | null>(null);
+  const footerRef = useRef<HTMLElement>(null);
   const streamPhase = streamStatus ? streamPhaseOf(streamStatus) : null;
 
   // Until mpv reports the file as loaded, only replaying an ended file is
@@ -133,7 +140,10 @@ export default function ControlBar({
     hoverMs !== null && chapters.length > 0 ? chapterAt(chapters, hoverMs) : null;
 
   return (
-    <footer className="absolute inset-x-0 bottom-0 z-10 flex h-[4.5rem] flex-col border-t border-white/5 bg-[#0b0b0c]">
+    <footer
+      ref={footerRef}
+      className="absolute inset-x-0 bottom-0 z-10 flex h-[4.5rem] flex-col border-t border-white/5 bg-[#0b0b0c]"
+    >
       <div className="px-4 pt-1">
         <SeekBar
           positionMs={shownMs}
@@ -163,7 +173,6 @@ export default function ControlBar({
           onClick={() => onAction("toggle-play")}
           disabled={controlsDisabled}
           aria-label={snap.paused || ended ? "Play" : "Pause"}
-          title={snap.paused || ended ? "Play" : "Pause"}
           className={`${iconButton} text-white`}
         >
           {snap.paused || ended ? (
@@ -178,7 +187,6 @@ export default function ControlBar({
             type="button"
             onClick={() => onAction("stop")}
             aria-label="Start over"
-            title="Start over — clear the bookmark and play from the beginning"
             className={`${iconButton} relative`}
           >
             <Square className="h-3.5 w-3.5 fill-current" strokeWidth={1.75} />
@@ -190,7 +198,6 @@ export default function ControlBar({
           onClick={() => onAction("seek-by", -10)}
           disabled={controlsDisabled}
           aria-label="Back 10 seconds"
-          title="Back 10 seconds"
           className={`${iconButton} relative`}
         >
           <RotateCcw className="h-[18px] w-[18px]" strokeWidth={1.75} />
@@ -202,7 +209,6 @@ export default function ControlBar({
           onClick={() => onAction("seek-by", 10)}
           disabled={controlsDisabled}
           aria-label="Forward 10 seconds"
-          title="Forward 10 seconds"
           className={`${iconButton} relative`}
         >
           <RotateCw className="h-[18px] w-[18px]" strokeWidth={1.75} />
@@ -214,7 +220,6 @@ export default function ControlBar({
           onClick={() => onAction("open-file")}
           disabled={loadingFile}
           aria-label="Open file"
-          title="Open file"
           className={iconButton}
         >
           {loadingFile ? (
@@ -224,10 +229,7 @@ export default function ControlBar({
           )}
         </button>
 
-        <div
-          className="ml-2 flex shrink-0 items-baseline gap-1 text-[12px] tabular-nums text-zinc-300"
-          title="Position / duration"
-        >
+        <div className="ml-2 flex shrink-0 items-baseline gap-1 text-[12px] tabular-nums text-zinc-300">
           <span className={hoverMs !== null ? "text-white" : undefined}>{formatTime(shownMs)}</span>
           <span className="text-zinc-600">/</span>
           <span className="text-zinc-400">{formatTime(duration)}</span>
@@ -259,10 +261,6 @@ export default function ControlBar({
           <div className="mr-1 flex shrink-0 items-center gap-1.5">
             <span
               role="status"
-              title={
-                streamStatus.error_message ??
-                "Status of the download behind this stream"
-              }
               className={`inline-flex max-w-[13rem] items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
                 streamPhase === "paused"
                   ? "border-amber-400/25 bg-amber-400/10 text-amber-300"
@@ -297,11 +295,6 @@ export default function ControlBar({
                   aria-label={
                     streamPhase === "paused" ? "Resume stream" : "Pause stream"
                   }
-                  title={
-                    streamPhase === "paused"
-                      ? "Resume stream - continue playing and downloading"
-                      : "Pause stream - pause playback and download"
-                  }
                   className={`${iconButton} ${
                     streamPhase === "paused" ? "text-amber-300 hover:text-amber-200" : ""
                   }`}
@@ -319,13 +312,14 @@ export default function ControlBar({
           </div>
         )}
 
+        {/* Volume group — separated from the panel-tab group by a divider and
+            a little extra room so the slider never touches Subtitles. */}
         <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             onClick={() => onAction("toggle-mute")}
             disabled={controlsDisabled}
             aria-label={snap.muted ? "Unmute" : "Mute"}
-            title={snap.muted ? "Unmute" : "Mute"}
             className={iconButton}
           >
             <VolumeIcon className="h-[18px] w-[18px]" strokeWidth={1.75} />
@@ -338,86 +332,124 @@ export default function ControlBar({
             value={volume}
             disabled={controlsDisabled}
             aria-label="Volume"
-            title={`Volume ${volume}%`}
             onChange={(event) => onAction("volume", Number(event.target.value))}
-            className="h-1 w-16 cursor-pointer accent-zinc-100 disabled:cursor-default disabled:opacity-35"
+            className="ml-1 h-1 w-16 cursor-pointer accent-zinc-100 disabled:cursor-default disabled:opacity-35"
           />
+        </div>
 
-          {/* D7: buttons mirror the side-panel tabs in order and icon. */}
-          <button
-            type="button"
-            onClick={() => onAction("toggle-subtitles")}
-            disabled={controlsDisabled}
-            aria-label="Subtitles"
-            aria-haspopup="listbox"
-            aria-expanded={subtitlesOpen}
-            aria-pressed={snap.sid != null}
-            title={
+        <span className="mx-1.5 h-5 w-px shrink-0 bg-white/10" aria-hidden="true" />
+
+        {/* D7: buttons mirror the side-panel tabs in order and icon. */}
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Tooltip
+            content={
               snap.sid != null
                 ? "Subtitles on - track menu (C cycles)"
                 : "Subtitles off - track menu (C cycles)"
             }
-            className={`${iconButton} ${
-              subtitlesOpen
-                ? "bg-white/10 text-white"
-                : snap.sid != null
-                  ? "text-emerald-400 hover:text-emerald-300"
-                  : ""
-            }`}
+            side="top"
+            boundaryRef={footerRef}
+            compact
+            className={tooltipClass}
           >
-            <Captions className="h-[18px] w-[18px]" strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            onClick={() => onAction("toggle-playback")}
-            disabled={controlsDisabled}
-            aria-label="Playback panel"
-            aria-haspopup="dialog"
-            aria-expanded={playbackOpen}
-            title="Playback panel - audio, speed, seek, screenshots (V)"
-            className={`${iconButton} ${playbackOpen ? "bg-white/10 text-white" : ""}`}
-          >
-            <SlidersHorizontal className="h-[18px] w-[18px]" strokeWidth={1.75} />
-          </button>
-          {showPlaylist && (
             <button
               type="button"
-              onClick={() => onAction("toggle-playlist")}
+              onClick={() => onAction("toggle-subtitles")}
               disabled={controlsDisabled}
-              aria-label="Playlist"
-              aria-haspopup="dialog"
-              aria-expanded={playlistOpen}
-              title="Playlist - episodes"
-              className={`${iconButton} ${playlistOpen ? "bg-white/10 text-white" : ""}`}
+              aria-label="Subtitles"
+              aria-haspopup="listbox"
+              aria-expanded={subtitlesOpen}
+              aria-pressed={snap.sid != null}
+              className={`${iconButton} ${
+                subtitlesOpen
+                  ? "bg-white/10 text-white"
+                  : snap.sid != null
+                    ? "text-emerald-400 hover:text-emerald-300"
+                    : ""
+              }`}
             >
-              <ListVideo className="h-[18px] w-[18px]" strokeWidth={1.75} />
+              <Captions className="h-[18px] w-[18px]" strokeWidth={1.75} />
             </button>
+          </Tooltip>
+          <Tooltip
+            content="Playback panel - audio, speed, seek, screenshots (V)"
+            side="top"
+            boundaryRef={footerRef}
+            compact
+            className={tooltipClass}
+          >
+            <button
+              type="button"
+              onClick={() => onAction("toggle-playback")}
+              disabled={controlsDisabled}
+              aria-label="Playback panel"
+              aria-haspopup="dialog"
+              aria-expanded={playbackOpen}
+              className={`${iconButton} ${playbackOpen ? "bg-white/10 text-white" : ""}`}
+            >
+              <SlidersHorizontal className="h-[18px] w-[18px]" strokeWidth={1.75} />
+            </button>
+          </Tooltip>
+          {showPlaylist && (
+            <Tooltip
+              content="Playlist - episodes"
+              side="top"
+              boundaryRef={footerRef}
+              compact
+              className={tooltipClass}
+            >
+              <button
+                type="button"
+                onClick={() => onAction("toggle-playlist")}
+                disabled={controlsDisabled}
+                aria-label="Playlist"
+                aria-haspopup="dialog"
+                aria-expanded={playlistOpen}
+                className={`${iconButton} ${playlistOpen ? "bg-white/10 text-white" : ""}`}
+              >
+                <ListVideo className="h-[18px] w-[18px]" strokeWidth={1.75} />
+              </button>
+            </Tooltip>
           )}
           {chapters.length > 0 && (
+            <Tooltip
+              content="Chapters"
+              side="top"
+              boundaryRef={footerRef}
+              compact
+              className={tooltipClass}
+            >
+              <button
+                type="button"
+                onClick={() => onAction("toggle-chapters")}
+                disabled={controlsDisabled}
+                aria-label="Chapters"
+                aria-haspopup="listbox"
+                aria-expanded={chaptersOpen}
+                className={`${iconButton} ${chaptersOpen ? "bg-white/10 text-white" : ""}`}
+              >
+                <BookMarked className="h-[18px] w-[18px]" strokeWidth={1.75} />
+              </button>
+            </Tooltip>
+          )}
+          <Tooltip
+            content="Shortcuts (F1 or ?)"
+            side="top"
+            boundaryRef={footerRef}
+            compact
+            className={tooltipClass}
+          >
             <button
               type="button"
-              onClick={() => onAction("toggle-chapters")}
-              disabled={controlsDisabled}
-              aria-label="Chapters"
-              aria-haspopup="listbox"
-              aria-expanded={chaptersOpen}
-              title="Chapters"
-              className={`${iconButton} ${chaptersOpen ? "bg-white/10 text-white" : ""}`}
+              onClick={() => onAction("toggle-shortcuts")}
+              aria-label="Shortcuts"
+              aria-haspopup="dialog"
+              aria-expanded={shortcutsOpen}
+              className={`${iconButton} ${shortcutsOpen ? "bg-white/10 text-white" : ""}`}
             >
-              <BookMarked className="h-[18px] w-[18px]" strokeWidth={1.75} />
+              <Keyboard className="h-[18px] w-[18px]" strokeWidth={1.75} />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onAction("toggle-shortcuts")}
-            aria-label="Shortcuts"
-            aria-haspopup="dialog"
-            aria-expanded={shortcutsOpen}
-            title="Shortcuts (F1 or ?)"
-            className={`${iconButton} ${shortcutsOpen ? "bg-white/10 text-white" : ""}`}
-          >
-            <Keyboard className="h-[18px] w-[18px]" strokeWidth={1.75} />
-          </button>
+          </Tooltip>
         </div>
       </div>
     </footer>

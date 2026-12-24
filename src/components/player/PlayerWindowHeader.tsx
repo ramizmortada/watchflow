@@ -39,8 +39,10 @@ export default function PlayerWindowHeader(props: PlayerWindowHeaderProps) {
   } = props;
   return (
     <>
-      {/* Header — hidden together with the footer only while the chrome auto-hides in fullscreen.
-          Round 5: in fullscreen the overlay window renders it over the video instead. */}
+      {/* Header - hidden together with the footer only while the chrome auto-hides in fullscreen.
+          Round 5: in fullscreen without a docked panel the overlay window renders it over the
+          video instead. With a panel open (or windowed) this DOM header is used, so it always
+          renders the full window-button cluster to match the overlay header. */}
       {status === "ready" && showChrome && !mini && !fullscreenOverlay && (
         <header
           data-tauri-drag-region
@@ -62,7 +64,6 @@ export default function PlayerWindowHeader(props: PlayerWindowHeaderProps) {
                 <button
                   type="button"
                   onClick={() => void handleOpenTitlePage()}
-                  title="Open title page"
                   className="min-w-0 cursor-pointer truncate rounded text-left text-[13px] font-medium tracking-tight text-zinc-200 transition-colors hover:text-white hover:underline hover:underline-offset-2 focus-visible:outline-none"
                 >
                   {headerTitle}
@@ -82,66 +83,51 @@ export default function PlayerWindowHeader(props: PlayerWindowHeaderProps) {
               type="button"
               onClick={() => void setMiniMode(true)}
               aria-label="Mini player"
-              title="Mini player - small always-on-top window"
               className={iconButton}
             >
               <PictureInPicture2 className="h-4 w-4" strokeWidth={1.75} />
             </button>
-            {isFullscreen ? (
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                aria-label="Exit fullscreen"
-                title="Exit fullscreen"
-                className={iconButton}
-              >
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+              className={iconButton}
+            >
+              {isFullscreen ? (
                 <Minimize2 className="h-4 w-4" strokeWidth={1.75} />
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={toggleFullscreen}
-                  aria-label="Enter fullscreen"
-                  title="Fullscreen"
-                  className={iconButton}
-                >
-                  <Maximize className="h-4 w-4" strokeWidth={1.75} />
-                </button>
-                <div className="mx-1 h-5 w-px bg-white/10" />
-                <button
-                  type="button"
-                  onClick={() => appWindow.minimize().catch(() => {})}
-                  aria-label="Minimize"
-                  title="Minimize"
-                  className={iconButton}
-                >
-                  <Minus className="h-4 w-4" strokeWidth={1.75} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleToggleMaximize()}
-                  aria-label={isMaximized ? "Restore" : "Maximize"}
-                  title={isMaximized ? "Restore" : "Maximize"}
-                  className={iconButton}
-                >
-                  {isMaximized ? (
-                    <Copy className="h-3.5 w-3.5 -scale-x-100" strokeWidth={1.75} />
-                  ) : (
-                    <Square className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClose}
-                  aria-label="Close player"
-                  title="Close player"
-                  className="inline-flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-400 transition-colors hover:bg-red-500/90 hover:text-white focus-visible:outline-none"
-                >
-                  <X className="h-4 w-4" strokeWidth={1.75} />
-                </button>
-              </>
-            )}
+              ) : (
+                <Maximize className="h-4 w-4" strokeWidth={1.75} />
+              )}
+            </button>
+            <div className="mx-1 h-5 w-px bg-white/10" />
+            <button
+              type="button"
+              onClick={() => appWindow.minimize().catch(() => {})}
+              aria-label="Minimize"
+              className={iconButton}
+            >
+              <Minus className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleToggleMaximize()}
+              aria-label={isMaximized ? "Restore" : "Maximize"}
+              className={iconButton}
+            >
+              {isMaximized ? (
+                <Copy className="h-3.5 w-3.5 -scale-x-100" strokeWidth={1.75} />
+              ) : (
+                <Square className="h-3.5 w-3.5" strokeWidth={1.75} />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleClose}
+              aria-label="Close player"
+              className="inline-flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-400 transition-colors hover:bg-red-500/90 hover:text-white focus-visible:outline-none"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} />
+            </button>
           </div>
         </header>
       )}

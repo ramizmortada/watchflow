@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { MediaItem } from "@/types";
@@ -24,8 +24,19 @@ export function ChangePosterDialog({
   onOpenChange,
   onUpdated,
 }: ChangePosterDialogProps) {
+  const queryClient = useQueryClient();
   const [applyingPath, setApplyingPath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Lists cache their own copies of `preview_posters` / item poster paths with
+  // a 5-minute stale time, so invalidate them wherever a poster is changed.
+  async function invalidateListPosters() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["custom-lists"] }),
+      queryClient.invalidateQueries({ queryKey: ["custom-list-detail"] }),
+      queryClient.invalidateQueries({ queryKey: ["lists-for-media"] }),
+    ]);
+  }
 
   const { data: posters = [], isLoading } = useQuery({
     queryKey: ["tmdb-posters", item.tmdb_id, item.media_type],
@@ -44,7 +55,7 @@ export function ChangePosterDialog({
         item.media_type,
         filePath,
       );
-      onUpdated();
+      await Promise.all([invalidateListPosters(), Promise.resolve(onUpdated())]);
       onOpenChange(false);
     } catch (err) {
       setError(String(err));

@@ -395,6 +395,9 @@ export const api = {
     invoke<NextEpisodeCard | null>("get_show_next_episode", { mediaItemId }),
   getFileThumbnail: (fileId: number, filePath: string) =>
     invoke<string | null>("get_file_thumbnail", { fileId, filePath }),
+  /** Local image as a data URL (for canvas-based share images). */
+  readImageDataUrl: (path: string) =>
+    invoke<string>("read_image_data_url", { path }),
   searchTmdb: (query: string, mediaType: string, year?: number | null) =>
     invoke<TmdbSearchCandidate[]>("search_tmdb", {
       query,

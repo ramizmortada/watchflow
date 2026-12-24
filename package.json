@@ -1,7 +1,7 @@
 {
   "name": "watchflow",
   "private": true,
-  "version": "0.2.22",
+  "version": "0.2.23",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -24,6 +24,7 @@
     "check:downloads-overlay": "node --experimental-strip-types scripts/check-downloads-overlay.mjs",
     "check:stream-rows": "node --experimental-strip-types scripts/check-stream-rows.mjs",
     "check:library-view": "node --experimental-strip-types scripts/check-library-view.mjs",
+    "check:home-activity": "node --experimental-strip-types scripts/check-home-activity.mjs",
     "check:library-selection": "node --experimental-strip-types scripts/check-library-selection.mjs",
     "check:notice-channel": "node --experimental-strip-types scripts/check-notice-channel.mjs",
     "check:app-events": "node --experimental-strip-types scripts/check-app-events.mjs",

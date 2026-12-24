@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Edit3,
   RotateCcw,
+  Share2,
   Trash2,
 } from "lucide-react";
 import { api } from "@/lib/api";
@@ -13,6 +14,8 @@ import { TierBadge } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { EntryComposerDialog } from "@/components/EntryComposerDialog";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import { ShareImageDialog } from "@/components/ShareImageDialog";
+import { shareCardFromEntry } from "@/lib/shareImage";
 
 interface MediaLogsSectionProps {
   mediaItemId: number;
@@ -42,6 +45,20 @@ export function MediaLogsSection({
   const [composerOpen, setComposerOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Entry | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [shareTarget, setShareTarget] = useState<Entry | null>(null);
+
+  const shareCard = useMemo(
+    () =>
+      shareTarget
+        ? shareCardFromEntry(shareTarget, {
+            title,
+            year,
+            mediaType,
+            posterLocalPath,
+          })
+        : null,
+    [shareTarget, title, year, mediaType, posterLocalPath],
+  );
 
   const { data: entries = [] } = useQuery({
     queryKey: ["media-entries", mediaItemId],
@@ -119,6 +136,18 @@ export function MediaLogsSection({
             </div>
 
             <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+              <Tooltip content="Share Image" side="top">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7"
+                  aria-label={`Share image for ${title}`}
+                  onClick={() => setShareTarget(entry)}
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                </Button>
+              </Tooltip>
               <Tooltip content="Edit Entry" side="top">
                 <Button
                   type="button"
@@ -166,6 +195,14 @@ export function MediaLogsSection({
         }}
         initialEntry={editing}
         onSaved={onChanged}
+      />
+
+      <ShareImageDialog
+        open={shareTarget !== null}
+        onOpenChange={(o) => {
+          if (!o) setShareTarget(null);
+        }}
+        card={shareCard}
       />
 
       <DeleteConfirmDialog

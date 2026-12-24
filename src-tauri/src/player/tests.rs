@@ -447,7 +447,7 @@ use std::time::{Duration, Instant};
         .expect("default settings");
         // Defaults mirror mpv's own defaults.
         let commands = subtitle_style_commands(&settings);
-        assert_eq!(commands.len(), 10);
+        assert_eq!(commands.len(), 11);
         assert_eq!(commands[0], json!(["set_property", "sub-font", "sans-serif"]));
         assert_eq!(commands[1], json!(["set_property", "sub-font-size", 38]));
         assert_eq!(commands[2], json!(["set_property", "sub-color", "#FFFFFFFF"]));
@@ -455,10 +455,11 @@ use std::time::{Duration, Instant};
         assert_eq!(commands[4], json!(["set_property", "sub-border-color", "#FF000000"]));
         // 69 % of 255 rounds to 176 (0xB0), a black box.
         assert_eq!(commands[5], json!(["set_property", "sub-back-color", "#B0000000"]));
-        assert_eq!(commands[6], json!(["set_property", "sub-pos", 100]));
-        assert_eq!(commands[7], json!(["set_property", "sub-bold", false]));
-        assert_eq!(commands[8], json!(["set_property", "sub-italic", false]));
-        assert_eq!(commands[9], json!(["set_property", "sub-ass-override", "force"]));
+        assert_eq!(commands[6], json!(["set_property", "sub-border-style", "background-box"]));
+        assert_eq!(commands[7], json!(["set_property", "sub-pos", 100]));
+        assert_eq!(commands[8], json!(["set_property", "sub-bold", false]));
+        assert_eq!(commands[9], json!(["set_property", "sub-italic", false]));
+        assert_eq!(commands[10], json!(["set_property", "sub-ass-override", "force"]));
 
         settings.subtitle_font = "Cairo".into();
         settings.subtitle_font_size = 64;
@@ -479,10 +480,11 @@ use std::time::{Duration, Instant};
         assert_eq!(commands[4], json!(["set_property", "sub-border-color", "#FF123456"]));
         // 50 % of 255 = 128 (0x80).
         assert_eq!(commands[5], json!(["set_property", "sub-back-color", "#80102030"]));
-        assert_eq!(commands[6], json!(["set_property", "sub-pos", 85]));
-        assert_eq!(commands[7], json!(["set_property", "sub-bold", true]));
-        assert_eq!(commands[8], json!(["set_property", "sub-italic", true]));
-        assert_eq!(commands[9], json!(["set_property", "sub-ass-override", "scale"]));
+        assert_eq!(commands[6], json!(["set_property", "sub-border-style", "background-box"]));
+        assert_eq!(commands[7], json!(["set_property", "sub-pos", 85]));
+        assert_eq!(commands[8], json!(["set_property", "sub-bold", true]));
+        assert_eq!(commands[9], json!(["set_property", "sub-italic", true]));
+        assert_eq!(commands[10], json!(["set_property", "sub-ass-override", "scale"]));
     }
 
     #[test]
@@ -509,8 +511,9 @@ use std::time::{Duration, Instant};
         assert_eq!(commands[3], json!(["set_property", "sub-border-size", 12.0]));
         assert_eq!(commands[4], json!(["set_property", "sub-border-color", "#FF000000"]));
         assert_eq!(commands[5], json!(["set_property", "sub-back-color", "#FF000000"]));
-        assert_eq!(commands[6], json!(["set_property", "sub-pos", 100]));
-        assert_eq!(commands[9], json!(["set_property", "sub-ass-override", "force"]));
+        assert_eq!(commands[6], json!(["set_property", "sub-border-style", "background-box"]));
+        assert_eq!(commands[7], json!(["set_property", "sub-pos", 100]));
+        assert_eq!(commands[10], json!(["set_property", "sub-ass-override", "force"]));
     }
 
     #[test]

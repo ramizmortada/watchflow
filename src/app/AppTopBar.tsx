@@ -2,10 +2,10 @@ import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   AppWindow,
-  BarChart3,
   Bell,
   Bookmark,
   CalendarDays,
+  ChartPie,
   CheckCheck,
   ChevronLeft,
   ChevronRight,
@@ -311,7 +311,7 @@ export function AppTopBar({
                                 : tab === "stats"
                                   ? {
                                       label: "Stats",
-                                      icon: <BarChart3 className="h-3.5 w-3.5 shrink-0 text-violet-400" />,
+                                      icon: <ChartPie className="h-3.5 w-3.5 shrink-0 text-violet-400" />,
                                     }
                                   : libraryType === "movie"
                                     ? { label: "Movies", icon: <Film className={cn("h-3.5 w-3.5 shrink-0", muted)} /> }

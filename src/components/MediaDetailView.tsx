@@ -95,6 +95,8 @@ interface MediaDetailViewProps {
   onBack: () => void;
   onFilterByDirector: (director: string) => void;
   onFilterByGenre: (genre: string) => void;
+  /** Opens Settings → Search Providers (yts) from the download options toolbar. */
+  onOpenSettings: () => void;
 }
 
 export function MediaDetailView({
@@ -106,6 +108,7 @@ export function MediaDetailView({
   onBack,
   onFilterByDirector,
   onFilterByGenre,
+  onOpenSettings,
 }: MediaDetailViewProps) {
   const queryClient = useQueryClient();
   const { data: qbtTorrents = [] } = useQuery({
@@ -1505,7 +1508,7 @@ export function MediaDetailView({
 
       {/* Unified Download Options Section */}
       {resolvedSectionTab === "downloads" && (
-        <DownloadOptionsTab {...downloadOptions.tab} />
+        <DownloadOptionsTab {...downloadOptions.tab} onOpenSettings={onOpenSettings} />
       )}
 
       {resolvedSectionTab === "subtitles" && activeSubFilePath && (

@@ -1067,13 +1067,8 @@ eq(
     planned_priority: "high",
   };
   const sections = deriveHomeSections(shelfItems);
-  eq(ids(sections.toWatchItems), [1, 2, 3], "home to-watch shelf lists planned/want rows");
+  eq(Object.keys(sections), ["rewatchItems"], "home sections only keep the up-next shelf");
   eq(ids(sections.rewatchItems), [2], "home rewatch shelf filters up-next priority");
-  eq(
-    ids(sections.recentlyAdded),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
-    "home recent shelf slices the first twelve items",
-  );
 }
 
 // ----- select options and active filters ----------------------------------

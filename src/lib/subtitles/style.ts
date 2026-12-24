@@ -113,6 +113,9 @@ export function subtitleStyleCommands(style: SubtitleStyle): unknown[][] {
     ["set_property", "sub-border-size", clamp(style.outlineSize, 0, 12)],
     ["set_property", "sub-border-color", `#FF${hex(style.outlineColor)}`],
     ["set_property", "sub-back-color", background],
+    // Without a background box mpv's default outline-and-shadow border style
+    // only colours the shadow, so background opacity never applies.
+    ["set_property", "sub-border-style", "background-box"],
     ["set_property", "sub-pos", Math.round(clamp(style.position, 0, 100))],
     ["set_property", "sub-bold", style.bold],
     ["set_property", "sub-italic", style.italic],

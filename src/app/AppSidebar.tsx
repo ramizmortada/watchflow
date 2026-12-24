@@ -1,9 +1,9 @@
 import type { Dispatch, SetStateAction } from "react";
 import {
-  BarChart3,
   Bell,
   Bookmark,
   CalendarDays,
+  ChartPie,
   CheckCheck,
   ChevronDown,
   ChevronRight,
@@ -24,10 +24,12 @@ import {
   User,
   XCircle,
 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { PlannedPriorityIcon, TierIcon } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
+import { api } from "@/lib/api";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
 import type { AppSettings, MediaItem, Tier, WantToDownloadItem } from "@/types";
@@ -59,6 +61,9 @@ interface AppSidebarProps {
   >;
   libraryOpen: boolean;
   setLibraryOpen: (updater: boolean | ((prev: boolean) => boolean)) => void;
+  /** Collapsible Library group (Movies, Shows, Directors, Diary, Entries, Lists, Stats). */
+  browseOpen: boolean;
+  setBrowseOpen: (updater: boolean | ((prev: boolean) => boolean)) => void;
   mood: string;
   watchStatus: string;
   setLibraryType: Dispatch<SetStateAction<MediaTypeFilter>>;
@@ -94,6 +99,8 @@ export function AppSidebar({
   sidebarCounts,
   libraryOpen,
   setLibraryOpen,
+  browseOpen,
+  setBrowseOpen,
   mood,
   watchStatus,
   setLibraryType,
@@ -110,6 +117,25 @@ export function AppSidebar({
   setMoodsOpen,
   moodCounts,
 }: AppSidebarProps) {
+  // Sidebar counts share the query keys used by EntriesView / DiaryView /
+  // ListsView so entry and list mutations refresh the sidebar automatically.
+  const { data: entryCount = 0 } = useQuery({
+    queryKey: ["entries", "all", "all", "all", "all", "newest"],
+    queryFn: () =>
+      api.listAllEntries({
+        media_type: "all",
+        entry_type: "all",
+        status: undefined,
+        tier: "all",
+        sort_by: "newest",
+      }),
+    select: (entries) => entries.length,
+  });
+  const { data: listCount = 0 } = useQuery({
+    queryKey: ["custom-lists"],
+    queryFn: () => api.listCustomLists(),
+    select: (lists) => lists.length,
+  });
   return (
     <aside className="flex w-[272px] shrink-0 flex-col border-r border-[hsl(var(--border))] bg-[hsl(var(--sidebar))]">
       {/* Sidebar Quick Search + Add Entry (+) */}
@@ -319,11 +345,23 @@ export function AppSidebar({
           )}
         </div>
 
-        {/* Library (Movies, Shows, Directors, Diary, Entries) */}
+        {/* Library (Movies, Shows, Directors, Diary, Entries, Lists, Stats) */}
         <div className="space-y-0.5 pt-3">
-          <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
-            Library
-          </div>
+          <button
+            type="button"
+            onClick={() => setBrowseOpen((o) => !o)}
+            aria-expanded={browseOpen}
+            className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+          >
+            <span>Library</span>
+            {browseOpen ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" />
+            )}
+          </button>
+          {browseOpen && (
+          <>
           <button
             onClick={() => {
               setLibraryType("movie");
@@ -398,27 +436,37 @@ export function AppSidebar({
           <button
             onClick={() => switchTab("diary")}
             className={cn(
-              "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+              "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
               tab === "diary" && selectedId === null
                 ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                 : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
             )}
           >
-            <CalendarDays className="h-4 w-4 shrink-0 text-emerald-400" strokeWidth={1.5} />
-            <span>Diary</span>
+            <span className="flex items-center gap-2.5">
+              <CalendarDays className="h-4 w-4 shrink-0 text-emerald-400" strokeWidth={1.5} />
+              <span>Diary</span>
+            </span>
+            <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+              {entryCount}
+            </span>
           </button>
 
           <button
             onClick={() => switchTab("entries")}
             className={cn(
-              "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+              "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
               tab === "entries" && selectedId === null
                 ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                 : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
             )}
           >
-            <LayoutList className="h-4 w-4 shrink-0 text-sky-400" strokeWidth={1.5} />
-            <span>Entries</span>
+            <span className="flex items-center gap-2.5">
+              <LayoutList className="h-4 w-4 shrink-0 text-sky-400" strokeWidth={1.5} />
+              <span>Entries</span>
+            </span>
+            <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+              {entryCount}
+            </span>
           </button>
 
           <button
@@ -427,14 +475,19 @@ export function AppSidebar({
               switchTab("lists");
             }}
             className={cn(
-              "flex h-9 w-full items-center gap-2.5 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
+              "flex h-9 w-full items-center justify-between rounded-lg border px-3 text-sm font-medium transition-colors duration-150 cursor-pointer",
               tab === "lists" && selectedId === null
                 ? "border-white/[0.06] bg-gradient-to-b from-white/[0.06] to-white/[0.02] text-[hsl(var(--foreground))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                 : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
             )}
           >
-            <ListPlus className="h-4 w-4 shrink-0 text-amber-400" strokeWidth={1.5} />
-            <span>Lists</span>
+            <span className="flex items-center gap-2.5">
+              <ListPlus className="h-4 w-4 shrink-0 text-amber-400" strokeWidth={1.5} />
+              <span>Lists</span>
+            </span>
+            <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+              {listCount}
+            </span>
           </button>
 
           <button
@@ -446,9 +499,11 @@ export function AppSidebar({
                 : "border-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
             )}
           >
-            <BarChart3 className="h-4 w-4 shrink-0 text-violet-400" strokeWidth={1.5} />
+            <ChartPie className="h-4 w-4 shrink-0 text-violet-400" strokeWidth={1.5} />
             <span>Stats</span>
           </button>
+          </>
+          )}
         </div>
 
         <div className="space-y-0.5">

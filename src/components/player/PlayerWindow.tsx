@@ -98,6 +98,7 @@ import {
   PlayerEmptyView,
   PlayerErrorView,
   PlayerLoadErrorView,
+  PlayerLoadingView,
 } from "./PlayerStatusViews";
 import { usePlayerOverlayCards } from "./usePlayerOverlayCards";
 import { usePlayerChrome } from "./usePlayerChrome";
@@ -127,6 +128,10 @@ export default function PlayerWindow() {
   const [snap, setSnap] = useState<PlayerSnapshot | null>(null);
   const [currentPath, setCurrentPath] = useState<string | null>(null);
   const [loadingFile, setLoadingFile] = useState(false);
+  // The player window is opened to play a source; mpv's attach snapshot can
+  // arrive a moment before the main window's load call, so show the loading
+  // screen instead of the empty picker during that gap.
+  const [awaitingInitialLoad, setAwaitingInitialLoad] = useState(true);
   const [uiError, setUiError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [chromeHidden, setChromeHidden] = useState(false);
@@ -316,6 +321,28 @@ export default function PlayerWindow() {
     snap.playback?.mediaItemId != null &&
     (snap.loaded || isEnded);
   const showChrome = !chromeHidden;
+  const openingFile =
+    status === "ready" &&
+    !errorMessage &&
+    showChrome &&
+    snap !== null &&
+    (loadingFile ||
+      awaitingInitialLoad ||
+      (hasFile && !snap.loaded && !snap.error && !isEnded && !uiError));
+  // Once the requested source arrives (or fails) the opening state is driven by
+  // the snapshot; the fallback timer only covers a load request that never
+  // reaches this window.
+  useEffect(() => {
+    if (!awaitingInitialLoad) return;
+    if (status === "error" || hasFile || errorMessage) {
+      setAwaitingInitialLoad(false);
+      return;
+    }
+    if (status !== "ready") return;
+    const timer = window.setTimeout(() => setAwaitingInitialLoad(false), 8000);
+    return () => window.clearTimeout(timer);
+  }, [awaitingInitialLoad, status, hasFile, errorMessage]);
+
   /** True while the mini player's hover bar takes up the bottom 36 px. */
   const miniBarShown = !mini || !miniBarHidden;
   // Rust keeps the display title of the current source (caller-supplied for
@@ -343,6 +370,7 @@ export default function PlayerWindow() {
     status === "ready" &&
     !errorMessage &&
     hasFile &&
+    !openingFile &&
     !!snap &&
     panel === null;
   const fullscreenOverlayRef = useRef(false);
@@ -375,7 +403,7 @@ export default function PlayerWindow() {
   // state, error panel) or does not exist yet. Every player panel (subtitles,
   // playback, playlist, shortcuts, chapters) is docked: the stage shrinks
   // beside it so the video stays visible and keeps playing while it is open.
-  const hideHost = status !== "ready" || !!errorMessage || !hasFile;
+  const hideHost = status !== "ready" || !!errorMessage || !hasFile || openingFile;
   const hideHostRef = useRef(hideHost);
   hideHostRef.current = hideHost;
 
@@ -461,7 +489,7 @@ export default function PlayerWindow() {
   // Keep the video rectangle in sync with the stage. The stage element only
   // exists while a file is loaded and there is no error panel, so it is
   // observed whenever it is (re)mounted.
-  const stageVisible = status === "ready" && !errorMessage && hasFile;
+  const stageVisible = status === "ready" && !errorMessage && hasFile && !openingFile;
   useEffect(() => {
     if (status !== "ready") return;
     reportRect();
@@ -2369,6 +2397,12 @@ export default function PlayerWindow() {
         handleOpenExternal={handleOpenExternal}
       />
 
+      <PlayerLoadingView
+        status={status}
+        showChrome={showChrome}
+        openingFile={openingFile}
+      />
+
       <PlayerEmptyView
         status={status}
         errorMessage={errorMessage}
@@ -2376,6 +2410,7 @@ export default function PlayerWindow() {
         showChrome={showChrome}
         handleOpenFile={handleOpenFile}
         loadingFile={loadingFile}
+        openingFile={openingFile}
       />
 
       {status === "ready" &&

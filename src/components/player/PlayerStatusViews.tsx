@@ -24,6 +24,30 @@ export function PlayerAttachingView(props: { status: PlayerStatus }) {
   );
 }
 
+export interface PlayerLoadingViewProps {
+  status: PlayerStatus;
+  showChrome: boolean;
+  openingFile: boolean;
+}
+
+/** Covers the empty-state screen while mpv is loading the requested file. */
+export function PlayerLoadingView(props: PlayerLoadingViewProps) {
+  const { status, showChrome, openingFile } = props;
+  return (
+    <>
+      {status === "ready" && showChrome && openingFile && (
+        <div className="absolute inset-x-0 bottom-0 top-12 z-20 flex items-center justify-center bg-[#0b0b0c] p-8">
+          <div className="flex flex-col items-center text-center">
+            <Loader2 className="h-6 w-6 animate-spin text-zinc-400" strokeWidth={1.75} />
+            <p className="mt-3 text-sm font-medium text-zinc-200">Opening video…</p>
+            <p className="mt-1 text-xs text-zinc-500">Preparing playback in the built-in player.</p>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 export interface PlayerErrorViewProps {
   status: PlayerStatus;
   attachError: string | null;
@@ -119,14 +143,16 @@ export interface PlayerEmptyViewProps {
   showChrome: boolean;
   handleOpenFile: () => Promise<void>;
   loadingFile: boolean;
+  openingFile: boolean;
 }
 
 export function PlayerEmptyView(props: PlayerEmptyViewProps) {
-  const { status, errorMessage, hasFile, showChrome, handleOpenFile, loadingFile } = props;
+  const { status, errorMessage, hasFile, showChrome, handleOpenFile, loadingFile, openingFile } =
+    props;
   return (
     <>
       {/* Nothing loaded yet. */}
-      {status === "ready" && !errorMessage && !hasFile && showChrome && (
+      {status === "ready" && !errorMessage && !hasFile && showChrome && !openingFile && (
         <div className="absolute inset-x-0 bottom-0 top-12 z-20 flex items-center justify-center bg-[#0b0b0c] p-8">
           <div className="max-w-sm text-center">
             <FileVideo className="mx-auto h-10 w-10 text-zinc-600" strokeWidth={1.5} />
