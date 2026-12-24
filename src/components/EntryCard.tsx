@@ -13,6 +13,10 @@ import { getStatusLabel } from "@/lib/mediaStatus";
 import type { DiaryEntryItem, TrackStatus } from "@/types";
 import { TierBadge } from "@/components/ui/tier-badge";
 import { TagList } from "@/components/ui/tag-chip";
+import {
+  SELECTION_CARD_RING,
+  SelectionCheck,
+} from "@/components/ui/selection-check";
 import { cn } from "@/lib/utils";
 
 function StatusChip({ status, mediaType }: { status: TrackStatus; mediaType: "movie" | "tv" }) {
@@ -55,6 +59,10 @@ export interface EntryCardProps {
   selectedTags?: string[];
   /** Clamp long review bodies on compact surfaces like Home. */
   clampBody?: boolean;
+  /** Multi-select support: clicks toggle selection instead of opening. */
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (shiftKey: boolean) => void;
 }
 
 /**
@@ -67,27 +75,49 @@ export function EntryCard({
   onTagClick,
   selectedTags,
   clampBody = false,
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
 }: EntryCardProps) {
   const posterUrl = localImageUrl(item.poster_local_path);
   const hasBody = Boolean(item.body && item.body.trim().length > 0);
   const open = () => {
     if (item.media_exists) onOpen(item.media_item_id, item.id);
   };
+  const activate = (shiftKey: boolean) => {
+    if (selectionMode) onToggleSelect?.(shiftKey);
+    else open();
+  };
   return (
     <article
-      onClick={open}
-      className={`break-inside-avoid group flex gap-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3.5 transition-colors hover:border-white/20 ${
-        item.media_exists ? "cursor-pointer" : "cursor-default"
-      }`}
+      data-selection-surface=""
+      onClick={(e) => activate(e.shiftKey)}
+      aria-selected={selectionMode ? selected : undefined}
+      className={cn(
+        "break-inside-avoid group relative flex gap-3.5 rounded-xl border bg-[hsl(var(--card))] p-3.5 transition-colors",
+        selectionMode
+          ? selected
+            ? cn("cursor-pointer bg-emerald-500/[0.06]", SELECTION_CARD_RING)
+            : "cursor-pointer border-[hsl(var(--border))] hover:border-emerald-400/40"
+          : item.media_exists
+            ? "cursor-pointer border-[hsl(var(--border))] hover:border-white/20"
+            : "cursor-default border-[hsl(var(--border))] hover:border-white/20",
+      )}
     >
+      {selectionMode && (
+        <SelectionCheck
+          checked={selected}
+          className="absolute right-2.5 top-2.5 z-10"
+        />
+      )}
       <button
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          open();
+          activate(e.shiftKey);
         }}
         className={`h-20 w-14 shrink-0 overflow-hidden rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] ${
-          item.media_exists ? "cursor-pointer" : "cursor-default"
+          selectionMode || item.media_exists ? "cursor-pointer" : "cursor-default"
         }`}
       >
         {posterUrl ? (
@@ -115,12 +145,14 @@ export function EntryCard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  open();
+                  activate(e.shiftKey);
                 }}
                 className={`truncate text-sm font-medium text-[hsl(var(--foreground))] ${
-                  item.media_exists
-                    ? "hover:underline cursor-pointer"
-                    : "cursor-default"
+                  selectionMode
+                    ? "cursor-pointer"
+                    : item.media_exists
+                      ? "hover:underline cursor-pointer"
+                      : "cursor-default"
                 }`}
               >
                 {item.title}
@@ -136,7 +168,7 @@ export function EntryCard({
             </p>
           </div>
 
-          {actions && (
+          {actions && !selectionMode && (
             <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
               {actions}
             </div>

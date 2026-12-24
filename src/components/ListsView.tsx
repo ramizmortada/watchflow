@@ -6,6 +6,7 @@ import {
   List as ListIcon,
   Plus,
   Search,
+  Trash2,
   Upload,
   Users,
 } from "lucide-react";
@@ -15,7 +16,15 @@ import { CreateListDialog } from "@/components/CreateListDialog";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { ListSummaryCard } from "@/components/ListSummaryCard";
 import { ManageTagsDialog } from "@/components/ManageTagsDialog";
+import { BulkActionBar } from "@/components/ui/bulk-action-bar";
+import { BulkTagAction } from "@/components/ui/bulk-tag-action";
+import {
+  ListFilterSelect,
+  type ListsFilter,
+} from "@/components/ui/list-filter-select";
+import { SelectionToggleButton } from "@/components/ui/selection-toggle";
 import { TagFilter } from "@/components/ui/tag-filter";
+import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { rankByQuery } from "@/lib/fuzzy";
 import {
@@ -25,8 +34,10 @@ import {
   renameTagInList,
   toggleTagFilter,
 } from "@/lib/tags";
+import { useBulkSelection } from "@/lib/useBulkSelection";
+import { useSelectionDismiss } from "@/lib/useSelectionDismiss";
+import { useTagOptions } from "@/lib/useTagOptions";
 import type { CustomListSummary, ListMode, ListType } from "@/types";
-import { cn } from "@/lib/utils";
 
 interface ListsViewProps {
   onOpenList: (listId: number) => void;
@@ -36,8 +47,6 @@ interface ListsViewProps {
   selectedTags: string[];
   onSelectedTagsChange: (tags: string[]) => void;
 }
-
-type ListsFilter = "all" | "media" | "person" | "ranked";
 
 export function ListsView({
   onOpenList,
@@ -57,6 +66,33 @@ export function ListsView({
   const [deleteTarget, setDeleteTarget] = useState<CustomListSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [manageTagsOpen, setManageTagsOpen] = useState(false);
+  const {
+    selectionMode,
+    selectedIds,
+    enterSelection,
+    exitSelection,
+    toggle,
+    selectAll,
+    clearSelection,
+    prune,
+    allSelected,
+  } = useBulkSelection();
+  const [bulkTagsMode, setBulkTagsMode] = useState<"add" | "remove" | null>(
+    null,
+  );
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const allTagOptions = useTagOptions(selectionMode);
+
+  useSelectionDismiss({
+    active: selectionMode,
+    onExit: exitSelection,
+    overlayOpen: bulkDeleteOpen,
+  });
+
+  useEffect(() => {
+    if (!selectionMode) setBulkTagsMode(null);
+  }, [selectionMode]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -93,6 +129,70 @@ export function ListsView({
       notes: [...(l.description ? [l.description] : []), ...(l.tags ?? [])],
     })).map((r) => r.item);
   }, [lists, search, filter, selectedTags]);
+
+  const visibleIds = useMemo(() => filtered.map((l) => l.id), [filtered]);
+
+  // Selection only refers to what is currently visible.
+  useEffect(() => {
+    if (selectionMode) prune(visibleIds);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleIds, selectionMode]);
+
+  const selectedLists = useMemo(
+    () => lists.filter((l) => selectedIds.has(l.id)),
+    [lists, selectedIds],
+  );
+  const removeTagOptions = useMemo(
+    () => collectTagOptions(selectedLists.map((l) => l.tags)),
+    [selectedLists],
+  );
+  const selectedCountLabel = `${selectedIds.size} ${
+    selectedIds.size === 1 ? "list" : "lists"
+  }`;
+
+  async function refreshAfterBulk(ids: number[]) {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["custom-lists"] }),
+      queryClient.invalidateQueries({ queryKey: ["lists-for-media"] }),
+      queryClient.invalidateQueries({ queryKey: ["all-tags"] }),
+      ...ids.map((id) =>
+        queryClient.invalidateQueries({ queryKey: ["custom-list-detail", id] }),
+      ),
+    ]);
+  }
+
+  const handleBulkTags = async (tags: string[]) => {
+    if (!bulkTagsMode || selectedIds.size === 0) return;
+    const ids = Array.from(selectedIds);
+    await api.bulkUpdateListTags(
+      bulkTagsMode === "add"
+        ? { listIds: ids, addTags: tags }
+        : { listIds: ids, removeTags: tags },
+    );
+    await refreshAfterBulk(ids);
+    onNotify?.(
+      bulkTagsMode === "add"
+        ? `Added ${tags.length} tag${tags.length === 1 ? "" : "s"} to ${selectedCountLabel}.`
+        : `Removed ${tags.length} tag${tags.length === 1 ? "" : "s"} from ${selectedCountLabel}.`,
+    );
+    setBulkTagsMode(null);
+    exitSelection();
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (bulkDeleting || selectedIds.size === 0) return;
+    setBulkDeleting(true);
+    try {
+      const ids = Array.from(selectedIds);
+      const deleted = await api.bulkDeleteCustomLists(ids);
+      await refreshAfterBulk(ids);
+      onNotify?.(`Deleted ${deleted} ${deleted === 1 ? "list" : "lists"}.`);
+      setBulkDeleteOpen(false);
+      exitSelection();
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
 
   const handleCreate = async (params: {
     name: string;
@@ -148,30 +248,7 @@ export function ListsView({
           />
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/50 p-1">
-          {(
-            [
-              { id: "all", label: "All" },
-              { id: "media", label: "Titles" },
-              { id: "person", label: "Artists" },
-              { id: "ranked", label: "Ranked" },
-            ] as const
-          ).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setFilter(f.id)}
-              className={cn(
-                "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                filter === f.id
-                  ? "bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                  : "text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-              )}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
+        <ListFilterSelect value={filter} onChange={setFilter} />
 
         <TagFilter
           selected={selectedTags}
@@ -182,6 +259,12 @@ export function ListsView({
         />
 
         <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+          <SelectionToggleButton
+            selectionMode={selectionMode}
+            onToggle={() => (selectionMode ? exitSelection() : enterSelection())}
+            label="Select lists"
+            disabled={!selectionMode && filtered.length === 0}
+          />
           {onOpenImportIntoList && (
             <Button variant="outline" size="sm" onClick={onOpenImportIntoList}>
               <Upload className="h-3.5 w-3.5" />
@@ -291,7 +374,7 @@ export function ListsView({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {filtered.map((list) => (
+          {filtered.map((list, idx) => (
             <ListSummaryCard
               key={list.id}
               list={list}
@@ -302,10 +385,73 @@ export function ListsView({
               onTagClick={(tag) =>
                 onSelectedTagsChange(toggleTagFilter(selectedTags, tag))
               }
+              selectionMode={selectionMode}
+              selected={selectedIds.has(list.id)}
+              onToggleSelect={(shiftKey) =>
+                toggle(list.id, idx, shiftKey, visibleIds)
+              }
             />
           ))}
         </div>
       )}
+
+      {selectionMode && (
+        <BulkActionBar
+          count={selectedIds.size}
+          allSelected={allSelected(visibleIds)}
+          canSelectAll={visibleIds.length > 0}
+          onSelectAll={() => selectAll(visibleIds)}
+          onClearSelection={clearSelection}
+          onExit={exitSelection}
+          busy={bulkDeleting}
+        >
+          <BulkTagAction
+            mode="add"
+            open={bulkTagsMode === "add"}
+            onOpenChange={(open) => setBulkTagsMode(open ? "add" : null)}
+            suggestions={allTagOptions}
+            disabled={selectedIds.size === 0 || bulkDeleting}
+            onSubmit={handleBulkTags}
+          />
+          <BulkTagAction
+            mode="remove"
+            open={bulkTagsMode === "remove"}
+            onOpenChange={(open) => setBulkTagsMode(open ? "remove" : null)}
+            suggestions={removeTagOptions}
+            disabled={selectedIds.size === 0 || bulkDeleting}
+            onSubmit={handleBulkTags}
+          />
+          <Tooltip content="Delete lists" side="top">
+            <Button
+              type="button"
+              size="icon"
+              variant="destructive"
+              className="h-8 w-8"
+              aria-label="Delete lists"
+              disabled={selectedIds.size === 0 || bulkDeleting}
+              onClick={() => setBulkDeleteOpen(true)}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+        </BulkActionBar>
+      )}
+
+      <DeleteConfirmDialog
+        open={bulkDeleteOpen}
+        busy={bulkDeleting}
+        title="Delete Selected Lists"
+        description={`Delete ${selectedCountLabel}? This removes ${
+          selectedIds.size === 1 ? "the list" : "the lists"
+        } and their notes/rankings, but keeps all titles in your library.`}
+        deleteFilesLabel={`Delete ${selectedIds.size} ${
+          selectedIds.size === 1 ? "List" : "Lists"
+        }`}
+        onOpenChange={(o) => {
+          if (!o && !bulkDeleting) setBulkDeleteOpen(false);
+        }}
+        onDeleteFiles={handleConfirmBulkDelete}
+      />
 
       <CreateListDialog
         open={createOpen}

@@ -3,7 +3,6 @@ import type { QueryClient } from "@tanstack/react-query";
 import {
   ArrowUpDown,
   CheckCircle2,
-  CheckSquare,
   Download,
   Gauge,
   Layers,
@@ -30,6 +29,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
+import { SelectionToggleButton } from "@/components/ui/selection-toggle";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import type { SortOption, StateFilter } from "./downloadsFilters";
@@ -290,25 +290,15 @@ export default function DownloadsToolbar(props: DownloadsToolbarProps) {
                   <Sparkles className={cn("h-3.5 w-3.5", rematching && "animate-pulse")} />
                 </Button>
               </Tooltip>
-              <Tooltip
-                content={selectionMode ? "Done selecting" : "Select downloads"}
+              <SelectionToggleButton
+                selectionMode={selectionMode}
+                label="Select downloads"
                 side="bottom"
-              >
-                <Button
-                  type="button"
-                  variant={selectionMode ? "secondary" : "outline"}
-                  size="sm"
-                  aria-label={selectionMode ? "Done selecting" : "Select downloads"}
-                  className="h-8 w-8 p-0"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (selectionMode) clearSelection();
-                    else setSelectionMode(true);
-                  }}
-                >
-                  <CheckSquare className="h-3.5 w-3.5" />
-                </Button>
-              </Tooltip>
+                onToggle={() => {
+                  if (selectionMode) clearSelection();
+                  else setSelectionMode(true);
+                }}
+              />
               <Button
                 type="button"
                 variant="outline"

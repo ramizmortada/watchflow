@@ -3,7 +3,6 @@ import { Plus, Tag } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   addTags,
-  canonicalTag,
   cleanTag,
   filterTagSuggestions,
   hasTag,
@@ -24,6 +23,12 @@ interface TagInputProps {
   className?: string;
   inputId?: string;
   autoFocus?: boolean;
+  /** When false, only tags already present in `suggestions` can be picked. */
+  allowCreate?: boolean;
+  /** Where the suggestion list opens relative to the input. */
+  placement?: "bottom" | "top";
+  emptyLabel?: string;
+  "aria-label"?: string;
 }
 
 type Row =
@@ -41,6 +46,10 @@ export function TagInput({
   className,
   inputId,
   autoFocus = false,
+  allowCreate = true,
+  placement = "bottom",
+  emptyLabel,
+  "aria-label": ariaLabel,
 }: TagInputProps) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -51,7 +60,12 @@ export function TagInput({
   const appendCanonical = (current: string[], raw: string): string[] => {
     let next = current;
     for (const tag of parseTagInput(raw)) {
-      next = addTags(next, canonicalTag(suggestions, tag));
+      const match = suggestions.find(
+        (option) =>
+          normalizeTagKey(option.name) === normalizeTagKey(tag),
+      );
+      if (!allowCreate && !match) continue;
+      next = addTags(next, match ? match.name : cleanTag(tag));
     }
     return next;
   };
@@ -71,18 +85,22 @@ export function TagInput({
     const out: Row[] = filtered
       .slice(0, MAX_SUGGESTIONS)
       .map((option) => ({ kind: "suggestion", option }));
-    if (cleaned && !alreadySelected && !exactSuggestion) {
+    if (allowCreate && cleaned && !alreadySelected && !exactSuggestion) {
       out.push({ kind: "create", name: cleaned });
     }
     return out;
-  }, [filtered, cleaned, alreadySelected, exactSuggestion]);
+  }, [filtered, cleaned, alreadySelected, exactSuggestion, allowCreate]);
 
   useEffect(() => {
     setActiveIndex(-1);
   }, [query]);
 
   function commitTag(raw: string) {
-    const name = canonicalTag(suggestions, raw);
+    const match = suggestions.find(
+      (option) => normalizeTagKey(option.name) === normalizeTagKey(raw),
+    );
+    if (!match && !allowCreate) return;
+    const name = match ? match.name : cleanTag(raw);
     if (!name) return;
     onChange(addTags(value, name));
     setQuery("");
@@ -204,21 +222,42 @@ export function TagInput({
           autoFocus={autoFocus}
           autoComplete="off"
           role="combobox"
+          aria-label={ariaLabel}
           aria-expanded={open && rows.length > 0}
           aria-autocomplete="list"
           onFocus={() => setOpen(true)}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          placeholder={value.length === 0 ? placeholder : "Add another…"}
+          placeholder={
+            value.length === 0
+              ? placeholder
+              : allowCreate
+                ? "Add another…"
+                : "Pick another…"
+          }
           className="h-6 min-w-[6rem] flex-1 bg-transparent text-xs text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))] focus:outline-none"
         />
       </div>
 
+      {open && rows.length === 0 && !allowCreate && (
+        <div
+          className={cn(
+            "absolute left-0 right-0 z-50 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--popover))] px-2 py-3 text-center text-xs text-[hsl(var(--muted-foreground))] shadow-xl",
+            placement === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5",
+          )}
+        >
+          {emptyLabel ?? (cleaned ? `No matching tags` : "No tags to suggest.")}
+        </div>
+      )}
+
       {open && rows.length > 0 && (
         <div
           role="listbox"
-          className="absolute left-0 right-0 top-full z-50 mt-1.5 max-h-56 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--popover))] p-1 shadow-xl"
+          className={cn(
+            "absolute left-0 right-0 z-50 max-h-56 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--popover))] p-1 shadow-xl",
+            placement === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5",
+          )}
         >
           {rows.map((row, idx) => {
             const active = idx === activeIndex;

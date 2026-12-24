@@ -1,8 +1,8 @@
 use super::entries::{normalize_tag_list, tags_from_json, tags_to_json};
 use super::Database;
 use crate::models::*;
-use rusqlite::{params, Transaction};
-use std::collections::HashMap;
+use rusqlite::{params, OptionalExtension, Transaction};
+use std::collections::{HashMap, HashSet};
 
 /// Tables that carry a `tags_json` column. Tag management never touches any
 /// other column (body, tier, entry_kind, etc.), so tag-only entries stay valid.
@@ -46,7 +46,80 @@ fn write_tag_row(
     Ok(())
 }
 
+/// Remove tags first, then append new ones (deduped case-insensitively).
+/// A tag present in both lists ends up added, so "add wins".
+fn apply_tag_changes(existing: &[String], add: &[String], remove: &[String]) -> Vec<String> {
+    let remove_keys: HashSet<String> = normalize_tag_list(remove)
+        .into_iter()
+        .map(|t| t.to_lowercase())
+        .collect();
+    let mut out: Vec<String> = existing
+        .iter()
+        .filter(|t| !remove_keys.contains(&t.to_lowercase()))
+        .cloned()
+        .collect();
+    let mut seen: HashSet<String> = out.iter().map(|t| t.to_lowercase()).collect();
+    for tag in normalize_tag_list(add) {
+        if seen.insert(tag.to_lowercase()) {
+            out.push(tag);
+        }
+    }
+    normalize_tag_list(&out)
+}
+
 impl Database {
+    fn bulk_update_tags_in(
+        &self,
+        table: &str,
+        ids: &[i64],
+        add_tags: &[String],
+        remove_tags: &[String],
+    ) -> Result<usize, String> {
+        if ids.is_empty() || (add_tags.is_empty() && remove_tags.is_empty()) {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let select_sql = format!("SELECT tags_json FROM {table} WHERE id = ?1");
+        let mut matched = 0usize;
+        for id in ids {
+            let raw: Option<Option<String>> = tx
+                .query_row(&select_sql, params![id], |r| r.get(0))
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let Some(raw) = raw else { continue };
+            matched += 1;
+            let existing = tags_from_json(raw.as_deref());
+            let next = apply_tag_changes(&existing, add_tags, remove_tags);
+            if next != existing {
+                write_tag_row(&tx, table, *id, &next)?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(matched)
+    }
+
+    /// Add and/or remove tags on several diary entries. Only `tags_json` is
+    /// written, so bodies, tiers and tag-only entries are left untouched.
+    pub fn bulk_update_entry_tags(
+        &self,
+        entry_ids: &[i64],
+        add_tags: &[String],
+        remove_tags: &[String],
+    ) -> Result<usize, String> {
+        self.bulk_update_tags_in("entries", entry_ids, add_tags, remove_tags)
+    }
+
+    /// Add and/or remove tags on several custom lists.
+    pub fn bulk_update_list_tags(
+        &self,
+        list_ids: &[i64],
+        add_tags: &[String],
+        remove_tags: &[String],
+    ) -> Result<usize, String> {
+        self.bulk_update_tags_in("custom_lists", list_ids, add_tags, remove_tags)
+    }
+
     /// Every tag in use across diary entries and custom lists, with the number
     /// of items carrying it. Deduped case-insensitively (first casing wins),
     /// sorted by count desc then name asc.

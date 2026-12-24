@@ -1,7 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   Calendar,
+  Download,
   Edit3,
   Film,
   Loader2,
@@ -13,7 +15,9 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { entriesToCsv } from "@/lib/entriesExport";
 import { rankByQuery } from "@/lib/fuzzy";
+import { downloadFile } from "@/lib/letterboxd";
 import { entryFuzzyFields } from "@/lib/search";
 import {
   collectTagOptions,
@@ -22,13 +26,20 @@ import {
   renameTagInList,
   toggleTagFilter,
 } from "@/lib/tags";
+import { useBulkSelection } from "@/lib/useBulkSelection";
+import { useSelectionDismiss } from "@/lib/useSelectionDismiss";
+import { useTagOptions } from "@/lib/useTagOptions";
 import type { DiaryEntryItem, Entry, Tier } from "@/types";
 import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { ManageTagsDialog } from "@/components/ManageTagsDialog";
+import { BulkActionBar } from "@/components/ui/bulk-action-bar";
+import { BulkTagAction } from "@/components/ui/bulk-tag-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { Select } from "@/components/ui/select";
+import { SelectionCheck } from "@/components/ui/selection-check";
+import { SelectionToggleButton } from "@/components/ui/selection-toggle";
 import { TagFilter } from "@/components/ui/tag-filter";
 import { TagList } from "@/components/ui/tag-chip";
 import { EntryTypeFilterSelect } from "@/components/ui/entry-filter-selects";
@@ -39,6 +50,7 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 interface DiaryViewProps {
   mediaType: "all" | "movie" | "tv";
   onOpenDetail: (mediaItemId: number, entryId?: number) => void;
+  onNotify?: (msg: string) => void;
 }
 
 function formatMonthHeading(ym: string): string {
@@ -93,7 +105,7 @@ function toEditableEntry(item: DiaryEntryItem): Entry {
   };
 }
 
-export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
+export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps) {
   const queryClient = useQueryClient();
   const [entryType, setEntryType] = useState<"all" | "logs_only" | "reviews_only">("all");
   const [tierFilter, setTierFilter] = useState<"all" | Tier | "unrated">("all");
@@ -106,6 +118,34 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
   const [deleteTarget, setDeleteTarget] = useState<DiaryEntryItem | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [manageTagsOpen, setManageTagsOpen] = useState(false);
+  const {
+    selectionMode,
+    selectedIds,
+    enterSelection,
+    exitSelection,
+    toggle,
+    selectAll,
+    clearSelection,
+    prune,
+    allSelected,
+  } = useBulkSelection();
+  const [bulkTagsMode, setBulkTagsMode] = useState<"add" | "remove" | null>(
+    null,
+  );
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const allTagOptions = useTagOptions(selectionMode);
+
+  useSelectionDismiss({
+    active: selectionMode,
+    onExit: exitSelection,
+    overlayOpen: bulkDeleteOpen,
+  });
+
+  useEffect(() => {
+    if (!selectionMode) setBulkTagsMode(null);
+  }, [selectionMode]);
 
   // Search runs client-side over the fetched diary (title + body, fuzzy), so
   // typing never re-queries the backend.
@@ -155,6 +195,116 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
     }
     return groups;
   }, [tagFilteredItems, search, searchActive]);
+
+  const visibleItems = useMemo(
+    () => grouped.flatMap((group) => group.items),
+    [grouped],
+  );
+  const visibleIds = useMemo(
+    () => visibleItems.map((item) => item.id),
+    [visibleItems],
+  );
+  const indexById = useMemo(
+    () => new Map(visibleIds.map((id, idx) => [id, idx])),
+    [visibleIds],
+  );
+
+  // Selection only refers to what is currently visible.
+  useEffect(() => {
+    if (selectionMode) prune(visibleIds);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleIds, selectionMode]);
+
+  const selectedItems = useMemo(
+    () => visibleItems.filter((item) => selectedIds.has(item.id)),
+    [visibleItems, selectedIds],
+  );
+  const removeTagOptions = useMemo(
+    () => collectTagOptions(selectedItems.map((item) => item.tags)),
+    [selectedItems],
+  );
+  const selectedCountLabel = `${selectedIds.size} ${
+    selectedIds.size === 1 ? "entry" : "entries"
+  }`;
+
+  async function invalidateEntryQueries(mediaIds: Iterable<number>) {
+    const uniqueMediaIds = Array.from(new Set(mediaIds));
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["diary"] }),
+      queryClient.invalidateQueries({ queryKey: ["entries"] }),
+      queryClient.invalidateQueries({ queryKey: ["all-entries"] }),
+      queryClient.invalidateQueries({ queryKey: ["unified-diary"] }),
+      queryClient.invalidateQueries({ queryKey: ["all-tags"] }),
+      queryClient.invalidateQueries({ queryKey: ["filter-options"] }),
+      ...uniqueMediaIds.map((id) =>
+        queryClient.invalidateQueries({ queryKey: ["media-entries", id] }),
+      ),
+    ]);
+  }
+
+  const handleBulkTags = async (tags: string[]) => {
+    if (!bulkTagsMode || selectedIds.size === 0) return;
+    const ids = Array.from(selectedIds);
+    await api.bulkUpdateEntryTags(
+      bulkTagsMode === "add"
+        ? { entryIds: ids, addTags: tags }
+        : { entryIds: ids, removeTags: tags },
+    );
+    await invalidateEntryQueries(selectedItems.map((item) => item.media_item_id));
+    onNotify?.(
+      bulkTagsMode === "add"
+        ? `Added ${tags.length} tag${tags.length === 1 ? "" : "s"} to ${selectedCountLabel}.`
+        : `Removed ${tags.length} tag${tags.length === 1 ? "" : "s"} from ${selectedCountLabel}.`,
+    );
+    setBulkTagsMode(null);
+    exitSelection();
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (bulkDeleting || selectedIds.size === 0) return;
+    setBulkDeleting(true);
+    try {
+      const ids = Array.from(selectedIds);
+      const mediaIds = selectedItems.map((item) => item.media_item_id);
+      const deleted = await api.bulkDeleteEntries(ids);
+      await invalidateEntryQueries(mediaIds);
+      onNotify?.(
+        `Deleted ${deleted} ${deleted === 1 ? "entry" : "entries"}.`,
+      );
+      setBulkDeleteOpen(false);
+      exitSelection();
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
+  const handleExportSelected = async () => {
+    if (exporting || selectedItems.length === 0) return;
+    setExporting(true);
+    try {
+      const csv = entriesToCsv(selectedItems);
+      const filename = `watchflow-diary-${new Date().toISOString().slice(0, 10)}.csv`;
+      try {
+        const picked = await saveDialog({
+          title: "Export Selected Entries",
+          defaultPath: filename,
+          filters: [{ name: "CSV", extensions: ["csv"] }],
+        });
+        if (!picked) return;
+        await api.saveTextFile(picked, csv);
+      } catch {
+        // Browser preview has no Tauri save dialog: fall back to download.
+        downloadFile(csv, filename, "text/csv;charset=utf-8;");
+      }
+      onNotify?.(
+        `Exported ${selectedItems.length} ${
+          selectedItems.length === 1 ? "entry" : "entries"
+        } as CSV.`,
+      );
+    } finally {
+      setExporting(false);
+    }
+  };
 
   async function confirmDelete() {
     if (!deleteTarget) return;
@@ -252,6 +402,13 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
             Rewatches
           </button>
 
+          <SelectionToggleButton
+            selectionMode={selectionMode}
+            onToggle={() => (selectionMode ? exitSelection() : enterSelection())}
+            label="Select entries"
+            disabled={!selectionMode && visibleIds.length === 0}
+          />
+
           <Button
             type="button"
             size="sm"
@@ -316,12 +473,19 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                   <table className="w-full border-collapse text-left">
                     <thead>
                       <tr className="border-b border-[hsl(var(--border))] text-[10px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                        {selectionMode && (
+                          <th className="w-10 px-4 py-2.5">
+                            <span className="sr-only">Select</span>
+                          </th>
+                        )}
                         <th className="w-20 px-4 py-2.5">Day</th>
                         <th className="px-3 py-2.5">Title</th>
                         <th className="w-28 px-3 py-2.5 text-center">Type</th>
                         <th className="w-32 px-3 py-2.5 text-center">Rating</th>
                         <th className="hidden md:table-cell w-80 lg:w-[26rem] px-3 py-2.5">Note</th>
-                        <th className="w-24 px-4 py-2.5 text-right">Actions</th>
+                        {!selectionMode && (
+                          <th className="w-24 px-4 py-2.5 text-right">Actions</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[hsl(var(--border))]">
@@ -332,18 +496,43 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                           item.date_precision,
                         );
                         const hasBody = Boolean(item.body && item.body.trim().length > 0);
+                        const selected = selectedIds.has(item.id);
                         return (
                           <tr
                             key={item.id}
-                            onClick={() => {
+                            data-selection-surface=""
+                            aria-selected={selectionMode ? selected : undefined}
+                            onClick={(e) => {
+                              if (selectionMode) {
+                                toggle(
+                                  item.id,
+                                  indexById.get(item.id) ?? 0,
+                                  e.shiftKey,
+                                  visibleIds,
+                                );
+                                return;
+                              }
                               if (item.media_exists) {
                                 onOpenDetail(item.media_item_id, item.id);
                               }
                             }}
-                            className={`group transition-colors hover:bg-[hsl(var(--accent))]/30 ${
-                              item.media_exists ? "cursor-pointer" : "cursor-default"
+                            className={`group transition-colors ${
+                              selectionMode
+                                ? selected
+                                  ? "cursor-pointer bg-emerald-500/[0.08] hover:bg-emerald-500/[0.12]"
+                                  : "cursor-pointer hover:bg-[hsl(var(--accent))]/30"
+                                : `hover:bg-[hsl(var(--accent))]/30 ${
+                                    item.media_exists ? "cursor-pointer" : "cursor-default"
+                                  }`
                             }`}
                           >
+                            {/* SELECT */}
+                            {selectionMode && (
+                              <td className="w-10 px-4 py-2.5">
+                                <SelectionCheck checked={selected} />
+                              </td>
+                            )}
+
                             {/* DAY */}
                             <td className="px-4 py-2.5">
                               <div className="flex h-11 w-11 flex-col items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] leading-tight tabular-nums">
@@ -362,13 +551,16 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                                 <button
                                   type="button"
                                   onClick={(e) => {
+                                    if (selectionMode) return;
                                     e.stopPropagation();
                                     if (item.media_exists) {
                                       onOpenDetail(item.media_item_id, item.id);
                                     }
                                   }}
                                   className={`h-12 w-8 shrink-0 overflow-hidden rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] ${
-                                    item.media_exists ? "cursor-pointer" : "cursor-default"
+                                    selectionMode || item.media_exists
+                                      ? "cursor-pointer"
+                                      : "cursor-default"
                                   }`}
                                 >
                                   {posterUrl ? (
@@ -391,15 +583,18 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                                   <button
                                     type="button"
                                     onClick={(e) => {
+                                      if (selectionMode) return;
                                       e.stopPropagation();
                                       if (item.media_exists) {
                                         onOpenDetail(item.media_item_id, item.id);
                                       }
                                     }}
                                     className={`truncate text-sm font-semibold text-[hsl(var(--foreground))] ${
-                                      item.media_exists
-                                        ? "hover:text-[hsl(var(--primary))] cursor-pointer"
-                                        : "cursor-default"
+                                      selectionMode
+                                        ? "cursor-pointer"
+                                        : item.media_exists
+                                          ? "hover:text-[hsl(var(--primary))] cursor-pointer"
+                                          : "cursor-default"
                                     }`}
                                   >
                                     {item.title}
@@ -478,6 +673,7 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                             </td>
 
                             {/* ACTIONS */}
+                            {!selectionMode && (
                             <td className="px-4 py-2.5 text-right">
                               <div className="inline-flex items-center gap-1">
                                 <Tooltip content="Edit Entry" side="top">
@@ -507,6 +703,7 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                                 </Tooltip>
                               </div>
                             </td>
+                            )}
                           </tr>
                         );
                       })}
@@ -518,6 +715,75 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
           </div>
         )}
       </div>
+
+      {selectionMode && (
+        <BulkActionBar
+          count={selectedIds.size}
+          allSelected={allSelected(visibleIds)}
+          canSelectAll={visibleIds.length > 0}
+          onSelectAll={() => selectAll(visibleIds)}
+          onClearSelection={clearSelection}
+          onExit={exitSelection}
+          busy={bulkDeleting || exporting}
+        >
+          <BulkTagAction
+            mode="add"
+            open={bulkTagsMode === "add"}
+            onOpenChange={(open) => setBulkTagsMode(open ? "add" : null)}
+            suggestions={allTagOptions}
+            disabled={selectedIds.size === 0 || bulkDeleting || exporting}
+            onSubmit={handleBulkTags}
+          />
+          <BulkTagAction
+            mode="remove"
+            open={bulkTagsMode === "remove"}
+            onOpenChange={(open) => setBulkTagsMode(open ? "remove" : null)}
+            suggestions={removeTagOptions}
+            disabled={selectedIds.size === 0 || bulkDeleting || exporting}
+            onSubmit={handleBulkTags}
+          />
+          <Tooltip content="Export CSV" side="top">
+            <Button
+              type="button"
+              size="icon"
+              variant="outline"
+              className="h-8 w-8"
+              aria-label="Export CSV"
+              disabled={selectedIds.size === 0 || bulkDeleting || exporting}
+              onClick={() => void handleExportSelected()}
+            >
+              <Download className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.75} />
+            </Button>
+          </Tooltip>
+          <Tooltip content="Delete entries" side="top">
+            <Button
+              type="button"
+              size="icon"
+              variant="destructive"
+              className="h-8 w-8"
+              aria-label="Delete entries"
+              disabled={selectedIds.size === 0 || bulkDeleting || exporting}
+              onClick={() => setBulkDeleteOpen(true)}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+        </BulkActionBar>
+      )}
+
+      <DeleteConfirmDialog
+        open={bulkDeleteOpen}
+        busy={bulkDeleting}
+        title="Delete Selected Entries"
+        description={`This will permanently remove ${selectedCountLabel}. Titles in your library are kept.`}
+        deleteFilesLabel={`Delete ${selectedIds.size} ${
+          selectedIds.size === 1 ? "Entry" : "Entries"
+        }`}
+        onOpenChange={(o) => {
+          if (!o && !bulkDeleting) setBulkDeleteOpen(false);
+        }}
+        onDeleteFiles={handleConfirmBulkDelete}
+      />
 
       <EntryComposerDialog
         open={composerOpen}

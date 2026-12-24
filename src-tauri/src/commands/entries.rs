@@ -42,6 +42,14 @@ pub(crate) fn delete_entry(state: State<AppState>, entry_id: i64) -> Result<(), 
 }
 
 #[tauri::command]
+pub(crate) fn bulk_delete_entries(
+    state: State<AppState>,
+    entry_ids: Vec<i64>,
+) -> Result<usize, String> {
+    state.db.bulk_delete_entries(&entry_ids)
+}
+
+#[tauri::command]
 pub(crate) fn list_entries_for_media(
     state: State<AppState>,
     media_item_id: i64,

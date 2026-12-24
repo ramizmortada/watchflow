@@ -36,7 +36,8 @@
     "check:progress": "node --disable-warning=ExperimentalWarning --experimental-transform-types scripts/check-progress.mjs",
     "check:director-stats": "node --experimental-strip-types scripts/check-director-stats.mjs",
     "check:letterboxd": "node --experimental-strip-types scripts/check-letterboxd-import.mjs",
-    "check:tags": "node --experimental-strip-types scripts/check-tags.mjs"
+    "check:tags": "node --experimental-strip-types scripts/check-tags.mjs",
+    "check:bulk": "node --experimental-strip-types scripts/check-bulk-actions.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

@@ -783,6 +783,134 @@ fn tag_management_lists_renames_and_deletes() {
 }
 
 #[test]
+fn bulk_entry_and_list_tag_operations() {
+    let (db, path) = test_movie_db("bulk_tags");
+
+    let mut a = entry_input(Some("completed"), Some("A"), Some("A body"));
+    a.tags = Some(vec!["Sci-Fi".to_string(), "Rewatch".to_string()]);
+    let a_saved = db.save_entry(&a, &[]).unwrap();
+    let mut b = entry_input(None, None, Some("B body"));
+    b.tags = Some(vec!["sci-fi".to_string(), "Draft".to_string()]);
+    let b_saved = db.save_entry(&b, &[]).unwrap();
+    let c_saved = db.save_entry(&entry_input(None, None, None), &[]).unwrap();
+
+    // Add to both; remove wins unless the same tag is also being added.
+    let updated = db
+        .bulk_update_entry_tags(
+            &[a_saved.entry_id, c_saved.entry_id, 9999],
+            &["Favorite".to_string(), "Rewatch".to_string()],
+            &["REWATCH".to_string()],
+        )
+        .unwrap();
+    assert_eq!(updated, 2);
+
+    let tags_for = |entry_id: i64| -> Vec<String> {
+        db.list_entries_for_media(1)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.id == entry_id)
+            .unwrap()
+            .tags
+    };
+    // Removing "Rewatch" then re-adding it keeps a single copy.
+    assert_eq!(
+        tags_for(a_saved.entry_id),
+        vec![
+            "Sci-Fi".to_string(),
+            "Favorite".to_string(),
+            "Rewatch".to_string()
+        ]
+    );
+    assert_eq!(
+        tags_for(c_saved.entry_id),
+        vec!["Favorite".to_string(), "Rewatch".to_string()]
+    );
+    // Entries not in the id list are untouched.
+    assert_eq!(
+        tags_for(b_saved.entry_id),
+        vec!["sci-fi".to_string(), "Draft".to_string()]
+    );
+    // Body/tier are preserved.
+    let a_row = db
+        .list_entries_for_media(1)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.id == a_saved.entry_id)
+        .unwrap();
+    assert_eq!(a_row.body.as_deref(), Some("A body"));
+    assert_eq!(a_row.tier.as_deref(), Some("A"));
+    // No-op calls report 0 and unknown ids don't count.
+    assert_eq!(
+        db.bulk_update_entry_tags(&[], &["X".to_string()], &[])
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.bulk_update_entry_tags(&[9999], &[], &["x".to_string()])
+            .unwrap(),
+        0
+    );
+
+    // Lists: remove + add across two lists, leaving a third alone.
+    let l1 = db
+        .create_custom_list(
+            "One",
+            None,
+            Some(&["Favorites".to_string(), "Keep".to_string()]),
+            "standard",
+            "media",
+        )
+        .unwrap();
+    let l2 = db
+        .create_custom_list("Two", None, Some(&["favorites".to_string()]), "standard", "person")
+        .unwrap();
+    let l3 = db
+        .create_custom_list("Three", None, Some(&["Other".to_string()]), "standard", "media")
+        .unwrap();
+    let updated_lists = db
+        .bulk_update_list_tags(
+            &[l1.id, l2.id],
+            &["Shared".to_string()],
+            &["favorites".to_string()],
+        )
+        .unwrap();
+    assert_eq!(updated_lists, 2);
+    let list_tags = |list_id: i64| -> Vec<String> {
+        db.list_custom_lists()
+            .unwrap()
+            .into_iter()
+            .find(|l| l.id == list_id)
+            .unwrap()
+            .tags
+    };
+    assert_eq!(
+        list_tags(l1.id),
+        vec!["Keep".to_string(), "Shared".to_string()]
+    );
+    assert_eq!(list_tags(l2.id), vec!["Shared".to_string()]);
+    assert_eq!(list_tags(l3.id), vec!["Other".to_string()]);
+
+    // Bulk deletes only remove the requested rows.
+    assert_eq!(
+        db.bulk_delete_entries(&[a_saved.entry_id, c_saved.entry_id, 9999])
+            .unwrap(),
+        2
+    );
+    let remaining = db.list_entries_for_media(1).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, b_saved.entry_id);
+
+    assert_eq!(db.bulk_delete_custom_lists(&[l1.id, 9999]).unwrap(), 1);
+    let remaining_lists = db.list_custom_lists().unwrap();
+    assert_eq!(remaining_lists.len(), 2);
+    assert!(remaining_lists.iter().all(|l| l.id != l1.id));
+    assert_eq!(db.bulk_delete_custom_lists(&[]).unwrap(), 0);
+
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
 fn imported_rating_and_ranked_list_items_apply() {
     let (db, path) = test_movie_db("rating_ranked_list");
 

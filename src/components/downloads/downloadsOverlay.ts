@@ -21,7 +21,7 @@ export const DOWNLOAD_SELECTION_SURFACE_ATTRS = {
  * parent effect.
  */
 export const SELECTION_POINTER_GUARD_SELECTOR =
-  "[data-download-selection-surface], [role='dialog'], [role='menu'], [role='tooltip'], [data-radix-popper-content-wrapper]";
+  "[data-selection-surface], [data-download-selection-surface], [role='dialog'], [role='menu'], [role='tooltip'], [role='listbox'], [data-radix-popper-content-wrapper]";
 
 export interface ClosestElement {
   closest(selector: string): unknown;

@@ -24,6 +24,7 @@ import { useTitleAvailability } from "@/lib/useTitleAvailability";
 import type { MediaItem, TrackStatus } from "@/types";
 import { StorageStateBadge } from "@/components/ui/storage-state-badge";
 import { PlannedPriorityIcon, TierBadge } from "@/components/ui/tier-badge";
+import { selectionCheckClasses } from "@/components/ui/selection-check";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatDuration } from "@/lib/utils";
 import type { SortDirection, SortField } from "@/lib/mediaSort";
@@ -239,6 +240,7 @@ export function MediaTable({
             return (
               <tr
                 key={item.id}
+                data-selection-surface=""
                 onClick={(e) => {
                   e.stopPropagation();
                   if ((e.ctrlKey || e.metaKey || e.shiftKey || selectionMode) && onToggleSelect) {
@@ -257,7 +259,7 @@ export function MediaTable({
                 className={cn(
                   "group select-none transition-[colors,opacity] duration-100 cursor-pointer",
                   selected
-                    ? "bg-[hsl(var(--primary))]/10 hover:bg-[hsl(var(--primary))]/15"
+                    ? "bg-emerald-500/[0.08] hover:bg-emerald-500/[0.12]"
                     : "hover:bg-[hsl(var(--accent))]/40",
                   dimWatched && ts === "completed" && "opacity-45 hover:opacity-100",
                 )}
@@ -271,13 +273,11 @@ export function MediaTable({
                         onToggleSelect?.(item.id, e.shiftKey);
                       }}
                       className={cn(
-                        "flex h-4 w-4 items-center justify-center rounded border cursor-pointer",
-                        selected
-                          ? "border-[hsl(var(--primary))] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
-                          : "border-white/40 bg-black/40 text-transparent hover:border-white",
+                        selectionCheckClasses(selected),
+                        "h-4 w-4 cursor-pointer [&>svg]:h-2.5 [&>svg]:w-2.5",
                       )}
                     >
-                      <Check className="h-3 w-3 stroke-[3]" />
+                      <Check strokeWidth={2.5} />
                     </button>
                   </td>
                 )}

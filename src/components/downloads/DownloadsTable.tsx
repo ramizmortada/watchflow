@@ -23,6 +23,7 @@ import { api, localImageUrl } from "@/lib/api";
 import { cn, formatBytes } from "@/lib/utils";
 import type { TorrentItem } from "@/types";
 import { Tooltip } from "@/components/ui/tooltip";
+import { selectionCheckClasses } from "@/components/ui/selection-check";
 import { tableColumnMeta, type TableSort, type TableSortCol } from "./downloadTableColumns";
 import { DOWNLOAD_SELECTION_SURFACE_ATTRS } from "./downloadsOverlay";
 import { formatEta, formatSpeed, stateLabel } from "./downloadsViewHelpers";
@@ -169,7 +170,7 @@ export default function DownloadsTable(props: DownloadsTableProps) {
                         }}
                         className={cn(
                           "transition-colors hover:bg-[hsl(var(--accent))]/40 cursor-pointer",
-                          selected && "bg-[hsl(var(--accent))]/60",
+                          selected && "bg-emerald-500/[0.08]",
                         )}
                       >
                         {selectionMode && (
@@ -178,10 +179,8 @@ export default function DownloadsTable(props: DownloadsTableProps) {
                               type="button"
                               onClick={() => toggleSelectHash(item.hash)}
                               className={cn(
-                                "flex h-4 w-4 items-center justify-center rounded border transition-colors cursor-pointer",
-                                selected
-                                  ? "border-emerald-400 bg-emerald-500 text-black"
-                                  : "border-[hsl(var(--border))] bg-[hsl(var(--background))]",
+                                selectionCheckClasses(selected),
+                                "h-4 w-4 cursor-pointer",
                               )}
                             >
                               {selected && <Check className="h-3 w-3" strokeWidth={2.5} />}

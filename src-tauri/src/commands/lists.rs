@@ -62,6 +62,14 @@ pub(crate) fn delete_custom_list(state: State<AppState>, list_id: i64) -> Result
 }
 
 #[tauri::command]
+pub(crate) fn bulk_delete_custom_lists(
+    state: State<AppState>,
+    list_ids: Vec<i64>,
+) -> Result<usize, String> {
+    state.db.bulk_delete_custom_lists(&list_ids)
+}
+
+#[tauri::command]
 pub(crate) fn duplicate_custom_list(
     state: State<AppState>,
     list_id: i64,

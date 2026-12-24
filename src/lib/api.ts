@@ -156,6 +156,18 @@ export const api = {
   saveEntry: (input: SaveEntryInput) =>
     invoke<SaveEntryResult>("save_entry", { input }),
   deleteEntry: (entryId: number) => invoke<void>("delete_entry", { entryId }),
+  bulkDeleteEntries: (entryIds: number[]) =>
+    invoke<number>("bulk_delete_entries", { entryIds }),
+  bulkUpdateEntryTags: (params: {
+    entryIds: number[];
+    addTags?: string[];
+    removeTags?: string[];
+  }) =>
+    invoke<number>("bulk_update_entry_tags", {
+      entryIds: params.entryIds,
+      addTags: params.addTags ?? [],
+      removeTags: params.removeTags ?? [],
+    }),
   listEntriesForMedia: (mediaItemId: number) =>
     invoke<Entry[]>("list_entries_for_media", { mediaItemId }),
   getUnifiedDiary: (query: DiaryQuery) =>
@@ -874,6 +886,18 @@ export const api = {
   renameTag: (oldTag: string, newTag: string) =>
     invoke<void>("rename_tag", { oldTag, newTag }),
   deleteTag: (tag: string) => invoke<void>("delete_tag", { tag }),
+  bulkDeleteCustomLists: (listIds: number[]) =>
+    invoke<number>("bulk_delete_custom_lists", { listIds }),
+  bulkUpdateListTags: (params: {
+    listIds: number[];
+    addTags?: string[];
+    removeTags?: string[];
+  }) =>
+    invoke<number>("bulk_update_list_tags", {
+      listIds: params.listIds,
+      addTags: params.addTags ?? [],
+      removeTags: params.removeTags ?? [],
+    }),
   getCustomListDetail: (listId: number) =>
     invoke<CustomListDetail>("get_custom_list_detail", { listId }),
   createCustomList: (params: {

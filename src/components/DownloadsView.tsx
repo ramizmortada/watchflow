@@ -342,6 +342,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
     setSelectionMode,
     selectedHashes,
     clearSelection,
+    deselectAll,
     toggleSelectHash,
     removeOne,
     removeTargets,
@@ -788,11 +789,13 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
       {selectionMode && (
         <DownloadsSelectionBar
           allVisibleSelected={overlay.allVisibleSelected(sortedTorrents)}
+          canSelectAll={sortedTorrents.length > 0}
           bulkBusy={bulkBusy}
           selectedHashes={selectedHashes}
           actions={{
             clearSelection,
-            toggleSelectAll: () => overlay.selectAllVisible(sortedTorrents),
+            deselectAll,
+            selectAll: () => overlay.selectAllVisible(sortedTorrents),
             bulkResume: handleBulkResume,
             bulkPause: handleBulkPause,
             recheck: handleRecheck,

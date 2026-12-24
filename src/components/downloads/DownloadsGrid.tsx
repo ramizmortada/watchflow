@@ -22,6 +22,10 @@ import { mediaFromLibraryItem } from "@/components/MediaCard";
 import { Button } from "@/components/ui/button";
 import { CardBadge } from "@/components/ui/card-badge";
 import { Tooltip } from "@/components/ui/tooltip";
+import {
+  SELECTION_CARD_RING,
+  selectionCheckClasses,
+} from "@/components/ui/selection-check";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import { TrackStatusIconBadge } from "@/components/ui/tier-badge";
 import type {
@@ -118,7 +122,7 @@ export default function DownloadsGrid(props: DownloadsGridProps) {
                     className={cn(
                       "group flex flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))] transition-colors",
                       selected
-                        ? "border-[hsl(var(--primary))] ring-2 ring-[hsl(var(--primary))]/60"
+                        ? SELECTION_CARD_RING
                         : "border-[hsl(var(--border))] hover:border-white/20",
                     )}
                   >
@@ -176,13 +180,11 @@ export default function DownloadsGrid(props: DownloadsGridProps) {
                                 toggleSelectHash(item.hash);
                               }}
                               className={cn(
-                                "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer",
-                                selected
-                                  ? "border-[hsl(var(--primary))] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
-                                  : "border-white/50 bg-black/70 text-transparent hover:border-white",
+                                selectionCheckClasses(selected),
+                                "h-5 w-5 cursor-pointer",
                               )}
                             >
-                              <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+                              <Check className="h-3 w-3" strokeWidth={2.5} />
                             </button>
                           )}
                           <MediaTypeBadge

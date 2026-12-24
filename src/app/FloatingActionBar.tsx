@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { PlannedPriorityIcon, TierIcon } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
+import { SELECTION_SURFACE_ATTRS } from "@/lib/selectionDismiss";
 import { api } from "@/lib/api";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import type {
@@ -109,6 +110,10 @@ export function FloatingActionBar({
         );
         return (
           <div
+            {...SELECTION_SURFACE_ATTRS}
+            data-selection-bar
+            role="region"
+            aria-label="Bulk actions"
             onClick={(e) => e.stopPropagation()}
             className="fixed bottom-5 left-1/2 z-40 flex max-w-[95vw] -translate-x-1/2 flex-nowrap items-center gap-1.5 overflow-visible whitespace-nowrap rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
           >

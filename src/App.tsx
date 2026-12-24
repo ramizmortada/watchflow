@@ -127,6 +127,7 @@ import {
   sortLibraryItems,
 } from "@/app/libraryViewModel";
 import { useLibrarySelection } from "@/app/useLibrarySelection";
+import { useSelectionDismiss } from "@/lib/useSelectionDismiss";
 import { useAppEventListeners } from "@/app/useAppEventListeners";
 import type { SettingsFocusSection } from "@/app/appEventPolicy";
 import {
@@ -879,6 +880,22 @@ export function App() {
     queryClient,
   });
 
+  // Library selection uses the same outside-click / Escape dismissal contract
+  // as Diary, Entries, Lists, Downloads and List Detail.
+  useSelectionDismiss({
+    active: selectionMode,
+    onExit: clearSelection,
+    overlayOpen:
+      diskDeleteTarget !== null ||
+      addToListTarget !== null ||
+      filtersPopoverOpen ||
+      cmdOpen ||
+      globalLogOpen ||
+      updateDialogOpen ||
+      onboardingOpen ||
+      addProfileOpen,
+  });
+
   function handleRandomPick() {
     const pool = filteredItems.filter((i) => i.watch_status !== "watched");
     const source = pool.length > 0 ? pool : filteredItems;
@@ -1164,9 +1181,6 @@ export function App() {
         e.preventDefault();
         goForward();
       }
-      if (e.key === "Escape" && selectionMode) {
-        clearSelection();
-      }
       if (
         (e.ctrlKey || e.metaKey) &&
         (e.key.toLowerCase() === "a" || e.code === "KeyA") &&
@@ -1204,7 +1218,7 @@ export function App() {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("mouseup", onMouseUp);
     };
-  }, [selectedId, tab, watchStatus, selectionMode, filteredItems, navIndex, navHistory, selectedListId]);
+  }, [selectedId, tab, watchStatus, filteredItems, navIndex, navHistory, selectedListId]);
 
   function filterByYear(y: number) {
     setSelectedId(null);
@@ -1367,9 +1381,6 @@ export function App() {
         {/* Scrollable Body */}
         <main
           ref={mainRef}
-          onClick={() => {
-            if (selectionMode) clearSelection();
-          }}
           className={cn(
             "relative z-20 flex-1",
             directorTarget === null && selectedId === null && tab === "library" && viewMode === "table"
@@ -1447,11 +1458,13 @@ export function App() {
             <DiaryView
               mediaType={mediaTypeFilter}
               onOpenDetail={(id, entryId) => openDetail(id, entryId)}
+              onNotify={notifyMessage}
             />
           ) : tab === "entries" ? (
             <EntriesView
               mediaType={mediaTypeFilter}
               onOpenDetail={(id, entryId) => openDetail(id, entryId)}
+              onNotify={notifyMessage}
             />
           ) : tab === "lists" ? (
             selectedListId !== null ? (

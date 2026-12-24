@@ -376,6 +376,24 @@ impl Database {
         Ok(())
     }
 
+    /// Delete several entries in one transaction. Titles and their status/tier
+    /// are never touched. Returns how many rows were actually removed.
+    pub fn bulk_delete_entries(&self, entry_ids: &[i64]) -> Result<usize, String> {
+        if entry_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut deleted = 0usize;
+        for id in entry_ids {
+            deleted += tx
+                .execute("DELETE FROM entries WHERE id = ?1", params![id])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(deleted)
+    }
+
     pub fn list_entries_for_media(&self, media_item_id: i64) -> Result<Vec<Entry>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn

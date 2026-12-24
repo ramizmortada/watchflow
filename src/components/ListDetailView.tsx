@@ -23,8 +23,6 @@ import {
 import {
   ArrowDown,
   ArrowUp,
-  Check,
-  CheckSquare,
   Copy,
   Download,
   Edit3,
@@ -42,7 +40,7 @@ import {
   Trash2,
   Upload,
   Users,
-  X,
+  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -58,7 +56,16 @@ import { StatusFilterSelect } from "@/components/ui/status-filter-select";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
 import { TagList } from "@/components/ui/tag-chip";
 import { Tooltip } from "@/components/ui/tooltip";
+import { BulkActionBar } from "@/components/ui/bulk-action-bar";
+import {
+  SELECTION_CARD_RING,
+  SelectionCheck,
+} from "@/components/ui/selection-check";
+import { SelectionToggleButton } from "@/components/ui/selection-toggle";
 import { TierIcon } from "@/components/ui/tier-badge";
+import { SELECTION_SURFACE_ATTRS } from "@/lib/selectionDismiss";
+import { useBulkSelection } from "@/lib/useBulkSelection";
+import { useSelectionDismiss } from "@/lib/useSelectionDismiss";
 import { MediaCard, mediaFromLibraryItem } from "@/components/MediaCard";
 import { CreateListDialog } from "@/components/CreateListDialog";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
@@ -122,8 +129,10 @@ function ArtistListCard({
 }) {
   return (
     <div
+      {...SELECTION_SURFACE_ATTRS}
       role="button"
       tabIndex={0}
+      aria-selected={selectionMode ? selected : undefined}
       onClick={(e) => {
         if (selectionMode) {
           onToggleSelect(e.shiftKey);
@@ -141,7 +150,7 @@ function ArtistListCard({
       className={cn(
         "group relative flex flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))]/70 transition-all cursor-pointer",
         selected
-          ? "border-emerald-500 ring-2 ring-emerald-500/40"
+          ? SELECTION_CARD_RING
           : "border-[hsl(var(--border))] hover:border-white/25 hover:bg-[hsl(var(--card))]",
       )}
     >
@@ -159,16 +168,10 @@ function ArtistListCard({
           </div>
         )}
         {selectionMode && (
-          <span
-            className={cn(
-              "absolute right-2 top-2 z-20 flex h-5 w-5 items-center justify-center rounded-full border",
-              selected
-                ? "border-emerald-400 bg-emerald-500 text-black"
-                : "border-white/40 bg-black/60 text-transparent",
-            )}
-          >
-            <Check className="h-3 w-3" strokeWidth={2.5} />
-          </span>
+          <SelectionCheck
+            checked={selected}
+            className="absolute right-2 top-2 z-20"
+          />
         )}
       </div>
       <div className="p-2.5 space-y-0.5">
@@ -242,10 +245,30 @@ export function ListDetailView({
   const [importOpen, setImportOpen] = useState(false);
 
   // Selection mode for bulk actions
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [lastSelectedIdx, setLastSelectedIdx] = useState<number | null>(null);
+  const {
+    selectionMode,
+    selectedIds,
+    enterSelection,
+    exitSelection,
+    toggle: toggleSelect,
+    selectAll,
+    clearSelection,
+    prune,
+    allSelected,
+  } = useBulkSelection();
   const [bulkBusy, setBulkBusy] = useState(false);
+
+  useSelectionDismiss({
+    active: selectionMode,
+    onExit: exitSelection,
+    overlayOpen:
+      addToOtherListOpen ||
+      addTitlesOpen ||
+      editOpen ||
+      deleteOpen ||
+      exportOpen ||
+      importOpen,
+  });
 
   // Notes inline editing
   const [editingNoteId, setEditingNoteId] = useState<number | null>(null);
@@ -573,23 +596,14 @@ export function ListDetailView({
     [isPersonList, filteredPeople, filteredItems],
   );
 
+  // Selection only refers to what is currently visible.
+  useEffect(() => {
+    if (selectionMode) prune(activeSelectionOrder);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSelectionOrder, selectionMode]);
+
   const handleToggleSelect = (entryId: number, idx: number, shiftKey: boolean) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (shiftKey && lastSelectedIdx !== null) {
-        const [start, end] =
-          lastSelectedIdx < idx ? [lastSelectedIdx, idx] : [idx, lastSelectedIdx];
-        for (let i = start; i <= end; i++) {
-          const targetId = activeSelectionOrder[i];
-          if (targetId !== undefined) next.add(targetId);
-        }
-      } else {
-        if (next.has(entryId)) next.delete(entryId);
-        else next.add(entryId);
-      }
-      return next;
-    });
-    setLastSelectedIdx(idx);
+    toggleSelect(entryId, idx, shiftKey, activeSelectionOrder);
   };
 
   const handleBulkRemove = async () => {
@@ -603,7 +617,7 @@ export function ListDetailView({
         await api.removeItemsFromList(listId, ids);
       }
       await invalidateList();
-      setSelectedIds(new Set());
+      exitSelection();
       onNotify?.(`Removed ${ids.length} item${ids.length === 1 ? "" : "s"} from list.`);
     } finally {
       setBulkBusy(false);
@@ -983,6 +997,7 @@ export function ListDetailView({
       ? entry.tier
       : (entry.tier ?? (entry as CustomListItemView).media.tier);
     const isEditingThis = editingNoteId === entryId;
+    const selected = selectedIds.has(entryId);
 
     return (
       <SortableMediaWrapper
@@ -991,11 +1006,27 @@ export function ListDetailView({
         disabled={!canDragReorder}
         justDraggedRef={justDraggedRef}
       >
-        <div className="flex flex-col gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/60 p-3.5 sm:flex-row sm:items-start">
+        <div
+          {...SELECTION_SURFACE_ATTRS}
+          aria-selected={selectionMode ? selected : undefined}
+          onClick={(e) => {
+            if (selectionMode) handleToggleSelect(entryId, idx, e.shiftKey);
+          }}
+          className={cn(
+            "flex flex-col gap-3 rounded-xl border bg-[hsl(var(--card))]/60 p-3.5 sm:flex-row sm:items-start transition-colors",
+            selected ? SELECTION_CARD_RING : "border-[hsl(var(--border))]",
+            selectionMode && "cursor-pointer",
+          )}
+        >
+          {selectionMode && (
+            <SelectionCheck checked={selected} className="self-start" />
+          )}
           <div
-            onClick={() =>
-              isPersonList ? onOpenPerson?.(entryTitle) : onOpenTitle(entryId)
-            }
+            onClick={(e) => {
+              if (selectionMode) return;
+              e.stopPropagation();
+              isPersonList ? onOpenPerson?.(entryTitle) : onOpenTitle(entryId);
+            }}
             className="h-24 w-16 shrink-0 overflow-hidden rounded-md bg-[hsl(var(--muted))]/30 cursor-pointer"
           >
             {posterSrc && (
@@ -1016,11 +1047,16 @@ export function ListDetailView({
                 )}
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (selectionMode) {
+                      handleToggleSelect(entryId, idx, e.shiftKey);
+                      return;
+                    }
                     isPersonList
                       ? onOpenPerson?.(entryTitle)
-                      : onOpenTitle(entryId)
-                  }
+                      : onOpenTitle(entryId);
+                  }}
                   className="text-sm font-semibold text-[hsl(var(--foreground))] hover:text-emerald-300 cursor-pointer"
                 >
                   {entryTitle}
@@ -1037,18 +1073,21 @@ export function ListDetailView({
                   </span>
                 )}
               </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 text-xs"
-                onClick={() => {
-                  setEditingNoteId(entryId);
-                  setNoteDraft(entry.notes ?? "");
-                }}
-              >
-                <MessageSquareText className="h-3.5 w-3.5" />
-                {entry.notes ? "Edit Note" : "Add Note"}
-              </Button>
+              {!selectionMode && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 text-xs"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setEditingNoteId(entryId);
+                    setNoteDraft(entry.notes ?? "");
+                  }}
+                >
+                  <MessageSquareText className="h-3.5 w-3.5" />
+                  {entry.notes ? "Edit Note" : "Add Note"}
+                </Button>
+              )}
             </div>
 
             {isEditingThis ? (
@@ -1349,28 +1388,12 @@ export function ListDetailView({
             </Tooltip>
           )}
 
-          <Tooltip
-            content={
-              selectionMode
-                ? `Exit Selection (${selectedIds.size})`
-                : "Select Items"
-            }
+          <SelectionToggleButton
+            selectionMode={selectionMode}
+            label="Select items"
             side="top"
-          >
-            <Button
-              type="button"
-              size="icon"
-              variant={selectionMode ? "default" : "outline"}
-              className="h-8 w-8"
-              onClick={() => {
-                setSelectionMode((v) => !v);
-                setSelectedIds(new Set());
-                setLastSelectedIdx(null);
-              }}
-            >
-              <CheckSquare className="h-3.5 w-3.5" />
-            </Button>
-          </Tooltip>
+            onToggle={() => (selectionMode ? exitSelection() : enterSelection())}
+          />
 
           {hasActiveFilters && (
             <Tooltip content="Reset Filters" side="top">
@@ -1632,79 +1655,81 @@ export function ListDetailView({
 
       {/* Floating Bulk Action Bar */}
       {selectionMode && (
-        <div className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/95 px-4 py-2.5 shadow-2xl backdrop-blur-md">
-          <span className="text-xs font-medium text-[hsl(var(--foreground))]">
-            {selectedIds.size} selected
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={bulkBusy}
-            onClick={() => setSelectedIds(new Set(activeSelectionOrder))}
-          >
-            Select All
-          </Button>
+        <BulkActionBar
+          count={selectedIds.size}
+          allSelected={allSelected(activeSelectionOrder)}
+          canSelectAll={activeSelectionOrder.length > 0}
+          onSelectAll={() => selectAll(activeSelectionOrder)}
+          onClearSelection={clearSelection}
+          onExit={exitSelection}
+          busy={bulkBusy}
+        >
           {!isPersonList && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={selectedIds.size === 0 || bulkBusy}
-              onClick={() => setAddToOtherListOpen(true)}
-            >
-              <ListPlus className="h-3.5 w-3.5" />
-              Add to List
-            </Button>
+            <Tooltip content="Add to List" side="top">
+              <Button
+                type="button"
+                size="icon"
+                variant="outline"
+                className="h-8 w-8"
+                aria-label="Add to List"
+                disabled={selectedIds.size === 0 || bulkBusy}
+                onClick={() => setAddToOtherListOpen(true)}
+              >
+                <ListPlus className="h-3.5 w-3.5" />
+              </Button>
+            </Tooltip>
           )}
 
-          {isTieredView && (
-            <div className="flex items-center gap-1 border-l border-[hsl(var(--border))] pl-2">
-              {TIERS.map((t) => (
-                <Tooltip key={t} content={`Set tier: ${TIER_CONFIG[t].label}`} side="top">
-                  <button
-                    type="button"
-                    disabled={selectedIds.size === 0 || bulkBusy}
-                    aria-label={`Set tier: ${TIER_CONFIG[t].label}`}
-                    onClick={() => handleBulkSetListTier(t)}
-                    className="rounded-md p-1.5 hover:bg-[hsl(var(--accent))] disabled:opacity-40 cursor-pointer"
-                  >
-                    <TierIcon tier={t} className="h-3.5 w-3.5" />
-                  </button>
-                </Tooltip>
-              ))}
-              <Tooltip content="Clear tier" side="top">
-                <button
+          {isTieredView &&
+            TIERS.map((t) => (
+              <Tooltip
+                key={t}
+                content={`Set tier: ${TIER_CONFIG[t].label}`}
+                side="top"
+              >
+                <Button
                   type="button"
+                  size="icon"
+                  variant="outline"
+                  className="h-8 w-8"
                   disabled={selectedIds.size === 0 || bulkBusy}
-                  onClick={() => handleBulkSetListTier(null)}
-                  className="rounded-md px-1.5 py-1 text-[11px] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] disabled:opacity-40 cursor-pointer"
+                  aria-label={`Set tier: ${TIER_CONFIG[t].label}`}
+                  onClick={() => void handleBulkSetListTier(t)}
                 >
-                  Clear
-                </button>
+                  <TierIcon tier={t} className="h-3.5 w-3.5" />
+                </Button>
               </Tooltip>
-            </div>
+            ))}
+          {isTieredView && (
+            <Tooltip content="Clear tier" side="top">
+              <Button
+                type="button"
+                size="icon"
+                variant="outline"
+                className="h-8 w-8"
+                aria-label="Clear tier"
+                disabled={selectedIds.size === 0 || bulkBusy}
+                onClick={() => void handleBulkSetListTier(null)}
+              >
+                <XCircle className="h-3.5 w-3.5" />
+              </Button>
+            </Tooltip>
           )}
 
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={selectedIds.size === 0 || bulkBusy}
-            onClick={handleBulkRemove}
-            className="text-red-400 hover:bg-red-500/15"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Remove
-          </Button>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectionMode(false);
-              setSelectedIds(new Set());
-            }}
-            className="rounded p-1 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+          <Tooltip content="Remove from list" side="top">
+            <Button
+              type="button"
+              size="icon"
+              variant="destructive"
+              className="h-8 w-8"
+              aria-label="Remove from list"
+              disabled={selectedIds.size === 0 || bulkBusy}
+              onClick={() => void handleBulkRemove()}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+        </BulkActionBar>
       )}
 
       <CreateListDialog

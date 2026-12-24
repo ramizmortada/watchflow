@@ -257,6 +257,23 @@ impl Database {
         Ok(())
     }
 
+    /// Delete several custom lists in one transaction (their items cascade).
+    pub fn bulk_delete_custom_lists(&self, list_ids: &[i64]) -> Result<usize, String> {
+        if list_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut deleted = 0usize;
+        for id in list_ids {
+            deleted += tx
+                .execute("DELETE FROM custom_lists WHERE id = ?1", params![id])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(deleted)
+    }
+
     pub fn duplicate_custom_list(
         &self,
         list_id: i64,

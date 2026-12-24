@@ -36,6 +36,7 @@ import {
   type StorageAvailability,
 } from "@/components/ui/storage-state-badge";
 import { TrackStatusIconBadge } from "@/components/ui/tier-badge";
+import { SELECTION_CARD_RING, selectionCheckClasses } from "@/components/ui/selection-check";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatDuration } from "@/lib/utils";
 
@@ -257,6 +258,7 @@ export function MediaCard({
       data-availability-media-type={media.mediaType}
       data-availability-title={media.title}
       data-availability-year={hasYear ? media.year : ""}
+      data-selection-surface=""
       onClick={handleClick}
       onContextMenu={(e) => {
         if (onContextMenu) {
@@ -267,7 +269,7 @@ export function MediaCard({
       className={cn(
         "group relative flex select-none flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))] transition-[colors,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer",
         selected
-          ? "border-[hsl(var(--primary))] ring-2 ring-[hsl(var(--primary))]/40"
+          ? SELECTION_CARD_RING
           : media.untracked && media.onDisk
             ? "border-dashed border-white/25 hover:border-white/40"
             : "border-[hsl(var(--border))] hover:border-white/20",
@@ -309,13 +311,11 @@ export function MediaCard({
                   onToggleSelect(e.shiftKey);
                 }}
                 className={cn(
-                  "flex h-5 w-5 items-center justify-center rounded border cursor-pointer",
-                  selected
-                    ? "border-[hsl(var(--primary))] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
-                    : "border-white/60 bg-black/70 text-transparent hover:border-white",
+                  selectionCheckClasses(selected),
+                  "h-5 w-5 cursor-pointer",
                 )}
               >
-                <Check className="h-3.5 w-3.5 stroke-[3]" />
+                <Check className="h-3 w-3" strokeWidth={2.5} />
               </button>
             )}
             <MediaTypeBadge mediaType={media.mediaType} />

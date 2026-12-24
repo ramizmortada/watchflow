@@ -2,8 +2,13 @@ import type { MouseEvent } from "react";
 import { Copy, Film, ListOrdered, Trash2, Users } from "lucide-react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { TagList } from "@/components/ui/tag-chip";
+import {
+  SELECTION_CARD_RING,
+  SelectionCheck,
+} from "@/components/ui/selection-check";
 import { localImageUrl } from "@/lib/api";
 import type { CustomListSummary } from "@/types";
+import { cn } from "@/lib/utils";
 
 function resolvePosterSrc(raw: string | null) {
   if (!raw) return undefined;
@@ -21,6 +26,10 @@ export interface ListSummaryCardProps {
   onTagClick?: (tag: string) => void;
   /** Active tag filter for highlighting matching chips. */
   selectedTags?: string[];
+  /** Multi-select support: clicks toggle selection instead of opening. */
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (shiftKey: boolean) => void;
 }
 
 /**
@@ -33,24 +42,46 @@ export function ListSummaryCard({
   onDelete,
   onTagClick,
   selectedTags,
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
 }: ListSummaryCardProps) {
   const isPerson = list.list_type === "person";
-  const hasActions = Boolean(onDuplicate || onDelete);
+  const hasActions = Boolean(onDuplicate || onDelete) && !selectionMode;
+  const activate = (shiftKey: boolean) => {
+    if (selectionMode) onToggleSelect?.(shiftKey);
+    else onOpen(list.id);
+  };
   return (
     <div
-      onClick={() => onOpen(list.id)}
+      data-selection-surface=""
+      onClick={(e) => activate(e.shiftKey)}
       role="button"
       tabIndex={0}
+      aria-selected={selectionMode ? selected : undefined}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onOpen(list.id);
+          activate(e.shiftKey);
         }
       }}
-      className="group relative flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/60 transition-all hover:border-emerald-500/40 hover:bg-[hsl(var(--card))] cursor-pointer"
+      className={cn(
+        "group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))]/60 transition-all",
+        selectionMode
+          ? selected
+            ? cn(SELECTION_CARD_RING, "bg-emerald-500/[0.06]")
+            : "border-[hsl(var(--border))] hover:border-emerald-400/40 hover:bg-[hsl(var(--card))]"
+          : "border-[hsl(var(--border))] hover:border-emerald-500/40 hover:bg-[hsl(var(--card))]",
+      )}
     >
       {/* 4-poster collage */}
       <div className="relative grid h-36 grid-cols-4 gap-0.5 bg-[hsl(var(--background))]/70 overflow-hidden">
+        {selectionMode && (
+          <SelectionCheck
+            checked={selected}
+            className="absolute right-2 top-2 z-10"
+          />
+        )}
         {[0, 1, 2, 3].map((slot) => {
           const src = resolvePosterSrc(list.preview_posters[slot] ?? null);
           return (
@@ -109,7 +140,7 @@ export function ListSummaryCard({
           )}
           <TagList
             tags={list.tags}
-            onTagClick={onTagClick}
+            onTagClick={selectionMode ? undefined : onTagClick}
             selected={selectedTags}
             stopPropagation
             onTagKeyDown={(e) => e.stopPropagation()}

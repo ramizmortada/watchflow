@@ -1,6 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import {
-  CheckSquare,
   Eye,
   EyeOff,
   LayoutGrid,
@@ -29,6 +28,7 @@ import {
 } from "@/components/ui/storage-filter-select";
 import { TierFilterSelect } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
+import { SelectionToggleButton } from "@/components/ui/selection-toggle";
 import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import type { QuickPlayContext } from "@/lib/playback";
 import type { FacetOption } from "@/lib/tmdbFacets";
@@ -273,23 +273,12 @@ export function LibraryPage({
               )}
             </Button>
           </Tooltip>
-          <Tooltip
-            content={selectionMode ? "Done selecting" : "Select titles"}
+          <SelectionToggleButton
+            selectionMode={selectionMode}
+            label="Select titles"
             side="bottom"
-          >
-            <Button
-              variant={selectionMode ? "secondary" : "outline"}
-              size="sm"
-              aria-label={selectionMode ? "Done selecting" : "Select titles"}
-              className="h-8 w-8 p-0"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleSelectionMode();
-              }}
-            >
-              <CheckSquare className="h-3.5 w-3.5" />
-            </Button>
-          </Tooltip>
+            onToggle={toggleSelectionMode}
+          />
           {/* Inline Filters on wide screens when AI sidebar is closed */}
           <div
             className={cn(

@@ -69,6 +69,11 @@ export function useDownloadsOverlay(options: UseDownloadsOverlayOptions) {
     setSelectedHashes(new Set());
   }
 
+  /** Clears selected hashes but keeps selection mode active. */
+  function deselectAll() {
+    setSelectedHashes(new Set());
+  }
+
   function toggleSelectHash(hash: string) {
     setSelectedHashes((prev) => toggleSelectedHash(prev, hash));
     if (!selectionMode) setSelectionMode(true);
@@ -286,6 +291,7 @@ export function useDownloadsOverlay(options: UseDownloadsOverlayOptions) {
     setSelectionMode,
     selectedHashes,
     clearSelection,
+    deselectAll,
     toggleSelectHash,
     selectAllVisible,
     allVisibleSelected: visibleAllSelected,
