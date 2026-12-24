@@ -251,6 +251,12 @@ export interface SettingsAutosave {
   hydrate(draft: SettingsDraft): void;
   /** Debounces a save when the draft differs from the saved baseline. */
   schedule(draft: SettingsDraft): void;
+  /** Immediately saves any pending debounced draft. */
+  flush(): Promise<void>;
+  /** Whether a debounced save is currently waiting to run. */
+  isPending(): boolean;
+  /** Re-enables scheduling after `dispose()` (e.g. React StrictMode remount). */
+  resume(): void;
   cancel(): void;
   dispose(): void;
   savedJson(): string | null;
@@ -265,6 +271,7 @@ export function createSettingsAutosave(options: SettingsAutosaveOptions): Settin
   let lastNotificationQuality: string | null = null;
   let pending = false;
   let pendingHandle: unknown = null;
+  let pendingDraft: SettingsDraft | null = null;
   let disposed = false;
 
   function cancel() {
@@ -272,6 +279,23 @@ export function createSettingsAutosave(options: SettingsAutosaveOptions): Settin
       timers.clearTimeout(pendingHandle);
       pending = false;
       pendingHandle = null;
+      pendingDraft = null;
+    }
+  }
+
+  async function commit(draft: SettingsDraft, serialized: string) {
+    const payload = settingsPayloadFromDraft(draft);
+    try {
+      await options.save(payload);
+      lastSavedJson = serialized;
+      const qualityChanged =
+        lastNotificationQuality !== null &&
+        lastNotificationQuality !== payload.notification_quality;
+      lastNotificationQuality = payload.notification_quality;
+      await options.afterSave?.(payload, { notificationQualityChanged: qualityChanged });
+      options.onSaved?.();
+    } catch (error) {
+      options.onError?.(error);
     }
   }
 
@@ -289,23 +313,25 @@ export function createSettingsAutosave(options: SettingsAutosaveOptions): Settin
     if (serialized === lastSavedJson) return;
 
     pending = true;
-    pendingHandle = timers.setTimeout(async () => {
+    pendingDraft = draft;
+    pendingHandle = timers.setTimeout(() => {
       pending = false;
       pendingHandle = null;
-      const payload = settingsPayloadFromDraft(draft);
-      try {
-        await options.save(payload);
-        lastSavedJson = serialized;
-        const qualityChanged =
-          lastNotificationQuality !== null &&
-          lastNotificationQuality !== payload.notification_quality;
-        lastNotificationQuality = payload.notification_quality;
-        await options.afterSave?.(payload, { notificationQualityChanged: qualityChanged });
-        options.onSaved?.();
-      } catch (error) {
-        options.onError?.(error);
-      }
+      pendingDraft = null;
+      return commit(draft, serialized);
     }, delayMs);
+  }
+
+  async function flush() {
+    if (disposed || !pending || pendingDraft === null) return;
+    const targetDraft = pendingDraft;
+    const serialized = serializeSettingsDraft(targetDraft);
+    cancel();
+    await commit(targetDraft, serialized);
+  }
+
+  function resume() {
+    disposed = false;
   }
 
   function dispose() {
@@ -316,6 +342,9 @@ export function createSettingsAutosave(options: SettingsAutosaveOptions): Settin
   return {
     hydrate,
     schedule,
+    flush,
+    isPending: () => pending,
+    resume,
     cancel,
     dispose,
     savedJson: () => lastSavedJson,

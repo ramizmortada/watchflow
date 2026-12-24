@@ -163,7 +163,8 @@ export function SettingsView({
   const { draft, payload, update, updateStyle, resetSubtitleStyle } = useSettingsDraft({
     settings,
     api,
-    afterSave: async (_savedPayload, { notificationQualityChanged }) => {
+    afterSave: async (savedPayload, { notificationQualityChanged }) => {
+      queryClient.setQueryData(["settings"], savedPayload);
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       await queryClient.invalidateQueries({ queryKey: ["torrent-search-detail"] });
       await queryClient.invalidateQueries({ queryKey: ["torrent-search-episode"] });

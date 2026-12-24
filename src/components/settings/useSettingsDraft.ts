@@ -42,7 +42,9 @@ export interface SettingsDraftController {
  * edits and runs the debounced autosave through the pure draft module.
  */
 export function useSettingsDraft(options: UseSettingsDraftOptions): SettingsDraftController {
-  const [draft, setDraft] = useState<SettingsDraft>(defaultSettingsDraft);
+  const [draft, setDraft] = useState<SettingsDraft>(() =>
+    options.settings ? hydrateSettingsDraft(options.settings) : defaultSettingsDraft(),
+  );
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
@@ -58,39 +60,50 @@ export function useSettingsDraft(options: UseSettingsDraftOptions): SettingsDraf
 
   useEffect(() => {
     const autosave = autosaveRef.current;
-    return () => autosave?.dispose();
+    autosave?.resume();
+    return () => {
+      void autosave?.flush();
+      autosave?.dispose();
+    };
   }, []);
 
   const settings = options.settings;
   useEffect(() => {
     if (!settings) return;
+    if (autosaveRef.current?.isPending()) return;
     const next = hydrateSettingsDraft(settings);
     setDraft(next);
     autosaveRef.current?.hydrate(next);
   }, [settings]);
 
-  useEffect(() => {
-    const autosave = autosaveRef.current;
-    autosave?.schedule(draft);
-    return () => autosave?.cancel();
-  }, [draft]);
-
   const update = useCallback((next: SettingsDraftUpdate) => {
-    setDraft((prev) => ({
-      ...prev,
-      ...(typeof next === "function" ? next(prev) : next),
-    }));
+    setDraft((prev) => {
+      const updated = {
+        ...prev,
+        ...(typeof next === "function" ? next(prev) : next),
+      };
+      autosaveRef.current?.schedule(updated);
+      return updated;
+    });
   }, []);
 
   const updateStyle = useCallback(
     (patch: Partial<SubtitleStyle>) => {
-      setDraft((prev) => ({ ...prev, subtitleStyle: { ...prev.subtitleStyle, ...patch } }));
+      setDraft((prev) => {
+        const updated = { ...prev, subtitleStyle: { ...prev.subtitleStyle, ...patch } };
+        autosaveRef.current?.schedule(updated);
+        return updated;
+      });
     },
     [],
   );
 
   const resetSubtitleStyle = useCallback(() => {
-    setDraft((prev) => ({ ...prev, subtitleStyle: { ...SUBTITLE_STYLE_DEFAULTS } }));
+    setDraft((prev) => {
+      const updated = { ...prev, subtitleStyle: { ...SUBTITLE_STYLE_DEFAULTS } };
+      autosaveRef.current?.schedule(updated);
+      return updated;
+    });
   }, []);
 
   const payload = useMemo(() => settingsPayloadFromDraft(draft), [draft]);

@@ -654,6 +654,59 @@ const changed = { ...base, tmdbKey: "new-key" };
   eq(saves.length, 0, "dispose: nothing saved after dispose");
 }
 
+// flush: saves pending draft immediately (e.g. on unmount) and clears timer
+{
+  const timers = fakeTimers();
+  const saves = [];
+  let savedCount = 0;
+  const autosave = createSettingsAutosave({
+    save: async (p) => {
+      saves.push(p);
+    },
+    onSaved: () => {
+      savedCount += 1;
+    },
+    timers,
+  });
+  autosave.hydrate(base);
+  eq(autosave.isPending(), false, "flush: not pending after hydrate");
+  await autosave.flush();
+  eq(saves.length, 0, "flush: no-op when nothing is pending");
+
+  const toggled = {
+    ...base,
+    stremioAddons: [{ name: "Torrentio", manifest_url: "https://t/manifest.json", enabled: false }],
+  };
+  autosave.schedule(toggled);
+  eq(autosave.isPending(), true, "flush: pending after schedule");
+  eq(timers.pendingCount(), 1, "flush: timer scheduled before flush");
+  await autosave.flush();
+  eq(autosave.isPending(), false, "flush: no longer pending after flush");
+  eq(timers.pendingCount(), 0, "flush: pending timer cleared");
+  eq(saves.length, 1, "flush: saves immediately without waiting for timer");
+  eq(saves[0].stremio_addons[0].enabled, false, "flush: saves latest stremio_addons");
+  eq(savedCount, 1, "flush: onSaved called");
+  eq(autosave.savedJson(), serializeSettingsDraft(toggled), "flush: baseline updated");
+  await timers.fireAll();
+  eq(saves.length, 1, "flush: timer does not double-save");
+
+  autosave.dispose();
+  await autosave.flush();
+  eq(saves.length, 1, "flush: no-op after dispose");
+
+  // resume: simulates React StrictMode remount after dispose
+  autosave.resume();
+  const reenabled = {
+    ...base,
+    stremioAddons: [{ name: "Torrentio", manifest_url: "https://t/manifest.json", enabled: true }],
+  };
+  autosave.schedule(reenabled);
+  eq(autosave.isPending(), true, "resume: schedules again after dispose");
+  await timers.fireAll();
+  eq(saves.length, 2, "resume: saves after StrictMode remount");
+  eq(saves[1].stremio_addons[0].enabled, true, "resume: saves updated stremio_addons");
+}
+
 // no onError / onSaved callbacks is tolerated
 {
   const timers = fakeTimers();
