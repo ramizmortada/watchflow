@@ -17,61 +17,16 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import type { PlayerSnapshot } from "@/lib/player/api";
-import { chapterAt, type Chapter } from "@/lib/player/chapters";
+import { chapterAt } from "@/lib/player/chapters";
 import type { StreamBufferStatus } from "@/types";
 import SeekBar from "./SeekBar";
+import type { ChromeActionName, ChromeFooterState } from "./playerChrome";
 
 interface ControlBarProps {
-  snap: PlayerSnapshot;
-  /** Live position from mpv in ms (already adjusted by the parent's seek hold). */
-  positionMs: number;
-  durationMs: number;
-  /** Buffered position in ms (>= positionMs), or equal to positionMs when unknown. */
-  bufferedMs: number;
-  /** Chapters of the loaded file (ticks on the seek bar + hovered chapter name). */
-  chapters?: readonly Chapter[];
+  state: ChromeFooterState;
   dragging: boolean;
   onDraggingChange: (dragging: boolean) => void;
-  busyLabel: string | null;
-  /** Short-lived footer notice (e.g. "Subtitles: English") replacing "Finished" while shown. */
-  notice: string | null;
-  /** Opens the native file picker (footer button, after the ±10 s seeks). */
-  onOpenFile: () => void;
-  /** True while the file picker is resolving a chosen path. */
-  loadingFile: boolean;
-  /** True while the Subtitles docked panel is open. */
-  subtitlesOpen: boolean;
-  /** True while the Playback docked panel (audio, speed, seek, screenshots) is open. */
-  playbackOpen: boolean;
-  /** True while the Playlist docked panel is open. */
-  playlistOpen: boolean;
-  /** Shows the Playlist button (tracked TV episodes only, E4). */
-  showPlaylist: boolean;
-  /** True while the Chapters docked panel is open. */
-  chaptersOpen: boolean;
-  /** True while the Shortcuts panel is open. */
-  shortcutsOpen: boolean;
-  onTogglePlayback: () => void;
-  onTogglePlaylist: () => void;
-  onToggleChapters: () => void;
-  onToggleShortcuts: () => void;
-  /** Shows the stop/start-over button (a source with a backtracked media item is loaded). */
-  showStop: boolean;
-  /** Clears the bookmark and plays from the beginning. */
-  onStop: () => void;
-  onSeek: (ms: number) => void;
-  onTogglePlay: () => void;
-  onSeekBy: (seconds: number) => void;
-  onToggleSubtitles: () => void;
-  onVolumeChange: (volume: number) => void;
-  onToggleMute: () => void;
-  /** Live status of the download backing the stream, when streaming. */
-  streamStatus?: StreamBufferStatus | null;
-  /** True while a stream pause / resume request is in flight. */
-  streamBusy?: boolean;
-  /** Pauses or resumes the stream's download and playback together. */
-  onToggleStream?: () => void;
+  onAction: (name: ChromeActionName, value?: unknown) => void;
 }
 
 type StreamPhase = "active" | "paused" | "done" | "terminal";
@@ -124,39 +79,30 @@ export function formatTime(ms: number): string {
  * seeks), Playlist (TV) added and Chapters uses the BookMarked icon.
  */
 export default function ControlBar({
-  snap,
-  positionMs,
-  durationMs,
-  bufferedMs,
-  chapters = [],
+  state,
   dragging,
   onDraggingChange,
-  busyLabel,
-  notice,
-  onOpenFile,
-  loadingFile,
-  subtitlesOpen,
-  playbackOpen,
-  playlistOpen,
-  showPlaylist,
-  chaptersOpen,
-  shortcutsOpen,
-  onTogglePlayback,
-  onTogglePlaylist,
-  onToggleChapters,
-  onToggleShortcuts,
-  showStop,
-  onStop,
-  onSeek,
-  onTogglePlay,
-  onSeekBy,
-  onToggleSubtitles,
-  onVolumeChange,
-  onToggleMute,
-  streamStatus,
-  streamBusy = false,
-  onToggleStream,
+  onAction,
 }: ControlBarProps) {
+  const {
+    snap,
+    positionMs,
+    durationMs,
+    bufferedMs,
+    chapters = [],
+    busyLabel,
+    notice,
+    loadingFile,
+    subtitlesOpen,
+    playbackOpen,
+    playlistOpen,
+    showPlaylist,
+    chaptersOpen,
+    shortcutsOpen,
+    showStop,
+    streamStatus,
+    streamBusy = false,
+  } = state;
   const [hoverMs, setHoverMs] = useState<number | null>(null);
   const streamPhase = streamStatus ? streamPhaseOf(streamStatus) : null;
 
@@ -184,7 +130,7 @@ export default function ControlBar({
           bufferedMs={shownBuffered}
           chapters={chapters}
           disabled={!snap.loaded || !!snap.error || duration <= 0}
-          onSeek={onSeek}
+          onSeek={(ms) => onAction("seek", ms)}
           onDraggingChange={(next) => {
             if (!next) setHoverMs(null);
             onDraggingChange(next);
@@ -197,7 +143,7 @@ export default function ControlBar({
       <div className="flex min-h-0 flex-1 items-center gap-0.5 px-2 pb-3">
         <button
           type="button"
-          onClick={onTogglePlay}
+          onClick={() => onAction("toggle-play")}
           disabled={controlsDisabled}
           aria-label={snap.paused || ended ? "Play" : "Pause"}
           title={snap.paused || ended ? "Play" : "Pause"}
@@ -213,7 +159,7 @@ export default function ControlBar({
         {showStop && (
           <button
             type="button"
-            onClick={onStop}
+            onClick={() => onAction("stop")}
             aria-label="Start over"
             title="Start over — clear the bookmark and play from the beginning"
             className={`${iconButton} relative`}
@@ -224,7 +170,7 @@ export default function ControlBar({
 
         <button
           type="button"
-          onClick={() => onSeekBy(-10)}
+          onClick={() => onAction("seek-by", -10)}
           disabled={controlsDisabled}
           aria-label="Back 10 seconds"
           title="Back 10 seconds"
@@ -236,7 +182,7 @@ export default function ControlBar({
 
         <button
           type="button"
-          onClick={() => onSeekBy(10)}
+          onClick={() => onAction("seek-by", 10)}
           disabled={controlsDisabled}
           aria-label="Forward 10 seconds"
           title="Forward 10 seconds"
@@ -248,7 +194,7 @@ export default function ControlBar({
 
         <button
           type="button"
-          onClick={onOpenFile}
+          onClick={() => onAction("open-file")}
           disabled={loadingFile}
           aria-label="Open file"
           title="Open file"
@@ -326,11 +272,10 @@ export default function ControlBar({
               <span className="truncate">{streamStatusLabel(streamStatus)}</span>
             </span>
             {streamPhase !== "terminal" &&
-              streamPhase !== "done" &&
-              onToggleStream && (
+              streamPhase !== "done" && (
                 <button
                   type="button"
-                  onClick={onToggleStream}
+                  onClick={() => onAction("toggle-stream")}
                   disabled={streamBusy}
                   aria-label={
                     streamPhase === "paused" ? "Resume stream" : "Pause stream"
@@ -360,7 +305,7 @@ export default function ControlBar({
         <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
-            onClick={onToggleMute}
+            onClick={() => onAction("toggle-mute")}
             disabled={controlsDisabled}
             aria-label={snap.muted ? "Unmute" : "Mute"}
             title={snap.muted ? "Unmute" : "Mute"}
@@ -377,14 +322,14 @@ export default function ControlBar({
             disabled={controlsDisabled}
             aria-label="Volume"
             title={`Volume ${volume}%`}
-            onChange={(event) => onVolumeChange(Number(event.target.value))}
+            onChange={(event) => onAction("volume", Number(event.target.value))}
             className="h-1 w-16 cursor-pointer accent-zinc-100 disabled:cursor-default disabled:opacity-35"
           />
 
           {/* D7: buttons mirror the side-panel tabs in order and icon. */}
           <button
             type="button"
-            onClick={onToggleSubtitles}
+            onClick={() => onAction("toggle-subtitles")}
             disabled={controlsDisabled}
             aria-label="Subtitles"
             aria-haspopup="listbox"
@@ -407,7 +352,7 @@ export default function ControlBar({
           </button>
           <button
             type="button"
-            onClick={onTogglePlayback}
+            onClick={() => onAction("toggle-playback")}
             disabled={controlsDisabled}
             aria-label="Playback panel"
             aria-haspopup="dialog"
@@ -420,7 +365,7 @@ export default function ControlBar({
           {showPlaylist && (
             <button
               type="button"
-              onClick={onTogglePlaylist}
+              onClick={() => onAction("toggle-playlist")}
               disabled={controlsDisabled}
               aria-label="Playlist"
               aria-haspopup="dialog"
@@ -434,7 +379,7 @@ export default function ControlBar({
           {chapters.length > 0 && (
             <button
               type="button"
-              onClick={onToggleChapters}
+              onClick={() => onAction("toggle-chapters")}
               disabled={controlsDisabled}
               aria-label="Chapters"
               aria-haspopup="listbox"
@@ -447,7 +392,7 @@ export default function ControlBar({
           )}
           <button
             type="button"
-            onClick={onToggleShortcuts}
+            onClick={() => onAction("toggle-shortcuts")}
             aria-label="Shortcuts"
             aria-haspopup="dialog"
             aria-expanded={shortcutsOpen}

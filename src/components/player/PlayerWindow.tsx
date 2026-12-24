@@ -107,7 +107,7 @@ import {
   PlayerLoadErrorView,
 } from "./PlayerStatusViews";
 import { usePlayerOverlayCards } from "./usePlayerOverlayCards";
-import { usePlayerFullscreenOverlay } from "./usePlayerFullscreenOverlay";
+import { usePlayerChrome } from "./usePlayerChrome";
 import { usePlayerPlaylist } from "./usePlayerPlaylist";
 import { usePlayerSubtitles } from "./usePlayerSubtitles";
 
@@ -2095,50 +2095,61 @@ export default function PlayerWindow() {
       showNotice(errorText(err));
     }
   }, [titleMediaItemId, showNotice]);
-  const { handleOpenShortcutsSettings } = usePlayerFullscreenOverlay({
-    snap,
-    positionMs,
-    durationMs,
-    bufferedMs,
-    chaptersList,
-    busyLabel,
-    dragOver,
-    notice,
-    loadingFile,
-    subMenuOpen,
-    playbackOpen,
-    playlistOpen,
-    chaptersOpen,
-    shortcutsOpen,
-    hasPlaylist,
-    showStartOver,
-    streamStatus,
-    streamBusy,
-    fullscreenOverlay,
-    headerTitle,
-    titleMediaItemId,
-    isMaximized,
-    chromeReadyTick,
-    chromeZone,
-    setChromeZone,
-    appWindow,
-    cursorCanAutoHide,
+  const {
+    bar: chromeBar,
+    dispatchAction: dispatchChromeAction,
+    handleOpenShortcutsSettings,
+  } = usePlayerChrome({
+    bar: {
+      snap,
+      positionMs,
+      durationMs,
+      bufferedMs,
+      chapters: chaptersList,
+      busyLabel,
+      dragOver,
+      notice,
+      loadingFile,
+      panel,
+      hasPlaylist,
+      showStartOver,
+      streamStatus,
+      streamBusy,
+    },
+    header: {
+      title: headerTitle,
+      titleMediaItemId,
+      isMaximized,
+    },
+    overlay: {
+      fullscreenOverlay,
+      chromeZone,
+      setChromeZone,
+      chromeReadyTick,
+      appWindow,
+      cursorCanAutoHide,
+    },
+    handlers: {
+      togglePlay: handleTogglePlay,
+      toggleStream: () => void handleToggleStream(),
+      seek: handleSeek,
+      seekBy: handleSeekBy,
+      volumeChange: handleVolumeChange,
+      toggleMute: handleToggleMute,
+      openFile: () => void handleOpenFile(),
+      togglePanel,
+      startOver: () => void trackerRef.current?.startOver(),
+      toggleFullscreen: () => void toggleFullscreenRef.current(),
+      setMiniMode: (next) => void setMiniMode(next),
+      minimize: () => {
+        appWindow.minimize().catch(() => {});
+      },
+      toggleMaximize: () => void handleToggleMaximize(),
+      close: () => void handleClose(),
+      openTitlePage: () => void handleOpenTitlePage(),
+      setDragging,
+    },
     showNotice,
-    handleTogglePlay,
-    handleToggleStream,
-    handleSeek,
-    handleSeekBy,
-    handleVolumeChange,
-    handleToggleMute,
-    handleOpenFile,
-    togglePanel,
-    setMiniMode,
-    handleClose,
-    handleOpenTitlePage,
-    handleToggleMaximize,
-    trackerRef,
-    toggleFullscreenRef,
-    setDragging,
   });
 
   /**
@@ -2449,40 +2460,13 @@ export default function PlayerWindow() {
         showChrome &&
         snap &&
         !mini &&
-        !fullscreenOverlay && (
+        !fullscreenOverlay &&
+        chromeBar && (
         <ControlBar
-          snap={snap}
-          positionMs={positionMs}
-          durationMs={durationMs}
-          bufferedMs={bufferedMs}
-          chapters={chaptersList}
+          state={chromeBar}
           dragging={dragging}
           onDraggingChange={setDragging}
-          busyLabel={busyLabel}
-          notice={dragOver ? "Drop subtitle file to add it" : notice}
-          subtitlesOpen={subMenuOpen}
-          playbackOpen={playbackOpen}
-          playlistOpen={playlistOpen}
-          shortcutsOpen={shortcutsOpen}
-          chaptersOpen={chaptersOpen}
-          showPlaylist={hasPlaylist}
-          loadingFile={loadingFile}
-          onOpenFile={() => void handleOpenFile()}
-          onToggleSubtitles={() => togglePanel("subtitles")}
-          onTogglePlayback={() => togglePanel("playback")}
-          onTogglePlaylist={() => togglePanel("playlist")}
-          onToggleShortcuts={() => togglePanel("shortcuts")}
-          onToggleChapters={() => togglePanel("chapters")}
-          showStop={showStartOver}
-          onStop={() => void trackerRef.current?.startOver()}
-          onSeek={handleSeek}
-          onTogglePlay={handleTogglePlay}
-          onSeekBy={handleSeekBy}
-          onVolumeChange={handleVolumeChange}
-          onToggleMute={handleToggleMute}
-          streamStatus={streamStatus}
-          streamBusy={streamBusy}
-          onToggleStream={() => void handleToggleStream()}
+          onAction={dispatchChromeAction}
         />
       )}
     </div>

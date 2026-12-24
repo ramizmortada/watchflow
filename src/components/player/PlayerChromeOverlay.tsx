@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Copy, Minus, Minimize2, PictureInPicture2, Square, X } from "lucide-react";
-import type { PlayerSnapshot } from "@/lib/player/api";
-import type { Chapter } from "@/lib/player/chapters";
-import type { StreamBufferStatus } from "@/types";
 import ControlBar from "./ControlBar";
+import type {
+  ChromeActionName,
+  ChromeActionPayload,
+  ChromeFooterState,
+  ChromeHeaderState,
+  ChromeRole,
+} from "./playerChrome";
+
+export type { ChromeRole };
 
 /**
  * Round 5: fullscreen chrome overlay windows.
@@ -18,62 +24,6 @@ import ControlBar from "./ControlBar";
  * `player://chrome-action`; the player window sends their state back over
  * `player://chrome-header` / `player://chrome-footer`.
  */
-
-export type ChromeRole = "header" | "footer";
-
-export interface ChromeHeaderState {
-  title: string;
-  canOpenTitle: boolean;
-  /** Windowed maximize state (drives the Restore/Maximize button). */
-  isMaximized: boolean;
-}
-
-export interface ChromeFooterState {
-  snap: PlayerSnapshot;
-  positionMs: number;
-  durationMs: number;
-  bufferedMs: number;
-  chapters: Chapter[];
-  busyLabel: string | null;
-  notice: string | null;
-  loadingFile: boolean;
-  subtitlesOpen: boolean;
-  playbackOpen: boolean;
-  playlistOpen: boolean;
-  chaptersOpen: boolean;
-  shortcutsOpen: boolean;
-  showPlaylist: boolean;
-  showStop: boolean;
-  streamStatus: StreamBufferStatus | null;
-  streamBusy: boolean;
-}
-
-export type ChromeActionName =
-  | "toggle-play"
-  | "toggle-stream"
-  | "seek"
-  | "seek-by"
-  | "volume"
-  | "toggle-mute"
-  | "open-file"
-  | "toggle-subtitles"
-  | "toggle-playback"
-  | "toggle-playlist"
-  | "toggle-shortcuts"
-  | "toggle-chapters"
-  | "stop"
-  | "toggle-fullscreen"
-  | "mini"
-  | "minimize"
-  | "toggle-maximize"
-  | "close"
-  | "open-title"
-  | "dragging";
-
-export interface ChromeActionPayload {
-  name: ChromeActionName;
-  value?: unknown;
-}
 
 const iconButton =
   "inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none";
@@ -215,38 +165,10 @@ function FooterOverlay() {
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0b0b0c] text-zinc-100">
       <ControlBar
-        snap={state.snap}
-        positionMs={state.positionMs}
-        durationMs={state.durationMs}
-        bufferedMs={state.bufferedMs}
-        chapters={state.chapters}
+        state={state}
         dragging={dragging}
         onDraggingChange={onDraggingChange}
-        busyLabel={state.busyLabel}
-        notice={state.notice}
-        subtitlesOpen={state.subtitlesOpen}
-        playbackOpen={state.playbackOpen}
-        playlistOpen={state.playlistOpen}
-        shortcutsOpen={state.shortcutsOpen}
-        chaptersOpen={state.chaptersOpen}
-        showPlaylist={state.showPlaylist}
-        loadingFile={state.loadingFile}
-        onOpenFile={() => send("open-file")}
-        onToggleSubtitles={() => send("toggle-subtitles")}
-        onTogglePlayback={() => send("toggle-playback")}
-        onTogglePlaylist={() => send("toggle-playlist")}
-        onToggleShortcuts={() => send("toggle-shortcuts")}
-        onToggleChapters={() => send("toggle-chapters")}
-        showStop={state.showStop}
-        onStop={() => send("stop")}
-        streamStatus={state.streamStatus}
-        streamBusy={state.streamBusy}
-        onToggleStream={() => send("toggle-stream")}
-        onSeek={(ms) => send("seek", ms)}
-        onTogglePlay={() => send("toggle-play")}
-        onSeekBy={(seconds) => send("seek-by", seconds)}
-        onVolumeChange={(volume) => send("volume", volume)}
-        onToggleMute={() => send("toggle-mute")}
+        onAction={send}
       />
     </div>
   );
