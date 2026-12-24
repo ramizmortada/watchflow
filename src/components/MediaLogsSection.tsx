@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { getStatusLabel } from "@/lib/mediaStatus";
 import type { Entry, Tier, TrackStatus } from "@/types";
 import { Button } from "@/components/ui/button";
+import { TagList } from "@/components/ui/tag-chip";
 import { TierBadge } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { EntryComposerDialog } from "@/components/EntryComposerDialog";
@@ -133,6 +134,8 @@ export function MediaLogsSection({
                   {entry.body}
                 </p>
               )}
+
+              <TagList tags={entry.tags} />
             </div>
 
             <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">

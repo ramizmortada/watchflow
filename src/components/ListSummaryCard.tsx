@@ -47,7 +47,7 @@ export function ListSummaryCard({
   onToggleSelect,
 }: ListSummaryCardProps) {
   const isPerson = list.list_type === "person";
-  const hasActions = Boolean(onDuplicate || onDelete) && !selectionMode;
+  const hasActions = Boolean(onDuplicate || onDelete);
   const activate = (shiftKey: boolean) => {
     if (selectionMode) onToggleSelect?.(shiftKey);
     else onOpen(list.id);
@@ -165,12 +165,21 @@ export function ListSummaryCard({
                 : "titles"}
           </span>
           {hasActions && (
-            <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+            <div
+              aria-hidden={selectionMode || undefined}
+              className={cn(
+                "flex items-center gap-1 transition-opacity",
+                selectionMode
+                  ? "invisible pointer-events-none"
+                  : "opacity-0 group-hover:opacity-100",
+              )}
+            >
               {onDuplicate && (
                 <Tooltip content="Duplicate list" side="top">
                   <button
                     type="button"
                     aria-label={`Duplicate list ${list.name}`}
+                    tabIndex={selectionMode ? -1 : undefined}
                     onClick={(e) => {
                       e.stopPropagation();
                       onDuplicate(e, list);
@@ -186,6 +195,7 @@ export function ListSummaryCard({
                   <button
                     type="button"
                     aria-label={`Delete list ${list.name}`}
+                    tabIndex={selectionMode ? -1 : undefined}
                     onClick={(e) => {
                       e.stopPropagation();
                       onDelete(e, list);

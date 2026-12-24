@@ -99,9 +99,7 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
     prune,
     allSelected,
   } = useBulkSelection();
-  const [bulkTagsMode, setBulkTagsMode] = useState<"add" | "remove" | null>(
-    null,
-  );
+  const [bulkTagsOpen, setBulkTagsOpen] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -114,7 +112,7 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
   });
 
   useEffect(() => {
-    if (!selectionMode) setBulkTagsMode(null);
+    if (!selectionMode) setBulkTagsOpen(false);
   }, [selectionMode]);
 
   const shareCard = useMemo(
@@ -170,7 +168,7 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
     () => visibleEntries.filter((entry) => selectedIds.has(entry.id)),
     [visibleEntries, selectedIds],
   );
-  const removeTagOptions = useMemo(
+  const selectedTagOptions = useMemo(
     () => collectTagOptions(selectedEntries.map((entry) => entry.tags)),
     [selectedEntries],
   );
@@ -193,22 +191,20 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
     ]);
   }
 
-  const handleBulkTags = async (tags: string[]) => {
-    if (!bulkTagsMode || selectedIds.size === 0) return;
+  const handleToggleBulkTag = async (tag: string, remove: boolean) => {
+    if (selectedIds.size === 0) return;
     const ids = Array.from(selectedIds);
     await api.bulkUpdateEntryTags(
-      bulkTagsMode === "add"
-        ? { entryIds: ids, addTags: tags }
-        : { entryIds: ids, removeTags: tags },
+      remove
+        ? { entryIds: ids, removeTags: [tag] }
+        : { entryIds: ids, addTags: [tag] },
     );
     await invalidateEntryQueries(selectedEntries.map((entry) => entry.media_item_id));
     onNotify?.(
-      bulkTagsMode === "add"
-        ? `Added ${tags.length} tag${tags.length === 1 ? "" : "s"} to ${selectedCountLabel}.`
-        : `Removed ${tags.length} tag${tags.length === 1 ? "" : "s"} from ${selectedCountLabel}.`,
+      remove
+        ? `Removed tag "${tag}" from ${selectedCountLabel}.`
+        : `Added tag "${tag}" to ${selectedCountLabel}.`,
     );
-    setBulkTagsMode(null);
-    exitSelection();
   };
 
   const handleConfirmBulkDelete = async () => {
@@ -468,20 +464,13 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
           busy={bulkDeleting || exporting}
         >
           <BulkTagAction
-            mode="add"
-            open={bulkTagsMode === "add"}
-            onOpenChange={(open) => setBulkTagsMode(open ? "add" : null)}
+            open={bulkTagsOpen}
+            onOpenChange={setBulkTagsOpen}
             suggestions={allTagOptions}
+            selectedTags={selectedTagOptions}
+            selectedCount={selectedIds.size}
             disabled={selectedIds.size === 0 || bulkDeleting || exporting}
-            onSubmit={handleBulkTags}
-          />
-          <BulkTagAction
-            mode="remove"
-            open={bulkTagsMode === "remove"}
-            onOpenChange={(open) => setBulkTagsMode(open ? "remove" : null)}
-            suggestions={removeTagOptions}
-            disabled={selectedIds.size === 0 || bulkDeleting || exporting}
-            onSubmit={handleBulkTags}
+            onToggleTag={handleToggleBulkTag}
           />
           <Tooltip content="Export CSV" side="top">
             <Button

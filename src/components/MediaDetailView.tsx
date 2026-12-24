@@ -34,7 +34,7 @@ import { MediaDetailSkeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { showAppToast, Toast, useToast } from "@/components/ui/toast";
-import { cn, resumeLabel } from "@/lib/utils";
+import { resumeLabel } from "@/lib/utils";
 import { isTorrentPaused } from "@/components/downloads/torrentState";
 import { HeroSection } from "./media-detail/HeroSection";
 import { EpisodesTab } from "./media-detail/EpisodesTab";
@@ -1352,13 +1352,8 @@ export function MediaDetailView({
         year={year}
       />
 
-      {/* Section Tabs - D7: the Screenshots tab drops the rule under the tabs. */}
-      <div
-        className={cn(
-          "flex flex-wrap items-center justify-between gap-3 pb-3",
-          resolvedSectionTab !== "screenshots" && "border-b border-[hsl(var(--border))]",
-        )}
-      >
+      {/* Section Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
         <SegmentedTabs
           ariaLabel="Title sections"
           value={resolvedSectionTab}

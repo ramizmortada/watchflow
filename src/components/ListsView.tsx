@@ -77,9 +77,7 @@ export function ListsView({
     prune,
     allSelected,
   } = useBulkSelection();
-  const [bulkTagsMode, setBulkTagsMode] = useState<"add" | "remove" | null>(
-    null,
-  );
+  const [bulkTagsOpen, setBulkTagsOpen] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const allTagOptions = useTagOptions(selectionMode);
@@ -91,7 +89,7 @@ export function ListsView({
   });
 
   useEffect(() => {
-    if (!selectionMode) setBulkTagsMode(null);
+    if (!selectionMode) setBulkTagsOpen(false);
   }, [selectionMode]);
 
   useEffect(() => {
@@ -142,7 +140,7 @@ export function ListsView({
     () => lists.filter((l) => selectedIds.has(l.id)),
     [lists, selectedIds],
   );
-  const removeTagOptions = useMemo(
+  const selectedTagOptions = useMemo(
     () => collectTagOptions(selectedLists.map((l) => l.tags)),
     [selectedLists],
   );
@@ -161,22 +159,20 @@ export function ListsView({
     ]);
   }
 
-  const handleBulkTags = async (tags: string[]) => {
-    if (!bulkTagsMode || selectedIds.size === 0) return;
+  const handleToggleBulkTag = async (tag: string, remove: boolean) => {
+    if (selectedIds.size === 0) return;
     const ids = Array.from(selectedIds);
     await api.bulkUpdateListTags(
-      bulkTagsMode === "add"
-        ? { listIds: ids, addTags: tags }
-        : { listIds: ids, removeTags: tags },
+      remove
+        ? { listIds: ids, removeTags: [tag] }
+        : { listIds: ids, addTags: [tag] },
     );
     await refreshAfterBulk(ids);
     onNotify?.(
-      bulkTagsMode === "add"
-        ? `Added ${tags.length} tag${tags.length === 1 ? "" : "s"} to ${selectedCountLabel}.`
-        : `Removed ${tags.length} tag${tags.length === 1 ? "" : "s"} from ${selectedCountLabel}.`,
+      remove
+        ? `Removed tag "${tag}" from ${selectedCountLabel}.`
+        : `Added tag "${tag}" to ${selectedCountLabel}.`,
     );
-    setBulkTagsMode(null);
-    exitSelection();
   };
 
   const handleConfirmBulkDelete = async () => {
@@ -406,20 +402,13 @@ export function ListsView({
           busy={bulkDeleting}
         >
           <BulkTagAction
-            mode="add"
-            open={bulkTagsMode === "add"}
-            onOpenChange={(open) => setBulkTagsMode(open ? "add" : null)}
+            open={bulkTagsOpen}
+            onOpenChange={setBulkTagsOpen}
             suggestions={allTagOptions}
+            selectedTags={selectedTagOptions}
+            selectedCount={selectedIds.size}
             disabled={selectedIds.size === 0 || bulkDeleting}
-            onSubmit={handleBulkTags}
-          />
-          <BulkTagAction
-            mode="remove"
-            open={bulkTagsMode === "remove"}
-            onOpenChange={(open) => setBulkTagsMode(open ? "remove" : null)}
-            suggestions={removeTagOptions}
-            disabled={selectedIds.size === 0 || bulkDeleting}
-            onSubmit={handleBulkTags}
+            onToggleTag={handleToggleBulkTag}
           />
           <Tooltip content="Delete lists" side="top">
             <Button

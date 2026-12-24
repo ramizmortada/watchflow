@@ -24,7 +24,6 @@ import {
   matchesTagFilter,
   removeTag,
   renameTagInList,
-  toggleTagFilter,
 } from "@/lib/tags";
 import { useBulkSelection } from "@/lib/useBulkSelection";
 import { useSelectionDismiss } from "@/lib/useSelectionDismiss";
@@ -41,7 +40,6 @@ import { Select } from "@/components/ui/select";
 import { SelectionCheck } from "@/components/ui/selection-check";
 import { SelectionToggleButton } from "@/components/ui/selection-toggle";
 import { TagFilter } from "@/components/ui/tag-filter";
-import { TagList } from "@/components/ui/tag-chip";
 import { EntryTypeFilterSelect } from "@/components/ui/entry-filter-selects";
 import { TierBadge, TierFilterSelect } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -129,9 +127,7 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
     prune,
     allSelected,
   } = useBulkSelection();
-  const [bulkTagsMode, setBulkTagsMode] = useState<"add" | "remove" | null>(
-    null,
-  );
+  const [bulkTagsOpen, setBulkTagsOpen] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -144,7 +140,7 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
   });
 
   useEffect(() => {
-    if (!selectionMode) setBulkTagsMode(null);
+    if (!selectionMode) setBulkTagsOpen(false);
   }, [selectionMode]);
 
   // Search runs client-side over the fetched diary (title + body, fuzzy), so
@@ -219,7 +215,7 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
     () => visibleItems.filter((item) => selectedIds.has(item.id)),
     [visibleItems, selectedIds],
   );
-  const removeTagOptions = useMemo(
+  const selectedTagOptions = useMemo(
     () => collectTagOptions(selectedItems.map((item) => item.tags)),
     [selectedItems],
   );
@@ -242,22 +238,20 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
     ]);
   }
 
-  const handleBulkTags = async (tags: string[]) => {
-    if (!bulkTagsMode || selectedIds.size === 0) return;
+  const handleToggleBulkTag = async (tag: string, remove: boolean) => {
+    if (selectedIds.size === 0) return;
     const ids = Array.from(selectedIds);
     await api.bulkUpdateEntryTags(
-      bulkTagsMode === "add"
-        ? { entryIds: ids, addTags: tags }
-        : { entryIds: ids, removeTags: tags },
+      remove
+        ? { entryIds: ids, removeTags: [tag] }
+        : { entryIds: ids, addTags: [tag] },
     );
     await invalidateEntryQueries(selectedItems.map((item) => item.media_item_id));
     onNotify?.(
-      bulkTagsMode === "add"
-        ? `Added ${tags.length} tag${tags.length === 1 ? "" : "s"} to ${selectedCountLabel}.`
-        : `Removed ${tags.length} tag${tags.length === 1 ? "" : "s"} from ${selectedCountLabel}.`,
+      remove
+        ? `Removed tag "${tag}" from ${selectedCountLabel}.`
+        : `Added tag "${tag}" to ${selectedCountLabel}.`,
     );
-    setBulkTagsMode(null);
-    exitSelection();
   };
 
   const handleConfirmBulkDelete = async () => {
@@ -459,8 +453,11 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
               <section key={group.key} className="space-y-2.5">
                 {/* Month Pill Bar */}
                 <div className="flex items-center justify-between rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5">
-                  <div className="flex items-center gap-2.5 text-sm font-medium text-[hsl(var(--foreground))]">
-                    <Calendar className="h-4 w-4 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+                  <div className="flex items-center gap-2.5 text-sm font-medium text-[hsl(var(--muted-foreground))]">
+                    <Calendar
+                      className="h-4 w-4 text-[hsl(var(--muted-foreground))]/70"
+                      strokeWidth={1.5}
+                    />
                     <span>{group.label}</span>
                   </div>
                   <span className="text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
@@ -635,36 +632,17 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
 
                             {/* NOTE */}
                             <td className="hidden md:table-cell px-3 py-2.5">
-                              {hasBody || (item.tags && item.tags.length > 0) ? (
-                                <div className="space-y-1">
-                                  {hasBody && (
-                                    <Tooltip
-                                      content={item.body ?? ""}
-                                      side="top"
-                                      className="block"
-                                      multiline
-                                    >
-                                      <p className="max-w-xs lg:max-w-md line-clamp-2 text-xs text-[hsl(var(--muted-foreground))]">
-                                        {item.body}
-                                      </p>
-                                    </Tooltip>
-                                  )}
-                                  <TagList
-                                    tags={item.tags}
-                                    selected={selectedTags}
-                                    stopPropagation
-                                    titleFor={(tag, active) =>
-                                      active
-                                        ? `Remove tag filter "${tag}"`
-                                        : `Filter diary by "${tag}"`
-                                    }
-                                    onTagClick={(tag) =>
-                                      setSelectedTags((prev) =>
-                                        toggleTagFilter(prev, tag),
-                                      )
-                                    }
-                                  />
-                                </div>
+                              {hasBody ? (
+                                <Tooltip
+                                  content={item.body ?? ""}
+                                  side="top"
+                                  className="block"
+                                  multiline
+                                >
+                                  <p className="max-w-xs lg:max-w-md line-clamp-2 text-xs text-[hsl(var(--muted-foreground))]">
+                                    {item.body}
+                                  </p>
+                                </Tooltip>
                               ) : (
                                 <span className="block text-center text-xs text-[hsl(var(--muted-foreground))]/60">
                                   —
@@ -727,20 +705,13 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
           busy={bulkDeleting || exporting}
         >
           <BulkTagAction
-            mode="add"
-            open={bulkTagsMode === "add"}
-            onOpenChange={(open) => setBulkTagsMode(open ? "add" : null)}
+            open={bulkTagsOpen}
+            onOpenChange={setBulkTagsOpen}
             suggestions={allTagOptions}
+            selectedTags={selectedTagOptions}
+            selectedCount={selectedIds.size}
             disabled={selectedIds.size === 0 || bulkDeleting || exporting}
-            onSubmit={handleBulkTags}
-          />
-          <BulkTagAction
-            mode="remove"
-            open={bulkTagsMode === "remove"}
-            onOpenChange={(open) => setBulkTagsMode(open ? "remove" : null)}
-            suggestions={removeTagOptions}
-            disabled={selectedIds.size === 0 || bulkDeleting || exporting}
-            onSubmit={handleBulkTags}
+            onToggleTag={handleToggleBulkTag}
           />
           <Tooltip content="Export CSV" side="top">
             <Button
