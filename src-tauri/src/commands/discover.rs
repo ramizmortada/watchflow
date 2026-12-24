@@ -1,4 +1,4 @@
-use super::tmdb::{resolve_show_episodes};
+use crate::tmdb::{resolve_show_episodes};
 use crate::models::*;
 use crate::AppState;
 use crate::db;

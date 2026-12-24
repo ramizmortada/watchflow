@@ -1,17 +1,13 @@
-use crate::db::Database;
 use crate::models::*;
 use crate::AppState;
-use crate::builtin_torrent;
 use crate::db;
 use crate::models;
 use crate::parser;
 use crate::player;
-use crate::stream;
 use crate::subtitles;
 use crate::tmdb;
 use tauri::State;
 use std::path::{PathBuf};
-use std::sync::{Arc};
 
 fn subtitle_cache_path(
     cache_dir: &std::path::Path,
@@ -254,77 +250,6 @@ pub(crate) async fn download_subtitle(
         let _ = state.db.mark_file_has_subtitles(mid, trimmed);
     }
     Ok(saved_path)
-}
-
-pub(super) fn spawn_auto_subtitles_for_torrent(
-    db: Arc<Database>,
-    qbt_client: reqwest::Client,
-    builtin: Arc<builtin_torrent::BuiltinTorrentEngine>,
-    hash: String,
-    tmdb_id_hint: Option<i64>,
-    media_type_hint: Option<String>,
-) {
-    let hash_lc = hash.trim().to_lowercase();
-    if hash_lc.is_empty() {
-        return;
-    }
-    tauri::async_runtime::spawn(async move {
-        let Ok(settings) = db.get_settings() else {
-            return;
-        };
-        if !settings.auto_download_subtitles || settings.subdl_api_key.trim().is_empty() {
-            return;
-        }
-
-        // Wait up to 30s for the engine to resolve the main video file path
-        let mut resolved_file = None;
-        for _ in 0..20 {
-            if let Ok(r) =
-                stream::resolve_main_video_file(&qbt_client, Some(&builtin), &db, &hash_lc).await
-            {
-                if r.file_path.parent().map(|p| p.exists()).unwrap_or(false) {
-                    resolved_file = Some(r);
-                    break;
-                }
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-        }
-
-        let Some(resolved) = resolved_file else {
-            return;
-        };
-        let file_path_str = resolved.file_path.to_string_lossy().to_string();
-
-        let cached_match = db.get_torrent_match(&hash_lc).ok().flatten();
-        let tmdb_id = tmdb_id_hint.or_else(|| cached_match.as_ref().and_then(|m| m.tmdb_id));
-        let media_type = media_type_hint
-            .or_else(|| cached_match.as_ref().map(|m| m.media_type.clone()))
-            .unwrap_or_else(|| "movie".to_string());
-
-        let parsed = parser::parse_media_path(
-            &resolved.file_path,
-            std::path::Path::new(""),
-            if media_type == "tv" { "tv" } else { "movie" },
-        );
-        let imdb_id = if let Some(tid) = tmdb_id {
-            tmdb::get_imdb_id(settings.effective_tmdb_api_key(), tid, &media_type).await
-        } else {
-            None
-        };
-
-        let _ = subtitles::auto_download_for_file(
-            &settings.subdl_api_key,
-            &settings.subtitle_language,
-            &settings.subtitle_download_mode,
-            tmdb_id,
-            imdb_id.as_deref(),
-            &media_type,
-            &file_path_str,
-            parsed.season,
-            parsed.episode,
-        )
-        .await;
-    });
 }
 
 /// Resolves the subtitle files for one playable. Shared by the external-player

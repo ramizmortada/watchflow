@@ -1,4 +1,6 @@
 use crate::db::Database;
+use crate::AppState;
+use notify::{RecursiveMode, Watcher};
 use crate::models::{ScanProgress, ScanResult};
 use crate::parser::{detect_subtitles, is_sample_or_trailer, is_video_file, parse_media_path};
 use crate::tmdb;
@@ -980,4 +982,56 @@ fn prune_missing_files(
         crate::db::prune_untracked_orphans(&conn)?;
     }
     Ok(count)
+}
+
+pub(crate) fn refresh_watchers(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
+    let folders = state.db.list_folders()?;
+    let handle = app.clone();
+
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(event) = res {
+            use notify::{event::ModifyKind, EventKind};
+            if matches!(
+                event.kind,
+                EventKind::Create(_)
+                    | EventKind::Remove(_)
+                    | EventKind::Modify(ModifyKind::Name(_))
+            ) {
+                // Ignore non-video files (e.g. poster.ico, poster.jpg, desktop.ini, .srt, .!qB)
+                // and ignore bare directory creation (e.g. qBittorrent creating a new download folder);
+                // include directory removals/renames and video file creations/renames.
+                let is_create = matches!(event.kind, EventKind::Create(_));
+                let relevant = event.paths.iter().any(|p| {
+                    let ext_lc = p
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|s| s.to_lowercase())
+                        .unwrap_or_default();
+                    if ext_lc == "!qb" || ext_lc == "part" || ext_lc == "parts" {
+                        return false;
+                    }
+                    if is_create {
+                        is_video_file(p)
+                    } else {
+                        is_video_file(p) || p.is_dir() || p.extension().is_none()
+                    }
+                });
+                if relevant {
+                    let _ = handle.emit("library-fs-changed", ());
+                }
+            }
+        }
+    })
+    .map_err(|e| e.to_string())?;
+
+    for f in folders {
+        let p = PathBuf::from(&f.path);
+        if p.exists() {
+            let _ = watcher.watch(&p, RecursiveMode::Recursive);
+        }
+    }
+
+    let mut guard = state.watcher.lock().map_err(|e| e.to_string())?;
+    *guard = Some(watcher);
+    Ok(())
 }

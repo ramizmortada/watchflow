@@ -1,3 +1,4 @@
+mod availability;
 mod builtin_torrent;
 mod db;
 mod direct_download;
@@ -25,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{Emitter, Manager};
 
-use commands::folders::refresh_watchers;
+use scanner::refresh_watchers;
 use commands::player_window::{
     clear_mini_restore, destroy_player_chrome, MINI_RESTORE, PLAYER_WINDOW_LABEL,
 };

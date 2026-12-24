@@ -198,6 +198,29 @@ fn tmdb_genre_name(id: i64) -> Option<&'static str> {
     }
 }
 
+pub(crate) async fn cached_tmdb_json<T, F, Fut>(
+    db: &Database,
+    cache_key: &str,
+    ttl_secs: i64,
+    fetch: F,
+) -> Result<T, String>
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    if let Some(raw) = db.get_cached_response(cache_key) {
+        if let Ok(parsed) = serde_json::from_str::<T>(&raw) {
+            return Ok(parsed);
+        }
+    }
+    let val = fetch().await?;
+    if let Ok(raw) = serde_json::to_string(&val) {
+        db.set_cached_response(cache_key, &raw, ttl_secs);
+    }
+    Ok(val)
+}
+
 mod backfill;
 mod details;
 mod discover;
@@ -227,4 +250,6 @@ pub use search::{
     apply_tmdb_match, enrich_media_item, fetch_torrent_tmdb_match, search_candidates,
 };
 #[allow(unused_imports)]
-pub use tv::{fetch_tv_season_episodes, fetch_tv_seasons};
+pub use tv::{
+    fetch_tv_season_episodes, fetch_tv_seasons, resolve_show_episodes, resolve_tmdb_episodes,
+};

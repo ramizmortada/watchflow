@@ -1,4 +1,4 @@
-use super::folders::{refresh_watchers};
+use crate::scanner::refresh_watchers;
 use crate::db::Database;
 use crate::AppState;
 use crate::profiles;

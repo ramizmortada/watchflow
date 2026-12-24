@@ -3,6 +3,8 @@
 //! Step A2: locating the bundled mpv binary and probing its version. Later
 //! steps add the IPC channel (A3), the player window (A4) and video embedding (A5).
 
+mod attach;
+mod external;
 mod gesture;
 mod host_window;
 mod ipc;
@@ -15,6 +17,12 @@ mod snapshot;
 #[cfg(windows)]
 mod drop_target;
 
+#[allow(unused_imports)]
+pub use attach::{
+    apply_player_speed, apply_player_subtitle_style, attach_player_window, saved_player_prefs,
+};
+#[allow(unused_imports)]
+pub use external::{detect_video_players, spawn_player_with_optional_sub, DetectedPlayer};
 #[allow(unused_imports)]
 pub use host_window::HostWindow;
 #[allow(unused_imports)]

@@ -1,5 +1,3 @@
-use super::player::attach_player_window;
-use super::player::saved_player_prefs;
 use crate::AppState;
 use crate::player;
 use tauri::State;
@@ -314,7 +312,7 @@ pub(crate) async fn player_open_window(app: tauri::AppHandle, title: Option<Stri
         let _ = window.show();
         let _ = window.set_focus();
         if !player::is_attached() {
-            attach_player_window(&app, &window, None)?;
+            player::attach_player_window(&app, &window, None)?;
         }
         return Ok(());
     }
@@ -340,7 +338,7 @@ pub(crate) async fn player_open_window(app: tauri::AppHandle, title: Option<Stri
     .build()
     .map_err(|e| format!("Failed to open the player window: {}", e))?;
     // D4: reopen in fullscreen when that is how the player was last used.
-    if saved_player_prefs(&app).fullscreen {
+    if player::saved_player_prefs(&app).fullscreen {
         let _ = window.set_fullscreen(true);
     }
     let _ = window.show();

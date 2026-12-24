@@ -1,4 +1,4 @@
-use super::subtitles::{spawn_auto_subtitles_for_torrent};
+use crate::subtitles::{spawn_auto_subtitles_for_torrent};
 use crate::models::*;
 use crate::AppState;
 use crate::direct_download;

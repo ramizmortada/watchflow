@@ -1,5 +1,5 @@
-use super::availability::quality_matches_notification_filter;
-use super::availability::{AvailabilityCheckInput, check_availability_internal, compute_highest_tv_release, search_torrents_for_title};
+use crate::availability::{quality_matches_notification_filter};
+use crate::availability::{AvailabilityCheckInput, check_availability_internal, compute_highest_tv_release, search_torrents_for_title};
 use crate::models::*;
 use crate::AppState;
 use crate::tmdb;

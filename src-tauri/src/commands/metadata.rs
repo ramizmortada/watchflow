@@ -1,4 +1,4 @@
-use super::tmdb::{cached_tmdb_json};
+use crate::tmdb::cached_tmdb_json;
 use crate::AppState;
 use crate::metadata;
 use crate::models;

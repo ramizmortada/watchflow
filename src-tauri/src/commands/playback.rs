@@ -1,4 +1,4 @@
-use super::tmdb::{resolve_tmdb_episodes};
+use crate::tmdb::{resolve_tmdb_episodes};
 use crate::AppState;
 use crate::models;
 use tauri::State;

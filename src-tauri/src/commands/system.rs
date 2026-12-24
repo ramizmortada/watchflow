@@ -1,4 +1,4 @@
-use super::player::{detect_video_players, spawn_player_with_optional_sub};
+use crate::player::{detect_video_players, spawn_player_with_optional_sub};
 use super::streams::{extract_magnet_btih};
 use super::subtitles::{resolve_playable_subtitles};
 use crate::models::*;

@@ -1,11 +1,10 @@
-use crate::db::Database;
 use crate::models::*;
 use crate::AppState;
 use crate::folder_icon;
 use crate::metadata;
-use crate::models;
 use crate::scanner;
 use crate::tmdb;
+use crate::tmdb::cached_tmdb_json;
 use tauri::State;
 use tauri::Emitter;
 
@@ -188,29 +187,6 @@ pub(crate) async fn get_tmdb_person_filmography(
     metadata::service::fetch_person_filmography_fallback(&state.db, &name).await
 }
 
-pub(super) async fn cached_tmdb_json<T, F, Fut>(
-    db: &Database,
-    cache_key: &str,
-    ttl_secs: i64,
-    fetch: F,
-) -> Result<T, String>
-where
-    T: serde::Serialize + serde::de::DeserializeOwned,
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<T, String>>,
-{
-    if let Some(raw) = db.get_cached_response(cache_key) {
-        if let Ok(parsed) = serde_json::from_str::<T>(&raw) {
-            return Ok(parsed);
-        }
-    }
-    let val = fetch().await?;
-    if let Ok(raw) = serde_json::to_string(&val) {
-        db.set_cached_response(cache_key, &raw, ttl_secs);
-    }
-    Ok(val)
-}
-
 #[tauri::command]
 pub(crate) async fn get_tmdb_tv_seasons(
     state: State<'_, AppState>,
@@ -236,74 +212,6 @@ pub(crate) async fn get_tmdb_tv_season_episodes(
         tmdb::fetch_tv_season_episodes(settings.effective_tmdb_api_key(), tmdb_id, season_number)
     })
     .await
-}
-
-/// Loads a TV show's episode list from TMDB (seasons via `fetch_tv_seasons`,
-/// which excludes specials/season 0, episodes ascending inside each season).
-/// Uses the same cache keys as the Episodes tab (`tmdb:tv_seasons:<id>`,
-/// `tmdb:tv_ep:<id>:<season>`, 86_400 s). Returns an empty list when the list
-/// cannot be loaded: never a partial list, so callers can treat empty as
-/// "episode list unavailable".
-pub(super) async fn resolve_tmdb_episodes(state: &AppState, tmdb_id: i64) -> Vec<models::EpisodeSeed> {
-    let Ok(settings) = state.db.get_settings() else {
-        return Vec::new();
-    };
-    let api_key = settings.effective_tmdb_api_key().to_string();
-    let seasons_key = format!("tmdb:tv_seasons:{}", tmdb_id);
-    let seasons = match cached_tmdb_json(&state.db, &seasons_key, 86_400, || {
-        tmdb::fetch_tv_seasons(&api_key, tmdb_id)
-    })
-    .await
-    {
-        Ok(s) => s,
-        Err(_) => return Vec::new(),
-    };
-    if seasons.is_empty() {
-        return Vec::new();
-    }
-    let mut seeds = Vec::new();
-    for season in seasons {
-        let ep_key = format!("tmdb:tv_ep:{}:{}", tmdb_id, season.season_number);
-        let episodes = match cached_tmdb_json(&state.db, &ep_key, 86_400, || {
-            tmdb::fetch_tv_season_episodes(&api_key, tmdb_id, season.season_number)
-        })
-        .await
-        {
-            Ok(e) => e,
-            // Never use a partial list: if any season fails, treat the whole
-            // list as unavailable.
-            Err(_) => return Vec::new(),
-        };
-        for ep in episodes {
-            if ep.season_number <= 0 {
-                continue;
-            }
-            seeds.push(models::EpisodeSeed {
-                season_number: ep.season_number,
-                episode_number: ep.episode_number,
-                episode_title: Some(ep.name),
-                runtime: ep.runtime,
-            });
-        }
-    }
-    seeds
-}
-
-/// Loads a TV show's episode list as backfill seeds for a user-initiated
-/// Completed. Returns an empty list for movies or when the list cannot be
-/// loaded, in which case only the status and local files are set
-/// (plan §1.2.1 note).
-pub(super) async fn resolve_show_episodes(state: &AppState, media_id: i64) -> Vec<models::EpisodeSeed> {
-    let Ok(detail) = state.db.get_media_detail(media_id) else {
-        return Vec::new();
-    };
-    if detail.item.media_type != "tv" {
-        return Vec::new();
-    }
-    let Some(tmdb_id) = detail.item.tmdb_id else {
-        return Vec::new();
-    };
-    resolve_tmdb_episodes(state, tmdb_id).await
 }
 
 #[tauri::command]
