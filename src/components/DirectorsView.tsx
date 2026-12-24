@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   TMDB_SEARCH_MIN_LENGTH,
@@ -45,7 +45,44 @@ export function DirectorsView({
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<DirectorSort>("count_desc");
   const [page, setPage] = useState(1);
-  const pageSize = 24;
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const [pageSize, setPageSize] = useState(24);
+
+  // Fit whole rows into the available grid area so cards fill the page.
+  useEffect(() => {
+    const el = scrollAreaRef.current;
+    if (!el) return;
+    const DEFAULT_CARD_HEIGHT = 80;
+    const ROW_GAP = 12;
+    const compute = () => {
+      const cols =
+        window.innerWidth >= 1280
+          ? 4
+          : window.innerWidth >= 768
+            ? 3
+            : window.innerWidth >= 440
+              ? 2
+              : 1;
+      const cards = el.querySelectorAll<HTMLElement>("[data-director-card]");
+      let cardHeight = DEFAULT_CARD_HEIGHT;
+      cards.forEach((card) => {
+        cardHeight = Math.max(cardHeight, card.getBoundingClientRect().height);
+      });
+      const rows = Math.max(
+        1,
+        Math.floor((el.clientHeight + ROW_GAP) / (cardHeight + ROW_GAP)),
+      );
+      setPageSize(cols * rows);
+    };
+    compute();
+    const observer = new ResizeObserver(compute);
+    observer.observe(el);
+    window.addEventListener("resize", compute);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", compute);
+    };
+  }, []);
 
   const directors = useMemo(
     () => buildDirectorSummaries(items, mediaType),
@@ -84,7 +121,7 @@ export function DirectorsView({
 
   useEffect(() => {
     setPage(1);
-  }, [search, sortBy, mediaType]);
+  }, [search, sortBy, mediaType, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -137,9 +174,9 @@ export function DirectorsView({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {/* Toolbar */}
-      <div className="flex h-10 shrink-0 flex-nowrap items-center justify-between gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-5">
+      {/* Sticky Toolbar */}
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex h-16 shrink-0 flex-nowrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 backdrop-blur-md">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-56">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
@@ -188,7 +225,10 @@ export function DirectorsView({
         </span>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto scroll-gutter-stable pr-1">
+      <div
+        ref={scrollAreaRef}
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto scroll-gutter-stable pr-1"
+      >
       {filtered.length === 0 ? (
         <div className="space-y-2 rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-10 text-center">
           <User className="mx-auto h-8 w-8 text-[hsl(var(--muted-foreground))]" />
@@ -206,6 +246,7 @@ export function DirectorsView({
               <button
                 key={dir.name}
                 type="button"
+                data-director-card
                 onClick={() => onOpenDirector(dir.name)}
                 className="group flex h-full items-center gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 text-left transition-colors hover:border-white/25 hover:bg-[hsl(var(--accent))]/40 cursor-pointer"
               >
