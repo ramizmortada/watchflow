@@ -1,4 +1,7 @@
-use super::*;
+use super::shared::{
+    http_client, parse_year, tmdb_get, DetailResponse, TMDB_IMG_BACKDROP, TMDB_IMG_POSTER,
+};
+use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct ExternalIdsResponse {

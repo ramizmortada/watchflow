@@ -1,4 +1,8 @@
-use super::*;
+use super::shared::{
+    http_client, parse_year, tmdb_genre_name, tmdb_get, Credits, DetailResponse,
+};
+use crate::db::Database;
+use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct MultiSearchResponse {

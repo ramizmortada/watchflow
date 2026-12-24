@@ -1,4 +1,10 @@
-use super::*;
+use super::shared::{http_client, tmdb_get, TMDB_IMG_POSTER};
+use crate::db::Database;
+use crate::folder_icon;
+use crate::models::TmdbPosterOption;
+use rusqlite::params;
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
 struct ImagesResponse {

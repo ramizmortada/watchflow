@@ -1,4 +1,7 @@
-use super::*;
+use super::shared::{http_client, parse_year, tmdb_genre_name, tmdb_get};
+use crate::db::Database;
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
 struct PersonKnownForRaw {

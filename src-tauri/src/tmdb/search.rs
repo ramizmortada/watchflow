@@ -1,5 +1,14 @@
-use super::*;
 use super::posters::download_image;
+use super::shared::{
+    detail_origin_countries, http_client, parse_year, tmdb_get, DetailResponse,
+    TMDB_IMG_BACKDROP, TMDB_IMG_POSTER,
+};
+use crate::db::Database;
+use crate::folder_icon;
+use crate::models::TmdbSearchCandidate;
+use rusqlite::{params, OptionalExtension};
+use serde::Deserialize;
+use std::path::Path;
 
 #[derive(Deserialize)]
 struct SearchResponse {

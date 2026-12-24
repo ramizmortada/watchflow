@@ -1,5 +1,6 @@
-use super::*;
+use super::shared::{cached_tmdb_json, http_client, tmdb_get};
 use crate::AppState;
+use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct TvShowSeasonsResponse {
@@ -116,7 +117,7 @@ pub async fn resolve_tmdb_episodes(
     };
     let api_key = settings.effective_tmdb_api_key().to_string();
     let seasons_key = format!("tmdb:tv_seasons:{}", tmdb_id);
-    let seasons = match super::cached_tmdb_json(&state.db, &seasons_key, 86_400, || {
+    let seasons = match cached_tmdb_json(&state.db, &seasons_key, 86_400, || {
         fetch_tv_seasons(&api_key, tmdb_id)
     })
     .await
@@ -130,7 +131,7 @@ pub async fn resolve_tmdb_episodes(
     let mut seeds = Vec::new();
     for season in seasons {
         let ep_key = format!("tmdb:tv_ep:{}:{}", tmdb_id, season.season_number);
-        let episodes = match super::cached_tmdb_json(&state.db, &ep_key, 86_400, || {
+        let episodes = match cached_tmdb_json(&state.db, &ep_key, 86_400, || {
             fetch_tv_season_episodes(&api_key, tmdb_id, season.season_number)
         })
         .await
