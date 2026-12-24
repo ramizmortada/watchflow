@@ -33,7 +33,8 @@
     "check:player-chrome": "node --experimental-strip-types scripts/check-player-chrome.mjs",
     "check:restore-session": "node --experimental-strip-types scripts/check-restore-session.mjs",
     "check:overlay-cards": "node --experimental-strip-types scripts/check-overlay-cards.mjs",
-    "check:progress": "node --disable-warning=ExperimentalWarning --experimental-transform-types scripts/check-progress.mjs"
+    "check:progress": "node --disable-warning=ExperimentalWarning --experimental-transform-types scripts/check-progress.mjs",
+    "check:director-stats": "node --experimental-strip-types scripts/check-director-stats.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

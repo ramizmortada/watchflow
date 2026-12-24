@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { buildDirectorSummaries } from "@/lib/directorStats";
 import type { MediaItem } from "@/types";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -28,12 +29,12 @@ interface DirectorsViewProps {
   onOpenDirector: (director: string) => void;
 }
 
-type DirectorSort = "count_desc" | "name_asc" | "name_desc";
-
-interface DirectorSummary {
-  name: string;
-  items: MediaItem[];
-}
+type DirectorSort =
+  | "count_desc"
+  | "watched_desc"
+  | "pct_desc"
+  | "name_asc"
+  | "name_desc";
 
 export function DirectorsView({
   items,
@@ -44,38 +45,33 @@ export function DirectorsView({
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<DirectorSort>("count_desc");
   const [page, setPage] = useState(1);
-  const pageSize = 48;
+  const pageSize = 24;
 
-  const directors = useMemo(() => {
-    const map = new Map<string, MediaItem[]>();
-    for (const item of items) {
-      if (mediaType !== "all" && item.media_type !== mediaType) continue;
-      if (!item.director) continue;
-      const names = item.director
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      for (const name of names) {
-        const list = map.get(name);
-        if (list) list.push(item);
-        else map.set(name, [item]);
-      }
-    }
-
-    const list: DirectorSummary[] = [];
-    for (const [name, dirItems] of map.entries()) {
-      const sortedItems = [...dirItems].sort(
-        (a, b) => (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title),
-      );
-      list.push({ name, items: sortedItems });
-    }
-    return list;
-  }, [items, mediaType]);
+  const directors = useMemo(
+    () => buildDirectorSummaries(items, mediaType),
+    [items, mediaType],
+  );
 
   const filtered = useMemo(() => {
     const base = [...directors].sort((a, b) => {
       if (sortBy === "name_asc") return a.name.localeCompare(b.name);
       if (sortBy === "name_desc") return b.name.localeCompare(a.name);
+      if (sortBy === "watched_desc") {
+        return (
+          b.watchedCount - a.watchedCount ||
+          b.watchedPct - a.watchedPct ||
+          b.items.length - a.items.length ||
+          a.name.localeCompare(b.name)
+        );
+      }
+      if (sortBy === "pct_desc") {
+        return (
+          b.watchedPct - a.watchedPct ||
+          b.watchedCount - a.watchedCount ||
+          b.items.length - a.items.length ||
+          a.name.localeCompare(b.name)
+        );
+      }
       return b.items.length - a.items.length || a.name.localeCompare(b.name);
     });
     if (!search.trim()) return base;
@@ -170,14 +166,18 @@ export function DirectorsView({
             size="sm"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as DirectorSort)}
-            className="w-44"
+            className="w-52"
             icons={{
               count_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+              watched_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
+              pct_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
               name_asc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
               name_desc: <ArrowUpDown className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
             }}
           >
-            <option value="count_desc">Sort: Most Titles</option>
+            <option value="count_desc">Sort: Most Films</option>
+            <option value="watched_desc">Sort: Most Watched</option>
+            <option value="pct_desc">Sort: Highest Completion</option>
             <option value="name_asc">Sort: Name (A–Z)</option>
             <option value="name_desc">Sort: Name (Z–A)</option>
           </Select>
@@ -198,7 +198,7 @@ export function DirectorsView({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+        <div className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
           {paginatedDirectors.map((dir) => {
             const avatarSrc = localImageUrl(avatars[dir.name] ?? null);
             return (
@@ -206,31 +206,47 @@ export function DirectorsView({
                 key={dir.name}
                 type="button"
                 onClick={() => onOpenDirector(dir.name)}
-                className="group flex items-center gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 text-left transition-colors hover:border-white/25 hover:bg-[hsl(var(--accent))]/40 cursor-pointer"
+                className="group flex h-full flex-col gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 text-left transition-colors hover:border-white/25 hover:bg-[hsl(var(--accent))]/40 cursor-pointer"
               >
-                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full border border-[hsl(var(--border))] bg-zinc-900">
-                  {avatarSrc ? (
-                    <img
-                      src={avatarSrc}
-                      alt={dir.name}
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-zinc-500">
-                      <User className="h-6 w-6" strokeWidth={1.5} />
-                    </div>
-                  )}
-                </div>
-
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <Tooltip content={dir.name} side="top" className="block min-w-0" multiline>
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full border border-[hsl(var(--border))] bg-zinc-900">
+                    {avatarSrc ? (
+                      <img
+                        src={avatarSrc}
+                        alt={dir.name}
+                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-zinc-500">
+                        <User className="h-6 w-6" strokeWidth={1.5} />
+                      </div>
+                    )}
+                  </div>
+                  <Tooltip content={dir.name} side="top" className="block min-w-0 flex-1" multiline>
                     <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
                       {dir.name}
                     </div>
                   </Tooltip>
-                  <div className="truncate text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                    {dir.items.length} {dir.items.length === 1 ? "title" : "titles"}
+                </div>
+
+                <div className="mt-auto space-y-1.5">
+                  <div className="text-xs leading-snug text-[hsl(var(--muted-foreground))] tabular-nums">
+                    {dir.items.length} {dir.items.length === 1 ? "film" : "films"} ·{" "}
+                    {dir.watchedCount} watched · {dir.watchedPct}%
+                  </div>
+                  <div
+                    className="h-1 w-full overflow-hidden rounded-full bg-white/5"
+                    role="progressbar"
+                    aria-label={`${dir.name} watched percentage`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={dir.watchedPct}
+                  >
+                    <div
+                      className="h-full rounded-full bg-emerald-500/80 transition-all"
+                      style={{ width: `${dir.watchedPct}%` }}
+                    />
                   </div>
                 </div>
               </button>
