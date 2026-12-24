@@ -16,6 +16,7 @@ import {
   ListPlus,
   Loader2,
   PenSquare,
+  Play,
   RotateCcw,
   Star,
   Subtitles,
@@ -26,6 +27,7 @@ import {
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api } from "@/lib/api";
+import { isCustomTitle } from "@/lib/titleMetadata";
 import { cn, formatDuration } from "@/lib/utils";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
 import {
@@ -68,6 +70,7 @@ export interface HeroSectionProps {
   onFilterByDirector: (director: string) => void;
   onFilterByGenre: (genre: string) => void;
   onEditDetails: () => void;
+  onPlayTrailer: () => void;
   overview: string | null;
   playTarget: string | null;
   posterUrl: string | null;
@@ -87,6 +90,7 @@ export interface HeroSectionProps {
   title: string;
   tmdbId: number | null;
   togglingNotify: boolean;
+  trailerAvailable: boolean;
   userPickedTabRef: RefObject<boolean>;
   year: number | null;
 }
@@ -114,6 +118,7 @@ export function HeroSection({
   onFilterByDirector,
   onFilterByGenre,
   onEditDetails,
+  onPlayTrailer,
   overview,
   playTarget,
   posterUrl,
@@ -133,6 +138,7 @@ export function HeroSection({
   title,
   tmdbId,
   togglingNotify,
+  trailerAvailable,
   userPickedTabRef,
   year,
 }: HeroSectionProps) {
@@ -230,6 +236,16 @@ export function HeroSection({
                         Show in Explorer
                       </Button>
                     )}
+                    {trailerAvailable && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={onPlayTrailer}
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        Trailer
+                      </Button>
+                    )}
                     {item?.watch_url && (
                       <Button
                         variant="outline"
@@ -242,16 +258,18 @@ export function HeroSection({
                         Watch
                       </Button>
                     )}
+                    {isInLibrary && item && isCustomTitle(item) && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={onEditDetails}
+                      >
+                        <PenSquare className="h-3.5 w-3.5" />
+                        Edit Details
+                      </Button>
+                    )}
                     {isInLibrary && item && (
                       <>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={onEditDetails}
-                        >
-                          <PenSquare className="h-3.5 w-3.5" />
-                          Edit Details
-                        </Button>
                         <Button
                           variant="outline"
                           size="sm"

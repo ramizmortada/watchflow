@@ -38,6 +38,7 @@ import { resumeLabel } from "@/lib/utils";
 import { isTorrentPaused } from "@/components/downloads/torrentState";
 import { HeroSection } from "./media-detail/HeroSection";
 import { TitleDetailsEditor } from "./media-detail/TitleDetailsEditor";
+import { TrailerDialog } from "./media-detail/TrailerDialog";
 import { EpisodesTab } from "./media-detail/EpisodesTab";
 import { ActiveDownloadsTab } from "./media-detail/ActiveDownloadsTab";
 import { DownloadOptionsTab } from "./media-detail/DownloadOptionsTab";
@@ -61,6 +62,7 @@ import {
   saveRememberedTitleTab,
   type TitleSectionTab,
 } from "./media-detail/helpers";
+import { isCustomTitle } from "@/lib/titleMetadata";
 
 /** Which file/episode the Subtitles tab (or picker) targets. */
 export type SubtitleTarget = {
@@ -179,6 +181,7 @@ export function MediaDetailView({
   const [fixMatchOpen, setFixMatchOpen] = useState(false);
   const [editingDetails, setEditingDetails] = useState(false);
   const [changePosterOpen, setChangePosterOpen] = useState(false);
+  const [trailerOpen, setTrailerOpen] = useState(false);
   const [logComposerOpen, setLogComposerOpen] = useState(false);
   const [addToListOpen, setAddToListOpen] = useState(false);
   const [activeSeason, setActiveSeason] = useState<number | null>(null);
@@ -331,19 +334,25 @@ export function MediaDetailView({
 
   const item = data?.item ?? null;
   const files = data?.files ?? [];
+  // Only local custom titles are editable; TMDB-matched titles keep their
+  // provider metadata and can't be edited inline.
+  const canEditDetails = isCustomTitle(item);
 
-  // Context-menu "Edit Details": enter inline editing once per request.
+  // Context-menu "Edit Details": enter inline editing once per request, but
+  // only for custom titles. The request is consumed either way.
   const handledEditNonceRef = useRef<number | null>(null);
   useEffect(() => {
     if (!editRequest) return;
     if (editRequest.id !== effectiveMediaId) return;
+    if (isLoading) return;
     if (handledEditNonceRef.current === editRequest.nonce) return;
     handledEditNonceRef.current = editRequest.nonce;
-    setEditingDetails(true);
+    if (isCustomTitle(item)) setEditingDetails(true);
     onEditRequestConsumed?.();
-    // onEditRequestConsumed is a callback; request fields and target id matter.
+    // onEditRequestConsumed is a callback; request fields, target id, load
+    // state and item type are what matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editRequest, effectiveMediaId]);
+  }, [editRequest, effectiveMediaId, isLoading, item]);
 
   // E4: the built-in player asked to open an episode's download options.
   // Wait until the requested title's detail has loaded (so the reset effect
@@ -382,6 +391,16 @@ export function MediaDetailView({
       !isInLibrary &&
       (Boolean(imdbId) || (tmdbId !== null && tmdbId > 0)),
     staleTime: 10 * 60 * 1000,
+  });
+
+  // TMDB provides YouTube trailer keys; the button only appears when one is
+  // found, so library and Discover titles get it when matched to TMDB.
+  const { data: trailer } = useQuery({
+    queryKey: ["title-trailer", tmdbId, mediaType],
+    queryFn: () => api.getTitleTrailer(tmdbId!, mediaType),
+    enabled: tmdbId !== null && tmdbId > 0,
+    staleTime: 7 * 24 * 60 * 60 * 1000,
+    retry: false,
   });
 
   const title = item?.title ?? tmdbDetail?.title ?? discoverTarget?.title ?? "";
@@ -1335,7 +1354,7 @@ export function MediaDetailView({
     <div className="pb-12">
       {/* Hero with backdrop */}
       <div className="space-y-6 p-6">
-      {editingDetails && item ? (
+      {editingDetails && item && canEditDetails ? (
         <TitleDetailsEditor
           key={item.id}
           item={item}
@@ -1400,6 +1419,7 @@ export function MediaDetailView({
         onFilterByDirector={onFilterByDirector}
         onFilterByGenre={onFilterByGenre}
         onEditDetails={() => setEditingDetails(true)}
+        onPlayTrailer={() => setTrailerOpen(true)}
         overview={overview}
         playTarget={playTarget}
         posterUrl={posterUrl}
@@ -1419,10 +1439,18 @@ export function MediaDetailView({
         title={title}
         tmdbId={tmdbId}
         togglingNotify={togglingNotify}
+        trailerAvailable={Boolean(trailer)}
         userPickedTabRef={userPickedTabRef}
         year={year}
       />
       )}
+
+      <TrailerDialog
+        trailer={trailer ?? null}
+        title={title}
+        open={trailerOpen}
+        onOpenChange={setTrailerOpen}
+      />
 
       {/* Section Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3">

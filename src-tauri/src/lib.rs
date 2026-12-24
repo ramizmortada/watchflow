@@ -556,6 +556,7 @@ pub fn run() {
             commands::system::open_default_apps_settings,
             commands::tmdb::resolve_tmdb_movie_by_imdb,
             commands::tmdb::get_tmdb_title_detail,
+            commands::tmdb::get_title_trailer,
             commands::system::prepare_for_update,
             commands::profiles::list_profiles,
             commands::profiles::create_profile,

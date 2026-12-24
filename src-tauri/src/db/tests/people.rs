@@ -848,29 +848,32 @@ fn create_custom_title_dedupes_exact_matches_and_validates() {
 }
 
 #[test]
-fn update_media_details_sets_manual_and_keeps_identity_fields() {
+fn update_media_details_updates_custom_titles_only() {
     let path = temp_db_path("people_update_details");
     let db = Database::init(path.clone()).unwrap();
-    let id = insert_media(&db, "Original Title");
+    let id = db
+        .create_custom_title(&CreateCustomTitleInput {
+            title: "Original Title".to_string(),
+            media_type: "movie".to_string(),
+            year: Some(2001),
+            overview: Some("old".to_string()),
+            runtime: Some(30),
+            genres: vec!["Comedy".to_string()],
+            credits: vec![credit("Old Director", "crew", "Directing", "Director", 0)],
+            watch_url: None,
+        })
+        .unwrap();
     {
         let conn = db.conn.lock().unwrap();
         conn.execute(
             "UPDATE media_items SET
-                tmdb_id = 555, external_id = '555', imdb_id = 'tt555', media_type = 'tv',
-                original_title = 'Old Original', year = 2001, overview = 'old', runtime = 30,
-                genres_json = '[\"Comedy\"]', director = 'Old Director',
-                cast_json = '[\"Old Cast\"]', poster_local_path = 'posters/p.jpg',
-                metadata_source = 'auto', auto_match_disabled = 0
+                imdb_id = 'tt555', director = 'Old Director',
+                cast_json = '[\"Old Cast\"]', poster_local_path = 'posters/p.jpg'
              WHERE id = ?1",
             params![id],
         )
         .unwrap();
     }
-    db.replace_media_credits(
-        id,
-        &[credit("Old Director", "crew", "Directing", "Director", 0)],
-    )
-    .unwrap();
 
     let input = UpdateMediaDetailsInput {
         title: "  New   Title ".to_string(),
@@ -895,18 +898,19 @@ fn update_media_details_sets_manual_and_keeps_identity_fields() {
     assert_eq!(detail.item.genres, vec!["Science Fiction", "Drama"]);
     assert_eq!(detail.item.metadata_source, "manual");
     assert!(db.is_manual_metadata(id));
-    // Identity, media type, poster and auto-match flag are untouched.
-    assert_eq!(detail.item.tmdb_id, Some(555));
-    assert_eq!(detail.item.external_id.as_deref(), Some("555"));
+    // It stays a custom title; identity, media type, poster and auto-match
+    // flag are untouched.
+    assert_eq!(detail.item.tmdb_id, None);
+    assert_eq!(detail.item.external_id, None);
     assert_eq!(detail.item.imdb_id.as_deref(), Some("tt555"));
-    assert_eq!(detail.item.media_type, "tv");
+    assert_eq!(detail.item.media_type, "movie");
     assert_eq!(
         detail.item.poster_local_path.as_deref(),
         Some("posters/p.jpg")
     );
     assert_eq!(
         query_i64(&db, "SELECT auto_match_disabled FROM media_items WHERE id = 1"),
-        0
+        1
     );
     // Credits replace the old ones and resync legacy columns.
     assert_eq!(detail.item.director.as_deref(), Some("Edited Director"));
@@ -942,6 +946,35 @@ fn update_media_details_sets_manual_and_keeps_identity_fields() {
     assert_eq!(cleared.item.metadata_source, "manual");
     assert!(cleared.item.director.is_none());
     assert!(cleared.item.cast_members.is_empty());
+
+    // Non-custom titles are rejected: provider-matched, automatic with no
+    // ids, and manual rows that carry an external id.
+    let matched = insert_media(&db, "Matched Title");
+    let automatic = insert_media(&db, "Automatic Title");
+    let external = insert_media(&db, "External Title");
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE media_items SET tmdb_id = 555, external_id = '555', imdb_id = 'tt666',
+                metadata_source = 'auto' WHERE id = ?1",
+            params![matched],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE media_items SET metadata_source = 'manual', external_id = 'tt9' WHERE id = ?1",
+            params![external],
+        )
+        .unwrap();
+    }
+    for (blocked, original) in [
+        (matched, "Matched Title"),
+        (automatic, "Automatic Title"),
+        (external, "External Title"),
+    ] {
+        let err = db.update_media_details(blocked, &input).unwrap_err();
+        assert_eq!(err, "Only custom titles can be edited");
+        assert_eq!(db.get_media_detail(blocked).unwrap().item.title, original);
+    }
 
     assert!(db.update_media_details(9999, &input).is_err());
     assert!(db

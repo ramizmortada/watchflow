@@ -1466,6 +1466,13 @@ pub struct TmdbTitleDetail {
     pub backdrop_url: Option<String>,
 }
 
+/// Best embeddable YouTube trailer picked from TMDB's videos list.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TitleTrailer {
+    pub youtube_id: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TagSummary {
     pub name: String,

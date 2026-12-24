@@ -304,6 +304,25 @@ pub(crate) fn is_custom_title_conn(conn: &Connection, media_id: i64) -> Result<b
     .map_err(|e| e.to_string())
 }
 
+/// True when the row's metadata marks it as a local custom title: manual
+/// source, no TMDB id and no external id. Mirrors the frontend `isCustomTitle`
+/// check; attached media files don't matter because editing is non-destructive.
+fn is_custom_title_metadata_conn(conn: &Connection, media_id: i64) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM media_items mi
+            WHERE mi.id = ?1
+              AND mi.tmdb_id IS NULL
+              AND (mi.external_id IS NULL OR TRIM(mi.external_id) = '')
+              AND COALESCE(mi.metadata_source, 'auto') = 'manual'
+        )",
+        params![media_id],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|v| v != 0)
+    .map_err(|e| e.to_string())
+}
+
 /// Find an exact duplicate: same title (case/whitespace-insensitive), same
 /// media type and same year (NULL matches only NULL).
 fn find_exact_duplicate_conn(
@@ -805,9 +824,10 @@ impl Database {
         Ok(id)
     }
 
-    /// Edit a title's details and replace its credits. Sets `metadata_source`
-    /// to `'manual'` so automatic metadata jobs leave it alone. Media type,
-    /// poster and external ids are not touched.
+    /// Edit a local custom title's details and replace its credits. Only
+    /// custom titles (manual metadata, no TMDB or external id) are editable;
+    /// provider-matched titles keep their TMDB data and are rejected. Media
+    /// type, poster, external ids and the auto-match flag are not touched.
     pub fn update_media_details(
         &self,
         media_id: i64,
@@ -837,6 +857,9 @@ impl Database {
             .map_err(|e| e.to_string())?;
         if !exists {
             return Err(format!("Media item {} not found", media_id));
+        }
+        if !is_custom_title_metadata_conn(&tx, media_id)? {
+            return Err("Only custom titles can be edited".to_string());
         }
         let now = chrono::Utc::now().to_rfc3339();
         tx.execute(

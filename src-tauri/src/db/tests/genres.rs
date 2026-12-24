@@ -187,8 +187,8 @@ fn detail_updates_and_filter_options_are_canonical() {
     let id = {
         let conn = db.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO media_items (media_type, title, added_at)
-             VALUES ('movie', 'Genre Film', '2026-01-01T00:00:00Z')",
+            "INSERT INTO media_items (media_type, title, metadata_source, added_at)
+             VALUES ('movie', 'Genre Film', 'manual', '2026-01-01T00:00:00Z')",
             [],
         )
         .unwrap();

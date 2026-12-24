@@ -16,7 +16,8 @@ pub use backfill::{
 };
 #[allow(unused_imports)]
 pub use details::{
-    fetch_title_detail, find_movie_id_by_imdb, get_imdb_id, get_title_metadata,
+    fetch_title_detail, fetch_title_trailer, find_movie_id_by_imdb, get_imdb_id,
+    get_title_metadata,
 };
 #[allow(unused_imports)]
 pub use discover::discover_search;

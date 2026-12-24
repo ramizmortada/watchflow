@@ -263,6 +263,23 @@ pub(crate) async fn get_tmdb_title_detail(
     .await
 }
 
+/// Best YouTube trailer/teaser for a TMDB-matched title; `None` when TMDB has
+/// none. Cached for a week since trailers change rarely; failures are not
+/// cached by `cached_tmdb_json`.
+#[tauri::command]
+pub(crate) async fn get_title_trailer(
+    state: State<'_, AppState>,
+    tmdb_id: i64,
+    media_type: String,
+) -> Result<Option<TitleTrailer>, String> {
+    let settings = state.db.get_settings()?;
+    let key = format!("tmdb:trailer:{}:{}", media_type, tmdb_id);
+    cached_tmdb_json(&state.db, &key, 7 * 86_400, || {
+        tmdb::fetch_title_trailer(settings.effective_tmdb_api_key(), tmdb_id, &media_type)
+    })
+    .await
+}
+
 #[tauri::command]
 pub(crate) async fn resolve_tmdb_movie_by_imdb(
     state: State<'_, AppState>,

@@ -1043,6 +1043,12 @@ export interface TmdbTitleDetail {
   backdrop_url: string | null;
 }
 
+/** Best embeddable YouTube trailer picked from TMDB's videos list. */
+export interface TitleTrailer {
+  youtube_id: string;
+  name: string;
+}
+
 export interface ProfileInfo {
   id: string;
   name: string;

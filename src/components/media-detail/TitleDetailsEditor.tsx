@@ -49,8 +49,6 @@ export function TitleDetailsEditor({
     rootRef.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
   }, []);
 
-  const isManual = item.metadata_source === "manual";
-
   async function handleSubmit(values: TitleDetailsFormSubmit) {
     const input: UpdateMediaDetailsInput = {
       title: values.title,
@@ -113,7 +111,7 @@ export function TitleDetailsEditor({
             credits: creditDraftsFromCredits(credits ?? []),
           }}
           initialPosterUrl={posterUrl}
-          tmdbId={item.tmdb_id ?? null}
+          tmdbId={null}
           submitLabel="Save Changes"
           busyLabel="Saving..."
           onSubmit={handleSubmit}
@@ -126,14 +124,12 @@ export function TitleDetailsEditor({
                   Edit Title Details
                 </h1>
                 <span className="text-xs text-[hsl(var(--muted-foreground))]/70">
-                  {mediaType === "tv" ? "TV Show" : "Movie"}
-                  {isManual ? " · Custom" : ""}
+                  {mediaType === "tv" ? "TV Show" : "Movie"} · Custom
                 </span>
               </div>
               <p className="text-xs leading-relaxed text-[hsl(var(--muted-foreground))]">
-                {isManual
-                  ? "Custom title: automatic updates leave these details alone. Fix Match replaces them with provider data."
-                  : "Saving marks these details as manual, so future automatic updates skip this title."}
+                Custom title: automatic updates leave these details alone. Fix
+                Match replaces them with provider data.
               </p>
             </div>
           }
