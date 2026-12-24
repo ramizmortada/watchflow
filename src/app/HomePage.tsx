@@ -8,13 +8,13 @@ import { MediaGridSkeleton } from "@/components/ui/skeleton";
 import type { QuickPlayContext } from "@/lib/playback";
 import type {
   AppSettings,
-  DiscoverItem,
   MediaItem,
   ScanResult,
   TorrentItem,
   WatchedFolder,
 } from "@/types";
 import type { MediaTypeFilter, NavTab } from "./appHelpers";
+import type { ContextMenuRequest } from "./discoverTitleActions";
 
 interface HomePageProps {
   isLoading: boolean;
@@ -36,14 +36,7 @@ interface HomePageProps {
   gridClass: string;
   wishlistKeySet: Set<string>;
   findDownloadForItem: (item: MediaItem) => TorrentItem | undefined;
-  setContextMenu: Dispatch<
-    SetStateAction<{
-      x: number;
-      y: number;
-      item: MediaItem;
-      discoverItem?: DiscoverItem;
-    } | null>
-  >;
+  setContextMenu: Dispatch<SetStateAction<ContextMenuRequest | null>>;
   filterByYear: (y: number) => void;
   filterByDirector: (dir: string) => void;
   filterByGenre: (g: string) => void;

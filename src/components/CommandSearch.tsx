@@ -24,6 +24,13 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import {
+  discoverDetailTargetFromItem,
+  discoverLibraryRefFromItem,
+  discoverLibraryRefFromTarget,
+  ensureTrackedId,
+  findDiscoverLibraryRow,
+} from "@/app/discoverTitleActions";
 import { EntryComposerDialog, type EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Select } from "@/components/ui/select";
@@ -98,22 +105,6 @@ function libraryTargetFromItem(item: MediaItem): RecentTarget {
     year: item.year,
     mediaType: item.media_type === "tv" ? "tv" : "movie",
     posterLocalPath: item.poster_local_path,
-  };
-}
-
-function toDiscoverTarget(item: DiscoverItem): DiscoverDetailTarget {
-  return {
-    tmdbId: item.tmdb_id,
-    imdbId: item.imdb_id ?? null,
-    mediaType: item.media_type,
-    title: item.title,
-    year: item.year,
-    posterSrc: item.poster_url,
-    overview: item.overview,
-    director: item.director,
-    genres: item.genres,
-    runtime: item.runtime,
-    inLibraryId: item.in_library_id,
   };
 }
 
@@ -256,11 +247,10 @@ export function CommandSearch({
         return;
       }
     } else if (target?.kind === "discover") {
-      const matchedLib =
-        (target.target.inLibraryId != null
-          ? items.find((i) => i.id === target.target.inLibraryId)
-          : undefined) ??
-        libraryByTmdbKey.get(`${target.target.mediaType}:${target.target.tmdbId}`);
+      const matchedLib = findDiscoverLibraryRow(
+        discoverLibraryRefFromTarget(target.target),
+        items,
+      );
       if (matchedLib) {
         onSelect(matchedLib);
       } else {
@@ -279,16 +269,6 @@ export function CommandSearch({
       setQuery(recent.query);
     }
   }
-
-  const libraryByTmdbKey = useMemo(() => {
-    const map = new Map<string, MediaItem>();
-    for (const it of items) {
-      if (it.tmdb_id != null) {
-        map.set(`${it.media_type}:${it.tmdb_id}`, it);
-      }
-    }
-    return map;
-  }, [items]);
 
   const filteredLibraryItems = useMemo(
     () => rankByQuery(items, query, mediaFuzzyFields).slice(0, 40).map((r) => r.item),
@@ -471,21 +451,24 @@ export function CommandSearch({
     initialStatus?: TrackStatus,
     wantToWatch?: boolean,
   ): Promise<number> {
-    if (target.libraryId != null) return target.libraryId;
-    if ((target.tmdbId == null || target.tmdbId <= 0) && !target.imdbId) {
-      throw new Error("Missing metadata ID");
-    }
-    const newId = await api.trackDiscoverTitle({
-      tmdbId: target.tmdbId,
-      imdbId: target.imdbId,
-      mediaType: target.mediaType,
-      title: target.title,
-      year: target.year,
-      overview: target.overview,
-      wantToWatch: wantToWatch ?? false,
-      status: initialStatus ?? "none",
-    });
-    return newId;
+    return ensureTrackedId(
+      api,
+      {
+        libraryId: target.libraryId,
+        identity: {
+          tmdbId: target.tmdbId,
+          imdbId: target.imdbId ?? null,
+          mediaType: target.mediaType,
+          title: target.title,
+          year: target.year,
+          overview: target.overview,
+        },
+      },
+      {
+        status: initialStatus ?? "none",
+        wantToWatch: wantToWatch ?? false,
+      },
+    );
   }
 
   async function handleQuickStatus(
@@ -714,19 +697,7 @@ export function CommandSearch({
   }
 
   function matchedLibraryItem(item: DiscoverItem): MediaItem | undefined {
-    return (
-      (item.in_library_id != null
-        ? items.find((i) => i.id === item.in_library_id)
-        : undefined) ??
-      (item.imdb_id
-        ? items.find(
-            (i) => i.imdb_id === item.imdb_id && i.media_type === item.media_type,
-          )
-        : undefined) ??
-      (item.tmdb_id > 0
-        ? libraryByTmdbKey.get(`${item.media_type}:${item.tmdb_id}`)
-        : undefined)
-    );
+    return findDiscoverLibraryRow(discoverLibraryRefFromItem(item), items);
   }
 
   function selectLibraryItem(item: MediaItem) {
@@ -737,17 +708,18 @@ export function CommandSearch({
 
   function selectTmdbItem(item: DiscoverItem) {
     const matchedLib = matchedLibraryItem(item);
+    const target = discoverDetailTargetFromItem(item);
     recordRecent({
       tab: activeTab,
       query,
       target: matchedLib
         ? libraryTargetFromItem(matchedLib)
-        : { kind: "discover", target: toDiscoverTarget(item) },
+        : { kind: "discover", target },
     });
     if (matchedLib) {
       onSelect(matchedLib);
     } else {
-      onOpenDiscoverDetail(toDiscoverTarget(item));
+      onOpenDiscoverDetail(target);
     }
     onOpenChange(false);
   }

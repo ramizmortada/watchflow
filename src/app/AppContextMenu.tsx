@@ -5,25 +5,26 @@ import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { showAppToast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import type { QuickPlayContext } from "@/lib/playback";
-import { TIER_CONFIG } from "@/lib/tiers";
 import type {
   AppSettings,
   DiscoverDetailTarget,
-  DiscoverItem,
   ListMediaInput,
   MediaItem,
 } from "@/types";
 import type { NavTab } from "./appHelpers";
 import type { NoticeInput } from "./noticeChannel";
 import { POSTER_NOTICE_MS } from "./noticeChannel";
+import {
+  createDiscoverTitleActions,
+  discoverDetailTargetFromItem,
+  mediaMenuModelFromRequest,
+  titleActionTargetFromModel,
+  type ContextMenuRequest,
+} from "./discoverTitleActions";
 
 interface AppContextMenuProps {
-  contextMenu: {
-    x: number;
-    y: number;
-    item: MediaItem;
-    discoverItem?: DiscoverItem;
-  } | null;
+  contextMenu: ContextMenuRequest | null;
+  allItems: MediaItem[];
   handleQuickPlay: (filePath: string, context?: QuickPlayContext) => void;
   setFixMatchItem: Dispatch<SetStateAction<MediaItem | null>>;
   setChangePosterItem: Dispatch<SetStateAction<MediaItem | null>>;
@@ -46,18 +47,12 @@ interface AppContextMenuProps {
   openDiskDeleteConfirm: (
     targets: { id: number; title: string }[],
   ) => Promise<void>;
-  setContextMenu: Dispatch<
-    SetStateAction<{
-      x: number;
-      y: number;
-      item: MediaItem;
-      discoverItem?: DiscoverItem;
-    } | null>
-  >;
+  setContextMenu: Dispatch<SetStateAction<ContextMenuRequest | null>>;
 }
 
 export function AppContextMenu({
   contextMenu,
+  allItems,
   handleQuickPlay,
   setFixMatchItem,
   setChangePosterItem,
@@ -78,175 +73,67 @@ export function AppContextMenu({
   openDiskDeleteConfirm,
   setContextMenu,
 }: AppContextMenuProps) {
+  const model = contextMenu
+    ? mediaMenuModelFromRequest(contextMenu, allItems)
+    : null;
+  const actions = createDiscoverTitleActions({
+    api,
+    refresh: refreshAllLists,
+    showAppToast,
+  });
+
   return (
     <>
-      {contextMenu && (
+      {contextMenu && model && (
         <MediaContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
-          item={contextMenu.item}
-          selected={selectedIds.has(contextMenu.item.id)}
+          target={model}
+          selected={model.libraryId != null && selectedIds.has(model.libraryId)}
           onClose={() => setContextMenu(null)}
           onPlay={handleQuickPlay}
           onFixMatch={(it) => setFixMatchItem(it)}
           onChangePoster={(it) => setChangePosterItem(it)}
           onRematchAuto={(it) => handleRematchItems([it.id])}
-          onSetStatus={async (it, status) => {
-            await api.setWatchStatus(it.id, status);
-            await refreshAllLists();
-          }}
-          onSetTrackStatus={async (it, status) => {
-            if (it.id > 0) {
-              await api.setMediaStatus(it.id, status);
-            } else if (contextMenu.discoverItem) {
-              const d = contextMenu.discoverItem;
-              await api.trackDiscoverTitle({
-                tmdbId: d.tmdb_id,
-                mediaType: d.media_type,
-                title: d.title,
-                year: d.year,
-                overview: d.overview,
-                status,
-              });
-            }
-            await refreshAllLists();
-          }}
-          onToggleWantToWatch={async (it) => {
-            if (it.id > 0) {
-              await api.toggleWantToWatch(it.id);
-            } else if (contextMenu.discoverItem) {
-              const d = contextMenu.discoverItem;
-              await api.trackDiscoverTitle({
-                tmdbId: d.tmdb_id,
-                mediaType: d.media_type,
-                title: d.title,
-                year: d.year,
-                overview: d.overview,
-                wantToWatch: true,
-                status: "planned",
-              });
-            }
-            await refreshAllLists();
-          }}
-          onSetPlannedPriority={async (it, prio) => {
-            if (it.id > 0) {
-              await api.setPlannedPriority(it.id, prio);
-            } else if (contextMenu.discoverItem && prio) {
-              const d = contextMenu.discoverItem;
-              await api.trackDiscoverTitle({
-                tmdbId: d.tmdb_id,
-                mediaType: d.media_type,
-                title: d.title,
-                year: d.year,
-                overview: d.overview,
-                wantToWatch: true,
-                status: "planned",
-                plannedPriority: prio,
-              });
-            }
-            await refreshAllLists();
-          }}
-          onSetTier={async (it, tier) => {
-            if (it.id > 0) {
-              const outcome = await api.setMediaTier(it.id, tier);
-              await refreshAllLists();
-              if (outcome.can_undo && tier) {
-                const count = outcome.added_episodes.length;
-                showAppToast({
-                  message: `Rated ${
-                    TIER_CONFIG[tier].label
-                  } - Marked Completed, ${count} ${
-                    count === 1 ? "episode" : "episodes"
-                  } ticked`,
-                  actionLabel: "Undo",
-                  durationMs: 8000,
-                  onAction: async () => {
-                    try {
-                      await api.undoManualCompletion(it.id);
-                      await refreshAllLists();
-                    } catch {
-                      // Toast is gone; the next refresh shows the actual state.
-                    }
-                  },
-                });
-              }
-              return;
-            } else if (contextMenu.discoverItem && tier) {
-              const d = contextMenu.discoverItem;
-              await api.trackDiscoverTitle({
-                tmdbId: d.tmdb_id,
-                mediaType: d.media_type,
-                title: d.title,
-                year: d.year,
-                overview: d.overview,
-                status: "completed",
-                tier,
-              });
-            }
-            await refreshAllLists();
-          }}
-          onToggleFavorite={async (it) => {
-            if (it.id > 0) {
-              await api.toggleFavorite(it.id);
+          onSetStatus={async (target, status) => {
+            if (target.libraryId != null) {
+              await api.setWatchStatus(target.libraryId, status);
               await refreshAllLists();
             }
           }}
-          onClearTracking={async (it) => {
-            if (it.id > 0) {
-              await api.clearMediaTracking(it.id);
-              await refreshAllLists();
-              showAppToast("Tracking cleared");
-            }
-          }}
-          onLogEntry={async (it) => {
-            let targetId = it.id;
-            if (targetId <= 0 && contextMenu.discoverItem) {
-              const d = contextMenu.discoverItem;
-              targetId = await api.trackDiscoverTitle({
-                tmdbId: d.tmdb_id,
-                mediaType: d.media_type,
-                title: d.title,
-                year: d.year,
-                overview: d.overview,
-              });
-              await refreshAllLists();
-            }
-            setLogTarget({
-              mediaItemId: targetId,
-              mediaType: it.media_type === "tv" ? "tv" : "movie",
-              title: it.title,
-              year: it.year,
-              posterLocalPath: it.poster_local_path,
-              currentStatus: it.track_status,
-              currentTier: it.tier,
-            });
-          }}
-          onAddToList={(it) => {
-            if (it.id > 0) {
-              setAddToListTarget({
-                items: [{ media_item_id: it.id, title: it.title }],
-                titleLabel: it.title,
-              });
-            } else if (contextMenu.discoverItem) {
-              const d = contextMenu.discoverItem;
-              setAddToListTarget({
-                items: [
-                  {
-                    tmdb_id: d.tmdb_id,
-                    media_type: d.media_type,
-                    title: d.title,
-                    year: d.year,
-                    overview: d.overview,
-                  },
-                ],
-                titleLabel: d.title,
-              });
-            }
-          }}
+          onSetTrackStatus={(target, status) =>
+            actions.setTrackStatus(titleActionTargetFromModel(target), status)
+          }
+          onToggleWantToWatch={(target) =>
+            actions.toggleWantToWatch(titleActionTargetFromModel(target))
+          }
+          onSetPlannedPriority={(target, prio) =>
+            actions.setPlannedPriority(titleActionTargetFromModel(target), prio)
+          }
+          onSetTier={(target, tier) =>
+            actions.setTier(titleActionTargetFromModel(target), tier)
+          }
+          onToggleFavorite={(target) =>
+            actions.toggleFavorite(titleActionTargetFromModel(target))
+          }
+          onClearTracking={(target) =>
+            actions.clearTracking(titleActionTargetFromModel(target))
+          }
+          onLogEntry={async (target) =>
+            setLogTarget(
+              await actions.logEntry(titleActionTargetFromModel(target)),
+            )
+          }
+          onAddToList={(target) =>
+            setAddToListTarget(
+              actions.addToListTarget(titleActionTargetFromModel(target)),
+            )
+          }
           onRemoveFromList={
             tab === "lists" && selectedListId !== null
-              ? async (it) => {
-                  await api.removeItemsFromList(selectedListId, [it.id]);
+              ? async (target) => {
+                  if (target.libraryId == null) return;
+                  await api.removeItemsFromList(selectedListId, [target.libraryId]);
                   await Promise.all([
                     queryClient.invalidateQueries({
                       queryKey: ["custom-list-detail", selectedListId],
@@ -261,18 +148,7 @@ export function AppContextMenu({
             contextMenu.discoverItem
               ? () => {
                   const d = contextMenu.discoverItem!;
-                  openDiscoverDetail({
-                    tmdbId: d.tmdb_id,
-                    mediaType: d.media_type,
-                    title: d.title,
-                    year: d.year,
-                    overview: d.overview,
-                    posterSrc: d.poster_url,
-                    director: d.director,
-                    genres: d.genres,
-                    runtime: d.runtime,
-                    inLibraryId: d.in_library_id,
-                  });
+                  openDiscoverDetail(discoverDetailTargetFromItem(d));
                 }
               : undefined
           }
@@ -300,9 +176,11 @@ export function AppContextMenu({
               : undefined
           }
           showMoodFilter={Boolean(settings?.show_mood_filter)}
-          onSetMood={async (it, nextMood) => {
-            await api.setMood(it.id, nextMood);
-            await refreshAllLists();
+          onSetMood={async (target, nextMood) => {
+            if (target.libraryId != null) {
+              await api.setMood(target.libraryId, nextMood);
+              await refreshAllLists();
+            }
           }}
           onOpenExplorer={(path) => api.openInExplorer(path)}
           onApplyFolderPoster={async (it) => {

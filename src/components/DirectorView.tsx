@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { discoverDetailTargetFromItem } from "@/app/discoverTitleActions";
 import { rankByQuery } from "@/lib/fuzzy";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
@@ -280,18 +281,11 @@ export function DirectorView({
   }
 
   const openDiscoverItem = (item: DiscoverItem) => {
-    onOpenDiscoverDetail({
-      tmdbId: item.tmdb_id,
-      imdbId: item.imdb_id ?? null,
-      mediaType: item.media_type === "tv" ? "tv" : "movie",
-      title: item.title,
-      year: item.year,
-      posterSrc: item.poster_url,
-      overview: item.overview,
-      director: item.director ?? profile?.name ?? directorName,
-      genres: item.genres,
-      inLibraryId: item.in_library_id,
-    });
+    onOpenDiscoverDetail(
+      discoverDetailTargetFromItem(item, {
+        director: item.director ?? profile?.name ?? directorName,
+      }),
+    );
   };
 
   if (isLoading) {

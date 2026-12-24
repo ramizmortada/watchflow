@@ -37,6 +37,7 @@ import { Button } from "@/components/ui/button";
 import { PlannedPriorityIcon, TierIcon } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { api, localImageUrl } from "@/lib/api";
+import { discoverDetailTargetFromWishlistItem } from "./discoverTitleActions";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
 import type {
@@ -576,18 +577,9 @@ export function AppTopBar({
                                 queryKey: ["want-to-download"],
                               });
                             }
-                            openDiscoverDetail({
-                              tmdbId: item.tmdb_id ?? 0,
-                              imdbId: item.imdb_id ?? null,
-                              mediaType: item.media_type === "tv" ? "tv" : "movie",
-                              title: item.title,
-                              year: item.year,
-                              posterSrc,
-                              overview: item.overview,
-                              director: item.director,
-                              genres: item.genres,
-                              runtime: item.runtime,
-                            });
+                            openDiscoverDetail(
+                              discoverDetailTargetFromWishlistItem(item, posterSrc),
+                            );
                           }}
                           className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-left cursor-pointer"
                         >

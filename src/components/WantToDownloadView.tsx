@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { api, localImageUrl } from "../lib/api";
+import { discoverDetailTargetFromWishlistItem } from "@/app/discoverTitleActions";
 import { rankByQuery } from "../lib/fuzzy";
 import type {
   AppSettings,
@@ -39,21 +40,6 @@ interface WantToDownloadViewProps {
     tmdbId: number,
     mediaType: "movie" | "tv",
   ) => boolean;
-}
-
-function toDetailTarget(item: WantToDownloadItem): DiscoverDetailTarget {
-  return {
-    tmdbId: item.tmdb_id ?? 0,
-    imdbId: item.imdb_id ?? null,
-    mediaType: item.media_type === "tv" ? "tv" : "movie",
-    title: item.title,
-    year: item.year,
-    posterSrc: localImageUrl(item.poster_local_path),
-    overview: item.overview,
-    director: item.director,
-    genres: item.genres,
-    runtime: item.runtime,
-  };
 }
 
 export function WantToDownloadView({
@@ -349,7 +335,14 @@ export function WantToDownloadView({
                       ? "upcoming"
                       : "not_available"
                 }
-                onSelect={() => onOpenDiscoverDetail(toDetailTarget(item))}
+                onSelect={() =>
+                  onOpenDiscoverDetail(
+                    discoverDetailTargetFromWishlistItem(
+                      item,
+                      localImageUrl(item.poster_local_path),
+                    ),
+                  )
+                }
                 onSelectDirector={onOpenDirector}
                 onContextMenu={(e) => {
                   if (item.tmdb_id != null && onLibraryContextMenu?.(e, item.tmdb_id, item.media_type)) {
@@ -364,7 +357,14 @@ export function WantToDownloadView({
                         type="button"
                         size="sm"
                         className="h-7 flex-1 px-2 text-[11px]"
-                        onClick={() => onOpenDiscoverDetail(toDetailTarget(item))}
+                        onClick={() =>
+                          onOpenDiscoverDetail(
+                            discoverDetailTargetFromWishlistItem(
+                              item,
+                              localImageUrl(item.poster_local_path),
+                            ),
+                          )
+                        }
                       >
                         <Download className="h-3 w-3" />
                         Download
@@ -412,7 +412,14 @@ export function WantToDownloadView({
           inWishlist={true}
           wishlistLabel="Remove from Notifying"
           onClose={() => setContextMenu(null)}
-          onOpenDetail={() => onOpenDiscoverDetail(toDetailTarget(contextMenu.item))}
+          onOpenDetail={() =>
+            onOpenDiscoverDetail(
+              discoverDetailTargetFromWishlistItem(
+                contextMenu.item,
+                localImageUrl(contextMenu.item.poster_local_path),
+              ),
+            )
+          }
           onOpenDirector={onOpenDirector}
           onToggleWishlist={() => handleRemove(contextMenu.item)}
         />

@@ -128,6 +128,11 @@ import {
 import { useLibrarySelection } from "@/app/useLibrarySelection";
 import { useAppEventListeners } from "@/app/useAppEventListeners";
 import type { SettingsFocusSection } from "@/app/appEventPolicy";
+import {
+  discoverLibraryRefFromTarget,
+  resolveDiscoverLibraryId,
+  type ContextMenuRequest,
+} from "@/app/discoverTitleActions";
 
 export function App() {
   const queryClient = useQueryClient();
@@ -241,63 +246,10 @@ export function App() {
     clear: clearNotice,
     cancelScan,
   } = useNoticeChannel();
-  const [contextMenu, setContextMenu] = useState<{
-    x: number;
-    y: number;
-    item: MediaItem;
-    discoverItem?: DiscoverItem;
-  } | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuRequest | null>(null);
 
   function openDiscoverContextMenu(e: React.MouseEvent, dItem: DiscoverItem) {
-    const found = dItem.in_library_id
-      ? allItems.find((i) => i.id === dItem.in_library_id)
-      : undefined;
-    if (found) {
-      setContextMenu({ x: e.clientX, y: e.clientY, item: found, discoverItem: dItem });
-      return;
-    }
-    const now = new Date().toISOString();
-    const synthetic: MediaItem = {
-      id: dItem.in_library_id ?? 0,
-      tmdb_id: dItem.tmdb_id,
-      media_type: dItem.media_type,
-      title: dItem.title,
-      original_title: null,
-      year: dItem.year,
-      overview: dItem.overview,
-      genres: dItem.genres,
-      director: dItem.director,
-      cast_members: [],
-      keywords: [],
-      runtime: dItem.runtime,
-      rating: null,
-      poster_local_path: null,
-      backdrop_local_path: null,
-      watch_status: "untracked",
-      mood: "uncategorized",
-      mood_locked: false,
-      external_id: String(dItem.tmdb_id),
-      track_status: dItem.track_status ?? "none",
-      want_to_watch: Boolean(dItem.want_to_watch || dItem.track_status === "planned"),
-      planned_priority: dItem.planned_priority ?? null,
-      is_favorite: dItem.tier === "favorite",
-      tier: dItem.tier ?? null,
-      added_at: now,
-      completed_at: null,
-      updated_at: now,
-      last_watched_at: null,
-      total_episodes_meta: null,
-      file_count: 0,
-      has_subtitles: false,
-      primary_file_path: null,
-      resolution: null,
-      watched_episodes: 0,
-      total_episodes: 0,
-      next_episode_id: null,
-      next_episode_label: null,
-      next_episode_file_path: null,
-    };
-    setContextMenu({ x: e.clientX, y: e.clientY, item: synthetic, discoverItem: dItem });
+    setContextMenu({ x: e.clientX, y: e.clientY, item: null, discoverItem: dItem });
   }
   const [fixMatchItem, setFixMatchItem] = useState<MediaItem | null>(null);
   const [changePosterItem, setChangePosterItem] = useState<MediaItem | null>(null);
@@ -1054,16 +1006,10 @@ export function App() {
 
   function openDiscoverDetail(target: DiscoverDetailTarget) {
     setTargetLogId(null);
-    const resolvedLibraryId =
-      target.inLibraryId ??
-      allItems.find(
-        (i) =>
-          i.media_type === target.mediaType &&
-          ((target.tmdbId > 0 && i.tmdb_id === target.tmdbId) ||
-            (Boolean(target.imdbId) &&
-              i.imdb_id?.toLowerCase() === target.imdbId?.toLowerCase())),
-      )?.id ??
-      null;
+    const resolvedLibraryId = resolveDiscoverLibraryId(
+      discoverLibraryRefFromTarget(target),
+      allItems,
+    );
     pushNav({
       tab,
       selectedId: null,
@@ -1657,6 +1603,7 @@ export function App() {
       {/* Right-click Context Menu */}
       <AppContextMenu
         contextMenu={contextMenu}
+        allItems={allItems}
         handleQuickPlay={handleQuickPlay}
         setFixMatchItem={setFixMatchItem}
         setChangePosterItem={setChangePosterItem}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpDown, Search, Settings, X } from "lucide-react";
 import { api } from "@/lib/api";
+import { discoverDetailTargetFromItem } from "@/app/discoverTitleActions";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
 import { MediaGridSkeleton } from "@/components/ui/skeleton";
@@ -186,17 +187,7 @@ export function DiscoverView({
   } | null>(null);
 
   const openDiscoverItem = (item: DiscoverItem) => {
-    onOpenDiscoverDetail({
-      tmdbId: item.tmdb_id,
-      imdbId: item.imdb_id ?? null,
-      mediaType: item.media_type === "tv" ? "tv" : "movie",
-      title: item.title,
-      year: item.year,
-      posterSrc: item.poster_url,
-      overview: item.overview,
-      genres: item.genres,
-      inLibraryId: item.in_library_id,
-    });
+    onOpenDiscoverDetail(discoverDetailTargetFromItem(item));
   };
 
   // Normalize once so case/whitespace-only differences hit the same cache

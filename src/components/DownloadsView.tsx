@@ -10,6 +10,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Download, Film, Loader2, X } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
+import { buildDiscoverDetailTarget } from "@/app/discoverTitleActions";
 import { openInPlayer } from "@/lib/playback";
 import { useStreamSession, withStreamTimeout } from "@/lib/useStreamSession";
 import type { MediaItem, TorrentItem, TmdbSearchCandidate } from "@/types";
@@ -220,18 +221,20 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
       return;
     }
     if (item.is_media && item.tmdb_id && onOpenDiscoverDetail) {
-      onOpenDiscoverDetail({
-        tmdbId: item.tmdb_id,
-        mediaType: item.media_type === "tv" ? "tv" : "movie",
-        title: item.title,
-        year: item.year,
-        posterSrc: localImageUrl(item.poster_local_path) ?? null,
-        overview: null,
-        director: item.director,
-        genres: item.genres,
-        runtime: item.runtime,
-        inLibraryId: libItem?.id ?? item.media_item_id,
-      });
+      onOpenDiscoverDetail(
+        buildDiscoverDetailTarget({
+          tmdbId: item.tmdb_id,
+          mediaType: item.media_type,
+          title: item.title,
+          year: item.year,
+          posterSrc: localImageUrl(item.poster_local_path) ?? null,
+          overview: null,
+          director: item.director,
+          genres: item.genres,
+          runtime: item.runtime,
+          inLibraryId: libItem?.id ?? item.media_item_id,
+        }),
+      );
     }
   }
 

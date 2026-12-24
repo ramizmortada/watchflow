@@ -34,12 +34,12 @@ import type { QuickPlayContext } from "@/lib/playback";
 import type { FacetOption } from "@/lib/tmdbFacets";
 import { cn } from "@/lib/utils";
 import type {
-  DiscoverItem,
   MediaItem,
   Tier,
   TorrentItem,
 } from "@/types";
 import type { MediaTypeFilter, NavTab, ViewMode } from "./appHelpers";
+import type { ContextMenuRequest } from "./discoverTitleActions";
 
 interface LibraryPageProps {
   viewMode: ViewMode;
@@ -90,14 +90,7 @@ interface LibraryPageProps {
   sortDir: SortDirection;
   openDetail: (id: number, logId?: number) => void;
   handleQuickPlay: (filePath: string, context?: QuickPlayContext) => void;
-  setContextMenu: Dispatch<
-    SetStateAction<{
-      x: number;
-      y: number;
-      item: MediaItem;
-      discoverItem?: DiscoverItem;
-    } | null>
-  >;
+  setContextMenu: Dispatch<SetStateAction<ContextMenuRequest | null>>;
   selectedIds: Set<number>;
   toggleSelectId: (id: number, shiftKey?: boolean) => void;
   isLibraryTypePage: boolean;

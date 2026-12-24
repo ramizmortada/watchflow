@@ -20,6 +20,7 @@ import {
   User,
   XCircle,
 } from "lucide-react";
+import type { MediaMenuModel } from "@/app/discoverTitleActions";
 import type { MediaItem, Mood, PlannedPriority, Tier, TrackStatus } from "@/types";
 import { getStatusLabel, PLANNED_PRIORITY_CONFIG, PLANNED_PRIORITY_ORDER } from "@/lib/mediaStatus";
 import { libraryPlayTarget } from "@/lib/playback";
@@ -30,7 +31,7 @@ import { cn } from "@/lib/utils";
 interface MediaContextMenuProps {
   x: number;
   y: number;
-  item: MediaItem;
+  target: MediaMenuModel;
   selected: boolean;
   onClose: () => void;
   onPlay: (filePath: string) => void;
@@ -38,27 +39,30 @@ interface MediaContextMenuProps {
   onChangePoster: (item: MediaItem) => void;
   onRematchAuto: (item: MediaItem) => void;
   onSetStatus: (
-    item: MediaItem,
+    target: MediaMenuModel,
     status: MediaItem["watch_status"],
   ) => void;
-  onSetTrackStatus?: (item: MediaItem, status: TrackStatus) => void;
-  onToggleWantToWatch?: (item: MediaItem) => void;
-  onSetPlannedPriority?: (item: MediaItem, priority: PlannedPriority | null) => void;
-  onSetTier?: (item: MediaItem, tier: Tier | null) => void;
-  onToggleFavorite?: (item: MediaItem) => void;
-  onClearTracking?: (item: MediaItem) => void;
-  onLogEntry?: (item: MediaItem) => void;
-  onAddToList?: (item: MediaItem) => void;
-  onRemoveFromList?: (item: MediaItem) => void;
+  onSetTrackStatus?: (target: MediaMenuModel, status: TrackStatus) => void;
+  onToggleWantToWatch?: (target: MediaMenuModel) => void;
+  onSetPlannedPriority?: (
+    target: MediaMenuModel,
+    priority: PlannedPriority | null,
+  ) => void;
+  onSetTier?: (target: MediaMenuModel, tier: Tier | null) => void;
+  onToggleFavorite?: (target: MediaMenuModel) => void;
+  onClearTracking?: (target: MediaMenuModel) => void;
+  onLogEntry?: (target: MediaMenuModel) => void;
+  onAddToList?: (target: MediaMenuModel) => void;
+  onRemoveFromList?: (target: MediaMenuModel) => void;
   showMoodFilter?: boolean;
-  onSetMood: (item: MediaItem, mood: Mood) => void;
+  onSetMood: (target: MediaMenuModel, mood: Mood) => void;
   onOpenExplorer: (filePath: string) => void;
   onApplyFolderPoster: (item: MediaItem) => void;
   onResetFolderPoster: (item: MediaItem) => void;
   onToggleSelect: (id: number) => void;
   onRemoveFromLibrary: (item: MediaItem) => void;
   onDeleteFromDisk?: (item: MediaItem) => void;
-  onOpenDetail?: (item: MediaItem) => void;
+  onOpenDetail?: (target: MediaMenuModel) => void;
   onOpenDirector?: (director: string) => void;
   inWishlist?: boolean;
   onToggleWishlist?: () => void;
@@ -67,7 +71,7 @@ interface MediaContextMenuProps {
 export function MediaContextMenu({
   x,
   y,
-  item,
+  target,
   selected,
   onClose,
   onPlay,
@@ -132,25 +136,27 @@ export function MediaContextMenu({
       }
     }
     setPos({ left: Math.max(margin, nextLeft), top: Math.max(margin, nextTop) });
-  }, [x, y, item.want_to_watch]);
+  }, [x, y, target.wantToWatch]);
 
-  const playTarget = libraryPlayTarget(item);
+  const libraryItem = target.libraryItem;
+  const libraryId = target.libraryId;
+  const playTarget = libraryItem ? libraryPlayTarget(libraryItem) : null;
 
-  const currentStatus = item.track_status ?? "none";
-  const isLibraryItem = item.id > 0;
+  const currentStatus = target.trackStatus ?? "none";
+  const isLibraryItem = libraryId != null;
   const hasTrackingState =
     isLibraryItem &&
     (currentStatus !== "none" ||
-      Boolean(item.want_to_watch) ||
-      Boolean(item.tier) ||
-      Boolean(item.is_favorite) ||
-      Boolean(item.planned_priority));
+      Boolean(target.wantToWatch) ||
+      Boolean(target.tier) ||
+      Boolean(target.isFavorite) ||
+      Boolean(target.plannedPriority));
   const canDeleteFromDisk =
     isLibraryItem &&
     Boolean(onDeleteFromDisk) &&
-    (Boolean(playTarget) || item.file_count > 0);
-  const primaryDirector = item.director
-    ? item.director
+    (Boolean(playTarget) || target.fileCount > 0);
+  const primaryDirector = target.director
+    ? target.director
         .split(",")
         .map((d) => d.trim())
         .filter(Boolean)[0] ?? null
@@ -158,7 +164,7 @@ export function MediaContextMenu({
 
   function applyTrackStatus(next: TrackStatus) {
     if (onSetTrackStatus) {
-      onSetTrackStatus(item, currentStatus === next ? "none" : next);
+      onSetTrackStatus(target, currentStatus === next ? "none" : next);
     } else {
       const legacy =
         next === "in_progress"
@@ -166,7 +172,7 @@ export function MediaContextMenu({
           : next === "completed"
             ? "watched"
             : "untracked";
-      onSetStatus(item, legacy);
+      onSetStatus(target, legacy);
     }
     onClose();
   }
@@ -195,7 +201,7 @@ export function MediaContextMenu({
               },
               {
                 id: "completed" as const,
-                label: getStatusLabel("completed", item.media_type),
+                label: getStatusLabel("completed", target.identity.mediaType),
                 Icon: CheckCheck,
                 activeClass: "bg-emerald-500/20 text-emerald-300",
                 fillActive: false,
@@ -244,11 +250,11 @@ export function MediaContextMenu({
             <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
               Want to Watch
             </span>
-            {item.want_to_watch && onToggleWantToWatch && (
+            {target.wantToWatch && onToggleWantToWatch && (
               <button
                 type="button"
                 onClick={() => {
-                  onToggleWantToWatch(item);
+                  onToggleWantToWatch(target);
                   onClose();
                 }}
                 className="text-[10px] font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
@@ -261,18 +267,18 @@ export function MediaContextMenu({
             {PLANNED_PRIORITY_ORDER.map((prio) => {
               const cfg = PLANNED_PRIORITY_CONFIG[prio];
               const active =
-                item.want_to_watch &&
-                (item.planned_priority === prio ||
-                  (!item.planned_priority && prio === "normal"));
+                target.wantToWatch &&
+                (target.plannedPriority === prio ||
+                  (!target.plannedPriority && prio === "normal"));
               return (
                 <button
                   key={prio}
                   type="button"
                   onClick={() => {
                     if (onSetPlannedPriority) {
-                      onSetPlannedPriority(item, active ? null : prio);
+                      onSetPlannedPriority(target, active ? null : prio);
                     } else if (onToggleWantToWatch) {
-                      onToggleWantToWatch(item);
+                      onToggleWantToWatch(target);
                     }
                     onClose();
                   }}
@@ -305,14 +311,14 @@ export function MediaContextMenu({
           <div className="grid grid-cols-5 gap-0.5 rounded-lg bg-black/45 p-0.5">
             {TIERS.map((tierKey) => {
               const cfg = TIER_CONFIG[tierKey];
-              const active = item.tier === tierKey;
+              const active = target.tier === tierKey;
               return (
                 <button
                   key={tierKey}
                   type="button"
                   title={`${cfg.label} — ${cfg.description}`}
                   onClick={() => {
-                    onSetTier(item, active ? null : tierKey);
+                    onSetTier(target, active ? null : tierKey);
                     onClose();
                   }}
                   className={cn(
@@ -336,7 +342,7 @@ export function MediaContextMenu({
           <button
             type="button"
             onClick={() => {
-              onOpenDetail(item);
+              onOpenDetail(target);
               onClose();
             }}
             className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-100 hover:bg-white/[0.06] cursor-pointer"
@@ -364,7 +370,7 @@ export function MediaContextMenu({
           <button
             type="button"
             onClick={() => {
-              onLogEntry(item);
+              onLogEntry(target);
               onClose();
             }}
             className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-emerald-300 hover:bg-white/[0.06] cursor-pointer"
@@ -378,7 +384,7 @@ export function MediaContextMenu({
           <button
             type="button"
             onClick={() => {
-              onAddToList(item);
+              onAddToList(target);
               onClose();
             }}
             className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium hover:bg-white/[0.06] cursor-pointer"
@@ -392,7 +398,7 @@ export function MediaContextMenu({
           <button
             type="button"
             onClick={() => {
-              onRemoveFromList(item);
+              onRemoveFromList(target);
               onClose();
             }}
             className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/10 cursor-pointer"
@@ -434,12 +440,12 @@ export function MediaContextMenu({
           </button>
         )}
 
-        {isLibraryItem && (
+        {libraryItem && (
           <>
             <button
               type="button"
               onClick={() => {
-                onChangePoster(item);
+                onChangePoster(libraryItem);
                 onClose();
               }}
               className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-amber-300 hover:bg-white/[0.06] cursor-pointer"
@@ -451,7 +457,7 @@ export function MediaContextMenu({
             <button
               type="button"
               onClick={() => {
-                onFixMatch(item);
+                onFixMatch(libraryItem);
                 onClose();
               }}
               className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
@@ -463,7 +469,7 @@ export function MediaContextMenu({
             <button
               type="button"
               onClick={() => {
-                onRematchAuto(item);
+                onRematchAuto(libraryItem);
                 onClose();
               }}
               className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
@@ -476,7 +482,7 @@ export function MediaContextMenu({
       </div>
 
       {/* Local File & Selection Actions */}
-      {isLibraryItem && (
+      {libraryId != null && (
         <>
           <div className="my-1.5 border-t border-white/10" />
           <div className="space-y-0.5">
@@ -494,11 +500,11 @@ export function MediaContextMenu({
               </button>
             )}
 
-            {item.poster_local_path && playTarget && (
+            {libraryItem && libraryItem.poster_local_path && playTarget && (
               <button
                 type="button"
                 onClick={() => {
-                  onApplyFolderPoster(item);
+                  onApplyFolderPoster(libraryItem);
                   onClose();
                 }}
                 className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
@@ -508,11 +514,11 @@ export function MediaContextMenu({
               </button>
             )}
 
-            {playTarget && (
+            {libraryItem && playTarget && (
               <button
                 type="button"
                 onClick={() => {
-                  onResetFolderPoster(item);
+                  onResetFolderPoster(libraryItem);
                   onClose();
                 }}
                 className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
@@ -525,7 +531,7 @@ export function MediaContextMenu({
             <button
               type="button"
               onClick={() => {
-                onToggleSelect(item.id);
+                onToggleSelect(libraryId);
                 onClose();
               }}
               className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
@@ -548,7 +554,7 @@ export function MediaContextMenu({
               <button
                 type="button"
                 onClick={() => {
-                  onClearTracking(item);
+                  onClearTracking(target);
                   onClose();
                 }}
                 className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-rose-400 hover:bg-rose-500/15 cursor-pointer"
@@ -557,11 +563,11 @@ export function MediaContextMenu({
                 <span>Clear Tracking</span>
               </button>
             )}
-            {isLibraryItem && playTarget && (
+            {libraryItem && playTarget && (
               <button
                 type="button"
                 onClick={() => {
-                  onRemoveFromLibrary(item);
+                  onRemoveFromLibrary(libraryItem);
                   onClose();
                 }}
                 className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200 cursor-pointer"
@@ -570,11 +576,11 @@ export function MediaContextMenu({
                 <span>Hide from Library (Keep Files)</span>
               </button>
             )}
-            {canDeleteFromDisk && onDeleteFromDisk && (
+            {libraryItem && canDeleteFromDisk && onDeleteFromDisk && (
               <button
                 type="button"
                 onClick={() => {
-                  onDeleteFromDisk(item);
+                  onDeleteFromDisk(libraryItem);
                   onClose();
                 }}
                 className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/15 cursor-pointer"
