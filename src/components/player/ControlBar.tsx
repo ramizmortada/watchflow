@@ -19,7 +19,8 @@ import {
 } from "lucide-react";
 import { chapterAt } from "@/lib/player/chapters";
 import type { StreamBufferStatus } from "@/types";
-import SeekBar from "./SeekBar";
+import SeekBar, { type SeekHoverInfo } from "./SeekBar";
+import { useSeekPreview } from "./useSeekPreview";
 import type { ChromeActionName, ChromeFooterState } from "./playerChrome";
 
 interface ControlBarProps {
@@ -104,6 +105,7 @@ export default function ControlBar({
     streamBusy = false,
   } = state;
   const [hoverMs, setHoverMs] = useState<number | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<SeekHoverInfo | null>(null);
   const streamPhase = streamStatus ? streamPhaseOf(streamStatus) : null;
 
   // Until mpv reports the file as loaded, only replaying an ended file is
@@ -115,6 +117,15 @@ export default function ControlBar({
   const shownMs = dragging && hoverMs !== null ? hoverMs : positionMs;
   const shownBuffered = Math.max(bufferedMs, shownMs);
   const duration = Math.max(0, durationMs || snap.durationMs || 0);
+  const seekDisabled = !snap.loaded || !!snap.error || duration <= 0;
+
+  useSeekPreview({
+    hoverInfo,
+    sourcePath: snap.path,
+    durationMs: duration,
+    chapters,
+    enabled: !seekDisabled,
+  });
   const volume = Math.min(100, Math.max(0, Math.round(snap.volume)));
   const muted = snap.muted || volume === 0;
   const VolumeIcon = muted ? VolumeX : volume < 50 ? Volume1 : Volume2;
@@ -129,13 +140,19 @@ export default function ControlBar({
           durationMs={duration}
           bufferedMs={shownBuffered}
           chapters={chapters}
-          disabled={!snap.loaded || !!snap.error || duration <= 0}
+          disabled={seekDisabled}
           onSeek={(ms) => onAction("seek", ms)}
           onDraggingChange={(next) => {
-            if (!next) setHoverMs(null);
+            if (!next) {
+              setHoverMs(null);
+              setHoverInfo(null);
+            }
             onDraggingChange(next);
           }}
-          onHoverChange={setHoverMs}
+          onHoverChange={(ms, info) => {
+            setHoverMs(ms);
+            setHoverInfo(info ?? null);
+          }}
         />
       </div>
 

@@ -48,6 +48,8 @@ const CHROME_HEADER_LABEL: &str = "player-chrome-header";
 
 const CHROME_FOOTER_LABEL: &str = "player-chrome-footer";
 
+const CHROME_SEEK_PREVIEW_LABEL: &str = "player-seek-preview";
+
 /// Position / size of a chrome overlay window in physical pixels, relative to
 /// the player window's top-left.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -63,7 +65,7 @@ pub struct ChromeRect {
 fn sync_chrome_hwnds(app: &tauri::AppHandle) {
     let mut hwnds = Vec::new();
     #[cfg(windows)]
-    for label in [CHROME_HEADER_LABEL, CHROME_FOOTER_LABEL] {
+    for label in [CHROME_HEADER_LABEL, CHROME_FOOTER_LABEL, CHROME_SEEK_PREVIEW_LABEL] {
         if let Some(window) = app.get_webview_window(label) {
             if let Ok(hwnd) = window.hwnd() {
                 if !hwnd.0.is_null() {
@@ -105,12 +107,69 @@ async fn chrome_window(
 
 /// Destroys the chrome overlay windows (player closed or switched to mini).
 pub(crate) fn destroy_player_chrome(app: &tauri::AppHandle) {
-    for label in [CHROME_HEADER_LABEL, CHROME_FOOTER_LABEL] {
+    for label in [CHROME_HEADER_LABEL, CHROME_FOOTER_LABEL, CHROME_SEEK_PREVIEW_LABEL] {
         if let Some(window) = app.get_webview_window(label) {
             let _ = window.destroy();
         }
     }
     player::set_chrome_hwnds(Vec::new());
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeekPreviewPlacement {
+    pub anchor_x_css: f64,
+    pub anchor_y_css: f64,
+    pub width_css: f64,
+    pub height_css: f64,
+}
+
+/// Shows or hides the owned seek-bar thumbnail preview popup above the
+/// hovered position, clamped horizontally to the player window.
+#[tauri::command]
+pub(crate) async fn player_seek_preview_set(
+    app: tauri::AppHandle,
+    caller: tauri::WebviewWindow,
+    placement: Option<SeekPreviewPlacement>,
+) -> Result<(), String> {
+    let Some(player) = app.get_webview_window(PLAYER_WINDOW_LABEL) else {
+        return Ok(());
+    };
+    let Some(placement) = placement else {
+        if let Some(preview) = app.get_webview_window(CHROME_SEEK_PREVIEW_LABEL) {
+            let _ = preview.hide();
+        }
+        return Ok(());
+    };
+
+    let preview = chrome_window(&app, CHROME_SEEK_PREVIEW_LABEL, &player).await?;
+    sync_chrome_hwnds(&app);
+
+    let scale = caller.scale_factor().unwrap_or(1.0);
+    let caller_origin = caller.inner_position().map_err(|e| e.to_string())?;
+    let player_origin = player.inner_position().map_err(|e| e.to_string())?;
+    let player_size = player.inner_size().map_err(|e| e.to_string())?;
+
+    let width = (placement.width_css * scale).max(1.0).round() as u32;
+    let height = (placement.height_css * scale).max(1.0).round() as u32;
+    let margin = (12.0 * scale).round() as i32;
+
+    let raw_x = caller_origin.x + ((placement.anchor_x_css * scale).round() as i32) - (width as i32 / 2);
+    let min_x = player_origin.x + margin;
+    let max_x = (player_origin.x + player_size.width as i32 - margin - width as i32).max(min_x);
+    let x = raw_x.clamp(min_x, max_x);
+    let y = caller_origin.y + ((placement.anchor_y_css * scale).round() as i32) - height as i32;
+
+    preview
+        .set_size(tauri::Size::Physical(tauri::PhysicalSize::new(width, height)))
+        .map_err(|e| e.to_string())?;
+    preview
+        .set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)))
+        .map_err(|e| e.to_string())?;
+    if !preview.is_visible().unwrap_or(false) {
+        preview.show().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Creates the hidden chrome overlay windows ahead of time so their webviews
@@ -122,6 +181,7 @@ pub(crate) async fn player_chrome_prepare(app: tauri::AppHandle) -> Result<(), S
         .ok_or_else(|| "The player window is not open.".to_string())?;
     chrome_window(&app, CHROME_HEADER_LABEL, &player).await?;
     chrome_window(&app, CHROME_FOOTER_LABEL, &player).await?;
+    chrome_window(&app, CHROME_SEEK_PREVIEW_LABEL, &player).await?;
     sync_chrome_hwnds(&app);
     Ok(())
 }

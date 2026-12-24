@@ -1,4 +1,4 @@
-﻿import {
+import {
   Suspense,
   lazy,
   useEffect,
@@ -74,6 +74,7 @@ import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { cn } from "@/lib/utils";
 import PlayerWindow from "@/components/player/PlayerWindow";
 import PlayerChromeOverlay from "@/components/player/PlayerChromeOverlay";
+import SeekPreviewOverlay from "@/components/player/SeekPreviewOverlay";
 import { AppTitleBar } from "@/app/AppTitleBar";
 import { AppSidebar } from "@/app/AppSidebar";
 import { AppTopBar } from "@/app/AppTopBar";
@@ -1732,6 +1733,7 @@ function WindowRouter() {
   if (label === "player") return <PlayerWindow />;
   if (label === "player-chrome-header") return <PlayerChromeOverlay role="header" />;
   if (label === "player-chrome-footer") return <PlayerChromeOverlay role="footer" />;
+  if (label === "player-seek-preview") return <SeekPreviewOverlay />;
   return <App />;
 }
 

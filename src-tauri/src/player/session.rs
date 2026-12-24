@@ -403,4 +403,5 @@ pub fn shutdown_session() {
     if let Some(session) = session {
         session.shutdown();
     }
+    super::seek_thumbs::shutdown_thumb_worker();
 }

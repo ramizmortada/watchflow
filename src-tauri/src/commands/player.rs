@@ -229,3 +229,20 @@ pub(crate) fn player_track_pref_set(
         None => Ok(()),
     }
 }
+
+/// Captures (or returns from cache) a scaled JPEG thumbnail for `path` near
+/// `position_ms` using the persistent headless mpv worker.
+#[tauri::command]
+pub(crate) async fn player_seek_thumbnail(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    position_ms: u64,
+    duration_ms: u64,
+) -> Result<Option<String>, String> {
+    let Some(dest) = player::get_seek_thumbnail(&state.cache_dir, path, position_ms, duration_ms).await? else {
+        return Ok(None);
+    };
+    let _ = app.asset_protocol_scope().allow_file(&dest);
+    Ok(Some(dest.to_string_lossy().to_string()))
+}

@@ -129,6 +129,22 @@ export const playerApi = {
     invoke<void>("player_chrome_set", { header, footer }),
   /** Destroys the fullscreen chrome overlay windows. */
   destroyChrome: () => invoke<void>("player_chrome_destroy"),
+  /** Shows or hides the owned seek-bar thumbnail preview popup. */
+  setSeekPreview: (
+    placement: {
+      anchorXCss: number;
+      anchorYCss: number;
+      widthCss: number;
+      heightCss: number;
+    } | null,
+  ) => invoke<void>("player_seek_preview_set", { placement }),
+  /** Captures (or returns from cache) a seek-preview thumbnail path for a local video. */
+  seekThumbnail: (path: string, positionMs: number, durationMs: number) =>
+    invoke<string | null>("player_seek_thumbnail", {
+      path,
+      positionMs: Math.max(0, Math.round(positionMs)),
+      durationMs: Math.max(0, Math.round(durationMs)),
+    }),
   /**
    * Enables / disables hiding the mouse cursor after a short idle period over
    * the video during fullscreen playback.

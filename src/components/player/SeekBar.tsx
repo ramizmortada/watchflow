@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Chapter } from "@/lib/player/chapters";
 
+export interface SeekHoverInfo {
+  ms: number;
+  /** Hovered X coordinate in CSS pixels relative to the current webview. */
+  anchorXCss: number;
+  /** Top edge of the seek track in CSS pixels relative to the current webview. */
+  anchorYCss: number;
+}
+
 interface SeekBarProps {
   /** Played position in ms (may be a local preview while dragging). */
   positionMs: number;
@@ -15,7 +23,7 @@ interface SeekBarProps {
   /** True while the pointer is held down on the bar. */
   onDraggingChange: (dragging: boolean) => void;
   /** Hovered time under the pointer, or null when the pointer leaves. */
-  onHoverChange: (ms: number | null) => void;
+  onHoverChange: (ms: number | null, info?: SeekHoverInfo | null) => void;
 }
 
 function clamp01(value: number): number {
@@ -42,6 +50,20 @@ export default function SeekBar({
   const durationRef = useRef(durationMs);
   durationRef.current = durationMs;
 
+  const hoverInfoFromPointer = useCallback((clientX: number): SeekHoverInfo | null => {
+    const el = trackRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return null;
+    const clampedX = Math.min(rect.right, Math.max(rect.left, clientX));
+    const ms = clamp01((clampedX - rect.left) / rect.width) * durationRef.current;
+    return {
+      ms,
+      anchorXCss: clampedX,
+      anchorYCss: rect.top,
+    };
+  }, []);
+
   const msFromPointer = useCallback((clientX: number): number => {
     const el = trackRef.current;
     if (!el) return 0;
@@ -57,12 +79,12 @@ export default function SeekBar({
       if (commit && clientX !== undefined) {
         const ms = msFromPointer(clientX);
         setDragMs(null);
-        onHoverChange(null);
+        onHoverChange(null, null);
         onDraggingChange(false);
         onSeek(ms);
       } else {
         setDragMs(null);
-        onHoverChange(null);
+        onHoverChange(null, null);
         onDraggingChange(false);
       }
     },
@@ -99,24 +121,26 @@ export default function SeekBar({
       onPointerDown={(event) => {
         if (disabled || durationMs <= 0 || event.button !== 0) return;
         event.preventDefault();
-        const ms = msFromPointer(event.clientX);
+        const info = hoverInfoFromPointer(event.clientX);
+        const ms = info?.ms ?? msFromPointer(event.clientX);
         draggingRef.current = true;
         setDragMs(ms);
-        onHoverChange(ms);
+        onHoverChange(ms, info);
         onDraggingChange(true);
       }}
       onPointerMove={(event) => {
         if (disabled || durationMs <= 0) return;
-        const ms = msFromPointer(event.clientX);
+        const info = hoverInfoFromPointer(event.clientX);
+        const ms = info?.ms ?? msFromPointer(event.clientX);
         if (draggingRef.current) {
           setDragMs(ms);
-          onHoverChange(ms);
+          onHoverChange(ms, info);
         } else {
-          onHoverChange(ms);
+          onHoverChange(ms, info);
         }
       }}
       onPointerLeave={() => {
-        if (!draggingRef.current) onHoverChange(null);
+        if (!draggingRef.current) onHoverChange(null, null);
       }}
     >
       <div ref={trackRef} className="relative h-1 w-full overflow-visible rounded-full bg-white/15">

@@ -8,7 +8,8 @@ import "./index.css";
 // Round 5: the fullscreen chrome overlay windows are transparent top-level
 // windows drawn above the native video host. Clear the base page background so
 // only the header / footer bars are visible.
-if (getCurrentWindow().label.startsWith("player-chrome-")) {
+const currentLabel = getCurrentWindow().label;
+if (currentLabel.startsWith("player-chrome-") || currentLabel === "player-seek-preview") {
   const style = document.createElement("style");
   style.textContent =
     "html, body, #root { background: transparent !important; background-color: transparent !important; }";
