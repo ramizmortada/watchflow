@@ -3,7 +3,7 @@ members = [".", "watchflow_thumb"]
 
 [package]
 name = "tauri-app"
-version = "0.2.20"
+version = "0.2.21"
 description = "Watchflow — Local Media Explorer"
 authors = ["ramizmortada"]
 edition = "2024"
