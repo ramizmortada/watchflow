@@ -1,3 +1,4 @@
+import type * as React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -7,6 +8,7 @@ import {
   TouchSensor,
   closestCorners,
   pointerWithin,
+  useDroppable,
   useSensor,
   useSensors,
   type DragEndEvent,
@@ -20,6 +22,7 @@ import {
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   CheckSquare,
   Copy,
   Edit3,
@@ -69,11 +72,106 @@ import { cn, formatProfession } from "@/lib/utils";
 import { TIER_BUCKET_KEYS, centerPosterOnCursor } from "./list-detail/helpers";
 import type { ListSortBy } from "./list-detail/listPrefs";
 import { useListPrefs } from "./list-detail/useListPrefs";
-import {
-  ArtistListCard,
-  DroppableTierBucket,
-  SortableMediaWrapper,
-} from "./list-detail/ListCards";
+import { SortableMediaWrapper } from "./list-detail/ListCards";
+
+function DroppableTierBucket({
+  id,
+  children,
+}: {
+  id: string;
+  children: React.ReactNode;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id });
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        "rounded-2xl transition-colors",
+        isOver && "bg-emerald-500/[0.06]",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+function ArtistListCard({
+  person,
+  selectionMode,
+  selected,
+  onToggleSelect,
+  onOpen,
+}: {
+  person: CustomListPersonView;
+  selectionMode: boolean;
+  selected: boolean;
+  onToggleSelect: (shiftKey: boolean) => void;
+  onOpen: () => void;
+}) {
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={(e) => {
+        if (selectionMode) {
+          onToggleSelect(e.shiftKey);
+        } else {
+          onOpen();
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          if (selectionMode) onToggleSelect(e.shiftKey);
+          else onOpen();
+        }
+      }}
+      className={cn(
+        "group relative flex flex-col overflow-hidden rounded-xl border bg-[hsl(var(--card))]/70 transition-all cursor-pointer",
+        selected
+          ? "border-emerald-500 ring-2 ring-emerald-500/40"
+          : "border-[hsl(var(--border))] hover:border-white/25 hover:bg-[hsl(var(--card))]",
+      )}
+    >
+      <div className="relative aspect-[2/3] w-full overflow-hidden bg-[hsl(var(--muted))]/30">
+        {person.profile_url ? (
+          <img
+            src={person.profile_url}
+            alt={person.name}
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+            loading="lazy"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center text-[hsl(var(--muted-foreground))]/30">
+            <Users className="h-8 w-8" />
+          </div>
+        )}
+        {selectionMode && (
+          <span
+            className={cn(
+              "absolute right-2 top-2 z-20 flex h-5 w-5 items-center justify-center rounded-full border",
+              selected
+                ? "border-emerald-400 bg-emerald-500 text-black"
+                : "border-white/40 bg-black/60 text-transparent",
+            )}
+          >
+            <Check className="h-3 w-3" strokeWidth={2.5} />
+          </span>
+        )}
+      </div>
+      <div className="p-2.5 space-y-0.5">
+        <p className="truncate text-xs font-semibold text-[hsl(var(--foreground))]">
+          {person.name}
+        </p>
+        {formatProfession(person.department) && (
+          <p className="truncate text-[10px] text-[hsl(var(--muted-foreground))]">
+            {formatProfession(person.department)}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
 
 interface ListDetailViewProps {
   listId: number;
