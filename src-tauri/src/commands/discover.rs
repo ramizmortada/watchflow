@@ -77,7 +77,8 @@ pub(crate) async fn track_discover_title(
         .db
         .get_media_detail(media_id)
         .map(|d| d.item.poster_local_path.is_none() || (media_type == "tv" && d.item.total_episodes_meta.is_none()))
-        .unwrap_or(false);
+        .unwrap_or(false)
+        && !state.db.is_manual_metadata(media_id);
     if needs_enrich {
         let settings = state.db.get_settings()?;
         if let (Some(tid), true) = (clean_tmdb, metadata::service::is_tmdb_byok_active(&settings)) {
@@ -186,7 +187,10 @@ pub(crate) async fn discover_media(
         )
         .await;
     }
-    let first_genre = genres.as_ref().and_then(|g| g.first()).map(|s| s.as_str());
+    let first_genre = genres
+        .as_ref()
+        .and_then(|g| g.first())
+        .map(|s| crate::db::genres::cinemeta_genre_name(s));
     let catalog_id = match sort_by.as_deref() {
         Some("primary_release_date.desc") => "year",
         Some("vote_average.desc") | Some("vote_count.desc") => "imdbRating",

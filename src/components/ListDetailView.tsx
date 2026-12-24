@@ -851,11 +851,12 @@ export function ListDetailView({
   const firstPersonName = isPersonList && people.length > 0 ? people[0].name : null;
   const { data: firstPersonFilmography } = useQuery({
     queryKey: ["person-list-backdrop-filmography", firstPersonName],
-    queryFn: () => api.getTmdbPersonFilmography(firstPersonName!),
+    queryFn: () => api.getPersonFilmography({ name: firstPersonName! }),
     enabled: Boolean(firstPersonName),
     staleTime: 1000 * 60 * 30,
   });
-  const topArtistFilm = firstPersonFilmography?.filmography?.[0] ?? null;
+  const topArtistFilm =
+    firstPersonFilmography?.filmography?.find((item) => item.tmdb_id > 0) ?? null;
   const { data: topArtistFilmDetail } = useQuery({
     queryKey: [
       "person-list-backdrop-detail",
@@ -864,7 +865,7 @@ export function ListDetailView({
     ],
     queryFn: () =>
       api.getTmdbTitleDetail(topArtistFilm!.tmdb_id, topArtistFilm!.media_type),
-    enabled: Boolean(topArtistFilm),
+    enabled: Boolean(topArtistFilm && topArtistFilm.tmdb_id > 0),
     staleTime: 1000 * 60 * 30,
   });
 

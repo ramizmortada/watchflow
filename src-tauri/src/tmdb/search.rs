@@ -163,6 +163,9 @@ pub async fn enrich_media_item(
     year: Option<i32>,
     media_type: &str,
 ) -> Result<(), String> {
+    if db.is_manual_metadata(item_id) {
+        return Ok(());
+    }
     let mut candidates = search_candidates(api_key, title, media_type, year).await?;
     // Fallback without year if year-constrained search returned empty
     if candidates.is_empty() && year.is_some() {
@@ -196,6 +199,7 @@ pub async fn apply_tmdb_match(
     }
 
     let detail: DetailResponse = resp.json().await.map_err(|e| e.to_string())?;
+    let credit_inputs = super::shared::detail_credit_inputs(&detail);
 
     let title = detail
         .title
@@ -408,6 +412,7 @@ pub async fn apply_tmdb_match(
                 ],
             )
             .map_err(|e| e.to_string())?;
+            crate::db::people::delete_media_credits_conn(&conn, item_id)?;
             conn.execute("DELETE FROM media_items WHERE id = ?1", params![item_id])
                 .map_err(|e| e.to_string())?;
             target_id
@@ -434,6 +439,7 @@ pub async fn apply_tmdb_match(
                     mood = CASE WHEN mood_locked = 0 AND mood = 'uncategorized' THEN ?15 ELSE mood END,
                     original_language = COALESCE(?21, original_language),
                     origin_country_json = CASE WHEN ?22 != '[]' THEN ?22 ELSE origin_country_json END,
+                    metadata_source = 'auto',
                     updated_at = ?20
                  WHERE id = ?16",
                 params![
@@ -465,6 +471,10 @@ pub async fn apply_tmdb_match(
             item_id
         }
     };
+
+    if final_item_id == item_id {
+        db.replace_media_credits(final_item_id, &credit_inputs)?;
+    }
 
     if let Some(ref iid) = imdb_id {
         let _ = db.attach_external_ids(final_item_id, Some(iid), Some(detail.id), Some(&external_id));

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpDown, Search, Settings, X } from "lucide-react";
+import { ArrowUpDown, Plus, Search, Settings, X } from "lucide-react";
 import { api } from "@/lib/api";
+import { OFFICIAL_GENRES, normalizeGenreNames } from "@/lib/genres";
 import { discoverDetailTargetFromItem } from "@/app/discoverTitleActions";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
@@ -45,28 +46,8 @@ interface DiscoverViewProps {
   onOpenDirector?: (director: string) => void;
   onLibraryContextMenu?: (e: React.MouseEvent, mediaId: number) => void;
   onDiscoverContextMenu?: (e: React.MouseEvent, item: DiscoverItem) => void;
+  onCreateCustomTitle?: (query: string) => void;
 }
-
-const DISCOVER_GENRES = [
-  "Action",
-  "Adventure",
-  "Animation",
-  "Comedy",
-  "Crime",
-  "Documentary",
-  "Drama",
-  "Family",
-  "Fantasy",
-  "History",
-  "Horror",
-  "Music",
-  "Mystery",
-  "Romance",
-  "Sci-Fi",
-  "Thriller",
-  "War",
-  "Western",
-];
 
 const DISCOVER_FILTERS_KEY = "watchflow_discover_filters";
 
@@ -112,7 +93,9 @@ function loadSavedDiscoverFilters(): SavedDiscoverFilters {
       mediaType: p.mediaType ?? "all",
       storageFilter: p.storageFilter ?? "all",
       trackStatusFilter: typeof p.trackStatusFilter === "string" ? p.trackStatusFilter : "all",
-      genres: Array.isArray(p.genres) ? p.genres.filter((g) => typeof g === "string") : [],
+      genres: Array.isArray(p.genres)
+        ? normalizeGenreNames(p.genres.filter((g): g is string => typeof g === "string"))
+        : [],
       year: typeof p.year === "string" ? p.year : "all",
       sortBy: p.sortBy && validSorts.includes(p.sortBy) ? p.sortBy : "popularity.desc",
       language: typeof p.language === "string" ? p.language : "all",
@@ -135,6 +118,7 @@ export function DiscoverView({
   onOpenDirector,
   onLibraryContextMenu,
   onDiscoverContextMenu,
+  onCreateCustomTitle,
 }: DiscoverViewProps) {
   const queryClient = useQueryClient();
   const [initialFilters] = useState<SavedDiscoverFilters>(() => loadSavedDiscoverFilters());
@@ -267,11 +251,11 @@ export function DiscoverView({
 
   const genreOptions = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const g of DISCOVER_GENRES) {
+    for (const g of OFFICIAL_GENRES) {
       counts.set(g, 0);
     }
     for (const i of items) {
-      for (const g of i.genres) {
+      for (const g of normalizeGenreNames(i.genres)) {
         counts.set(g, (counts.get(g) ?? 0) + 1);
       }
     }
@@ -519,10 +503,21 @@ export function DiscoverView({
               <p className="text-sm text-[hsl(var(--muted-foreground))]">
                 No Movies or TV Shows found for "{trimmedSubmittedQuery}"
               </p>
-              <Button size="sm" variant="outline" onClick={clearSearch} className="mx-auto">
-                <X className="h-3.5 w-3.5" />
-                Clear search
-              </Button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {onCreateCustomTitle && (
+                  <Button
+                    size="sm"
+                    onClick={() => onCreateCustomTitle(trimmedSubmittedQuery)}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Create custom title "{trimmedSubmittedQuery}"
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" onClick={clearSearch}>
+                  <X className="h-3.5 w-3.5" />
+                  Clear search
+                </Button>
+              </div>
             </>
           ) : hasActiveFilters ? (
             <>

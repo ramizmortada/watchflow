@@ -119,7 +119,7 @@ export function mediaFromDiscoverItem(item: DiscoverItem): CardMedia {
     director: item.director,
     genres: item.genres,
     runtime: item.runtime,
-    posterUrl: item.poster_url,
+    posterUrl: localImageUrl(item.poster_local_path ?? null) ?? item.poster_url,
     onDisk: Boolean(item.on_disk),
     inWishlist: Boolean(item.in_wishlist),
     trackStatus: item.track_status ?? "none",

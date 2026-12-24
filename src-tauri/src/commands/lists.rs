@@ -110,7 +110,8 @@ pub(crate) async fn add_items_to_list(
                     d.item.poster_local_path.is_none()
                         || (mtype == "tv" && d.item.total_episodes_meta.is_none())
                 })
-                .unwrap_or(false);
+                .unwrap_or(false)
+                && !state.db.is_manual_metadata(mid);
             if needs_enrich {
                 let _ = tmdb::apply_tmdb_match(
                     &state.db,

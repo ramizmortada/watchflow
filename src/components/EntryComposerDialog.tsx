@@ -9,6 +9,7 @@ import {
   Loader2,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Search,
   Tv,
@@ -50,6 +51,8 @@ interface EntryComposerDialogProps {
   target: EntryComposerTarget | null;
   initialEntry?: Entry | null;
   onSaved?: (outcome: TrackStatusOutcome) => void;
+  /** Open the new-custom-title draft with the typed search as its title. */
+  onCreateCustomTitle?: (query: string) => void;
 }
 
 type DateMode = "today" | "pick" | "none";
@@ -68,6 +71,7 @@ export function EntryComposerDialog({
   target,
   initialEntry = null,
   onSaved,
+  onCreateCustomTitle,
 }: EntryComposerDialogProps) {
   const queryClient = useQueryClient();
   const [pickedTarget, setPickedTarget] = useState<EntryComposerTarget | null>(null);
@@ -88,7 +92,7 @@ export function EntryComposerDialog({
 
   const activeTarget = target ?? pickedTarget;
 
-  const { data: allMedia = [] } = useQuery({
+  const { data: allMedia = [], isLoading: mediaLoading } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
     queryFn: () => api.listMedia({ sort_by: "added_desc" }),
     enabled: open && !target,
@@ -356,6 +360,21 @@ export function EntryComposerDialog({
                     })
                   )}
                 </div>
+                {onCreateCustomTitle &&
+                  titleSearch.trim() &&
+                  !mediaLoading &&
+                  searchResults.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onCreateCustomTitle(titleSearch.trim())}
+                    className="flex w-full items-center gap-2 rounded-xl border border-dashed border-[hsl(var(--border))] px-3 py-2 text-left text-xs text-[hsl(var(--muted-foreground))] transition-colors hover:border-white/15 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      Create custom title "{titleSearch.trim()}"
+                    </span>
+                  </button>
+                )}
               </div>
             ) : (
               <>

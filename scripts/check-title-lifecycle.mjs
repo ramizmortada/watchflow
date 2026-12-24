@@ -2,6 +2,7 @@
 // Usage: npm run check:title-lifecycle
 import {
   ALL_ENTRIES_KEY,
+  CUSTOM_TITLE_DELETED_MESSAGE,
   DIARY_KEY,
   DISCOVER_MEDIA_KEY,
   ENTRIES_KEY,
@@ -18,6 +19,7 @@ import {
   WANT_TO_DOWNLOAD_KEY,
   clearTrackingGoneKeys,
   createTitleLifecycle,
+  customTitleDeleteKeys,
   discoverTrackKeys,
   diskDeleteGoneKeys,
   diskDeleteKeys,
@@ -113,6 +115,22 @@ eq(
 );
 eq(diskDeleteGoneKeys(), [["media-list"]], "disk delete gone keys");
 eq(
+  customTitleDeleteKeys(7),
+  [
+    ["media-list"],
+    ["filter-options"],
+    ["media-detail", 7],
+    ["person"],
+    ["local-people-search"],
+    ["director-avatars"],
+    ["diary"],
+    ["entries"],
+    ["unified-diary"],
+    ["all-entries"],
+  ],
+  "custom title delete keys",
+);
+eq(
   discoverTrackKeys(3),
   [["media-list"], ["title-availability"], ["media-detail", 3]],
   "discover track keys",
@@ -133,6 +151,7 @@ eq(TRACKING_CLEARED_MESSAGE, "Tracking cleared", "cleared copy");
 eq(TORRENT_KEEP_FILES_MESSAGE, "Removed from Downloads (files kept)", "keep files copy");
 eq(TORRENT_DELETE_FILES_MESSAGE, "Deleted torrent and downloaded files", "delete files copy");
 eq(NOTIFY_REMOVED_MESSAGE, "Removed from Notifying", "notify removed copy");
+eq(CUSTOM_TITLE_DELETED_MESSAGE, "Custom title deleted", "custom title deleted copy");
 eq(UNDO_TOAST_DURATION_MS, 8000, "undo toast duration");
 eq(errorText(new Error("boom")), "boom", "errorText Error");
 eq(errorText("plain"), "plain", "errorText string");
@@ -314,6 +333,10 @@ function makeHarness(overrides = {}) {
     deleteMediaFromDisk: async (ids) => {
       calls.push(["deleteMediaFromDisk", ids]);
       return { deleted_files: 2, failed: [] };
+    },
+    deleteCustomTitle: async (id) => {
+      calls.push(["deleteCustomTitle", id]);
+      return {};
     },
     addWantToDownload: async (params) => {
       calls.push(["addWantToDownload", params]);
@@ -1059,6 +1082,56 @@ const TORRENT = {
     "disk delete error toast without close/invalidation",
   );
   eq(h.appToasts, [], "disk delete error no app toast");
+}
+
+// ----- deleteCustomTitle ---------------------------------------------------
+{
+  const h = makeHarness();
+  await h.lifecycle.deleteCustomTitle(9, () => {
+    h.calls.push(["close"]);
+  });
+  eq(
+    h.calls,
+    [
+      ["deleteCustomTitle", 9],
+      ["invalidate", "media-list"],
+      ["invalidate", "filter-options"],
+      ["invalidate", "media-detail", 9],
+      ["invalidate", "person"],
+      ["invalidate", "local-people-search"],
+      ["invalidate", "director-avatars"],
+      ["invalidate", "diary"],
+      ["invalidate", "entries"],
+      ["invalidate", "unified-diary"],
+      ["invalidate", "all-entries"],
+      ["close"],
+      ["appToast", "Custom title deleted"],
+      ["onBack"],
+    ],
+    "custom title delete invalidates, closes, toasts and backs",
+  );
+  eq(h.appToasts, ["Custom title deleted"], "custom title delete app toast");
+  eq(h.localToasts, [], "custom title delete success no local toast");
+  eq(h.state.backCount, 1, "custom title delete backs");
+}
+{
+  const h = makeHarness({
+    api: {
+      deleteCustomTitle: async () => {
+        throw new Error("cannot delete");
+      },
+    },
+  });
+  await h.lifecycle.deleteCustomTitle(9, () => {
+    h.calls.push(["close"]);
+  });
+  eq(
+    h.calls,
+    [["localToast", "cannot delete"]],
+    "custom title delete error toast without close/back/invalidation",
+  );
+  eq(h.invalidated, [], "custom title delete error no invalidation");
+  eq(h.state.backCount, 0, "custom title delete error stays on page");
 }
 
 console.log(`check:title-lifecycle - ${passed} assertions passed`);

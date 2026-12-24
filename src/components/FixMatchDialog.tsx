@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Loader2, Search } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Loader2, Search, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import type { MetaCandidate } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,8 @@ interface FixMatchDialogProps {
   initialTitle: string;
   initialType: "movie" | "tv";
   initialYear: number | null;
+  /** True when the title has custom/manually edited details that a match replaces. */
+  isManual?: boolean;
   onMatched: () => void;
 }
 
@@ -30,6 +32,7 @@ export function FixMatchDialog({
   initialTitle,
   initialType,
   initialYear,
+  isManual = false,
   onMatched,
 }: FixMatchDialogProps) {
   const [query, setQuery] = useState(initialTitle);
@@ -39,9 +42,19 @@ export function FixMatchDialog({
   const [loading, setLoading] = useState(false);
   const [applyingKey, setApplyingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmCandidate, setConfirmCandidate] = useState<MetaCandidate | null>(
+    null,
+  );
+
+  // A pending manual-overwrite confirmation never carries across a new search
+  // or a closed dialog.
+  useEffect(() => {
+    setConfirmCandidate(null);
+  }, [open, query, mediaType, year]);
 
   async function handleSearch(e: React.FormEvent) {
     e.preventDefault();
+    setConfirmCandidate(null);
     setLoading(true);
     setError(null);
     try {
@@ -59,6 +72,7 @@ export function FixMatchDialog({
     const key = candidate.imdb_id ?? String(candidate.tmdb_id ?? candidate.title);
     setApplyingKey(key);
     setError(null);
+    setConfirmCandidate(null);
     try {
       await api.applyMetadataMatch(
         mediaId,
@@ -121,6 +135,47 @@ export function FixMatchDialog({
           </p>
         )}
 
+        {confirmCandidate && (
+          <div
+            role="alert"
+            className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200"
+          >
+            <p className="flex items-center gap-1.5 font-medium">
+              <TriangleAlert className="h-3.5 w-3.5" />
+              Replace custom details with "{confirmCandidate.title}"?
+            </p>
+            <p className="mt-1 text-amber-200/90">
+              This replaces the title, overview, genres, poster and credits with
+              provider data and switches the title back to automatic metadata.
+              Your tracking, entries and lists stay as they are.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={applyingKey !== null}
+                onClick={() => setConfirmCandidate(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={applyingKey !== null}
+                onClick={() => {
+                  const candidate = confirmCandidate;
+                  setConfirmCandidate(null);
+                  void handleApply(candidate);
+                }}
+              >
+                Confirm Match
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="mt-4 max-h-80 space-y-2 overflow-y-auto pr-1">
           {results.map((c) => {
             const key = `${c.media_type}-${c.imdb_id ?? c.tmdb_id ?? c.title}`;
@@ -156,9 +211,22 @@ export function FixMatchDialog({
               </div>
               <Button
                 size="sm"
-                variant="secondary"
+                variant={
+                  isManual &&
+                  confirmCandidate &&
+                  (confirmCandidate.imdb_id ?? String(confirmCandidate.tmdb_id ?? confirmCandidate.title)) ===
+                    applyKey
+                    ? "outline"
+                    : "secondary"
+                }
                 disabled={applyingKey !== null}
-                onClick={() => handleApply(c)}
+                onClick={() => {
+                  if (isManual) {
+                    setConfirmCandidate(c);
+                  } else {
+                    void handleApply(c);
+                  }
+                }}
               >
                 {applyingKey === applyKey ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />

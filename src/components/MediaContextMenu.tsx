@@ -24,6 +24,7 @@ import type { MediaMenuModel } from "@/app/discoverTitleActions";
 import type { MediaItem, Mood, PlannedPriority, Tier, TrackStatus } from "@/types";
 import { getStatusLabel, PLANNED_PRIORITY_CONFIG, PLANNED_PRIORITY_ORDER } from "@/lib/mediaStatus";
 import { libraryPlayTarget } from "@/lib/playback";
+import { isCustomTitle } from "@/lib/titleMetadata";
 import { PlannedPriorityIcon, TierIcon } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
@@ -37,6 +38,7 @@ interface MediaContextMenuProps {
   onClose: () => void;
   onPlay: (filePath: string) => void;
   onFixMatch: (item: MediaItem) => void;
+  onEditDetails: (item: MediaItem) => void;
   onChangePoster: (item: MediaItem) => void;
   onRematchAuto: (item: MediaItem) => void;
   onSetStatus: (
@@ -63,6 +65,7 @@ interface MediaContextMenuProps {
   onToggleSelect: (id: number) => void;
   onRemoveFromLibrary: (item: MediaItem) => void;
   onDeleteFromDisk?: (item: MediaItem) => void;
+  onDeleteCustomTitle?: (item: MediaItem) => void;
   onOpenDetail?: (target: MediaMenuModel) => void;
   onOpenDirector?: (director: string) => void;
   inWishlist?: boolean;
@@ -77,6 +80,7 @@ export function MediaContextMenu({
   onClose,
   onPlay,
   onFixMatch,
+  onEditDetails,
   onChangePoster,
   onRematchAuto,
   onSetStatus,
@@ -94,6 +98,7 @@ export function MediaContextMenu({
   onToggleSelect,
   onRemoveFromLibrary,
   onDeleteFromDisk,
+  onDeleteCustomTitle,
   onOpenDetail,
   onOpenDirector,
   inWishlist,
@@ -156,6 +161,12 @@ export function MediaContextMenu({
     isLibraryItem &&
     Boolean(onDeleteFromDisk) &&
     (Boolean(playTarget) || target.fileCount > 0);
+  const canDeleteCustomTitle =
+    isLibraryItem &&
+    Boolean(onDeleteCustomTitle) &&
+    isCustomTitle(libraryItem) &&
+    !playTarget &&
+    target.fileCount === 0;
   const primaryDirector = target.director
     ? target.director
         .split(",")
@@ -452,6 +463,18 @@ export function MediaContextMenu({
             <button
               type="button"
               onClick={() => {
+                onEditDetails(libraryItem);
+                onClose();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+            >
+              <PenSquare className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+              <span>Edit Details</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 onChangePoster(libraryItem);
                 onClose();
               }}
@@ -553,7 +576,8 @@ export function MediaContextMenu({
       {/* Danger Zone: Separated Tracking vs. Local File Actions */}
       {(hasTrackingState && onClearTracking) ||
       (isLibraryItem && playTarget) ||
-      canDeleteFromDisk ? (
+      canDeleteFromDisk ||
+      canDeleteCustomTitle ? (
         <>
           <div className="my-1.5 border-t border-white/10" />
           <div className="space-y-0.5">
@@ -594,6 +618,19 @@ export function MediaContextMenu({
               >
                 <Trash className="h-3.5 w-3.5" strokeWidth={1.75} />
                 <span>Delete from Disk</span>
+              </button>
+            )}
+            {libraryItem && canDeleteCustomTitle && onDeleteCustomTitle && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteCustomTitle(libraryItem);
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/15 cursor-pointer"
+              >
+                <Trash className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Delete Custom Title</span>
               </button>
             )}
           </div>

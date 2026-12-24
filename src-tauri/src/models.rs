@@ -509,6 +509,16 @@ pub struct MediaItem {
     /// Resumable paused bookmark of this title (newest activity), if any.
     #[serde(default)]
     pub paused: Option<PausedPlayable>,
+    /// "auto" (metadata from providers) or "manual" (user-edited / custom title).
+    #[serde(default = "default_metadata_source")]
+    pub metadata_source: String,
+    /// External "where to watch" link (often the page the details were fetched from).
+    #[serde(default)]
+    pub watch_url: Option<String>,
+}
+
+fn default_metadata_source() -> String {
+    "auto".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -534,6 +544,165 @@ pub struct MediaFile {
 pub struct MediaDetail {
     pub item: MediaItem,
     pub files: Vec<MediaFile>,
+    #[serde(default)]
+    pub credits: Vec<MediaCredit>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Person {
+    pub id: i64,
+    #[serde(default)]
+    pub uid: String,
+    pub name: String,
+    pub tmdb_person_id: Option<i64>,
+    pub biography: Option<String>,
+    pub photo_local_path: Option<String>,
+    #[serde(default = "default_person_origin")]
+    pub origin: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersonSummary {
+    pub id: i64,
+    #[serde(default)]
+    pub uid: String,
+    pub name: String,
+    pub tmdb_person_id: Option<i64>,
+    pub photo_local_path: Option<String>,
+    #[serde(default = "default_person_origin")]
+    pub origin: String,
+    #[serde(default)]
+    pub title_count: i64,
+}
+
+fn default_person_origin() -> String {
+    "local".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaCredit {
+    pub id: i64,
+    pub media_id: i64,
+    pub person_id: i64,
+    pub person_name: String,
+    pub tmdb_person_id: Option<i64>,
+    pub photo_local_path: Option<String>,
+    pub credit_type: String, // "cast" | "crew"
+    pub department: String,
+    pub job: String,
+    pub character: Option<String>,
+    pub position: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreditInput {
+    #[serde(default)]
+    pub person_id: Option<i64>,
+    #[serde(default)]
+    pub tmdb_person_id: Option<i64>,
+    #[serde(default)]
+    pub name: Option<String>,
+    pub credit_type: String, // "cast" | "crew"
+    #[serde(default)]
+    pub department: String,
+    #[serde(default)]
+    pub job: String,
+    #[serde(default)]
+    pub character: Option<String>,
+    #[serde(default)]
+    pub position: Option<i32>,
+    /// Clear the person's TMDB link on save (applies to `person_id` rows).
+    #[serde(default)]
+    pub unlink_tmdb: bool,
+}
+
+/// Input for creating a local custom title (no TMDB identity).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateCustomTitleInput {
+    pub title: String,
+    pub media_type: String,
+    #[serde(default)]
+    pub year: Option<i32>,
+    #[serde(default)]
+    pub overview: Option<String>,
+    #[serde(default)]
+    pub runtime: Option<i32>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub credits: Vec<CreditInput>,
+    #[serde(default)]
+    pub watch_url: Option<String>,
+}
+
+/// Input for editing a title's details (media type and poster are separate).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateMediaDetailsInput {
+    pub title: String,
+    #[serde(default)]
+    pub original_title: Option<String>,
+    #[serde(default)]
+    pub year: Option<i32>,
+    #[serde(default)]
+    pub overview: Option<String>,
+    #[serde(default)]
+    pub runtime: Option<i32>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub credits: Vec<CreditInput>,
+    #[serde(default)]
+    pub watch_url: Option<String>,
+}
+
+/// An existing title matching the duplicate check (lower title + type + year).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateTitleMatch {
+    pub id: i64,
+    pub title: String,
+    pub media_type: String,
+    pub year: Option<i32>,
+    #[serde(default = "default_metadata_source")]
+    pub metadata_source: String,
+}
+
+/// Metadata preview read from a public web page (never persisted).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UrlMetadata {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub poster_url: Option<String>,
+    #[serde(default)]
+    pub release_date: Option<String>,
+    #[serde(default)]
+    pub runtime: Option<i32>,
+    #[serde(default)]
+    pub author_name: Option<String>,
+    /// Individual director names in page order (empty when unknown).
+    #[serde(default)]
+    pub directors: Vec<String>,
+    /// Principal cast names in billing order (empty when unknown).
+    #[serde(default)]
+    pub cast: Vec<String>,
+    /// Genre labels as written on the page (empty when unknown).
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub source: String,
+}
+
+/// A library title credited to a person, with the role of that credit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersonLibraryTitle {
+    pub media_id: i64,
+    pub credit_type: String,
+    pub department: String,
+    pub job: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1148,6 +1317,8 @@ pub struct DiscoverItem {
     pub planned_priority: Option<String>,
     pub tier: Option<String>,
     pub in_wishlist: bool,
+    #[serde(default)]
+    pub poster_local_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1229,7 +1400,14 @@ pub struct SubtitleOption {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TmdbPersonProfile {
+    /// TMDB person id when TMDB data was fetched, otherwise 0.
     pub id: i64,
+    #[serde(default)]
+    pub person_id: Option<i64>,
+    #[serde(default)]
+    pub tmdb_person_id: Option<i64>,
+    #[serde(default)]
+    pub photo_local_path: Option<String>,
     pub name: String,
     pub department: Option<String>,
     pub biography: Option<String>,
@@ -1239,6 +1417,16 @@ pub struct TmdbPersonProfile {
     pub filmography: Vec<DiscoverItem>,
     pub directed_keys: Vec<String>,
     pub acted_keys: Vec<String>,
+}
+
+/// A local library title credited to a person, used to merge local titles into
+/// a TMDB filmography (M2). Internal only; not serialized.
+#[derive(Debug, Clone)]
+pub struct PersonLocalTitle {
+    pub key: String,
+    pub item: DiscoverItem,
+    pub directed: bool,
+    pub acted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

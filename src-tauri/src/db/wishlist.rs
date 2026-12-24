@@ -221,7 +221,8 @@ impl Database {
     pub fn upsert_want_to_download(&self, item: &WantToDownloadItem) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
-        let genres_json = serde_json::to_string(&item.genres).unwrap_or_else(|_| "[]".to_string());
+        let genres_json = serde_json::to_string(&super::genres::normalize_genres(item.genres.clone()))
+            .unwrap_or_else(|_| "[]".to_string());
         let origin_country_json = if item.origin_country.is_empty() {
             "[]".to_string()
         } else {

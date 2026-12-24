@@ -10,6 +10,7 @@ pub(crate) mod import;
 pub(crate) mod library;
 pub(crate) mod lists;
 pub(crate) mod metadata;
+pub(crate) mod people;
 pub(crate) mod playback;
 pub(crate) mod player;
 pub(crate) mod player_window;

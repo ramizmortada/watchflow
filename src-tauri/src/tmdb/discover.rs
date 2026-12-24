@@ -1,5 +1,5 @@
 use super::shared::{
-    http_client, parse_year, tmdb_genre_name, tmdb_get, Credits, DetailResponse,
+    http_client, parse_year, tmdb_get, Credits, DetailResponse,
 };
 use crate::db::Database;
 use serde::Deserialize;
@@ -26,34 +26,6 @@ struct MultiSearchItem {
     genre_ids: Option<Vec<i64>>,
 }
 
-fn tmdb_genre_id(name: &str, media_type: &str) -> Option<i64> {
-    match name.trim().to_lowercase().as_str() {
-        "action" => Some(if media_type == "tv" { 10759 } else { 28 }),
-        "adventure" => Some(if media_type == "tv" { 10759 } else { 12 }),
-        "action & adventure" => Some(10759),
-        "animation" => Some(16),
-        "comedy" => Some(35),
-        "crime" => Some(80),
-        "documentary" => Some(99),
-        "drama" => Some(18),
-        "family" => Some(10751),
-        "fantasy" => Some(if media_type == "tv" { 10765 } else { 14 }),
-        "history" => Some(36),
-        "horror" => Some(27),
-        "kids" => Some(10762),
-        "music" => Some(10402),
-        "mystery" => Some(9648),
-        "romance" => Some(10749),
-        "science fiction" | "sci-fi" => Some(if media_type == "tv" { 10765 } else { 878 }),
-        "sci-fi & fantasy" => Some(10765),
-        "thriller" => Some(53),
-        "war" | "politics" => Some(if media_type == "tv" { 10768 } else { 10752 }),
-        "war & politics" => Some(10768),
-        "western" => Some(37),
-        _ => None,
-    }
-}
-
 fn apply_discover_filters(
     mut req: reqwest::RequestBuilder,
     mt: &str,
@@ -77,7 +49,7 @@ fn apply_discover_filters(
     if let Some(g_list) = genres {
         let ids: Vec<String> = g_list
             .iter()
-            .filter_map(|g| tmdb_genre_id(g, mt).map(|id| id.to_string()))
+            .filter_map(|g| crate::db::tmdb_genre_id(g, mt).map(|id| id.to_string()))
             .collect();
         if !ids.is_empty() {
             req = req.query(&[("with_genres", ids.join(","))]);
@@ -437,7 +409,7 @@ pub async fn discover_search(
             item.genre_ids
                 .unwrap_or_default()
                 .into_iter()
-                .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
+                .flat_map(|id| crate::db::tmdb_genre_names(id).iter().map(|s| s.to_string()))
                 .collect(),
         );
         let poster_url = item
@@ -466,6 +438,7 @@ pub async fn discover_search(
             planned_priority,
             tier,
             in_wishlist,
+            poster_local_path: None,
         });
     }
 

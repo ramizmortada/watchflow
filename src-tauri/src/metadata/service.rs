@@ -5,7 +5,8 @@ use crate::metadata::provider::{
     download_and_cache_image, MetaCandidate, MetaCatalogPage, MetaTitleDetail,
 };
 use crate::models::{
-    AppSettings, DiscoverItem, DiscoverResponse, MediaIdentity, TmdbPersonProfile, TorrentMatch,
+    AppSettings, DiscoverItem, DiscoverResponse, MediaIdentity, PersonLocalTitle,
+    TmdbPersonProfile, TorrentMatch,
 };
 use crate::tmdb;
 use std::path::Path;
@@ -112,12 +113,37 @@ pub async fn fetch_detail(
 
 /// Apply a provider-agnostic `MetaTitleDetail` to an existing `media_items` row,
 /// caching poster/backdrop locally and attaching `imdb_id` / `tmdb_id`.
+/// Manual (user-edited) titles are skipped.
 pub async fn apply_detail_to_media_item(
     db: &Database,
     cache_dir: &Path,
     media_id: i64,
     detail: &MetaTitleDetail,
 ) -> Result<(), String> {
+    apply_detail_to_media_item_inner(db, cache_dir, media_id, detail, false).await
+}
+
+/// Same as `apply_detail_to_media_item` but allowed to overwrite manual metadata
+/// (used by an explicit user-chosen Fix Match).
+pub async fn apply_detail_to_media_item_force(
+    db: &Database,
+    cache_dir: &Path,
+    media_id: i64,
+    detail: &MetaTitleDetail,
+) -> Result<(), String> {
+    apply_detail_to_media_item_inner(db, cache_dir, media_id, detail, true).await
+}
+
+async fn apply_detail_to_media_item_inner(
+    db: &Database,
+    cache_dir: &Path,
+    media_id: i64,
+    detail: &MetaTitleDetail,
+    force: bool,
+) -> Result<(), String> {
+    if !force && db.is_manual_metadata(media_id) {
+        return Ok(());
+    }
     let client = crate::shared_http_client();
     let posters_dir = cache_dir.join("posters");
     let backdrops_dir = cache_dir.join("backdrops");
@@ -154,8 +180,9 @@ pub async fn apply_detail_to_media_item(
         ext_id,
     );
 
-    let mood = crate::db::classify_mood(&detail.genres, &[]);
-    let genres_json = serde_json::to_string(&detail.genres).unwrap_or_else(|_| "[]".to_string());
+    let genres = crate::db::normalize_genres(detail.genres.clone());
+    let mood = crate::db::classify_mood(&genres, &[]);
+    let genres_json = serde_json::to_string(&genres).unwrap_or_else(|_| "[]".to_string());
     let cast_json = serde_json::to_string(&detail.cast_members).unwrap_or_else(|_| "[]".to_string());
 
     let conn = db.conn_lock()?;
@@ -174,7 +201,8 @@ pub async fn apply_detail_to_media_item(
              backdrop_local_path = COALESCE(?11, backdrop_local_path),
              total_seasons = COALESCE(?12, total_seasons),
              total_episodes = COALESCE(?13, total_episodes),
-             mood = CASE WHEN mood_locked = 0 AND mood = 'uncategorized' THEN ?14 ELSE mood END
+             mood = CASE WHEN mood_locked = 0 AND mood = 'uncategorized' THEN ?14 ELSE mood END,
+             metadata_source = 'auto'
          WHERE id = ?15",
         rusqlite::params![
             detail.title,
@@ -195,6 +223,21 @@ pub async fn apply_detail_to_media_item(
         ],
     )
     .map_err(|e| e.to_string())?;
+
+    let (stored_director, stored_cast_json): (Option<String>, String) = conn
+        .query_row(
+            "SELECT director, COALESCE(cast_json, '[]') FROM media_items WHERE id = ?1",
+            rusqlite::params![media_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or((None, "[]".to_string()));
+    let stored_cast: Vec<String> = serde_json::from_str(&stored_cast_json).unwrap_or_default();
+    crate::db::people::apply_credits_from_names_conn(
+        &conn,
+        media_id,
+        stored_director.as_deref(),
+        &stored_cast,
+    )?;
     Ok(())
 }
 
@@ -448,6 +491,7 @@ pub async fn discover_via_cinemeta(
                 planned_priority: None,
                 tier: None,
                 in_wishlist,
+                poster_local_path: None,
             }
         })
         .collect();
@@ -461,149 +505,395 @@ pub async fn discover_via_cinemeta(
     })
 }
 
-/// Zero-key person filmography fallback: returns only accurate matches from the user's local library.
-pub async fn fetch_person_filmography_fallback(
-    db: &Database,
-    person_name: &str,
-) -> Result<TmdbPersonProfile, String> {
-    let trimmed = person_name.trim();
-    if trimmed.is_empty() {
-        return Err("Person name is empty".to_string());
-    }
-    let needle = trimmed.to_lowercase();
-    let mut filmography: Vec<DiscoverItem> = Vec::new();
-    let mut directed_keys: Vec<String> = Vec::new();
-    let mut acted_keys: Vec<String> = Vec::new();
+/// Filmography pieces after merging TMDB credits and local library titles.
+#[derive(Debug, Clone, Default)]
+pub struct PersonFilmography {
+    pub filmography: Vec<DiscoverItem>,
+    pub directed_keys: Vec<String>,
+    pub acted_keys: Vec<String>,
+}
 
-    if let Ok(conn) = db.conn_lock() {
-        if let Ok(mut stmt) = conn.prepare(
-            "SELECT id, tmdb_id, imdb_id, media_type, title, year, director, genres_json,
-                    runtime, overview, track_status, want_to_watch, planned_priority, tier,
-                    cast_json,
-                    (SELECT COUNT(*) FROM media_files mf WHERE mf.media_item_id = media_items.id) > 0
-             FROM media_items
-             WHERE LOWER(COALESCE(director, '')) LIKE '%' || LOWER(?1) || '%'
-                OR LOWER(COALESCE(cast_json, '')) LIKE '%' || LOWER(?1) || '%'
-             ORDER BY year DESC, title ASC",
-        ) {
-            if let Ok(rows) = stmt.query_map(rusqlite::params![trimmed], |row| {
-                let genres_str: String = row.get(7)?;
-                let cast_str: String = row.get(14)?;
-                let genres: Vec<String> = serde_json::from_str(&genres_str).unwrap_or_default();
-                let cast: Vec<String> = serde_json::from_str(&cast_str).unwrap_or_default();
-                let id: i64 = row.get(0)?;
-                let tmdb_id: Option<i64> = row.get(1)?;
-                let imdb_id: Option<String> = row.get(2)?;
-                let media_type: String = row.get(3)?;
-                let title: String = row.get(4)?;
-                let year: Option<i32> = row.get(5)?;
-                let director: Option<String> = row.get(6)?;
-                let runtime: Option<i32> = row.get(8)?;
-                let overview: Option<String> = row.get(9)?;
-                let track_status: Option<String> = row.get(10)?;
-                let wtw: i64 = row.get(11)?;
-                let planned_priority: Option<String> = row.get(12)?;
-                let tier: Option<String> = row.get(13)?;
-                let on_disk: bool = row.get::<_, i64>(15)? > 0;
-                Ok((
-                    id,
-                    tmdb_id,
-                    imdb_id,
-                    media_type,
-                    title,
-                    year,
-                    director,
-                    genres,
-                    runtime,
-                    overview,
-                    track_status,
-                    wtw != 0,
-                    planned_priority,
-                    tier,
-                    cast,
-                    on_disk,
-                ))
-            }) {
-                for r in rows.flatten() {
-                    let (
-                        id,
-                        tmdb_id,
-                        imdb_id,
-                        media_type,
-                        title,
-                        year,
-                        director,
-                        genres,
-                        runtime,
-                        overview,
-                        track_status,
-                        want_to_watch,
-                        planned_priority,
-                        tier,
-                        cast,
-                        on_disk,
-                    ) = r;
-                    let key_id = tmdb_id
-                        .filter(|&tid| tid > 0)
-                        .map(|tid| tid.to_string())
-                        .or_else(|| imdb_id.clone())
-                        .unwrap_or_else(|| id.to_string());
-                    let role_key = format!("{}-{}", media_type, key_id);
-                    let is_dir = director
-                        .as_deref()
-                        .map(|d| d.to_lowercase().contains(&needle))
-                        .unwrap_or(false);
-                    let is_act = cast.iter().any(|c| c.to_lowercase().contains(&needle));
-                    if is_dir {
-                        directed_keys.push(role_key.clone());
+/// Merge TMDB filmography with the person's local library titles.
+///
+/// TMDB order is kept. A local title that matches a TMDB item by
+/// `(media_type, tmdb_id)` fills the item's library state and is not
+/// duplicated; the remaining local titles are appended. Directed/acted role
+/// keys are unioned in order without duplicates.
+pub fn merge_person_filmography(
+    tmdb: Option<PersonFilmography>,
+    local: &[PersonLocalTitle],
+) -> PersonFilmography {
+    let mut out = PersonFilmography::default();
+    let mut used_local = vec![false; local.len()];
+    let mut seen_film: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen_directed: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen_acted: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    if let Some(tmdb) = tmdb {
+        for mut item in tmdb.filmography {
+            if item.tmdb_id > 0 {
+                if let Some(idx) = local.iter().enumerate().position(|(i, l)| {
+                    !used_local[i]
+                        && l.item.tmdb_id == item.tmdb_id
+                        && l.item.media_type == item.media_type
+                }) {
+                    used_local[idx] = true;
+                    let local_item = &local[idx].item;
+                    item.in_library_id = local_item.in_library_id.or(item.in_library_id);
+                    item.on_disk = local_item.on_disk || item.on_disk;
+                    item.track_status = local_item.track_status.clone().or(item.track_status);
+                    item.want_to_watch = local_item.want_to_watch || item.want_to_watch;
+                    item.planned_priority =
+                        local_item.planned_priority.clone().or(item.planned_priority);
+                    item.tier = local_item.tier.clone().or(item.tier);
+                    item.in_wishlist = local_item.in_wishlist || item.in_wishlist;
+                    item.poster_local_path = local_item
+                        .poster_local_path
+                        .clone()
+                        .or(item.poster_local_path);
+                    if item.imdb_id.is_none() {
+                        item.imdb_id = local_item.imdb_id.clone();
                     }
-                    if is_act {
-                        acted_keys.push(role_key);
+                    if item.director.is_none() {
+                        item.director = local_item.director.clone();
                     }
-                    filmography.push(DiscoverItem {
-                        tmdb_id: tmdb_id.unwrap_or(0),
-                        media_type,
-                        title,
-                        year,
-                        director,
-                        genres,
-                        runtime,
-                        overview,
-                        poster_url: None,
-                        imdb_id,
-                        in_library_id: Some(id),
-                        on_disk,
-                        track_status,
-                        want_to_watch,
-                        planned_priority,
-                        tier,
-                        in_wishlist: false,
-                    });
+                    if item.runtime.is_none() {
+                        item.runtime = local_item.runtime;
+                    }
                 }
+            }
+            let key = if item.tmdb_id > 0 {
+                format!("{}-{}", item.media_type, item.tmdb_id)
+            } else {
+                fallback_discover_key(&item)
+            };
+            if !seen_film.insert(key) {
+                continue;
+            }
+            out.filmography.push(item);
+        }
+        for key in tmdb.directed_keys {
+            if seen_directed.insert(key.clone()) {
+                out.directed_keys.push(key);
+            }
+        }
+        for key in tmdb.acted_keys {
+            if seen_acted.insert(key.clone()) {
+                out.acted_keys.push(key);
             }
         }
     }
 
-    let department = if !directed_keys.is_empty() {
-        Some("Director".to_string())
-    } else if !acted_keys.is_empty() {
-        Some("Actor".to_string())
+    for (idx, entry) in local.iter().enumerate() {
+        if entry.directed && seen_directed.insert(entry.key.clone()) {
+            out.directed_keys.push(entry.key.clone());
+        }
+        if entry.acted && seen_acted.insert(entry.key.clone()) {
+            out.acted_keys.push(entry.key.clone());
+        }
+        if used_local[idx] {
+            continue;
+        }
+        if seen_film.insert(entry.key.clone()) {
+            out.filmography.push(entry.item.clone());
+        }
+    }
+
+    out
+}
+
+fn fallback_discover_key(item: &DiscoverItem) -> String {
+    let suffix = if let Some(imdb) = item
+        .imdb_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        imdb.to_string()
     } else {
-        None
+        item.title.trim().to_lowercase()
+    };
+    format!("{}-{}", item.media_type, suffix)
+}
+
+/// Unified person filmography / profile: resolves a local `people` row by id
+/// or exact normalised name, fetches TMDB credits when the row is linked (or
+/// for a TMDB-only name with no local row), merges local library titles and
+/// returns the merged profile. A missing key or TMDB failure never errors;
+/// the local part is returned instead.
+pub async fn get_person_filmography(
+    db: &Database,
+    api_key: &str,
+    tmdb_active: bool,
+    person_id: Option<i64>,
+    name: Option<&str>,
+) -> Result<TmdbPersonProfile, String> {
+    let trimmed_name = name.map(str::trim).filter(|s| !s.is_empty());
+
+    let local_person = if let Some(pid) = person_id {
+        Some(db.get_person(pid)?)
+    } else if let Some(n) = trimmed_name {
+        db.find_person_by_name(n)?
+    } else {
+        return Err("Person id or name is required".to_string());
     };
 
+    let display_name = match (&local_person, trimmed_name) {
+        (Some(p), _) => p.name.clone(),
+        (None, Some(n)) => n.to_string(),
+        (None, None) => return Err("Person name is empty".to_string()),
+    };
+
+    // TMDB part: only linked local rows or TMDB-only names.
+    let mut tmdb_profile: Option<TmdbPersonProfile> = None;
+    if tmdb_active {
+        if let Some(tid) = local_person.as_ref().and_then(|p| p.tmdb_person_id) {
+            tmdb_profile = tmdb::fetch_person_profile_by_tmdb_id(db, api_key, tid)
+                .await
+                .ok();
+        } else if local_person.is_none() {
+            if let Some(n) = trimmed_name {
+                tmdb_profile = tmdb::fetch_person_filmography(db, api_key, n).await.ok();
+            }
+        }
+    }
+
+    let local_items = match local_person.as_ref() {
+        Some(p) => db.person_library_items(p.id)?,
+        None => Vec::new(),
+    };
+
+    let tmdb_part = tmdb_profile.as_ref().map(|p| PersonFilmography {
+        filmography: p.filmography.clone(),
+        directed_keys: p.directed_keys.clone(),
+        acted_keys: p.acted_keys.clone(),
+    });
+    let merged = merge_person_filmography(tmdb_part, &local_items);
+
+    let local_bio = local_person
+        .as_ref()
+        .and_then(|p| p.biography.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let tmdb_bio = tmdb_profile
+        .as_ref()
+        .and_then(|p| p.biography.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let biography = local_bio.or(tmdb_bio).or_else(|| {
+        if !tmdb_active {
+            Some(
+                "Showing matching titles from your local library. Add your own free TMDB API key in Settings to view full filmographies, biographies, and portraits."
+                    .to_string(),
+            )
+        } else {
+            None
+        }
+    });
+
+    let department = tmdb_profile
+        .as_ref()
+        .and_then(|p| p.department.clone())
+        .or_else(|| {
+            if !merged.directed_keys.is_empty() {
+                Some("Director".to_string())
+            } else if !merged.acted_keys.is_empty() {
+                Some("Actor".to_string())
+            } else {
+                None
+            }
+        });
+
+    let tmdb_id = tmdb_profile.as_ref().map(|p| p.id).unwrap_or(0);
+    let tmdb_person_id = local_person
+        .as_ref()
+        .and_then(|p| p.tmdb_person_id)
+        .or_else(|| tmdb_profile.as_ref().and_then(|p| p.tmdb_person_id))
+        .or_else(|| if tmdb_id > 0 { Some(tmdb_id) } else { None });
+
     Ok(TmdbPersonProfile {
-        id: 0,
-        name: trimmed.to_string(),
+        id: tmdb_id,
+        person_id: local_person.as_ref().map(|p| p.id),
+        tmdb_person_id,
+        photo_local_path: local_person
+            .as_ref()
+            .and_then(|p| p.photo_local_path.clone()),
+        name: local_person
+            .as_ref()
+            .map(|p| p.name.clone())
+            .or_else(|| tmdb_profile.as_ref().map(|p| p.name.clone()))
+            .unwrap_or(display_name),
         department,
-        biography: Some(
-            "Showing matching titles from your local library. Add your own free TMDB API key in Settings to view full filmographies, biographies, and portraits.".to_string(),
-        ),
-        birthday: None,
-        place_of_birth: None,
-        profile_url: None,
-        filmography,
-        directed_keys,
-        acted_keys,
+        biography,
+        birthday: tmdb_profile.as_ref().and_then(|p| p.birthday.clone()),
+        place_of_birth: tmdb_profile
+            .as_ref()
+            .and_then(|p| p.place_of_birth.clone()),
+        profile_url: tmdb_profile.as_ref().and_then(|p| p.profile_url.clone()),
+        filmography: merged.filmography,
+        directed_keys: merged.directed_keys,
+        acted_keys: merged.acted_keys,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmdb_item(tmdb_id: i64, media_type: &str, title: &str) -> DiscoverItem {
+        DiscoverItem {
+            tmdb_id,
+            media_type: media_type.to_string(),
+            title: title.to_string(),
+            year: Some(2020),
+            director: None,
+            genres: vec![],
+            runtime: None,
+            overview: None,
+            poster_url: Some(format!("https://image.tmdb.org/t/p/w342/{}.jpg", tmdb_id)),
+            imdb_id: None,
+            in_library_id: None,
+            on_disk: false,
+            track_status: None,
+            want_to_watch: false,
+            planned_priority: None,
+            tier: None,
+            in_wishlist: false,
+            poster_local_path: None,
+        }
+    }
+
+    fn local_entry(
+        media_id: i64,
+        tmdb_id: i64,
+        media_type: &str,
+        title: &str,
+        runtime: Option<i32>,
+        directed: bool,
+        acted: bool,
+    ) -> PersonLocalTitle {
+        let mut item = tmdb_item(tmdb_id, media_type, title);
+        item.imdb_id = Some(format!("tt{}", media_id));
+        item.runtime = runtime;
+        item.overview = None;
+        item.poster_url = None;
+        item.in_library_id = Some(media_id);
+        item.on_disk = true;
+        item.poster_local_path = Some(format!("posters/media_{}.jpg", media_id));
+        let key = if tmdb_id > 0 {
+            format!("{}-{}", media_type, tmdb_id)
+        } else {
+            format!("{}-{}", media_type, media_id)
+        };
+        PersonLocalTitle {
+            key,
+            item,
+            directed,
+            acted,
+        }
+    }
+
+    #[test]
+    fn merge_fills_local_state_and_keeps_tmdb_order() {
+        let tmdb = PersonFilmography {
+            filmography: vec![
+                tmdb_item(100, "movie", "TMDB A"),
+                tmdb_item(200, "movie", "TMDB B"),
+            ],
+            directed_keys: vec!["movie-100".to_string(), "movie-200".to_string()],
+            acted_keys: vec!["movie-100".to_string()],
+        };
+        let local = vec![
+            local_entry(7, 200, "movie", "Local B", Some(95), true, false),
+            local_entry(9, 0, "movie", "Custom Short", Some(12), false, true),
+        ];
+
+        let merged = merge_person_filmography(Some(tmdb), &local);
+        let titles: Vec<&str> = merged
+            .filmography
+            .iter()
+            .map(|i| i.title.as_str())
+            .collect();
+        assert_eq!(titles, vec!["TMDB A", "TMDB B", "Custom Short"]);
+        // Matched TMDB item filled with local library state, not duplicated.
+        let b = &merged.filmography[1];
+        assert_eq!(b.in_library_id, Some(7));
+        assert!(b.on_disk);
+        assert_eq!(b.poster_local_path.as_deref(), Some("posters/media_7.jpg"));
+        assert_eq!(b.imdb_id.as_deref(), Some("tt7"));
+        assert_eq!(b.runtime, Some(95));
+        assert_eq!(b.director.as_deref(), None);
+        // Local-only title is kept despite short runtime.
+        let short = &merged.filmography[2];
+        assert_eq!(short.runtime, Some(12));
+        assert_eq!(short.in_library_id, Some(9));
+        assert_eq!(short.poster_local_path.as_deref(), Some("posters/media_9.jpg"));
+        // Keys: TMDB order kept, local-only key appended, duplicates dropped.
+        assert_eq!(
+            merged.directed_keys,
+            vec!["movie-100".to_string(), "movie-200".to_string()]
+        );
+        assert_eq!(
+            merged.acted_keys,
+            vec!["movie-100".to_string(), "movie-9".to_string()]
+        );
+    }
+
+    #[test]
+    fn merge_without_tmdb_returns_local_titles() {
+        let local = vec![
+            local_entry(1, 0, "movie", "Short One", Some(8), true, true),
+            local_entry(2, 0, "tv", "Custom Show", None, false, false),
+        ];
+        let merged = merge_person_filmography(None, &local);
+        assert_eq!(merged.filmography.len(), 2);
+        assert_eq!(merged.directed_keys, vec!["movie-1".to_string()]);
+        assert_eq!(merged.acted_keys, vec!["movie-1".to_string()]);
+        assert!(merged.filmography.iter().all(|i| i.on_disk));
+    }
+
+    #[test]
+    fn merge_appends_local_titles_missing_from_filtered_tmdb() {
+        // TMDB returned nothing for a short film (filtered out), but the local
+        // library has it matched to a TMDB id; it is appended and its role
+        // keys are present.
+        let tmdb = PersonFilmography {
+            filmography: vec![tmdb_item(10, "movie", "Feature")],
+            directed_keys: vec!["movie-10".to_string()],
+            acted_keys: vec![],
+        };
+        let local = vec![
+            local_entry(5, 50, "movie", "Short With TMDB Id", Some(15), true, true),
+            local_entry(6, 10, "movie", "Feature Local", Some(100), true, false),
+        ];
+        let merged = merge_person_filmography(Some(tmdb), &local);
+        let titles: Vec<&str> = merged
+            .filmography
+            .iter()
+            .map(|i| i.title.as_str())
+            .collect();
+        assert_eq!(titles, vec!["Feature", "Short With TMDB Id"]);
+        assert_eq!(
+            merged.directed_keys,
+            vec!["movie-10".to_string(), "movie-50".to_string()]
+        );
+        assert_eq!(
+            merged.acted_keys,
+            vec!["movie-50".to_string()]
+        );
+    }
+
+    #[test]
+    fn merge_dedupes_local_entries_by_key() {
+        let local = vec![
+            local_entry(1, 0, "movie", "Same", None, true, true),
+            local_entry(1, 0, "movie", "Same", None, true, true),
+        ];
+        let merged = merge_person_filmography(None, &local);
+        assert_eq!(merged.filmography.len(), 1);
+        assert_eq!(merged.directed_keys.len(), 1);
+        assert_eq!(merged.acted_keys.len(), 1);
+    }
 }

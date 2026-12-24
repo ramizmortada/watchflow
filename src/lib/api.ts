@@ -5,6 +5,8 @@ import type {
   AiMoodSuggestion,
   AppSettings,
   AutoCategorizeResult,
+  CreateCustomTitleInput,
+  CreditInput,
   CustomListDetail,
   CustomListSummary,
   DeleteMediaFilesResult,
@@ -15,6 +17,7 @@ import type {
   DiaryEntryItem,
   DiaryResponse,
   DiscoverResponse,
+  DuplicateTitleMatch,
   EntriesQuery,
   Entry,
   FilterOptions,
@@ -23,11 +26,14 @@ import type {
   ListMediaInput,
   ListMembershipInfo,
   ListPersonInput,
+  MediaCredit,
   MediaDetail,
   MediaItem,
   MediaQuery,
   MoodUpdateItem,
   NextEpisodeCard,
+  Person,
+  PersonSummary,
   PlaybackCompletionOutcome,
   PlaybackProgress,
   PlaybackState,
@@ -51,6 +57,7 @@ import type {
   TorrentItem,
   TrackStatus,
   TrackStatusOutcome,
+  UpdateMediaDetailsInput,
   PlannedPriority,
   Tier,
   LetterboxdExportFiles,
@@ -58,6 +65,7 @@ import type {
   ImportDiaryEntriesResult,
   WatchedEpisode,
   UnifiedTorrentOption,
+  UrlMetadata,
   WantToDownloadItem,
   WatchedFolder,
 } from "@/types";
@@ -430,6 +438,8 @@ export const api = {
       mediaType,
       year: year ?? null,
     }),
+  fetchUrlMetadata: (url: string) =>
+    invoke<UrlMetadata>("fetch_url_metadata", { url }),
   searchMetadataCandidates: (
     query: string,
     mediaType: string,
@@ -490,6 +500,10 @@ export const api = {
       mediaType,
       tmdbFilePath,
     }),
+  setMediaPosterFromUrl: (mediaId: number, url: string) =>
+    invoke<string>("set_media_poster_from_url", { mediaId, url }),
+  setMediaPosterFromFile: (mediaId: number, path: string) =>
+    invoke<string>("set_media_poster_from_file", { mediaId, path }),
   applyFolderPosters: (mediaIds: number[]) =>
     invoke<number>("apply_folder_posters", { mediaIds }),
   resetFolderPosters: (mediaIds: number[]) =>
@@ -602,6 +616,10 @@ export const api = {
       page: page ?? null,
       limit: limit ?? null,
     }),
+  getTmdbPersonAvatars: (tmdbIds: number[]) =>
+    invoke<Record<string, string | null>>("get_tmdb_person_avatars", {
+      tmdbIds,
+    }),
   listWantToDownload: () =>
     invoke<WantToDownloadItem[]>("list_want_to_download"),
   addWantToDownload: (params: {
@@ -687,8 +705,14 @@ export const api = {
     }),
   getDirectorAvatars: (names: string[]) =>
     invoke<Record<string, string | null>>("get_director_avatars", { names }),
-  getTmdbPersonFilmography: (name: string) =>
-    invoke<TmdbPersonProfile>("get_tmdb_person_filmography", { name }),
+  getPersonFilmography: (params: {
+    name?: string | null;
+    personId?: number | null;
+  }) =>
+    invoke<TmdbPersonProfile>("get_person_filmography", {
+      name: params.name ?? null,
+      personId: params.personId ?? null,
+    }),
   getLaunchAtStartup: () => invoke<boolean>("get_launch_at_startup"),
   setLaunchAtStartup: (enabled: boolean) =>
     invoke<boolean>("set_launch_at_startup", { enabled }),
@@ -1001,6 +1025,54 @@ export const api = {
       personRowIds,
       tier: tier ?? null,
     }),
+  createCustomTitle: (input: CreateCustomTitleInput) =>
+    invoke<number>("create_custom_title", { input }),
+  updateMediaDetails: (mediaId: number, input: UpdateMediaDetailsInput) =>
+    invoke<void>("update_media_details", { mediaId, input }),
+  deleteCustomTitle: (mediaId: number) =>
+    invoke<void>("delete_custom_title", { mediaId }),
+  findDuplicateTitles: (
+    title: string,
+    mediaType: "movie" | "tv",
+    year?: number | null,
+    excludeMediaId?: number | null,
+  ) =>
+    invoke<DuplicateTitleMatch[]>("find_duplicate_titles", {
+      title,
+      mediaType,
+      year: year ?? null,
+      excludeMediaId: excludeMediaId ?? null,
+    }),
+  saveMediaCredits: (mediaId: number, credits: CreditInput[]) =>
+    invoke<MediaCredit[]>("save_media_credits", { mediaId, credits }),
+  searchLocalPeople: (query?: string | null, limit?: number | null) =>
+    invoke<PersonSummary[]>("search_local_people", {
+      query: query ?? null,
+      limit: limit ?? null,
+    }),
+  getPerson: (personId: number) => invoke<Person>("get_person", { personId }),
+  createPerson: (name: string, biography?: string | null, tmdbPersonId?: number | null) =>
+    invoke<Person>("create_person", {
+      name,
+      biography: biography ?? null,
+      tmdbPersonId: tmdbPersonId ?? null,
+    }),
+  updatePerson: (personId: number, name: string, biography?: string | null) =>
+    invoke<Person>("update_person", {
+      personId,
+      name,
+      biography: biography ?? null,
+    }),
+  linkPerson: (tmdbPersonId: number, personId?: number | null, name?: string | null) =>
+    invoke<Person>("link_person", {
+      personId: personId ?? null,
+      name: name ?? null,
+      tmdbPersonId,
+    }),
+  unlinkPersonTmdb: (personId: number) =>
+    invoke<Person>("unlink_person_tmdb", { personId }),
+  deletePerson: (personId: number) => invoke<void>("delete_person", { personId }),
+  listLibraryPeople: () => invoke<PersonSummary[]>("list_library_people"),
   getLibraryStats: (params?: {
     mediaType?: "all" | "movie" | "tv";
     timeframe?: string;

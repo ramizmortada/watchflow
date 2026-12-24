@@ -114,7 +114,8 @@ pub(crate) async fn import_tracker_item(
                 d.item.poster_local_path.is_none()
                     || (media_type == "tv" && d.item.total_episodes_meta.is_none())
             })
-            .unwrap_or(false);
+            .unwrap_or(false)
+            && !state.db.is_manual_metadata(media_id);
         if needs_enrich {
             let settings = state.db.get_settings()?;
             let _ = tmdb::apply_tmdb_match(

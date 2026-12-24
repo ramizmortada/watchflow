@@ -165,6 +165,7 @@ interface CommandSearchProps {
   onSelect: (item: MediaItem) => void;
   onOpenDiscoverDetail: (target: DiscoverDetailTarget) => void;
   onOpenDirector: (director: string) => void;
+  onCreateCustomTitle: (query: string) => void;
 }
 
 interface QuickActionTarget {
@@ -190,6 +191,7 @@ export function CommandSearch({
   onSelect,
   onOpenDiscoverDetail,
   onOpenDirector,
+  onCreateCustomTitle,
 }: CommandSearchProps) {
   const queryClient = useQueryClient();
   const listRef = useRef<HTMLDivElement>(null);
@@ -945,6 +947,43 @@ export function CommandSearch({
     );
   }
 
+  function openCreateCustomTitle(searchQuery: string) {
+    const clean = searchQuery.trim();
+    if (!clean) return;
+    recordRecent({ tab: activeTab, query: clean });
+    onOpenChange(false);
+    onCreateCustomTitle(clean);
+  }
+
+  // Only offered when the search finds nothing, so an existing title is never
+  // duplicated by a custom one.
+  function renderCreateCustomRow() {
+    if (!trimmedQuery) return null;
+    return (
+      <>
+        <div className="my-2" />
+        <Command.Item
+          key="create-custom-title"
+          value="__create_custom_title__"
+          onSelect={() => openCreateCustomTitle(trimmedQuery)}
+          className="flex items-center gap-3 rounded-xl border border-dashed border-[hsl(var(--primary))]/50 bg-[hsl(var(--primary))]/[0.06] px-3 py-3 text-sm aria-selected:bg-[hsl(var(--accent))] cursor-pointer"
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-dashed border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))]">
+            <Plus className="h-4 w-4" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">
+              Create custom title "{trimmedQuery}"
+            </span>
+            <span className="block text-xs text-[hsl(var(--muted-foreground))]">
+              Movie · added to your library only
+            </span>
+          </span>
+        </Command.Item>
+      </>
+    );
+  }
+
   if (!open) return null;
 
   const allLibraryItems = filteredLibraryItems.slice(0, ALL_LIBRARY_LIMIT);
@@ -1301,6 +1340,8 @@ export function CommandSearch({
               )}
             </>
           )}
+
+          {!hasSelectableResults && renderCreateCustomRow()}
         </Command.List>
       </Command>
 

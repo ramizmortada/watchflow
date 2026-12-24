@@ -123,7 +123,7 @@ export function CreateListDialog({
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Brief note or theme for this list..."
               rows={3}
-              className="w-full rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-1 focus:ring-[hsl(var(--ring))]"
+              className="w-full rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-2 text-sm text-[hsl(var(--foreground))] placeholder:text-[hsl(var(--muted-foreground))] focus-visible:outline-none focus-visible:border-white/15 focus:border-white/15 focus:outline-none"
             />
           </div>
 

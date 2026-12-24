@@ -137,6 +137,8 @@ pub(super) struct GenreItem {
 #[derive(Deserialize)]
 pub(super) struct CreatorItem {
     pub(super) name: String,
+    #[serde(default)]
+    pub(super) id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -148,12 +150,110 @@ pub(super) struct Credits {
 #[derive(Deserialize)]
 pub(super) struct CastItem {
     pub(super) name: String,
+    #[serde(default)]
+    pub(super) id: Option<i64>,
+    #[serde(default)]
+    pub(super) character: Option<String>,
+    #[serde(default)]
+    pub(super) order: Option<i32>,
 }
 
 #[derive(Deserialize)]
 pub(super) struct CrewItem {
     pub(super) name: String,
     pub(super) job: String,
+    #[serde(default)]
+    pub(super) id: Option<i64>,
+    #[serde(default)]
+    pub(super) department: Option<String>,
+}
+
+fn clean_name(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn clean_opt(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Build credit inputs for the people/credits model from a TMDB detail response.
+/// Mirrors the legacy `director` / `cast_json` rules: up to 2 directors (or
+/// creators when no director is listed) plus every cast member.
+pub(crate) fn detail_credit_inputs(
+    detail: &DetailResponse,
+) -> Vec<crate::models::CreditInput> {
+    use crate::models::CreditInput;
+    let mut out: Vec<CreditInput> = Vec::new();
+    let mut has_director = false;
+
+    if let Some(credits) = &detail.credits {
+        if let Some(crew) = &credits.crew {
+            for c in crew.iter().filter(|c| c.job == "Director").take(2) {
+                let name = clean_name(&c.name);
+                if name.is_empty() {
+                    continue;
+                }
+                has_director = true;
+                out.push(CreditInput {
+                    person_id: None,
+                    unlink_tmdb: false,
+                    tmdb_person_id: c.id.filter(|&id| id > 0),
+                    name: Some(name),
+                    credit_type: "crew".to_string(),
+                    department: clean_opt(c.department.as_deref())
+                        .unwrap_or_else(|| "Directing".to_string()),
+                    job: "Director".to_string(),
+                    character: None,
+                    position: Some(out.len() as i32),
+                });
+            }
+        }
+        if let Some(cast) = &credits.cast {
+            for (idx, c) in cast.iter().enumerate() {
+                let name = clean_name(&c.name);
+                if name.is_empty() {
+                    continue;
+                }
+                out.push(CreditInput {
+                    person_id: None,
+                    unlink_tmdb: false,
+                    tmdb_person_id: c.id.filter(|&id| id > 0),
+                    name: Some(name),
+                    credit_type: "cast".to_string(),
+                    department: "Acting".to_string(),
+                    job: "Actor".to_string(),
+                    character: clean_opt(c.character.as_deref()),
+                    position: Some(c.order.unwrap_or(idx as i32)),
+                });
+            }
+        }
+    }
+
+    if !has_director {
+        if let Some(creators) = &detail.created_by {
+            for c in creators.iter().take(2) {
+                let name = clean_name(&c.name);
+                if name.is_empty() {
+                    continue;
+                }
+                out.push(CreditInput {
+                    person_id: None,
+                    unlink_tmdb: false,
+                    tmdb_person_id: c.id.filter(|&id| id > 0),
+                    name: Some(name),
+                    credit_type: "crew".to_string(),
+                    department: "Production".to_string(),
+                    job: "Creator".to_string(),
+                    character: None,
+                    position: Some(out.len() as i32),
+                });
+            }
+        }
+    }
+
+    out
 }
 
 pub(super) fn parse_year(date_str: Option<&str>) -> Option<i32> {
@@ -164,34 +264,6 @@ pub(super) fn parse_year(date_str: Option<&str>) -> Option<i32> {
 
 pub(super) fn http_client() -> Result<&'static reqwest::Client, String> {
     Ok(crate::shared_http_client())
-}
-
-pub(super) fn tmdb_genre_name(id: i64) -> Option<&'static str> {
-    match id {
-        28 => Some("Action"),
-        12 => Some("Adventure"),
-        16 => Some("Animation"),
-        35 => Some("Comedy"),
-        80 => Some("Crime"),
-        99 => Some("Documentary"),
-        18 => Some("Drama"),
-        10751 => Some("Family"),
-        14 => Some("Fantasy"),
-        36 => Some("History"),
-        27 => Some("Horror"),
-        10402 => Some("Music"),
-        9648 => Some("Mystery"),
-        10749 => Some("Romance"),
-        878 => Some("Science Fiction"),
-        53 => Some("Thriller"),
-        10752 => Some("War"),
-        37 => Some("Western"),
-        10759 => Some("Action & Adventure"),
-        10762 => Some("Kids"),
-        10765 => Some("Sci-Fi & Fantasy"),
-        10768 => Some("War & Politics"),
-        _ => None,
-    }
 }
 
 pub(crate) async fn cached_tmdb_json<T, F, Fut>(

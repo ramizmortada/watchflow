@@ -8,7 +8,9 @@ use super::*;
 
 mod entries;
 mod episodes;
+mod genres;
 mod helpers;
+mod people;
 mod playback;
 mod settings;
 mod shelf;

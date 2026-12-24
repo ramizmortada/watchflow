@@ -1,4 +1,3 @@
-use super::media::{normalize_genres};
 use super::playback::{PLAYBACK_PROGRESS_SQL, SUBTITLE_PREFS_SQL, SCREENSHOTS_SQL};
 use super::Database;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -532,10 +531,173 @@ impl Database {
             ("auto_match_disabled", "INTEGER NOT NULL DEFAULT 0"),
             ("original_language", "TEXT"),
             ("origin_country_json", "TEXT"),
+            ("metadata_source", "TEXT NOT NULL DEFAULT 'auto'"),
+            ("uid", "TEXT"),
+            ("origin", "TEXT NOT NULL DEFAULT 'local'"),
+            ("watch_url", "TEXT"),
         ] {
             if !media_cols.iter().any(|n| n == col_name) {
                 let sql = format!("ALTER TABLE media_items ADD COLUMN {} {}", col_name, col_def);
                 conn.execute(&sql, []).map_err(|e| e.to_string())?;
+            }
+        }
+
+        // Stable UUIDs for media items (share-pack groundwork) and the people/credits schema.
+        conn.execute(
+            &format!(
+                "UPDATE media_items SET uid = {} WHERE uid IS NULL",
+                super::people::NEW_UID_SQL
+            ),
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_media_uid
+             ON media_items(uid) WHERE uid IS NOT NULL",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+
+        let table_exists = |name: &str| -> bool {
+            conn.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1")
+                .and_then(|mut s| s.exists(params![name]))
+                .unwrap_or(false)
+        };
+        let people_existed = table_exists("people");
+        let credits_existed = table_exists("credits");
+        let needs_credit_backfill = !people_existed || !credits_existed;
+        if !people_existed || !credits_existed {
+            conn.execute_batch(
+                "
+                CREATE TABLE IF NOT EXISTS people (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    uid TEXT,
+                    name TEXT NOT NULL,
+                    tmdb_person_id INTEGER,
+                    biography TEXT,
+                    photo_local_path TEXT,
+                    origin TEXT NOT NULL DEFAULT 'local',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_people_tmdb
+                    ON people(tmdb_person_id) WHERE tmdb_person_id IS NOT NULL;
+                CREATE INDEX IF NOT EXISTS idx_people_name ON people(name COLLATE NOCASE);
+
+                CREATE TABLE IF NOT EXISTS credits (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    media_id INTEGER NOT NULL,
+                    person_id INTEGER NOT NULL,
+                    credit_type TEXT NOT NULL,
+                    department TEXT NOT NULL DEFAULT '',
+                    job TEXT NOT NULL DEFAULT '',
+                    character TEXT,
+                    position INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_credits_media ON credits(media_id);
+                CREATE INDEX IF NOT EXISTS idx_credits_person ON credits(person_id);
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_credits_unique
+                    ON credits(media_id, person_id, credit_type, job);
+                ",
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        conn.execute(
+            &format!(
+                "UPDATE people SET uid = {} WHERE uid IS NULL",
+                super::people::NEW_UID_SQL
+            ),
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_people_uid
+             ON people(uid) WHERE uid IS NOT NULL",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+
+        // One-time backfill of `people` + `credits` from legacy `director` / `cast_json`.
+        if needs_credit_backfill {
+            conn.execute_batch("BEGIN IMMEDIATE")
+                .map_err(|e| e.to_string())?;
+            let backfill = (|| -> Result<(), String> {
+                let rows: Vec<(i64, Option<String>, String)> = {
+                    let mut stmt = conn
+                        .prepare("SELECT id, director, COALESCE(cast_json, '[]') FROM media_items")
+                        .map_err(|e| e.to_string())?;
+                    let mapped = stmt
+                        .query_map([], |r| {
+                            Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?))
+                        })
+                        .map_err(|e| e.to_string())?;
+                    let mut out = Vec::new();
+                    for row in mapped {
+                        out.push(row.map_err(|e| e.to_string())?);
+                    }
+                    out
+                };
+
+                for (media_id, director, cast_json) in rows {
+                    if let Some(raw) = director.as_deref() {
+                        let mut pos = 0i64;
+                        for name in super::people::split_person_names(raw) {
+                            let person_id =
+                                super::people::find_or_create_person_by_name_conn(&conn, &name)?;
+                            let inserted = conn
+                                .execute(
+                                    "INSERT OR IGNORE INTO credits
+                                        (media_id, person_id, credit_type, department, job, character, position)
+                                     VALUES (?1, ?2, 'crew', 'Directing', 'Director', NULL, ?3)",
+                                    params![media_id, person_id, pos],
+                                )
+                                .map_err(|e| e.to_string())?;
+                            if inserted > 0 {
+                                pos += 1;
+                            }
+                        }
+                    }
+                    let cast: Vec<String> = serde_json::from_str::<serde_json::Value>(&cast_json)
+                        .ok()
+                        .and_then(|v| v.as_array().cloned())
+                        .map(|arr| {
+                            arr.into_iter()
+                                .filter_map(|v| v.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut cast_pos = 0i64;
+                    for raw in &cast {
+                        let name = super::people::clean_person_name(raw);
+                        if name.is_empty() {
+                            continue;
+                        }
+                        let person_id =
+                            super::people::find_or_create_person_by_name_conn(&conn, &name)?;
+                        let inserted = conn
+                            .execute(
+                                "INSERT OR IGNORE INTO credits
+                                    (media_id, person_id, credit_type, department, job, character, position)
+                                 VALUES (?1, ?2, 'cast', 'Acting', 'Actor', NULL, ?3)",
+                                params![media_id, person_id, cast_pos],
+                            )
+                            .map_err(|e| e.to_string())?;
+                        if inserted > 0 {
+                            cast_pos += 1;
+                        }
+                    }
+                }
+                Ok(())
+            })();
+
+            match backfill {
+                Ok(()) => conn
+                    .execute_batch("COMMIT")
+                    .map_err(|e| e.to_string())?,
+                Err(e) => {
+                    let _ = conn.execute_batch("ROLLBACK");
+                    return Err(format!("people/credits backfill failed: {}", e));
+                }
             }
         }
 
@@ -761,31 +923,10 @@ impl Database {
             }
         }
 
-        // Standardize combined TMDB TV genres and simplify "Science Fiction" -> "Sci-Fi"
-        {
-            let mut stmt = conn
-                .prepare("SELECT id, genres_json FROM media_items WHERE genres_json LIKE '%&%' OR genres_json LIKE '%Science Fiction%'")
-                .map_err(|e| e.to_string())?;
-            let rows: Vec<(i64, String)> = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map_err(|e| e.to_string())?
-                .filter_map(|r| r.ok())
-                .collect();
-
-            for (id, raw_json) in rows {
-                if let Ok(parsed) = serde_json::from_str::<Vec<String>>(&raw_json) {
-                    let normalized = normalize_genres(parsed);
-                    if let Ok(next_json) = serde_json::to_string(&normalized) {
-                        if next_json != raw_json {
-                            let _ = conn.execute(
-                                "UPDATE media_items SET genres_json = ?1 WHERE id = ?2",
-                                params![next_json, id],
-                            );
-                        }
-                    }
-                }
-            }
-        }
+        // Official genre table (18 TMDB movie genres) and cleanup of legacy
+        // genre values in every table that stores genres_json.
+        super::genres::seed_official_genres(&conn)?;
+        super::genres::migrate_existing_genres(&conn)?;
 
         // Migrate entries into detached snapshots: diary entries must survive
         // when a title is removed from the library, so the FK cascade to

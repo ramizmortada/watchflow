@@ -6,6 +6,13 @@ use crate::tmdb;
 use tauri::State;
 
 #[tauri::command]
+pub(crate) async fn fetch_url_metadata(
+    url: String,
+) -> Result<models::UrlMetadata, String> {
+    metadata::page::fetch_url_metadata(&url).await
+}
+
+#[tauri::command]
 pub(crate) async fn search_metadata_candidates(
     state: State<'_, AppState>,
     query: String,
@@ -68,6 +75,11 @@ pub(crate) async fn apply_metadata_match(
         external_id: imdb_id,
     };
     let detail = metadata::service::fetch_detail(&settings, &identity, &media_type).await?;
-    metadata::service::apply_detail_to_media_item(&state.db, &state.cache_dir, media_id, &detail)
-        .await
+    metadata::service::apply_detail_to_media_item_force(
+        &state.db,
+        &state.cache_dir,
+        media_id,
+        &detail,
+    )
+    .await
 }

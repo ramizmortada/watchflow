@@ -92,6 +92,9 @@ async fn enrich_media_item_with_fallback(
     year: Option<i32>,
     media_type: &str,
 ) -> bool {
+    if db.is_manual_metadata(item_id) {
+        return false;
+    }
     if crate::metadata::service::is_tmdb_byok_active(settings) {
         return tmdb::enrich_media_item(
             db,
@@ -407,6 +410,7 @@ pub async fn rematch_unmatched(
                  LEFT JOIN watched_folders wf ON wf.id = mf.folder_id
                  WHERE m.tmdb_id IS NULL
                    AND COALESCE(m.auto_match_disabled, 0) = 0
+                   AND COALESCE(m.metadata_source, 'auto') != 'manual'
                  GROUP BY m.id",
             )
             .map_err(|e| e.to_string())?;
@@ -518,6 +522,7 @@ pub async fn rematch_items(
                      JOIN media_files mf ON mf.media_item_id = m.id
                      LEFT JOIN watched_folders wf ON wf.id = mf.folder_id
                      WHERE m.id = ?1
+                       AND COALESCE(m.metadata_source, 'auto') != 'manual'
                      LIMIT 1",
                     params![mid],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -761,7 +766,7 @@ pub async fn import_folder_as_title(
         (mid, matched)
     };
 
-    if !already_matched {
+    if !already_matched && !db.is_manual_metadata(item_id) {
         if let Some(tid) = direct_tmdb_id {
             if crate::metadata::service::is_tmdb_byok_active(&settings) {
                 let _ = tmdb::apply_tmdb_match(

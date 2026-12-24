@@ -4,9 +4,11 @@ mod cache;
 mod entries;
 mod episodes;
 mod folders;
+pub(crate) mod genres;
 mod lists;
 mod media;
 mod migrations;
+pub(crate) mod people;
 mod playback;
 mod settings;
 mod stats;
@@ -27,7 +29,8 @@ use rusqlite::Connection;
 
 use status::{ManualCompletionSnapshot, PlaybackUndoRecord};
 
-pub use media::{classify_mood, normalize_genres, prune_untracked_orphans};
+pub use genres::{normalize_genres, tmdb_genre_id, tmdb_genre_names};
+pub use media::{classify_mood, prune_untracked_orphans};
 pub use torrents::DirectDownloadRecord;
 pub(crate) use status::{validate_tier, validate_track_status};
 

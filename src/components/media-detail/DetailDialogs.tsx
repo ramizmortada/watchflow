@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { formatBytes } from "@/lib/utils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
@@ -11,6 +12,7 @@ import type {
   UnifiedTorrentOption,
   WatchedFolder,
 } from "@/types";
+import { isCustomTitle } from "@/lib/titleMetadata";
 import { getOptionDisplayName, providerLabel } from "./helpers";
 import type { DetailDialogsLifecycle } from "./titleLifecycle";
 
@@ -77,6 +79,26 @@ export function DetailDialogs({
   setSelectedOption,
   title,
 }: DetailDialogsProps) {
+  const queryClient = useQueryClient();
+  // Backend only deletes rows with no media_files as custom titles.
+  const customTitle = isCustomTitle(item) && (item?.file_count ?? 0) === 0;
+  const canDeleteFiles = customTitle || diskDeleteNames.length > 0;
+
+  async function refreshAfterCreditsChange() {
+    await lifecycle.refresh();
+    if (!item) return;
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["media-detail", item.id] }),
+      queryClient.invalidateQueries({ queryKey: ["person"] }),
+      queryClient.invalidateQueries({ queryKey: ["local-people-search"] }),
+      queryClient.invalidateQueries({ queryKey: ["director-avatars"] }),
+      queryClient.invalidateQueries({ queryKey: ["diary"] }),
+      queryClient.invalidateQueries({ queryKey: ["entries"] }),
+      queryClient.invalidateQueries({ queryKey: ["unified-diary"] }),
+      queryClient.invalidateQueries({ queryKey: ["all-entries"] }),
+    ]);
+  }
+
   async function handleRemoveTorrent(deleteFiles: boolean) {
     if (!deleteTorrentTarget) return;
     setDeletingTorrent(true);
@@ -100,7 +122,8 @@ export function DetailDialogs({
             initialTitle={item.title}
             initialType={item.media_type}
             initialYear={item.year}
-            onMatched={lifecycle.refresh}
+            isManual={item.metadata_source === "manual"}
+            onMatched={refreshAfterCreditsChange}
           />
           <ChangePosterDialog
             item={item}
@@ -130,16 +153,22 @@ export function DetailDialogs({
         untrackLabel="Clear Tracking"
         untrackDescription="Reset status, rating, progress and other tracking. The title and files stay in your library."
         deleteFilesLabel={
-          diskDeleteNames.length > 0 ? "Delete from Disk" : undefined
-        }
-        deleteFilesDescription={
-          diskDeleteNames.length > 0
-            ? `Permanently delete the ${diskDeleteNames.length} ${
-                diskDeleteNames.length === 1 ? "item" : "items"
-              } below. Tracking is not changed.`
+          canDeleteFiles
+            ? customTitle
+              ? "Delete Custom Title"
+              : "Delete from Disk"
             : undefined
         }
-        deleteFilesDetail={diskDeleteNames}
+        deleteFilesDescription={
+          canDeleteFiles
+            ? customTitle
+              ? "Permanently delete this custom title, its credits and tracking data."
+              : `Permanently delete the ${diskDeleteNames.length} ${
+                  diskDeleteNames.length === 1 ? "item" : "items"
+                } below. Tracking is not changed.`
+            : undefined
+        }
+        deleteFilesDetail={customTitle ? undefined : diskDeleteNames}
         onOpenChange={setDeleteLibraryOpen}
         onUntrack={async () => {
           if (!item) return;
@@ -153,16 +182,22 @@ export function DetailDialogs({
           }
         }}
         onDeleteFiles={
-          diskDeleteNames.length > 0
+          canDeleteFiles
             ? async () => {
                 if (!item) return;
                 setDeletingLibrary(true);
                 try {
-                  await lifecycle.deleteFromDisk(
-                    item.id,
-                    matchingTorrents,
-                    () => setDeleteLibraryOpen(false),
-                  );
+                  if (customTitle) {
+                    await lifecycle.deleteCustomTitle(item.id, () =>
+                      setDeleteLibraryOpen(false),
+                    );
+                  } else {
+                    await lifecycle.deleteFromDisk(
+                      item.id,
+                      matchingTorrents,
+                      () => setDeleteLibraryOpen(false),
+                    );
+                  }
                 } finally {
                   setDeletingLibrary(false);
                 }

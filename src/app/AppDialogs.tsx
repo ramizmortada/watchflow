@@ -15,6 +15,13 @@ import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { OnboardingDialog } from "@/components/OnboardingDialog";
+
+export interface CreateCustomTitleRequest {
+  query: string;
+  /** Opened from the log/review sheet: reopen it when the draft closes. */
+  returnToLog: boolean;
+  nonce: number;
+}
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -59,6 +66,7 @@ interface AppDialogsProps {
   setGlobalLogOpen: Dispatch<SetStateAction<boolean>>;
   changePosterItem: MediaItem | null;
   setChangePosterItem: Dispatch<SetStateAction<MediaItem | null>>;
+  openCreateCustomTitle: (query?: string, returnToLog?: boolean) => void;
   EntryComposerDialog: EntryComposerDialogComponent;
   addProfileOpen: boolean;
   setAddProfileOpen: Dispatch<SetStateAction<boolean>>;
@@ -102,6 +110,7 @@ interface DeleteDiskDialogProps {
   clearDiskDeleteTarget: () => void;
   bulkBusy: boolean;
   handleDeleteFromDisk: (ids: number[]) => Promise<void>;
+  handleDeleteCustomTitle: (ids: number[]) => Promise<void>;
 }
 
 export function AppDialogs({
@@ -124,6 +133,7 @@ export function AppDialogs({
   setGlobalLogOpen,
   changePosterItem,
   setChangePosterItem,
+  openCreateCustomTitle,
   EntryComposerDialog,
   addProfileOpen,
   setAddProfileOpen,
@@ -150,7 +160,20 @@ export function AppDialogs({
           initialTitle={fixMatchItem.title}
           initialType={fixMatchItem.media_type}
           initialYear={fixMatchItem.year}
-          onMatched={refreshAllLists}
+          isManual={fixMatchItem.metadata_source === "manual"}
+          onMatched={async () => {
+            await refreshAllLists();
+            await Promise.all([
+              queryClient.invalidateQueries({
+                queryKey: ["media-detail", fixMatchItem.id],
+              }),
+              queryClient.invalidateQueries({ queryKey: ["person"] }),
+              queryClient.invalidateQueries({
+                queryKey: ["local-people-search"],
+              }),
+              queryClient.invalidateQueries({ queryKey: ["director-avatars"] }),
+            ]);
+          }}
         />
       )}
 
@@ -184,6 +207,8 @@ export function AppDialogs({
       {/* Change Poster Modal (opened from Context Menu) */}
       <Suspense fallback={null}>
         <EntryComposerDialog
+          // The log sheet can open over the custom-title draft too, so the
+          // sidebar's Add Entry button keeps working there.
           open={logTarget !== null || globalLogOpen}
           onOpenChange={(o) => {
             if (!o) {
@@ -193,6 +218,7 @@ export function AppDialogs({
           }}
           target={logTarget}
           onSaved={() => refreshAllLists()}
+          onCreateCustomTitle={(query) => openCreateCustomTitle(query, true)}
         />
       </Suspense>
 
@@ -325,21 +351,25 @@ export function DeleteDiskDialog({
   clearDiskDeleteTarget,
   bulkBusy,
   handleDeleteFromDisk,
+  handleDeleteCustomTitle,
 }: DeleteDiskDialogProps) {
+  const customTitle = diskDeleteTarget?.kind === "custom-title";
   return (
     <DeleteConfirmDialog
       open={Boolean(diskDeleteTarget)}
       busy={bulkBusy}
       title={diskDeleteTarget?.title ?? ""}
       description={diskDeleteTarget?.description ?? ""}
-      deleteFilesLabel="Delete from Disk"
-      deleteFilesDetail={diskDeleteTarget?.fileNames}
+      deleteFilesLabel={customTitle ? "Delete Custom Title" : "Delete from Disk"}
+      deleteFilesDetail={customTitle ? undefined : diskDeleteTarget?.fileNames}
       onOpenChange={(open) => {
         if (!open && !bulkBusy) clearDiskDeleteTarget();
       }}
       onDeleteFiles={() => {
         if (diskDeleteTarget) {
-          void handleDeleteFromDisk(diskDeleteTarget.ids);
+          void (customTitle
+            ? handleDeleteCustomTitle(diskDeleteTarget.ids)
+            : handleDeleteFromDisk(diskDeleteTarget.ids));
         }
       }}
     />

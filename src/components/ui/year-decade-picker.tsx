@@ -4,11 +4,13 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 export interface YearDecadePickerProps {
-  value: string; // "all" | "2020s" | "2024"
+  value: string; // "all" | "2020s" | "2024" ("" means blank in single mode)
   onChange: (value: string) => void;
   availableYears?: number[];
   align?: "left" | "right";
   className?: string;
+  /** "filter" shows All Years / Entire decade shortcuts; "single" picks one year. */
+  mode?: "filter" | "single";
 }
 
 export function YearDecadePicker({
@@ -17,7 +19,9 @@ export function YearDecadePicker({
   availableYears,
   align = "right",
   className,
+  mode = "filter",
 }: YearDecadePickerProps) {
+  const single = mode === "single";
   const [isOpen, setIsOpen] = React.useState(false);
   const popoverRef = React.useRef<HTMLDivElement>(null);
 
@@ -76,18 +80,22 @@ export function YearDecadePicker({
   }, [availableSet, yearsInDecade]);
 
   const displayLabel = React.useMemo(() => {
-    if (!value || value === "all") return "All Years";
+    if (!value || value === "all") return single ? "Select year" : "All Years";
     if (/^\d{4}s$/.test(value)) return `${value} Decade`;
     return value;
-  }, [value]);
+  }, [value, single]);
 
   return (
-    <div ref={popoverRef} className={cn("relative inline-block", className)}>
+    <div
+      ref={popoverRef}
+      className={cn(single ? "relative block w-full" : "relative inline-block", className)}
+    >
       <button
         type="button"
         onClick={() => setIsOpen((v) => !v)}
         className={cn(
-          "flex h-8 items-center justify-between gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 text-xs font-medium text-[hsl(var(--foreground))] transition-colors duration-150 hover:bg-[hsl(var(--accent))] cursor-pointer tabular-nums",
+          "flex items-center justify-between gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] font-medium text-[hsl(var(--foreground))] transition-colors duration-150 hover:bg-[hsl(var(--accent))] cursor-pointer tabular-nums",
+          single ? "h-9 w-full px-3 text-sm" : "h-8 px-2.5 text-xs",
         )}
       >
         <span className="flex items-center gap-1.5 truncate">
@@ -105,8 +113,9 @@ export function YearDecadePicker({
       {isOpen && (
         <div
           className={cn(
-            "absolute top-full z-50 mt-1.5 w-72 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.45)] tabular-nums",
-            align === "left" ? "left-0" : "right-0",
+            "absolute top-full z-50 mt-1.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.45)] tabular-nums",
+            single ? "left-0 w-64" : "w-72",
+            !single && (align === "left" ? "left-0" : "right-0"),
           )}
         >
           {/* Decade Header Navigation */}
@@ -114,8 +123,9 @@ export function YearDecadePicker({
             <Tooltip content="Previous decade" side="top">
               <button
                 type="button"
+                disabled={single && viewDecade <= 1870}
                 onClick={() => setViewDecade((d) => d - 10)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer disabled:opacity-30 disabled:pointer-events-none"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -128,8 +138,9 @@ export function YearDecadePicker({
             <Tooltip content="Next decade" side="top">
               <button
                 type="button"
+                disabled={single && viewDecade >= 2200}
                 onClick={() => setViewDecade((d) => d + 10)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer disabled:opacity-30 disabled:pointer-events-none"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -137,47 +148,68 @@ export function YearDecadePicker({
           </div>
 
           {/* Quick Actions */}
-          <div className="mb-2.5 grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                onChange("all");
-                setIsOpen(false);
-              }}
-              className={cn(
-                "h-7 rounded-lg border text-xs font-medium transition-colors cursor-pointer",
-                value === "all"
-                  ? "border-[hsl(var(--border))] bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] font-semibold"
-                  : "border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))]",
-              )}
-            >
-              All Years
-            </button>
+          {single ? (
+            <div className="mb-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onChange("");
+                  setIsOpen(false);
+                }}
+                className={cn(
+                  "h-7 w-full rounded-lg border text-xs font-medium transition-colors cursor-pointer",
+                  !value
+                    ? "border-[hsl(var(--border))] bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] font-semibold"
+                    : "border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                Clear year
+              </button>
+            </div>
+          ) : (
+            <div className="mb-2.5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onChange("all");
+                  setIsOpen(false);
+                }}
+                className={cn(
+                  "h-7 rounded-lg border text-xs font-medium transition-colors cursor-pointer",
+                  value === "all"
+                    ? "border-[hsl(var(--border))] bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] font-semibold"
+                    : "border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                All Years
+              </button>
 
-            <button
-              type="button"
-              disabled={!decadeHasMatches}
-              onClick={() => {
-                onChange(`${viewDecade}s`);
-                setIsOpen(false);
-              }}
-              className={cn(
-                "h-7 rounded-lg border text-xs font-medium transition-colors cursor-pointer disabled:opacity-35 disabled:pointer-events-none",
-                value === `${viewDecade}s`
-                  ? "border-[hsl(var(--border))] bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] font-semibold"
-                  : "border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))]",
-              )}
-            >
-              Entire {viewDecade}s
-            </button>
-          </div>
+              <button
+                type="button"
+                disabled={!decadeHasMatches}
+                onClick={() => {
+                  onChange(`${viewDecade}s`);
+                  setIsOpen(false);
+                }}
+                className={cn(
+                  "h-7 rounded-lg border text-xs font-medium transition-colors cursor-pointer disabled:opacity-35 disabled:pointer-events-none",
+                  value === `${viewDecade}s`
+                    ? "border-[hsl(var(--border))] bg-[hsl(var(--accent))] text-[hsl(var(--foreground))] font-semibold"
+                    : "border-[hsl(var(--border))] bg-[hsl(var(--background))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))]",
+                )}
+              >
+                Entire {viewDecade}s
+              </button>
+            </div>
+          )}
 
           {/* 10 Years Grid */}
           <div className="grid grid-cols-5 gap-1.5">
             {yearsInDecade.map((yr) => {
               const yrStr = String(yr);
               const isSelected = value === yrStr;
-              const isAvailable = !availableSet || availableSet.has(yr);
+              const inRange = !single || (yr >= 1870 && yr <= 2200);
+              const isAvailable = inRange && (!availableSet || availableSet.has(yr));
               return (
                 <button
                   key={yr}

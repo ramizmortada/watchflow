@@ -1,4 +1,4 @@
-use super::shared::{http_client, parse_year, tmdb_genre_name, tmdb_get};
+use super::shared::{http_client, parse_year, tmdb_get};
 use crate::db::Database;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -239,6 +239,60 @@ fn sanitize_director_slug(name: &str) -> String {
     slug
 }
 
+#[derive(Deserialize)]
+struct PersonProfileImageRaw {
+    #[serde(default)]
+    profile_path: Option<String>,
+}
+
+/// Remote TMDB portrait URLs (w185) keyed by TMDB person id. Ids without a
+/// portrait map to `None`; failed lookups are omitted.
+pub async fn fetch_person_avatars_by_tmdb_ids(
+    api_key: &str,
+    tmdb_ids: Vec<i64>,
+) -> std::collections::HashMap<i64, Option<String>> {
+    use std::collections::{HashMap, HashSet};
+    let mut out: HashMap<i64, Option<String>> = HashMap::new();
+    let mut seen: HashSet<i64> = HashSet::new();
+    let ids: Vec<i64> = tmdb_ids
+        .into_iter()
+        .filter(|id| *id > 0 && seen.insert(*id))
+        .take(40)
+        .collect();
+    if ids.is_empty() {
+        return out;
+    }
+    let client = match http_client() {
+        Ok(c) => c,
+        Err(_) => return out,
+    };
+    let mut join_set = tokio::task::JoinSet::new();
+    for id in ids {
+        let c = client.clone();
+        let k = api_key.to_string();
+        join_set.spawn(async move {
+            let resp = tmdb_get(&c, &k, &format!("person/{}", id))
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let parsed: PersonProfileImageRaw = resp.json().await.ok()?;
+            let url = parsed
+                .profile_path
+                .map(|path| format!("https://image.tmdb.org/t/p/w185{}", path));
+            Some((id, url))
+        });
+    }
+    while let Some(res) = join_set.join_next().await {
+        if let Ok(Some((id, url))) = res {
+            out.insert(id, url);
+        }
+    }
+    out
+}
+
 pub async fn fetch_director_avatars(
     api_key: &str,
     cache_dir: &Path,
@@ -364,8 +418,20 @@ pub async fn fetch_person_filmography(
         })
         .or_else(|| search_parsed.results.first())
         .map(|p| p.id)
-        .ok_or_else(|| format!("Director \"{}\" not found on TMDB", person_name))?;
+        .ok_or_else(|| format!("Person \"{}\" not found on TMDB", person_name))?;
 
+    fetch_person_profile_by_tmdb_id(db, api_key, person_id).await
+}
+
+/// Fetch a TMDB person profile (bio, portrait, combined credits) directly by
+/// TMDB person id, applying the same mapping and filtering rules as the name
+/// search path.
+pub async fn fetch_person_profile_by_tmdb_id(
+    db: &Database,
+    api_key: &str,
+    person_id: i64,
+) -> Result<crate::models::TmdbPersonProfile, String> {
+    let client = http_client()?;
     let detail_resp = tmdb_get(&client, api_key, &format!("person/{}", person_id))
         .query(&[("append_to_response", "combined_credits")])
         .send()
@@ -461,7 +527,7 @@ pub async fn fetch_person_filmography(
         let genres = crate::db::normalize_genres(
             c.genre_ids
                 .into_iter()
-                .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
+                .flat_map(|id| crate::db::tmdb_genre_names(id).iter().map(|s| s.to_string()))
                 .collect(),
         );
         let poster_url = c
@@ -494,6 +560,7 @@ pub async fn fetch_person_filmography(
             planned_priority,
             tier,
             in_wishlist,
+            poster_local_path: None,
         });
     }
 
@@ -521,7 +588,7 @@ pub async fn fetch_person_filmography(
         let genres = crate::db::normalize_genres(
             c.genre_ids
                 .into_iter()
-                .filter_map(|id| tmdb_genre_name(id).map(|s| s.to_string()))
+                .flat_map(|id| crate::db::tmdb_genre_names(id).iter().map(|s| s.to_string()))
                 .collect(),
         );
         let poster_url = c
@@ -554,6 +621,7 @@ pub async fn fetch_person_filmography(
             planned_priority,
             tier,
             in_wishlist,
+            poster_local_path: None,
         });
     }
 
@@ -628,6 +696,9 @@ pub async fn fetch_person_filmography(
 
     Ok(crate::models::TmdbPersonProfile {
         id: detail.id,
+        person_id: None,
+        tmdb_person_id: Some(detail.id),
+        photo_local_path: None,
         name: detail.name,
         department: format_department_noun(detail.known_for_department.as_deref()),
         biography: detail.biography.filter(|b| !b.trim().is_empty()),

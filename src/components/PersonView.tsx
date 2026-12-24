@@ -3,8 +3,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDownWideNarrow,
   ArrowLeft,
+  Link2,
+  Loader2,
   MapPin,
   Search,
+  Unlink,
   User,
   X,
 } from "lucide-react";
@@ -15,6 +18,7 @@ import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
 import { MediaDetailSkeleton } from "@/components/ui/skeleton";
 import { DiscoverContextMenu } from "@/components/DiscoverContextMenu";
+import { LinkTmdbPersonDialog } from "@/components/LinkTmdbPersonDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { GenreMultiSelect } from "@/components/ui/genre-multi-select";
@@ -32,15 +36,15 @@ import { YearDecadePicker } from "@/components/ui/year-decade-picker";
 import { matchesStatusFilter } from "@/lib/mediaStatus";
 import { cn } from "@/lib/utils";
 
-type DirectorFilmographySort =
+type PersonFilmographySort =
   | "year_desc"
   | "year_asc"
   | "title_asc"
   | "title_desc"
   | "library_first";
 
-interface DirectorViewProps {
-  directorName: string;
+interface PersonViewProps {
+  personName: string;
   mediaType: "all" | "movie" | "tv";
   onBack: () => void;
   onOpenMedia: (id: number) => void;
@@ -49,19 +53,19 @@ interface DirectorViewProps {
   onDiscoverContextMenu?: (e: React.MouseEvent, item: DiscoverItem) => void;
 }
 
-export function DirectorView({
-  directorName,
+export function PersonView({
+  personName,
   mediaType: _mediaType,
   onBack,
   onOpenMedia,
   onOpenDiscoverDetail,
   onLibraryContextMenu,
   onDiscoverContextMenu,
-}: DirectorViewProps) {
+}: PersonViewProps) {
   const queryClient = useQueryClient();
   const [storageFilter, setStorageFilter] = useState<StorageFilter>("all");
   const [roleFilter, setRoleFilter] = useState<"directed" | "acted" | "all">("all");
-  const [sortBy, setSortBy] = useState<DirectorFilmographySort>("year_desc");
+  const [sortBy, setSortBy] = useState<PersonFilmographySort>("year_desc");
   const [trackStatusFilter, setTrackStatusFilter] = useState<string>("all");
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [selectedYear, setSelectedYear] = useState<string>("all");
@@ -69,6 +73,8 @@ export function DirectorView({
   const [page, setPage] = useState(1);
   const pageSize = 36;
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [unlinking, setUnlinking] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -82,8 +88,8 @@ export function DirectorView({
     isError,
     error,
   } = useQuery({
-    queryKey: ["tmdb-person", "v2", directorName],
-    queryFn: () => api.getTmdbPersonFilmography(directorName),
+    queryKey: ["person", "v1", personName],
+    queryFn: () => api.getPersonFilmography({ name: personName }),
     staleTime: 30 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
     refetchOnWindowFocus: false,
@@ -97,12 +103,13 @@ export function DirectorView({
   });
 
   const { data: cachedAvatars = {} } = useQuery({
-    queryKey: ["director-avatars", [directorName]],
-    queryFn: () => api.getDirectorAvatars([directorName]),
+    queryKey: ["director-avatars", [personName]],
+    queryFn: () => api.getDirectorAvatars([personName]),
     staleTime: 30 * 60 * 1000,
   });
-  const localAvatarSrc = localImageUrl(cachedAvatars[directorName] ?? null);
-  const heroAvatarSrc = profile?.profile_url || localAvatarSrc;
+  const localPhotoSrc = localImageUrl(profile?.photo_local_path ?? null);
+  const localAvatarSrc = localImageUrl(cachedAvatars[personName] ?? null);
+  const heroAvatarSrc = localPhotoSrc || profile?.profile_url || localAvatarSrc;
 
   const items = profile?.filmography ?? [];
   const directedSet = useMemo(
@@ -121,7 +128,8 @@ export function DirectorView({
     setSelectedYear("all");
     setSearchQuery("");
     setPage(1);
-  }, [directorName]);
+    setLinkOpen(false);
+  }, [personName]);
 
   useEffect(() => {
     if (!profile) return;
@@ -139,7 +147,19 @@ export function DirectorView({
     }
   }, [profile]);
 
+  async function invalidatePersonQueries() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["person"] }),
+      queryClient.invalidateQueries({
+        queryKey: ["person-list-backdrop-filmography"],
+      }),
+      queryClient.invalidateQueries({ queryKey: ["director-avatars"] }),
+      queryClient.invalidateQueries({ queryKey: ["tmdb-people-search"] }),
+    ]);
+  }
+
   const findInDownloads = (item: DiscoverItem): TorrentItem | undefined => {
+    if (item.tmdb_id <= 0) return undefined;
     return qbtTorrents.find(
       (t) =>
         t.is_media &&
@@ -173,8 +193,14 @@ export function DirectorView({
   );
 
   const filteredItems = useMemo(() => {
+    // Mirrors the backend role-key format for local titles:
+    // {media_type}-{tmdb_id|imdb_id|local media id}.
     const itemRoleKey = (i: DiscoverItem) =>
-      `${i.media_type}-${i.tmdb_id > 0 ? i.tmdb_id : (i.imdb_id ?? i.title.toLowerCase())}`;
+      `${i.media_type}-${
+        i.tmdb_id > 0
+          ? i.tmdb_id
+          : (i.imdb_id ?? i.in_library_id ?? i.title.toLowerCase())
+      }`;
     const hasAnyDirected = items.some((i) => directedSet.has(itemRoleKey(i)));
     const hasAnyActed = items.some((i) => actedSet.has(itemRoleKey(i)));
     const list = items.filter((i) => {
@@ -247,7 +273,7 @@ export function DirectorView({
 
   useEffect(() => {
     setPage(1);
-  }, [directorName, storageFilter, trackStatusFilter, roleFilter, searchQuery, selectedGenres, selectedYear, sortBy]);
+  }, [personName, storageFilter, trackStatusFilter, roleFilter, searchQuery, selectedGenres, selectedYear, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -274,16 +300,35 @@ export function DirectorView({
         showToast(`Added "${item.title}" to Notifying`);
       }
       queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
-      queryClient.invalidateQueries({ queryKey: ["tmdb-person", directorName] });
+      queryClient.invalidateQueries({ queryKey: ["person"] });
     } finally {
       setTogglingId(null);
     }
   }
 
+  async function handleUnlink() {
+    if (profile?.person_id == null) return;
+    setUnlinking(true);
+    try {
+      await api.unlinkPersonTmdb(profile.person_id);
+      await invalidatePersonQueries();
+      showToast(`Unlinked ${profile.name} from TMDB`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUnlinking(false);
+    }
+  }
+
+  async function handleLinked() {
+    await invalidatePersonQueries();
+    if (profile) showToast(`Linked ${profile.name} to TMDB`);
+  }
+
   const openDiscoverItem = (item: DiscoverItem) => {
     onOpenDiscoverDetail(
       discoverDetailTargetFromItem(item, {
-        director: item.director ?? profile?.name ?? directorName,
+        director: item.director ?? profile?.name ?? personName,
       }),
     );
   };
@@ -300,7 +345,7 @@ export function DirectorView({
           Back
         </Button>
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-6 text-sm text-red-300">
-          {error instanceof Error ? error.message : String(error ?? "Director not found")}
+          {error instanceof Error ? error.message : String(error ?? "Person not found")}
         </div>
       </div>
     );
@@ -310,7 +355,7 @@ export function DirectorView({
     <div className="space-y-6">
       <Toast message={toast} />
 
-      {/* Director Hero */}
+      {/* Person Hero */}
       <div className="relative rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 md:p-8">
         <div className="flex flex-col gap-6 md:flex-row">
           <div className="aspect-[2/3] w-36 shrink-0 self-start overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-zinc-900 shadow-xl">
@@ -343,6 +388,36 @@ export function DirectorView({
                   ? `${items.length} in Library`
                   : `${items.length} ${items.length === 1 ? "Title" : "Titles"} on TMDB`}
               </Badge>
+              {profile.person_id != null &&
+                (profile.tmdb_person_id != null ? (
+                  <>
+                    <Badge variant="secondary">TMDB linked</Badge>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-xs"
+                      disabled={unlinking}
+                      onClick={handleUnlink}
+                      title="Unlink this person from their TMDB profile"
+                    >
+                      {unlinking ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Unlink className="h-3 w-3" />
+                      )}
+                      Unlink
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setLinkOpen(true)}
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    Link to TMDB person
+                  </Button>
+                ))}
             </div>
             <h1 className="text-3xl font-medium tracking-tight">{profile.name}</h1>
             {(profile.birthday || profile.place_of_birth) && (
@@ -432,7 +507,7 @@ export function DirectorView({
             size="sm"
             align="right"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as DirectorFilmographySort)}
+            onChange={(e) => setSortBy(e.target.value as PersonFilmographySort)}
             className="w-44"
             icons={{
               year_desc: <ArrowDownWideNarrow className="h-3.5 w-3.5 text-[hsl(var(--muted-foreground))]" />,
@@ -468,7 +543,7 @@ export function DirectorView({
       {/* Filmography Grid */}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
         {paginatedItems.map((item, idx) => {
-          const key = `${item.media_type}-${item.imdb_id ?? item.tmdb_id}-${idx}`;
+          const key = `${item.media_type}-${item.imdb_id ?? item.tmdb_id}-${item.in_library_id ?? idx}-${idx}`;
           return (
             <MediaCard
               key={key}
@@ -490,7 +565,9 @@ export function DirectorView({
                   prev.includes(g) ? prev.filter((x) => x !== g) : [...prev, g],
                 )
               }
-              onToggleWishlist={() => toggleWishlist(item)}
+              onToggleWishlist={
+                item.tmdb_id > 0 ? () => toggleWishlist(item) : undefined
+              }
               onContextMenu={(e) => {
                 if (onDiscoverContextMenu) {
                   onDiscoverContextMenu(e, item);
@@ -526,6 +603,16 @@ export function DirectorView({
           onOpenDetail={() => openDiscoverItem(contextMenu.item)}
           onOpenLibrary={onOpenMedia}
           onToggleWishlist={() => toggleWishlist(contextMenu.item)}
+        />
+      )}
+
+      {profile.person_id != null && (
+        <LinkTmdbPersonDialog
+          open={linkOpen}
+          onOpenChange={setLinkOpen}
+          personId={profile.person_id}
+          initialQuery={profile.name}
+          onLinked={handleLinked}
         />
       )}
     </div>

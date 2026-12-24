@@ -153,33 +153,10 @@ pub fn classify_mood(genres: &[String], keywords: &[String]) -> &'static str {
     }
 }
 
-pub fn normalize_genres(raw: Vec<String>) -> Vec<String> {
-    let mut out = Vec::new();
-    for g in raw {
-        let parts: &[&str] = match g.trim() {
-            "Action & Adventure" => &["Action", "Adventure"],
-            "Sci-Fi & Fantasy" => &["Sci-Fi", "Fantasy"],
-            "Science Fiction" => &["Sci-Fi"],
-            "War & Politics" => &["War", "Politics"],
-            other => {
-                if !other.is_empty() && !out.iter().any(|x| x == other) {
-                    out.push(other.to_string());
-                }
-                continue;
-            }
-        };
-        for p in parts {
-            if !out.iter().any(|x| x == p) {
-                out.push((*p).to_string());
-            }
-        }
-    }
-    out
-}
 
 
 pub fn prune_untracked_orphans(conn: &Connection) -> Result<usize, String> {
-    conn.execute(
+    let deleted = conn.execute(
         "DELETE FROM media_items
          WHERE id NOT IN (SELECT DISTINCT media_item_id FROM media_files)
            AND track_status = 'none'
@@ -191,7 +168,9 @@ pub fn prune_untracked_orphans(conn: &Connection) -> Result<usize, String> {
            AND id NOT IN (SELECT DISTINCT media_item_id FROM entries)",
         [],
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    super::people::prune_orphan_credits_conn(conn)?;
+    Ok(deleted)
 }
 
 impl Database {
@@ -400,7 +379,8 @@ impl Database {
                         external_id, track_status, want_to_watch, planned_priority, is_favorite,
                         tier, total_seasons, total_episodes, last_watched_season, last_watched_episode,
                         completed_at, updated_at, sync_dirty, synced_at,
-                        original_language, origin_country_json, imdb_id
+                        original_language, origin_country_json, imdb_id, metadata_source,
+                        watch_url
                  FROM media_items",
             )
             .map_err(|e| e.to_string())?;
@@ -415,6 +395,8 @@ impl Database {
                     id: row.get(0)?,
                     tmdb_id: row.get(1)?,
                     imdb_id: row.get(36)?,
+                    metadata_source: row.get(37)?,
+                    watch_url: row.get(38)?,
                     media_type: row.get(2)?,
                     title: row.get(3)?,
                     original_title: row.get(4)?,
@@ -854,7 +836,8 @@ impl Database {
                         external_id, track_status, want_to_watch, planned_priority, is_favorite,
                         tier, total_seasons, total_episodes, last_watched_season, last_watched_episode,
                         completed_at, updated_at, sync_dirty, synced_at,
-                        original_language, origin_country_json, imdb_id
+                        original_language, origin_country_json, imdb_id, metadata_source,
+                        watch_url
                  FROM media_items WHERE id = ?1",
                 params![media_id],
                 |row| {
@@ -866,6 +849,8 @@ impl Database {
                         id: row.get(0)?,
                         tmdb_id: row.get(1)?,
                         imdb_id: row.get(36)?,
+                        metadata_source: row.get(37)?,
+                        watch_url: row.get(38)?,
                         media_type: row.get(2)?,
                         title: row.get(3)?,
                         original_title: row.get(4)?,
@@ -958,7 +943,13 @@ impl Database {
             files.push(r.map_err(|e| e.to_string())?);
         }
 
-        Ok(MediaDetail { item, files })
+        let credits = super::people::get_media_credits_conn(&conn, media_id)?;
+
+        Ok(MediaDetail {
+            item,
+            files,
+            credits,
+        })
     }
 
     pub fn get_filter_options(&self, media_type: Option<&str>) -> Result<FilterOptions, String> {
@@ -992,7 +983,7 @@ impl Database {
                 }
             }
             if let Ok(list) = serde_json::from_str::<Vec<String>>(&g_json) {
-                for g in list {
+                for g in super::genres::normalize_genres(list) {
                     genres.insert(g);
                 }
             }

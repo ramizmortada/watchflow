@@ -22,6 +22,7 @@ export interface DiskDeleteTarget {
   title: string;
   description: string;
   fileNames: string[];
+  kind?: "disk" | "custom-title";
 }
 
 export interface LibrarySelectionParams {
@@ -198,7 +199,50 @@ export function useLibrarySelection(params: LibrarySelectionParams) {
         names.length === 1 ? "file" : "files"
       } below. Tracking is not changed.`,
       fileNames: names,
+      kind: "disk",
     });
+  }
+
+  function openCustomTitleDeleteConfirm(item: { id: number; title: string }) {
+    setDiskDeleteTarget({
+      ids: [item.id],
+      title: `Delete custom title "${item.title}"?`,
+      description:
+        "Permanently delete this custom title, its credits and tracking data. This cannot be undone.",
+      fileNames: [],
+      kind: "custom-title",
+    });
+  }
+
+  async function handleDeleteCustomTitle(ids: number[]) {
+    if (bulkBusy || ids.length === 0) return;
+    setBulkBusy(true);
+    try {
+      for (const id of ids) {
+        await api.deleteCustomTitle(id);
+      }
+      pruneSelected(ids);
+      setDiskDeleteTarget(null);
+      await queryClient.invalidateQueries({ queryKey: ["media-list"] });
+      await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+      await queryClient.invalidateQueries({ queryKey: ["media-detail"] });
+      await queryClient.invalidateQueries({ queryKey: ["person"] });
+      await queryClient.invalidateQueries({
+        queryKey: ["local-people-search"],
+      });
+      await queryClient.invalidateQueries({ queryKey: ["director-avatars"] });
+      await queryClient.invalidateQueries({ queryKey: ["diary"] });
+      await queryClient.invalidateQueries({ queryKey: ["entries"] });
+      await queryClient.invalidateQueries({ queryKey: ["unified-diary"] });
+      await queryClient.invalidateQueries({ queryKey: ["all-entries"] });
+      showAppToast(
+        `Deleted ${ids.length} custom title${ids.length === 1 ? "" : "s"}`,
+      );
+    } catch (err) {
+      showBulkFeedback(String(err), ids.length, true);
+    } finally {
+      setBulkBusy(false);
+    }
   }
 
   async function handleDeleteFromDisk(ids: number[]) {
@@ -366,6 +410,8 @@ export function useLibrarySelection(params: LibrarySelectionParams) {
     handleRemoveFromLibrary,
     openDiskDeleteConfirm,
     handleDeleteFromDisk,
+    openCustomTitleDeleteConfirm,
+    handleDeleteCustomTitle,
     handleBulkClearTracking,
     handleBulkTrackStatus,
     handleBulkPlannedPriority,

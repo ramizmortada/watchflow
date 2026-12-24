@@ -85,7 +85,8 @@ impl Database {
     pub fn upsert_torrent_match(&self, m: &TorrentMatch) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
-        let genres_json = serde_json::to_string(&m.genres).unwrap_or_else(|_| "[]".to_string());
+        let genres_json = serde_json::to_string(&super::genres::normalize_genres(m.genres.clone()))
+            .unwrap_or_else(|_| "[]".to_string());
         conn.execute(
             "INSERT INTO torrent_matches (hash, tmdb_id, imdb_id, media_type, title, year, director, genres_json, poster_local_path, rating, runtime, resolution, is_media, media_item_id, files_checked, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)

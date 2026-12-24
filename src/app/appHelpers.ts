@@ -2,6 +2,7 @@ import { CircleDashed, CloudRain, Compass, Flame, Sun } from "lucide-react";
 import type { SortDirection, SortField } from "@/components/MediaTable";
 import type { StorageFilter } from "@/components/ui/storage-filter-select";
 import type { DiscoverDetailTarget, Tier } from "@/types";
+import { normalizeGenreNames } from "@/lib/genres";
 
 export type NavTab = "home" | "library" | "diary" | "entries" | "lists" | "stats" | "directors" | "discover" | "wishlist" | "downloads" | "settings";
 export type MediaTypeFilter = "all" | "movie" | "tv";
@@ -70,11 +71,12 @@ export function loadSavedFilters(): SavedFilters {
         : watchStatus === "watched"
           ? "last_watched_at:desc"
           : "added_at:desc";
-    const genres = Array.isArray(parsed.genres)
+    const rawGenres = Array.isArray(parsed.genres)
       ? parsed.genres.filter((g): g is string => typeof g === "string")
       : typeof parsed.genre === "string" && parsed.genre !== "all"
         ? [parsed.genre]
         : [];
+    const genres = normalizeGenreNames(rawGenres);
     return {
       tab,
       mediaTypeFilter,

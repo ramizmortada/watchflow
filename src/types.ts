@@ -608,6 +608,10 @@ export interface MediaItem {
   origin_country?: string[];
   /** Newest resumable paused bookmark of this title, if any. */
   paused?: PausedPlayable | null;
+  /** "auto" (metadata from providers) or "manual" (user-edited / custom title). */
+  metadata_source?: "auto" | "manual";
+  /** "Where to watch" link (often the page the details were fetched from). */
+  watch_url?: string | null;
 }
 
 export interface MediaFile {
@@ -631,6 +635,107 @@ export interface MediaFile {
 export interface MediaDetail {
   item: MediaItem;
   files: MediaFile[];
+  credits?: MediaCredit[];
+}
+
+export interface Person {
+  id: number;
+  uid?: string;
+  name: string;
+  tmdb_person_id: number | null;
+  biography: string | null;
+  photo_local_path: string | null;
+  origin?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PersonSummary {
+  id: number;
+  uid?: string;
+  name: string;
+  tmdb_person_id: number | null;
+  photo_local_path: string | null;
+  origin?: string;
+  title_count?: number;
+}
+
+export interface MediaCredit {
+  id: number;
+  media_id: number;
+  person_id: number;
+  person_name: string;
+  tmdb_person_id: number | null;
+  photo_local_path: string | null;
+  credit_type: "cast" | "crew";
+  department: string;
+  job: string;
+  character: string | null;
+  position: number;
+}
+
+export interface CreditInput {
+  person_id?: number | null;
+  tmdb_person_id?: number | null;
+  /** Clear the person's TMDB link on save (applies with person_id). */
+  unlink_tmdb?: boolean;
+  name?: string | null;
+  credit_type: "cast" | "crew";
+  department?: string;
+  job: string;
+  character?: string | null;
+  position?: number | null;
+}
+
+export interface CreateCustomTitleInput {
+  title: string;
+  media_type: "movie" | "tv";
+  year?: number | null;
+  overview?: string | null;
+  runtime?: number | null;
+  genres?: string[];
+  credits?: CreditInput[];
+  watch_url?: string | null;
+}
+
+export interface UpdateMediaDetailsInput {
+  title: string;
+  original_title?: string | null;
+  year?: number | null;
+  overview?: string | null;
+  runtime?: number | null;
+  genres?: string[];
+  credits?: CreditInput[];
+  watch_url?: string | null;
+}
+
+export interface DuplicateTitleMatch {
+  id: number;
+  title: string;
+  media_type: "movie" | "tv";
+  year: number | null;
+  metadata_source: "auto" | "manual";
+}
+
+/** Metadata preview read from a public web page; never persisted. */
+export interface UrlMetadata {
+  title: string | null;
+  description: string | null;
+  poster_url: string | null;
+  release_date: string | null;
+  runtime: number | null;
+  author_name: string | null;
+  directors: string[];
+  cast: string[];
+  genres: string[];
+  source: string;
+}
+
+export interface PersonLibraryTitle {
+  media_id: number;
+  credit_type: "cast" | "crew";
+  department: string;
+  job: string;
 }
 
 export interface FilterOptions {
@@ -805,6 +910,7 @@ export interface DiscoverItem {
   planned_priority?: PlannedPriority | null;
   tier?: Tier | null;
   in_wishlist: boolean;
+  poster_local_path?: string | null;
 }
 
 export interface DiscoverResponse {
@@ -877,6 +983,9 @@ export interface SubtitleOption {
 
 export interface TmdbPersonProfile {
   id: number;
+  person_id?: number | null;
+  tmdb_person_id?: number | null;
+  photo_local_path?: string | null;
   name: string;
   department: string | null;
   biography: string | null;

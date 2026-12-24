@@ -28,6 +28,8 @@ interface AppContextMenuProps {
   handleQuickPlay: (filePath: string, context?: QuickPlayContext) => void;
   setFixMatchItem: Dispatch<SetStateAction<MediaItem | null>>;
   setChangePosterItem: Dispatch<SetStateAction<MediaItem | null>>;
+  /** Opens the title page and enters inline "Edit Details" mode. */
+  onEditDetails: (item: MediaItem) => void;
   handleRematchItems: (ids: number[]) => Promise<void>;
   refreshAllLists: () => Promise<void>;
   setLogTarget: Dispatch<SetStateAction<EntryComposerTarget | null>>;
@@ -47,6 +49,7 @@ interface AppContextMenuProps {
   openDiskDeleteConfirm: (
     targets: { id: number; title: string }[],
   ) => Promise<void>;
+  onDeleteCustomTitle: (item: { id: number; title: string }) => void;
   setContextMenu: Dispatch<SetStateAction<ContextMenuRequest | null>>;
 }
 
@@ -56,6 +59,7 @@ export function AppContextMenu({
   handleQuickPlay,
   setFixMatchItem,
   setChangePosterItem,
+  onEditDetails,
   handleRematchItems,
   refreshAllLists,
   setLogTarget,
@@ -71,6 +75,7 @@ export function AppContextMenu({
   toggleSelectId,
   handleRemoveFromLibrary,
   openDiskDeleteConfirm,
+  onDeleteCustomTitle,
   setContextMenu,
 }: AppContextMenuProps) {
   const model = contextMenu
@@ -93,6 +98,7 @@ export function AppContextMenu({
           onClose={() => setContextMenu(null)}
           onPlay={handleQuickPlay}
           onFixMatch={(it) => setFixMatchItem(it)}
+          onEditDetails={(it) => onEditDetails(it)}
           onChangePoster={(it) => setChangePosterItem(it)}
           onRematchAuto={(it) => handleRematchItems([it.id])}
           onSetStatus={async (target, status) => {
@@ -171,7 +177,7 @@ export function AppContextMenu({
                   }
                   await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
                   await queryClient.invalidateQueries({ queryKey: ["tmdb-discover"] });
-                  await queryClient.invalidateQueries({ queryKey: ["tmdb-person"] });
+                  await queryClient.invalidateQueries({ queryKey: ["person"] });
                 }
               : undefined
           }
@@ -210,6 +216,9 @@ export function AppContextMenu({
           onRemoveFromLibrary={(it) => handleRemoveFromLibrary([it.id])}
           onDeleteFromDisk={(it) =>
             void openDiskDeleteConfirm([{ id: it.id, title: it.title }])
+          }
+          onDeleteCustomTitle={(it) =>
+            onDeleteCustomTitle({ id: it.id, title: it.title })
           }
         />
       )}

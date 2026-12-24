@@ -80,6 +80,22 @@ export function diskDeleteGoneKeys(): TitleQueryKey[] {
   return [MEDIA_LIST_KEY];
 }
 
+/** Awaitable invalidations after deleting a custom title. */
+export function customTitleDeleteKeys(mediaId: number): TitleQueryKey[] {
+  return [
+    MEDIA_LIST_KEY,
+    FILTER_OPTIONS_KEY,
+    mediaDetailKey(mediaId),
+    ["person"],
+    ["local-people-search"],
+    ["director-avatars"],
+    DIARY_KEY,
+    ENTRIES_KEY,
+    UNIFIED_DIARY_KEY,
+    ALL_ENTRIES_KEY,
+  ];
+}
+
 /** Invalidation after tracking a Discover title (new library id). */
 export function discoverTrackKeys(newId: number): TitleQueryKey[] {
   return [MEDIA_LIST_KEY, TITLE_AVAILABILITY_KEY, mediaDetailKey(newId)];
@@ -107,6 +123,7 @@ async function invalidateKeys(
 // ----- copy, messages and outcome builders --------------------------------
 
 export const TRACKING_CLEARED_MESSAGE = "Tracking cleared";
+export const CUSTOM_TITLE_DELETED_MESSAGE = "Custom title deleted";
 export const TORRENT_KEEP_FILES_MESSAGE =
   "Removed from Downloads (files kept)";
 export const TORRENT_DELETE_FILES_MESSAGE =
@@ -259,6 +276,7 @@ export interface TitleLifecycleApi {
   trackDiscoverTitle(params: TrackDiscoverParams): Promise<number>;
   qbtDeleteTorrents(hashes: string[], deleteFiles: boolean): Promise<unknown>;
   deleteMediaFromDisk(mediaIds: number[]): Promise<DiskDeleteResult>;
+  deleteCustomTitle(mediaId: number): Promise<unknown>;
   addWantToDownload(params: {
     tmdbId: number;
     mediaType: "movie" | "tv";
@@ -332,6 +350,7 @@ export interface DetailDialogsLifecycle {
     matchingTorrents: TorrentItem[],
     closeDialog: () => void,
   ): Promise<void>;
+  deleteCustomTitle(mediaId: number, closeDialog: () => void): Promise<void>;
 }
 
 export interface TitleLifecycle extends HeroTitleLifecycle, DetailDialogsLifecycle {
@@ -622,6 +641,21 @@ export function createTitleLifecycle(
     }
   }
 
+  async function deleteCustomTitle(
+    mediaId: number,
+    closeDialog: () => void,
+  ): Promise<void> {
+    try {
+      await api.deleteCustomTitle(mediaId);
+      await invalidateKeys(queryClient, customTitleDeleteKeys(mediaId));
+      closeDialog();
+      showAppToast(CUSTOM_TITLE_DELETED_MESSAGE);
+      onBack();
+    } catch (err) {
+      showToast(errorText(err));
+    }
+  }
+
   return {
     refresh,
     ensureTrackedMediaId,
@@ -636,5 +670,6 @@ export function createTitleLifecycle(
     trackDiscoverTier,
     removeTorrent,
     deleteFromDisk,
+    deleteCustomTitle,
   };
 }

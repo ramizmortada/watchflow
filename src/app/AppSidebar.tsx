@@ -143,9 +143,9 @@ export function AppSidebar({
         <button
           type="button"
           onClick={() => setCmdOpen(true)}
-          className="flex h-9 min-w-0 flex-1 items-center justify-between rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 text-sm text-[hsl(var(--muted-foreground))] transition-colors duration-150 hover:border-white/15 hover:text-[hsl(var(--foreground))] cursor-pointer"
+          className="flex h-9 min-w-0 flex-1 items-center justify-between rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 text-sm text-[hsl(var(--muted-foreground))] transition-colors duration-150 hover:border-white/15 hover:text-[hsl(var(--foreground))] cursor-pointer"
         >
-          <span className="flex items-center gap-2.5">
+          <span className="flex items-center gap-2">
             <Search className="h-4 w-4 shrink-0" strokeWidth={1.5} />
             <span>Search</span>
           </span>
@@ -163,7 +163,7 @@ export function AppSidebar({
             type="button"
             size="icon"
             aria-label="Add Entry"
-            className="h-9 w-[45px] shrink-0"
+            className="h-9 w-9 shrink-0"
             onClick={() => {
               setLogTarget(null);
               setGlobalLogOpen(true);

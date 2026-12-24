@@ -24,6 +24,7 @@ import {
   ListPlus,
   MessageSquare,
   PauseCircle,
+  PenSquare,
   Play,
   RefreshCw,
   RotateCcw,
@@ -90,6 +91,8 @@ interface AppTopBarProps {
   aiOpen: boolean;
   setAiOpen: Dispatch<SetStateAction<boolean>>;
   switchTab: (nextTab: NavTab, nextStatus?: string, nextMood?: string) => void;
+  /** True while the full-page "New Custom Title" draft is open. */
+  customTitleDraftOpen?: boolean;
 }
 
 export function AppTopBar({
@@ -128,6 +131,7 @@ export function AppTopBar({
   aiOpen,
   setAiOpen,
   switchTab,
+  customTitleDraftOpen = false,
 }: AppTopBarProps) {
   return (
     <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-[hsl(var(--border))] px-6">
@@ -138,7 +142,7 @@ export function AppTopBar({
               type="button"
               variant="outline"
               size="icon"
-              disabled={navIndex <= 0}
+              disabled={navIndex <= 0 && !customTitleDraftOpen}
               onClick={goBack}
               aria-label="Back"
             >
@@ -176,6 +180,16 @@ export function AppTopBar({
             </Button>
           </Tooltip>
         </div>
+        {/* The draft is its own page: name it instead of the page underneath. */}
+        {customTitleDraftOpen ? (
+          <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
+            <PenSquare className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
+            <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+              New Custom Title
+            </span>
+          </div>
+        ) : (
+        <>
         {/* F1: current page name pill — same style as the title / person / list
             pills below; those replace it whenever one of them is active. */}
         {selectedId === null &&
@@ -456,6 +470,8 @@ export function AppTopBar({
             </div>
           );
         })()}
+        </>
+        )}
       </div>
 
       <div className="flex items-center gap-2">

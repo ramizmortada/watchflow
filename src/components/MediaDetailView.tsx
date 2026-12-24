@@ -37,6 +37,7 @@ import { showAppToast, Toast, useToast } from "@/components/ui/toast";
 import { resumeLabel } from "@/lib/utils";
 import { isTorrentPaused } from "@/components/downloads/torrentState";
 import { HeroSection } from "./media-detail/HeroSection";
+import { TitleDetailsEditor } from "./media-detail/TitleDetailsEditor";
 import { EpisodesTab } from "./media-detail/EpisodesTab";
 import { ActiveDownloadsTab } from "./media-detail/ActiveDownloadsTab";
 import { DownloadOptionsTab } from "./media-detail/DownloadOptionsTab";
@@ -85,6 +86,13 @@ export interface EpisodeDownloadTarget {
   nonce: number;
 }
 
+/** Opens a library title on its page and enters inline edit mode. */
+export interface TitleEditRequest {
+  id: number;
+  /** Changes on every request so the same title can be requested again. */
+  nonce: number;
+}
+
 interface MediaDetailViewProps {
   mediaId?: number | null;
   discoverTarget?: DiscoverDetailTarget | null;
@@ -92,6 +100,9 @@ interface MediaDetailViewProps {
   /** E4: player playlist / next-episode "Find download" bridge. */
   downloadTarget?: EpisodeDownloadTarget | null;
   onDownloadTargetConsumed?: () => void;
+  /** Context-menu "Edit Details": open inline editing for this title. */
+  editRequest?: TitleEditRequest | null;
+  onEditRequestConsumed?: () => void;
   onBack: () => void;
   onFilterByDirector: (director: string) => void;
   onFilterByGenre: (genre: string) => void;
@@ -105,6 +116,8 @@ export function MediaDetailView({
   targetLogId = null,
   downloadTarget = null,
   onDownloadTargetConsumed,
+  editRequest = null,
+  onEditRequestConsumed,
   onBack,
   onFilterByDirector,
   onFilterByGenre,
@@ -164,6 +177,7 @@ export function MediaDetailView({
   const [activeSearchQuery, setActiveSearchQuery] = useState("");
 
   const [fixMatchOpen, setFixMatchOpen] = useState(false);
+  const [editingDetails, setEditingDetails] = useState(false);
   const [changePosterOpen, setChangePosterOpen] = useState(false);
   const [logComposerOpen, setLogComposerOpen] = useState(false);
   const [addToListOpen, setAddToListOpen] = useState(false);
@@ -288,6 +302,7 @@ export function MediaDetailView({
   }
 
   useEffect(() => {
+    setEditingDetails(false);
     setActiveSeason(null);
     setShowSubtitlesPicker(false);
     setSubtitleTarget(null);
@@ -316,6 +331,19 @@ export function MediaDetailView({
 
   const item = data?.item ?? null;
   const files = data?.files ?? [];
+
+  // Context-menu "Edit Details": enter inline editing once per request.
+  const handledEditNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!editRequest) return;
+    if (editRequest.id !== effectiveMediaId) return;
+    if (handledEditNonceRef.current === editRequest.nonce) return;
+    handledEditNonceRef.current = editRequest.nonce;
+    setEditingDetails(true);
+    onEditRequestConsumed?.();
+    // onEditRequestConsumed is a callback; request fields and target id matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editRequest, effectiveMediaId]);
 
   // E4: the built-in player asked to open an episode's download options.
   // Wait until the requested title's detail has loaded (so the reset effect
@@ -1307,6 +1335,48 @@ export function MediaDetailView({
     <div className="pb-12">
       {/* Hero with backdrop */}
       <div className="space-y-6 p-6">
+      {editingDetails && item ? (
+        <TitleDetailsEditor
+          key={item.id}
+          item={item}
+          credits={data?.credits ?? []}
+          mediaType={mediaType}
+          posterUrl={posterUrl}
+          onCancel={() => setEditingDetails(false)}
+          onSaved={async () => {
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["media-list"] }),
+              queryClient.invalidateQueries({ queryKey: ["filter-options"] }),
+              queryClient.invalidateQueries({ queryKey: ["media-detail", item.id] }),
+              queryClient.invalidateQueries({ queryKey: ["person"] }),
+              queryClient.invalidateQueries({ queryKey: ["local-people-search"] }),
+              queryClient.invalidateQueries({ queryKey: ["director-avatars"] }),
+              queryClient.invalidateQueries({ queryKey: ["media-entries", item.id] }),
+              queryClient.invalidateQueries({ queryKey: ["diary"] }),
+              queryClient.invalidateQueries({ queryKey: ["entries"] }),
+              queryClient.invalidateQueries({ queryKey: ["unified-diary"] }),
+              queryClient.invalidateQueries({ queryKey: ["all-entries"] }),
+              queryClient.invalidateQueries({ queryKey: ["custom-lists"] }),
+              queryClient.invalidateQueries({ queryKey: ["custom-list-detail"] }),
+              queryClient.invalidateQueries({ queryKey: ["lists-for-media"] }),
+            ]);
+            await refresh();
+            setEditingDetails(false);
+            showToast({ message: "Title details saved.", variant: "success" });
+          }}
+          onPosterChanged={async () => {
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["custom-lists"] }),
+              queryClient.invalidateQueries({ queryKey: ["custom-list-detail"] }),
+              queryClient.invalidateQueries({ queryKey: ["lists-for-media"] }),
+              queryClient.invalidateQueries({ queryKey: ["media-list"] }),
+              queryClient.invalidateQueries({ queryKey: ["media-detail", item.id] }),
+              queryClient.invalidateQueries({ queryKey: ["person"] }),
+            ]);
+            await refresh();
+          }}
+        />
+      ) : (
       <HeroSection
         actionError={actionError}
         activeSectionTab={activeSectionTab}
@@ -1329,6 +1399,7 @@ export function MediaDetailView({
         mediaType={mediaType}
         onFilterByDirector={onFilterByDirector}
         onFilterByGenre={onFilterByGenre}
+        onEditDetails={() => setEditingDetails(true)}
         overview={overview}
         playTarget={playTarget}
         posterUrl={posterUrl}
@@ -1351,6 +1422,7 @@ export function MediaDetailView({
         userPickedTabRef={userPickedTabRef}
         year={year}
       />
+      )}
 
       {/* Section Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3">

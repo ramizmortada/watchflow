@@ -34,6 +34,12 @@ import type { SortDirection, SortField } from "@/lib/mediaSort";
 const MediaDetailView = lazy(() =>
   import("@/components/MediaDetailView").then((m) => ({ default: m.MediaDetailView })),
 );
+const CustomTitleDraftPage = lazy(() =>
+  import("@/components/CustomTitleDraftPage").then((m) => ({
+    default: m.CustomTitleDraftPage,
+  })),
+);
+import type { TitleEditRequest } from "@/components/MediaDetailView";
 const SettingsView = lazy(() =>
   import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })),
 );
@@ -55,8 +61,8 @@ const DownloadsView = lazy(() =>
 const DiscoverView = lazy(() =>
   import("@/components/DiscoverView").then((m) => ({ default: m.DiscoverView })),
 );
-const DirectorView = lazy(() =>
-  import("@/components/DirectorView").then((m) => ({ default: m.DirectorView })),
+const PersonView = lazy(() =>
+  import("@/components/PersonView").then((m) => ({ default: m.PersonView })),
 );
 const DirectorsView = lazy(() =>
   import("@/components/DirectorsView").then((m) => ({ default: m.DirectorsView })),
@@ -86,6 +92,7 @@ import {
   AddToListPrompt,
   UpdateAvailableDialog,
   DeleteDiskDialog,
+  type CreateCustomTitleRequest,
 } from "@/app/AppDialogs";
 import { FloatingActionBar } from "@/app/FloatingActionBar";
 import { NoticeToast } from "@/app/NoticeToast";
@@ -256,8 +263,63 @@ export function App() {
   }
   const [fixMatchItem, setFixMatchItem] = useState<MediaItem | null>(null);
   const [changePosterItem, setChangePosterItem] = useState<MediaItem | null>(null);
+  const [editDetailRequest, setEditDetailRequest] =
+    useState<TitleEditRequest | null>(null);
+  const editDetailNonceRef = useRef(0);
+  const [createCustomRequest, setCreateCustomRequest] =
+    useState<CreateCustomTitleRequest | null>(null);
+  const createCustomNonceRef = useRef(0);
+  function openCreateCustomTitle(query = "", returnToLog = false) {
+    setCmdOpen(false);
+    setGlobalLogOpen(false);
+    setLogTarget(null);
+    createCustomNonceRef.current += 1;
+    setCreateCustomRequest({
+      query: query.trim(),
+      returnToLog,
+      nonce: createCustomNonceRef.current,
+    });
+    requestAnimationFrame(() => {
+      if (mainRef.current) mainRef.current.scrollTop = 0;
+    });
+  }
   const [logTarget, setLogTarget] = useState<EntryComposerTarget | null>(null);
   const [globalLogOpen, setGlobalLogOpen] = useState(false);
+
+  /** Leave the draft page: go to the new/existing title, or back to the log sheet. */
+  async function finishCustomTitleDraft(id: number, attachLog: boolean) {
+    const openLogSheet = attachLog && (createCustomRequest?.returnToLog ?? false);
+    setCreateCustomRequest(null);
+    await refreshAllLists();
+    if (openLogSheet) {
+      try {
+        const detail = await api.getMediaDetail(id);
+        setLogTarget({
+          mediaItemId: id,
+          mediaType: detail.item.media_type === "tv" ? "tv" : "movie",
+          title: detail.item.title,
+          year: detail.item.year,
+          posterLocalPath: detail.item.poster_local_path,
+          currentStatus: detail.item.track_status,
+          currentTier: detail.item.tier ?? null,
+        });
+        setGlobalLogOpen(true);
+      } catch {
+        openDetail(id);
+      }
+    } else {
+      openDetail(id);
+    }
+  }
+
+  function cancelCreateCustomTitle() {
+    const returnToLog = createCustomRequest?.returnToLog ?? false;
+    setCreateCustomRequest(null);
+    if (returnToLog) {
+      setLogTarget(null);
+      setGlobalLogOpen(true);
+    }
+  }
   const [addFolderOpen, setAddFolderOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [filtersPopoverOpen, setFiltersPopoverOpen] = useState(false);
@@ -867,6 +929,8 @@ export function App() {
     handleRemoveFromLibrary,
     openDiskDeleteConfirm,
     handleDeleteFromDisk,
+    openCustomTitleDeleteConfirm,
+    handleDeleteCustomTitle,
     handleBulkClearTracking,
     handleBulkTrackStatus,
     handleBulkPlannedPriority,
@@ -923,6 +987,7 @@ export function App() {
   function pushNav(next: NavEntry) {
     const currentScroll = mainRef.current?.scrollTop ?? 0;
     const nextListId = next.selectedListId ?? null;
+    setCreateCustomRequest(null);
     setSelectedId(next.selectedId);
     setDiscoverDetailTarget(next.discoverDetailTarget);
     setDirectorTarget(next.directorTarget);
@@ -954,6 +1019,7 @@ export function App() {
 
   function applyNavEntry(entry: NavEntry) {
     setTargetLogId(null);
+    setCreateCustomRequest(null);
     setSelectedId(entry.selectedId);
     setDiscoverDetailTarget(entry.discoverDetailTarget);
     setDirectorTarget(entry.directorTarget);
@@ -971,6 +1037,12 @@ export function App() {
   }
 
   function goBack() {
+    // The draft page is its own screen: Back leaves it like Cancel does
+    // (returning to the log sheet when it was opened from there).
+    if (createCustomRequest !== null) {
+      cancelCreateCustomTitle();
+      return;
+    }
     if (navIndex > 0) {
       const currentScroll = mainRef.current?.scrollTop ?? 0;
       const nextIdx = navIndex - 1;
@@ -1028,6 +1100,13 @@ export function App() {
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = 0;
     });
+  }
+
+  /** Opens a library title on its page and enters inline "Edit Details" mode. */
+  function openDetailInEdit(item: MediaItem) {
+    editDetailNonceRef.current += 1;
+    setEditDetailRequest({ id: item.id, nonce: editDetailNonceRef.current });
+    openDetail(item.id);
   }
 
   /** D7: opens a title page requested by the built-in player (header title). */
@@ -1094,6 +1173,7 @@ export function App() {
     if (selectionMode || selectedIds.size > 0) {
       clearSelection();
     }
+    setCreateCustomRequest(null);
     pushNav({
       tab: nextTab,
       selectedId: null,
@@ -1376,6 +1456,7 @@ export function App() {
         aiOpen={aiOpen}
         setAiOpen={setAiOpen}
         switchTab={switchTab}
+        customTitleDraftOpen={createCustomRequest !== null}
       />
 
         {/* Scrollable Body */}
@@ -1383,7 +1464,9 @@ export function App() {
           ref={mainRef}
           className={cn(
             "relative z-20 flex-1",
-            directorTarget === null && selectedId === null && tab === "library" && viewMode === "table"
+            createCustomRequest !== null
+              ? "overflow-y-auto scroll-gutter-stable"
+              : directorTarget === null && selectedId === null && tab === "library" && viewMode === "table"
               ? "flex flex-col overflow-hidden p-6"
               : directorTarget === null &&
                   selectedId === null &&
@@ -1406,13 +1489,23 @@ export function App() {
               )
             }
           >
-          {selectedId !== null || discoverDetailTarget !== null ? (
+          {createCustomRequest !== null ? (
+            <CustomTitleDraftPage
+              key={createCustomRequest.nonce}
+              initialTitle={createCustomRequest.query}
+              onCancel={cancelCreateCustomTitle}
+              onCreated={(id) => finishCustomTitleDraft(id, true)}
+              onOpenExisting={(id) => finishCustomTitleDraft(id, true)}
+            />
+          ) : selectedId !== null || discoverDetailTarget !== null ? (
             <MediaDetailView
               mediaId={selectedId}
               discoverTarget={discoverDetailTarget}
               targetLogId={targetLogId}
               downloadTarget={detailDownloadTarget}
               onDownloadTargetConsumed={clearDetailDownloadTarget}
+              editRequest={editDetailRequest}
+              onEditRequestConsumed={() => setEditDetailRequest(null)}
               onBack={goBack}
               onFilterByDirector={openDirectorPage}
               onFilterByGenre={openGenreFilter}
@@ -1422,8 +1515,8 @@ export function App() {
               }}
             />
           ) : directorTarget !== null ? (
-            <DirectorView
-              directorName={directorTarget}
+            <PersonView
+              personName={directorTarget}
               mediaType={mediaTypeFilter}
               onBack={goBack}
               onOpenMedia={(id) => openDetail(id)}
@@ -1453,6 +1546,7 @@ export function App() {
                 if (found) setContextMenu({ x: e.clientX, y: e.clientY, item: found });
               }}
               onDiscoverContextMenu={openDiscoverContextMenu}
+              onCreateCustomTitle={openCreateCustomTitle}
             />
           ) : tab === "diary" ? (
             <DiaryView
@@ -1564,7 +1658,8 @@ export function App() {
             />
           ) : null}
           </Suspense>
-          {selectedId === null &&
+          {createCustomRequest === null &&
+          selectedId === null &&
           discoverDetailTarget === null &&
           directorTarget === null &&
           tab === "home" ? (
@@ -1603,7 +1698,8 @@ export function App() {
         selectedIds={selectedIds}
         toggleSelectId={toggleSelectId}
       />
-          ) : selectedId === null &&
+          ) : createCustomRequest === null &&
+            selectedId === null &&
             discoverDetailTarget === null &&
             directorTarget === null &&
             tab === "library" ? (
@@ -1706,6 +1802,7 @@ export function App() {
           onSelect={(item) => openDetail(item.id)}
           onOpenDiscoverDetail={openDiscoverDetail}
           onOpenDirector={openDirectorPage}
+          onCreateCustomTitle={openCreateCustomTitle}
         />
       </Suspense>
 
@@ -1716,6 +1813,7 @@ export function App() {
         handleQuickPlay={handleQuickPlay}
         setFixMatchItem={setFixMatchItem}
         setChangePosterItem={setChangePosterItem}
+        onEditDetails={openDetailInEdit}
         handleRematchItems={handleRematchItems}
         refreshAllLists={refreshAllLists}
         setLogTarget={setLogTarget}
@@ -1731,6 +1829,7 @@ export function App() {
         toggleSelectId={toggleSelectId}
         handleRemoveFromLibrary={handleRemoveFromLibrary}
         openDiskDeleteConfirm={openDiskDeleteConfirm}
+        onDeleteCustomTitle={openCustomTitleDeleteConfirm}
         setContextMenu={setContextMenu}
       />
 
@@ -1754,6 +1853,7 @@ export function App() {
         setGlobalLogOpen={setGlobalLogOpen}
         changePosterItem={changePosterItem}
         setChangePosterItem={setChangePosterItem}
+        openCreateCustomTitle={openCreateCustomTitle}
         EntryComposerDialog={EntryComposerDialog}
         addProfileOpen={addProfileOpen}
         setAddProfileOpen={setAddProfileOpen}
@@ -1821,6 +1921,7 @@ export function App() {
         clearDiskDeleteTarget={clearDiskDeleteTarget}
         bulkBusy={bulkBusy}
         handleDeleteFromDisk={handleDeleteFromDisk}
+        handleDeleteCustomTitle={handleDeleteCustomTitle}
       />
       <ToastHost />
     </div>

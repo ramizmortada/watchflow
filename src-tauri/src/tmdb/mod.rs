@@ -22,10 +22,13 @@ pub use details::{
 pub use discover::discover_search;
 #[allow(unused_imports)]
 pub use people::{
-    fetch_director_avatars, fetch_person_filmography, search_tmdb_people,
+    fetch_director_avatars, fetch_person_avatars_by_tmdb_ids, fetch_person_filmography,
+    fetch_person_profile_by_tmdb_id, search_tmdb_people,
 };
 #[allow(unused_imports)]
-pub use posters::{get_tmdb_posters, set_custom_poster};
+pub use posters::{
+    get_tmdb_posters, set_custom_poster, set_media_poster_from_file, set_media_poster_from_url,
+};
 #[allow(unused_imports)]
 pub use search::{
     apply_tmdb_match, enrich_media_item, fetch_torrent_tmdb_match, search_candidates,

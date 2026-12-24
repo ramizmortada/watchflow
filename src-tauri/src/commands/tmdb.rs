@@ -87,6 +87,24 @@ pub(crate) async fn set_custom_poster(
 }
 
 #[tauri::command]
+pub(crate) async fn set_media_poster_from_url(
+    state: State<'_, AppState>,
+    media_id: i64,
+    url: String,
+) -> Result<String, String> {
+    tmdb::set_media_poster_from_url(&state.db, &state.cache_dir, media_id, &url).await
+}
+
+#[tauri::command]
+pub(crate) fn set_media_poster_from_file(
+    state: State<'_, AppState>,
+    media_id: i64,
+    path: String,
+) -> Result<String, String> {
+    tmdb::set_media_poster_from_file(&state.db, &state.cache_dir, media_id, &path)
+}
+
+#[tauri::command]
 pub(crate) async fn apply_folder_posters(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -176,15 +194,32 @@ pub(crate) async fn get_director_avatars(
 }
 
 #[tauri::command]
-pub(crate) async fn get_tmdb_person_filmography(
+pub(crate) async fn get_tmdb_person_avatars(
     state: State<'_, AppState>,
-    name: String,
+    tmdb_ids: Vec<i64>,
+) -> Result<std::collections::HashMap<i64, Option<String>>, String> {
+    let settings = state.db.get_settings()?;
+    if !metadata::service::is_tmdb_byok_active(&settings) {
+        return Ok(std::collections::HashMap::new());
+    }
+    Ok(tmdb::fetch_person_avatars_by_tmdb_ids(settings.effective_tmdb_api_key(), tmdb_ids).await)
+}
+
+#[tauri::command]
+pub(crate) async fn get_person_filmography(
+    state: State<'_, AppState>,
+    name: Option<String>,
+    person_id: Option<i64>,
 ) -> Result<TmdbPersonProfile, String> {
     let settings = state.db.get_settings()?;
-    if metadata::service::is_tmdb_byok_active(&settings) {
-        return tmdb::fetch_person_filmography(&state.db, settings.effective_tmdb_api_key(), &name).await;
-    }
-    metadata::service::fetch_person_filmography_fallback(&state.db, &name).await
+    metadata::service::get_person_filmography(
+        &state.db,
+        settings.effective_tmdb_api_key(),
+        metadata::service::is_tmdb_byok_active(&settings),
+        person_id,
+        name.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]

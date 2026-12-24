@@ -7,6 +7,7 @@ import {
   CloudRain,
   Compass,
   Download,
+  ExternalLink,
   Eye,
   Film,
   Flame,
@@ -23,6 +24,7 @@ import {
   Tv,
   Wrench,
 } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { api } from "@/lib/api";
 import { cn, formatDuration } from "@/lib/utils";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
@@ -65,6 +67,7 @@ export interface HeroSectionProps {
   mediaType: "movie" | "tv";
   onFilterByDirector: (director: string) => void;
   onFilterByGenre: (genre: string) => void;
+  onEditDetails: () => void;
   overview: string | null;
   playTarget: string | null;
   posterUrl: string | null;
@@ -110,6 +113,7 @@ export function HeroSection({
   mediaType,
   onFilterByDirector,
   onFilterByGenre,
+  onEditDetails,
   overview,
   playTarget,
   posterUrl,
@@ -183,6 +187,11 @@ export function HeroSection({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <MediaTypeBadge mediaType={mediaType} className="h-6 w-6" />
+                    {item?.metadata_source === "manual" && (
+                      <Badge variant="outline" title="Custom title or manually edited details">
+                        Custom
+                      </Badge>
+                    )}
                     <StorageStateBadge
                       onDisk={Boolean(item && item.file_count > 0)}
                       notifying={isInWishlist}
@@ -221,8 +230,28 @@ export function HeroSection({
                         Show in Explorer
                       </Button>
                     )}
+                    {item?.watch_url && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          if (item.watch_url) void openUrl(item.watch_url);
+                        }}
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Watch
+                      </Button>
+                    )}
                     {isInLibrary && item && (
                       <>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={onEditDetails}
+                        >
+                          <PenSquare className="h-3.5 w-3.5" />
+                          Edit Details
+                        </Button>
                         <Button
                           variant="outline"
                           size="sm"
@@ -315,7 +344,7 @@ export function HeroSection({
               </div>
 
               <div className="flex flex-wrap items-center gap-4 text-sm text-[hsl(var(--muted-foreground))] tabular-nums">
-                {rating && (
+                {rating && tmdbId !== null && (
                   <span className="inline-flex items-center gap-1.5 font-medium text-[hsl(var(--foreground))]">
                     <Star className="h-4 w-4 fill-[hsl(var(--primary))] text-[hsl(var(--primary))]" />
                     {rating.toFixed(1)}
