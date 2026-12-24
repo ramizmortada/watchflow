@@ -26,6 +26,9 @@ import { StorageStateBadge } from "@/components/ui/storage-state-badge";
 import { PlannedPriorityIcon, TierBadge } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn, formatDuration } from "@/lib/utils";
+import type { SortDirection, SortField } from "@/lib/mediaSort";
+
+export type { SortDirection, SortField } from "@/lib/mediaSort";
 
 /** Off-disk rows use the same availability-aware badge as the cards. */
 function OffDiskStorageBadge({ item }: { item: MediaItem }) {
@@ -56,20 +59,6 @@ function OffDiskStorageBadge({ item }: { item: MediaItem }) {
   );
 }
 
-export type SortField =
-  | "title"
-  | "media_type"
-  | "year"
-  | "runtime"
-  | "director"
-  | "genres"
-  | "watch_status"
-  | "planned_priority"
-  | "added_at"
-  | "last_watched_at";
-
-export type SortDirection = "asc" | "desc";
-
 interface MediaTableProps {
   items: MediaItem[];
   sortField: SortField;
@@ -94,35 +83,29 @@ interface MediaTableProps {
 
 const TRACK_STATUS_META: Record<
   TrackStatus,
-  { order: number; Icon: typeof CheckCheck; className: string }
+  { Icon: typeof CheckCheck; className: string }
 > = {
   planned: {
-    order: 0,
     Icon: Bookmark,
     className: "text-amber-400 bg-amber-500/10 border-amber-500/20",
   },
   in_progress: {
-    order: 1,
     Icon: Play,
     className: "text-sky-400 bg-sky-500/10 border-sky-500/20",
   },
   completed: {
-    order: 2,
     Icon: CheckCheck,
     className: "text-[#4cc38a] bg-[#4cc38a]/10 border-[#4cc38a]/25",
   },
   on_hold: {
-    order: 3,
     Icon: Pause,
     className: "text-violet-400 bg-violet-500/10 border-violet-500/20",
   },
   dropped: {
-    order: 4,
     Icon: XCircle,
     className: "text-rose-400 bg-rose-500/10 border-rose-500/20",
   },
   none: {
-    order: 5,
     Icon: EyeOff,
     className: "text-[hsl(var(--muted-foreground))] bg-white/5 border-white/10",
   },
@@ -143,87 +126,6 @@ function formatShortDate(value: string | null): string {
     month: "short",
     day: "numeric",
   });
-}
-
-export function sortMediaItems(
-  items: MediaItem[],
-  sortField: SortField,
-  sortDir: SortDirection,
-): MediaItem[] {
-  const copy = [...items];
-  const dir = sortDir === "asc" ? 1 : -1;
-
-  copy.sort((a, b) => {
-    switch (sortField) {
-      case "title":
-        return a.title.localeCompare(b.title) * dir;
-      case "media_type":
-        return a.media_type.localeCompare(b.media_type) * dir;
-      case "year": {
-        const ay = a.year ?? -Infinity;
-        const by = b.year ?? -Infinity;
-        return (ay - by) * dir;
-      }
-      case "runtime": {
-        const ar = a.runtime ?? -Infinity;
-        const br = b.runtime ?? -Infinity;
-        return (ar - br) * dir;
-      }
-      case "director": {
-        const ad = a.director ?? "";
-        const bd = b.director ?? "";
-        if (!ad && !bd) return 0;
-        if (!ad) return 1;
-        if (!bd) return -1;
-        return ad.localeCompare(bd) * dir;
-      }
-      case "genres": {
-        const ag = a.genres[0] ?? "";
-        const bg = b.genres[0] ?? "";
-        if (!ag && !bg) return 0;
-        if (!ag) return 1;
-        if (!bg) return -1;
-        return ag.localeCompare(bg) * dir;
-      }
-      case "watch_status": {
-        const ao = TRACK_STATUS_META[a.track_status ?? "none"]?.order ?? 99;
-        const bo = TRACK_STATUS_META[b.track_status ?? "none"]?.order ?? 99;
-        if (ao !== bo) return (ao - bo) * dir;
-        return b.added_at.localeCompare(a.added_at);
-      }
-      case "planned_priority": {
-        const rank = (item: MediaItem) => {
-          if (!item.want_to_watch && item.track_status !== "planned") return 99;
-          if (item.planned_priority === "up_next") return 0;
-          if (item.planned_priority === "high") return 1;
-          return 2;
-        };
-        const ao = rank(a);
-        const bo = rank(b);
-        if (ao !== bo) return (ao - bo) * dir;
-        return b.added_at.localeCompare(a.added_at);
-      }
-      case "last_watched_at": {
-        const al =
-          (a.track_status ?? "none") === "planned" || (a.track_status ?? "none") === "none"
-            ? ""
-            : (a.last_watched_at ?? "");
-        const bl =
-          (b.track_status ?? "none") === "planned" || (b.track_status ?? "none") === "none"
-            ? ""
-            : (b.last_watched_at ?? "");
-        if (!al && !bl) return 0;
-        if (!al) return 1;
-        if (!bl) return -1;
-        return al.localeCompare(bl) * dir;
-      }
-      case "added_at":
-      default:
-        return a.added_at.localeCompare(b.added_at) * dir;
-    }
-  });
-
-  return copy;
 }
 
 export function MediaTable({

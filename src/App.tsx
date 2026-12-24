@@ -16,14 +16,6 @@ import {
   type PlaybackMeta,
   type QuickPlayContext,
 } from "@/lib/playback";
-import {
-  isItemUntracked,
-  isPlannedItem,
-  isRevisitItem,
-  matchesStatusFilter,
-} from "@/lib/mediaStatus";
-import { scoreFields } from "@/lib/fuzzy";
-import { mediaFuzzyFields } from "@/lib/search";
 import type { GitHubDownloadStats } from "@/lib/github";
 import type {
   DiscoverDetailTarget,
@@ -41,11 +33,7 @@ import { runPageAvailabilityRecheck } from "@/lib/useTitleAvailability";
 import { isKeyCaptureActive } from "@/lib/ui/keyCapture";
 import type { StorageFilter } from "@/components/ui/storage-filter-select";
 import { MediaGridSkeleton, SettingsSkeleton } from "@/components/ui/skeleton";
-import {
-  sortMediaItems,
-  type SortDirection,
-  type SortField,
-} from "@/components/MediaTable";
+import type { SortDirection, SortField } from "@/lib/mediaSort";
 const MediaDetailView = lazy(() =>
   import("@/components/MediaDetailView").then((m) => ({ default: m.MediaDetailView })),
 );
@@ -89,12 +77,6 @@ import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { cn } from "@/lib/utils";
 import PlayerWindow from "@/components/player/PlayerWindow";
 import PlayerChromeOverlay from "@/components/player/PlayerChromeOverlay";
-import {
-  TMDB_COUNTRY_OPTIONS,
-  TMDB_LANGUAGE_OPTIONS,
-  countryLabel,
-  languageLabel,
-} from "@/lib/tmdbFacets";
 import { AppTitleBar } from "@/app/AppTitleBar";
 import { AppSidebar } from "@/app/AppSidebar";
 import { AppTopBar } from "@/app/AppTopBar";
@@ -122,6 +104,28 @@ import {
   type SavedFilters,
   type ViewMode,
 } from "@/app/appHelpers";
+import {
+  applyPresenceFilter,
+  buildLibraryQuery,
+  computeSearchScores,
+  createWishlistKeySet,
+  deriveCountrySelectOptions,
+  deriveFilterOptions,
+  deriveHomeSections,
+  deriveLanguageSelectOptions,
+  deriveMoodCounts,
+  derivePriorityCounts,
+  deriveSidebarCounts,
+  deriveTierCounts,
+  filterLibraryItems,
+  filterSearchableItems,
+  findDownloadTorrentForItem,
+  hasActiveLibraryFilters,
+  incompleteTorrentPrefixes,
+  LIBRARY_PAGE_SIZE,
+  paginateLibraryItems,
+  sortLibraryItems,
+} from "@/app/libraryViewModel";
 import { useLibraryBulkActions } from "@/app/useLibraryBulkActions";
 import { useAppEventListeners } from "@/app/useAppEventListeners";
 
@@ -467,72 +471,22 @@ export function App() {
 
   const [sortField, sortDir] = sortBy.split(":") as [SortField, SortDirection];
 
-  const activeQuery: MediaQuery = useMemo(() => {
-    const isDecade = /^\d{4}s$/.test(year);
-    const isSingleYear = /^\d{4}$/.test(year);
-    let trackStatusFilter: MediaQuery["track_status"] = undefined;
-    let plannedPriorityFilter: MediaQuery["planned_priority"] = undefined;
-    let effectiveTier: MediaQuery["tier"] = tierFilter !== "all" ? tierFilter : undefined;
-    // "In downloads" and "Notifying" are filtered client-side below, so the
-    // backend query only narrows by on-disk / not-on-disk.
-    let presenceQuery: MediaQuery["library_presence"] =
-      libraryPresence === "on_disk"
-        ? "in_library"
-        : libraryPresence === "not_on_disk"
-          ? "not_in_library"
-          : undefined;
-
-    if (effectiveWatchStatus === "planned" || effectiveWatchStatus === "to_watch") {
-      trackStatusFilter = "planned";
-    } else if (effectiveWatchStatus === "prio_up_next") {
-      trackStatusFilter = "planned";
-      plannedPriorityFilter = "up_next";
-    } else if (effectiveWatchStatus === "prio_high") {
-      trackStatusFilter = "planned";
-      plannedPriorityFilter = "high";
-    } else if (effectiveWatchStatus === "prio_normal") {
-      trackStatusFilter = "planned";
-      plannedPriorityFilter = "normal";
-    } else if (effectiveWatchStatus === "tier_unrated") {
-      effectiveTier = "unrated";
-    } else if (effectiveWatchStatus.startsWith("tier_")) {
-      effectiveTier = effectiveWatchStatus.slice(5) as Tier;
-    } else if (
-      effectiveWatchStatus === "in_progress" ||
-      effectiveWatchStatus === "watching"
-    ) {
-      trackStatusFilter = "in_progress";
-    } else if (effectiveWatchStatus === "revisit") {
-      trackStatusFilter = "revisit";
-    } else if (
-      effectiveWatchStatus === "completed" ||
-      effectiveWatchStatus === "watched"
-    ) {
-      trackStatusFilter = "completed";
-    } else if (effectiveWatchStatus === "on_hold") {
-      trackStatusFilter = "on_hold";
-    } else if (effectiveWatchStatus === "dropped") {
-      trackStatusFilter = "dropped";
-    } else if (effectiveWatchStatus === "untracked") {
-      presenceQuery = "untracked";
-    }
-
-    return {
-      media_type: libraryMediaTypeFilter,
-      search: search.trim() || undefined,
-      genres: genres.length > 0 ? genres : undefined,
-      year: isSingleYear ? Number(year) : undefined,
-      decade: isDecade ? Number(year.slice(0, 4)) : undefined,
-      track_status: trackStatusFilter,
-      planned_priority: plannedPriorityFilter,
-      mood: mood !== "all" ? mood : undefined,
-      library_presence: presenceQuery,
-      tier: effectiveTier,
-      sort_by: "added_desc",
-      language: languageFilter !== "all" ? languageFilter : undefined,
-      country: countryFilter !== "all" ? countryFilter : undefined,
-    };
-  }, [libraryMediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter, languageFilter, countryFilter]);
+  const activeQuery: MediaQuery = useMemo(
+    () =>
+      buildLibraryQuery({
+        libraryMediaTypeFilter,
+        search,
+        genres,
+        year,
+        effectiveWatchStatus,
+        mood,
+        libraryPresence,
+        tierFilter,
+        languageFilter,
+        countryFilter,
+      }),
+    [libraryMediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter, languageFilter, countryFilter],
+  );
 
   const { data: allItems = [], isLoading } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
@@ -551,50 +505,23 @@ export function App() {
     retry: false,
   });
 
-  const wishlistKeySet = useMemo(() => {
-    const s = new Set<string>();
-    for (const w of wishlistItems) {
-      s.add(`${w.media_type}:${w.tmdb_id}`);
-    }
-    return s;
-  }, [wishlistItems]);
+  const wishlistKeySet = useMemo(
+    () => createWishlistKeySet(wishlistItems),
+    [wishlistItems],
+  );
 
-  const languageSelectOptions = useMemo(() => {
-    const opts = [...TMDB_LANGUAGE_OPTIONS];
-    const known = new Set(opts.map((o) => o.value));
-    for (const item of allItems) {
-      const code = item.original_language;
-      if (code && !known.has(code)) {
-        known.add(code);
-        opts.push({ value: code, label: languageLabel(code) });
-      }
-    }
-    return opts;
-  }, [allItems]);
+  const languageSelectOptions = useMemo(
+    () => deriveLanguageSelectOptions(allItems),
+    [allItems],
+  );
 
-  const countrySelectOptions = useMemo(() => {
-    const opts = [...TMDB_COUNTRY_OPTIONS];
-    const known = new Set(opts.map((o) => o.value));
-    for (const item of allItems) {
-      for (const code of item.origin_country ?? []) {
-        if (code && !known.has(code)) {
-          known.add(code);
-          opts.push({ value: code, label: countryLabel(code) });
-        }
-      }
-    }
-    return opts;
-  }, [allItems]);
+  const countrySelectOptions = useMemo(
+    () => deriveCountrySelectOptions(allItems),
+    [allItems],
+  );
 
   const findDownloadForItem = (item: MediaItem) =>
-    qbtTorrents.find(
-      (t) =>
-        t.is_media &&
-        ((t.media_item_id != null && t.media_item_id === item.id) ||
-          (item.tmdb_id != null &&
-            t.tmdb_id === item.tmdb_id &&
-            t.media_type === item.media_type)),
-    );
+    findDownloadTorrentForItem(item, qbtTorrents);
 
   useQuery({
     queryKey: ["want-to-download-refresh"],
@@ -717,47 +644,15 @@ export function App() {
     };
   }, [queryClient]);
 
-  const incompleteTorrentPrefixes = useMemo(
-    () =>
-      qbtTorrents
-        .filter((t) => t.is_media && t.progress < 1)
-        .flatMap((t) => {
-          const out: string[] = [];
-          if (t.content_path) {
-            out.push(t.content_path.toLowerCase().replace(/[\\/]+$/, ""));
-          }
-          if (t.save_path && t.name) {
-            const sp = t.save_path.toLowerCase().replace(/[\\/]+$/, "");
-            const nm = t.name.toLowerCase();
-            out.push(`${sp}\\${nm}`);
-            out.push(`${sp}/${nm}`);
-          }
-          return out;
-        }),
+  const incompletePrefixes = useMemo(
+    () => incompleteTorrentPrefixes(qbtTorrents),
     [qbtTorrents],
   );
 
-  const searchableItems = useMemo(() => {
-    if (incompleteTorrentPrefixes.length === 0) return allItems;
-    return allItems.filter((item) => {
-      // A title with its own tracking/watched state is a real library entry,
-      // even if its torrent is still under 100% (e.g. seeding a partial
-      // selection). Only hide untracked rows that come from an incomplete
-      // torrent's files.
-      const hasTracking =
-        (item.track_status != null && item.track_status !== "none") ||
-        item.watch_status !== "untracked" ||
-        Boolean(item.is_favorite) ||
-        Boolean(item.want_to_watch) ||
-        item.tier != null;
-      if (hasTracking) return true;
-      const p = item.primary_file_path?.toLowerCase().replace(/[\\/]+$/, "");
-      if (!p) return true;
-      return !incompleteTorrentPrefixes.some(
-        (pref) => p === pref || p.startsWith(`${pref}\\`) || p.startsWith(`${pref}/`),
-      );
-    });
-  }, [allItems, incompleteTorrentPrefixes]);
+  const searchableItems = useMemo(
+    () => filterSearchableItems(allItems, incompletePrefixes),
+    [allItems, incompletePrefixes],
+  );
 
   const { data: folders = [], isSuccess: foldersLoaded } = useQuery({
     queryKey: ["folders"],
@@ -792,233 +687,69 @@ export function App() {
 
   // Fuzzy relevance scores for the active search, computed once and shared by
   // the list filter, the facet pool and the relevance sort.
-  const searchScoreById = useMemo(() => {
-    const searchQuery = activeQuery.search?.trim() ?? "";
-    if (!searchQuery) return null;
-    const scores = new Map<number, number>();
-    for (const item of allItems) {
-      scores.set(item.id, scoreFields(searchQuery, mediaFuzzyFields(item)));
-    }
-    return scores;
-  }, [allItems, activeQuery.search]);
+  const searchScoreById = useMemo(
+    () => computeSearchScores(allItems, activeQuery.search),
+    [allItems, activeQuery.search],
+  );
 
-  const filteredItems = useMemo(() => {
-    // Priority views (Up Next / High / Someday) include completed titles queued
-    // for a revisit, matching the sidebar priority counts.
-    const includeRevisitInPlanned = Boolean(
-      activeQuery.track_status === "planned" &&
-        activeQuery.planned_priority &&
-        activeQuery.planned_priority !== "all",
-    );
-    return allItems.filter((item) => {
-      if (
-        activeQuery.media_type &&
-        activeQuery.media_type !== "all" &&
-        item.media_type !== activeQuery.media_type
-      ) {
-        return false;
-      }
-      if (activeQuery.library_presence) {
-        if (activeQuery.library_presence === "in_library" && item.file_count === 0) return false;
-        if (activeQuery.library_presence === "not_in_library" && item.file_count > 0) return false;
-        if (activeQuery.library_presence === "untracked" && !isItemUntracked(item)) return false;
-      }
-      if (
-        activeQuery.track_status &&
-        activeQuery.track_status !== "all" &&
-        !matchesStatusFilter(item, activeQuery.track_status, { includeRevisitInPlanned })
-      ) {
-        return false;
-      }
-      if (activeQuery.planned_priority && activeQuery.planned_priority !== "all") {
-        const effective = item.planned_priority ?? "normal";
-        if (effective !== activeQuery.planned_priority) return false;
-      }
-      if (activeQuery.tier && activeQuery.tier !== "all") {
-        if (activeQuery.tier === "unrated") {
-          if (item.tier != null) return false;
-        } else if (item.tier !== activeQuery.tier) {
-          return false;
-        }
-      }
-      if (activeQuery.mood && activeQuery.mood !== "all" && item.mood !== activeQuery.mood) {
-        return false;
-      }
-      if (activeQuery.year != null && item.year !== activeQuery.year) {
-        return false;
-      }
-      if (activeQuery.decade != null) {
-        if (item.year == null || item.year < activeQuery.decade || item.year > activeQuery.decade + 9) {
-          return false;
-        }
-      }
-      if (activeQuery.genres && activeQuery.genres.length > 0) {
-        const itemGenresLc = item.genres.map((g) => g.toLowerCase());
-        for (const req of activeQuery.genres) {
-          if (!itemGenresLc.includes(req.toLowerCase())) return false;
-        }
-      }
-      if (activeQuery.language && item.original_language !== activeQuery.language) {
-        return false;
-      }
-      if (
-        activeQuery.country &&
-        !(item.origin_country ?? []).includes(activeQuery.country)
-      ) {
-        return false;
-      }
-      if (searchScoreById && (searchScoreById.get(item.id) ?? 0) <= 0) {
-        return false;
-      }
-      return true;
-    });
-  }, [allItems, activeQuery, searchScoreById]);
+  const filteredItems = useMemo(
+    () => filterLibraryItems(allItems, activeQuery, searchScoreById),
+    [allItems, activeQuery, searchScoreById],
+  );
 
-  const presenceFilteredItems = useMemo(() => {
-    if (libraryPresence === "downloads") {
-      return filteredItems.filter((item) => Boolean(findDownloadForItem(item)));
-    }
-    if (libraryPresence === "wishlist") {
-      return filteredItems.filter(
-        (item) =>
-          item.tmdb_id != null &&
-          wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
-      );
-    }
-    return filteredItems;
-  }, [filteredItems, libraryPresence, qbtTorrents, wishlistKeySet]);
+  const presenceFilteredItems = useMemo(
+    () =>
+      applyPresenceFilter(filteredItems, {
+        libraryPresence,
+        qbtTorrents,
+        wishlistKeySet,
+      }),
+    [filteredItems, libraryPresence, qbtTorrents, wishlistKeySet],
+  );
 
-  const sortedItems = useMemo(() => {
-    // The user's chosen sort always builds the base order; an active search
-    // then ranks by relevance with that order as the stable tie-breaker.
-    const base = sortMediaItems(presenceFilteredItems, sortField, sortDir);
-    if (!searchScoreById) return base;
-    return base
-      .map((item) => ({ item, score: searchScoreById.get(item.id) ?? 0 }))
-      .sort((a, b) => b.score - a.score)
-      .map((entry) => entry.item);
-  }, [presenceFilteredItems, sortField, sortDir, searchScoreById]);
+  const sortedItems = useMemo(
+    () =>
+      sortLibraryItems(
+        presenceFilteredItems,
+        sortField,
+        sortDir,
+        searchScoreById,
+      ),
+    [presenceFilteredItems, sortField, sortDir, searchScoreById],
+  );
 
   const [page, setPage] = useState(1);
-  const pageSize = 36;
+  const pageSize = LIBRARY_PAGE_SIZE;
 
   useEffect(() => {
     setPage(1);
   }, [tab, libraryMediaTypeFilter, search, genres, year, effectiveWatchStatus, mood, libraryPresence, tierFilter, languageFilter, countryFilter, sortField, sortDir]);
 
-  const totalPages = Math.max(1, Math.ceil(sortedItems.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const paginatedItems = useMemo(() => {
-    const start = (safePage - 1) * pageSize;
-    return sortedItems.slice(start, start + pageSize);
-  }, [sortedItems, safePage, pageSize]);
+  const {
+    totalPages,
+    safePage,
+    items: paginatedItems,
+  } = useMemo(
+    () => paginateLibraryItems(sortedItems, page, pageSize),
+    [sortedItems, page, pageSize],
+  );
 
   // Faceted filter options: only show values available in the current view & active filters
-  const filterOptions = useMemo(() => {
-    const basePool = allItems.filter((item) => {
-      if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
-        return false;
-      }
-      if (activeQuery.track_status) {
-        const includeRevisitInPlanned = Boolean(
-          activeQuery.track_status === "planned" &&
-            activeQuery.planned_priority &&
-            activeQuery.planned_priority !== "all",
-        );
-        if (
-          !matchesStatusFilter(item, activeQuery.track_status, {
-            includeRevisitInPlanned,
-          })
-        ) {
-          return false;
-        }
-      }
-      if (activeQuery.planned_priority) {
-        const pp = item.planned_priority ?? "normal";
-        if (pp !== activeQuery.planned_priority) return false;
-      }
-      if (activeQuery.tier) {
-        if (activeQuery.tier === "unrated") {
-          if (item.tier) return false;
-        } else if (item.tier !== activeQuery.tier) {
-          return false;
-        }
-      }
-      if (activeQuery.library_presence === "in_library" && item.file_count === 0) {
-        return false;
-      }
-      if (activeQuery.library_presence === "not_in_library" && item.file_count > 0) {
-        return false;
-      }
-      if (activeQuery.library_presence === "untracked" && !isItemUntracked(item)) {
-        return false;
-      }
-      if (mood !== "all" && item.mood !== mood) {
-        return false;
-      }
-      if (languageFilter !== "all" && item.original_language !== languageFilter) {
-        return false;
-      }
-      if (
-        countryFilter !== "all" &&
-        !(item.origin_country ?? []).includes(countryFilter)
-      ) {
-        return false;
-      }
-      if (searchScoreById && (searchScoreById.get(item.id) ?? 0) <= 0) {
-        return false;
-      }
-      return true;
-    });
-
-    const matchesOthers = (
-      item: MediaItem,
-      exclude: "genre" | "year",
-    ) => {
-      if (
-        exclude !== "genre" &&
-        genres.length > 0 &&
-        !genres.every((g) => item.genres.includes(g))
-      ) {
-        return false;
-      }
-      if (exclude !== "year" && year !== "all") {
-        if (/^\d{4}s$/.test(year)) {
-          const dec = Number(year.slice(0, 4));
-          if (item.year === null || item.year < dec || item.year > dec + 9) {
-            return false;
-          }
-        } else if (item.year !== Number(year)) {
-          return false;
-        }
-      }
-      return true;
-    };
-
-    const genreCounts = new Map<string, number>();
-    const yearSet = new Set<number>();
-
-    for (const item of basePool) {
-      if (
-        matchesOthers(item, "genre") &&
-        (genres.length === 0 || genres.every((g) => item.genres.includes(g)))
-      ) {
-        for (const g of item.genres) {
-          genreCounts.set(g, (genreCounts.get(g) ?? 0) + 1);
-        }
-      }
-      if (matchesOthers(item, "year") && item.year !== null) {
-        yearSet.add(item.year);
-      }
-    }
-
-    return {
-      genres: Array.from(genreCounts.entries())
-        .map(([name, count]) => ({ name, count }))
-        .sort((a, b) => a.name.localeCompare(b.name)),
-      years: Array.from(yearSet).sort((a, b) => b - a),
-    };
-  }, [allItems, libraryMediaTypeFilter, activeQuery, mood, searchScoreById, genres, year, languageFilter, countryFilter]);
+  const filterOptions = useMemo(
+    () =>
+      deriveFilterOptions({
+        items: allItems,
+        libraryMediaTypeFilter,
+        query: activeQuery,
+        mood,
+        genres,
+        year,
+        languageFilter,
+        countryFilter,
+        searchScores: searchScoreById,
+      }),
+    [allItems, libraryMediaTypeFilter, activeQuery, mood, searchScoreById, genres, year, languageFilter, countryFilter],
+  );
 
   const {
     silentScanRef,
@@ -1042,130 +773,32 @@ export function App() {
     setUpdateDialogOpen,
   });
 
-  const toWatchItems = useMemo(
-    () =>
-      allItems
-        .filter((i) => i.want_to_watch || i.track_status === "planned")
-        .slice(0, 12),
+  const { toWatchItems, rewatchItems, recentlyAdded } = useMemo(
+    () => deriveHomeSections(allItems),
     [allItems],
   );
 
-  const rewatchItems = useMemo(
-    () =>
-      allItems
-        .filter(
-          (i) =>
-            (i.want_to_watch || i.track_status === "planned") &&
-            i.planned_priority === "up_next",
-        )
-        .slice(0, 12),
-    [allItems],
+  const { sidebarCounts, priorityCounts, tierCounts, moodCounts } = useMemo(
+    () => ({
+      sidebarCounts: deriveSidebarCounts(allItems, libraryMediaTypeFilter),
+      priorityCounts: derivePriorityCounts(allItems, libraryMediaTypeFilter),
+      tierCounts: deriveTierCounts(allItems, libraryMediaTypeFilter),
+      moodCounts: deriveMoodCounts(allItems, libraryMediaTypeFilter),
+    }),
+    [allItems, libraryMediaTypeFilter],
   );
 
-  const recentlyAdded = useMemo(() => allItems.slice(0, 12), [allItems]);
-
-  const sidebarCounts = useMemo(() => {
-    const counts = {
-      all: 0,
-      planned: 0,
-      favorites: 0,
-      in_progress: 0,
-      completed: 0,
-      revisit: 0,
-      on_hold: 0,
-      dropped: 0,
-      untracked: 0,
-    };
-    for (const item of allItems) {
-      if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
-        continue;
-      }
-      counts.all += 1;
-      const ts = item.track_status ?? "none";
-      if (isPlannedItem(item)) counts.planned += 1;
-      if (item.is_favorite || item.tier === "favorite") counts.favorites += 1;
-      if (ts === "in_progress") counts.in_progress += 1;
-      if (isRevisitItem(item)) counts.revisit += 1;
-      else if (ts === "completed") counts.completed += 1;
-      if (ts === "on_hold") counts.on_hold += 1;
-      if (ts === "dropped") counts.dropped += 1;
-      if (isItemUntracked(item)) counts.untracked += 1;
-    }
-    return counts;
-  }, [allItems, libraryMediaTypeFilter]);
-
-  const priorityCounts = useMemo(() => {
-    const counts = {
-      up_next: 0,
-      high: 0,
-      normal: 0,
-    };
-    for (const item of allItems) {
-      if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
-        continue;
-      }
-      if (!item.want_to_watch && item.track_status !== "planned") continue;
-      if (item.planned_priority === "up_next") counts.up_next += 1;
-      else if (item.planned_priority === "high") counts.high += 1;
-      else counts.normal += 1;
-    }
-    return counts;
-  }, [allItems, libraryMediaTypeFilter]);
-
-  const tierCounts = useMemo(() => {
-    const counts: Record<Tier | "unrated", number> = {
-      favorite: 0,
-      loved: 0,
-      liked: 0,
-      mixed: 0,
-      disliked: 0,
-      unrated: 0,
-    };
-    for (const item of allItems) {
-      if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
-        continue;
-      }
-      if (item.tier && item.tier in counts) {
-        counts[item.tier] += 1;
-      } else {
-        counts.unrated += 1;
-      }
-    }
-    return counts;
-  }, [allItems, libraryMediaTypeFilter]);
-
-  const moodCounts = useMemo(() => {
-    const counts = {
-      all: 0,
-      light: 0,
-      heavy: 0,
-      intense: 0,
-      curious: 0,
-      uncategorized: 0,
-    };
-    for (const item of allItems) {
-      if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
-        continue;
-      }
-      counts.all += 1;
-      if (item.mood in counts) {
-        counts[item.mood as keyof typeof counts] += 1;
-      } else {
-        counts.uncategorized += 1;
-      }
-    }
-    return counts;
-  }, [allItems, libraryMediaTypeFilter]);
-
-  const hasActiveFilters =
-    search !== "" ||
-    genres.length > 0 ||
-    year !== "all" ||
-    libraryPresence !== "all" ||
-    tierFilter !== "all" ||
-    languageFilter !== "all" ||
-    countryFilter !== "all" ||
-    (showInlineStatusFilter && moodWatchStatus !== "all");
+  const hasActiveFilters = hasActiveLibraryFilters({
+    search,
+    genres,
+    year,
+    libraryPresence,
+    tierFilter,
+    languageFilter,
+    countryFilter,
+    showInlineStatusFilter,
+    moodWatchStatus,
+  });
 
   function clearFilters() {
     setSearch("");
