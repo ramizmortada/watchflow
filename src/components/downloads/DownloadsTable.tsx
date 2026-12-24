@@ -95,7 +95,6 @@ export default function DownloadsTable(props: DownloadsTableProps) {
                           key={col}
                           data-col={col}
                           onPointerDown={(e) => startColumnPointerDrag(col, e)}
-                          title="Click to sort · Drag to reorder"
                           className={cn(
                             headerClass,
                             "transition-colors select-none cursor-grab active:cursor-grabbing",
@@ -103,27 +102,29 @@ export default function DownloadsTable(props: DownloadsTableProps) {
                             isOver && "border-l-2 border-l-sky-400 bg-[hsl(var(--accent))]/40",
                           )}
                         >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (suppressSortClickRef.current) return;
-                              toggleTableSort(col);
-                            }}
-                            className={cn(
-                              "inline-flex items-center gap-1 transition-colors hover:text-[hsl(var(--foreground))] cursor-pointer select-none",
-                              align === "right" && "ml-auto justify-end",
-                              active && "text-[hsl(var(--foreground))]",
-                            )}
-                          >
-                            <span>{label}</span>
-                            {active ? (
-                              tableSort.dir === "asc" ? (
-                                <ChevronUp className="h-3 w-3 shrink-0" />
-                              ) : (
-                                <ChevronDown className="h-3 w-3 shrink-0" />
-                              )
-                            ) : null}
-                          </button>
+                          <Tooltip content="Click to sort · Drag to reorder" side="top">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (suppressSortClickRef.current) return;
+                                toggleTableSort(col);
+                              }}
+                              className={cn(
+                                "inline-flex items-center gap-1 transition-colors hover:text-[hsl(var(--foreground))] cursor-pointer select-none",
+                                align === "right" && "ml-auto justify-end",
+                                active && "text-[hsl(var(--foreground))]",
+                              )}
+                            >
+                              <span>{label}</span>
+                              {active ? (
+                                tableSort.dir === "asc" ? (
+                                  <ChevronUp className="h-3 w-3 shrink-0" />
+                                ) : (
+                                  <ChevronDown className="h-3 w-3 shrink-0" />
+                                )
+                              ) : null}
+                            </button>
+                          </Tooltip>
                         </th>
                       );
                     })}
@@ -210,12 +211,16 @@ export default function DownloadsTable(props: DownloadsTableProps) {
                                         <Film className="h-3.5 w-3.5 text-zinc-500" />
                                       )}
                                     </div>
-                                    <span
-                                      className="truncate font-medium text-[hsl(var(--foreground))]"
-                                      title={item.title || item.name}
+                                    <Tooltip
+                                      content={item.title || item.name}
+                                      side="top"
+                                      className="min-w-0"
+                                      multiline
                                     >
-                                      {item.title || item.name}
-                                    </span>
+                                      <span className="block truncate font-medium text-[hsl(var(--foreground))]">
+                                        {item.title || item.name}
+                                      </span>
+                                    </Tooltip>
                                   </div>
                                 </td>
                               );

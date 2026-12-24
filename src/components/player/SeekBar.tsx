@@ -161,7 +161,6 @@ export default function SeekBar({
               <span
                 key={`${chapter.index}-${chapter.timeMs}`}
                 aria-hidden="true"
-                title={chapter.title}
                 className="pointer-events-none absolute top-1/2 h-2.5 w-[2px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-zinc-950/80 shadow-[0_0_0_1px_rgba(255,255,255,0.45)]"
                 style={{ left: `${(chapter.timeMs / durationMs) * 100}%` }}
               />

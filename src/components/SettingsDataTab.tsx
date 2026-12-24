@@ -14,6 +14,7 @@ import {
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   downloadFile,
   exportLibraryToCSV,
@@ -1399,12 +1400,11 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
                       {entry.created_at.slice(0, 10)}
                     </span>
                   </div>
-                  <p
-                    className="truncate font-mono text-[11px] text-[hsl(var(--muted-foreground))]"
-                    title={entry.file_path}
-                  >
-                    {entry.file_name}
-                  </p>
+                  <Tooltip content={entry.file_path} side="top" className="block w-full" multiline>
+                    <p className="truncate font-mono text-[11px] text-[hsl(var(--muted-foreground))]">
+                      {entry.file_name}
+                    </p>
+                  </Tooltip>
                 </div>
                 <Button
                   variant="outline"

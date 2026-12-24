@@ -30,7 +30,6 @@ import {
   Settings,
   Tv,
   User,
-  X,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -38,6 +37,7 @@ import { PlannedPriorityIcon, TierIcon } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { api, localImageUrl } from "@/lib/api";
 import { discoverDetailTargetFromWishlistItem } from "./discoverTitleActions";
+import { NotificationRow } from "./NotificationRow";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
 import type {
@@ -351,7 +351,6 @@ export function AppTopBar({
                   <Tooltip key={id} content={label} side="bottom">
                     <button
                       type="button"
-                      title={label}
                       aria-label={label}
                       aria-pressed={active}
                       onClick={() => setDownloadsTypeFilter(id)}
@@ -394,7 +393,6 @@ export function AppTopBar({
                   <Tooltip key={id} content={label} side="bottom">
                     <button
                       type="button"
-                      title={label}
                       aria-label={label}
                       aria-pressed={active}
                       onClick={() => setMediaTypeFilter(id)}
@@ -557,84 +555,39 @@ export function AppTopBar({
                     No available releases yet. Titles in Notifying will appear here when torrents are found.
                   </div>
                 ) : (
-                  availableNotifications.map((item) => {
-                    const posterSrc = localImageUrl(item.poster_local_path);
-                    return (
-                      <div
-                        key={`${item.tmdb_id}-${item.media_type}`}
-                        className="group flex w-full items-center gap-1 pr-2 transition hover:bg-white/[0.05]"
-                      >
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            setNotifOpen(false);
-                            if (!item.notified_read) {
-                              await api.markWishlistNotificationRead(
-                                item.tmdb_id ?? undefined,
-                                item.media_type,
-                              );
-                              queryClient.invalidateQueries({
-                                queryKey: ["want-to-download"],
-                              });
-                            }
-                            openDiscoverDetail(
-                              discoverDetailTargetFromWishlistItem(item, posterSrc),
-                            );
-                          }}
-                          className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-left cursor-pointer"
-                        >
-                          <div className="h-12 w-8 shrink-0 overflow-hidden rounded bg-zinc-900">
-                            {posterSrc ? (
-                              <img
-                                src={posterSrc}
-                                alt={item.title}
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center text-zinc-600">
-                                <Film className="h-4 w-4" />
-                              </div>
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-xs font-semibold text-zinc-100">
-                                {item.title}
-                              </span>
-                              {!item.notified_read && (
-                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
-                              )}
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-emerald-400">
-                              {item.media_type === "tv" && item.latest_release_label
-                                ? `New release: ${item.latest_release_label}`
-                                : "Available to download"}
-                              {item.year ? ` Â· ${item.year}` : ""}
-                            </div>
-                          </div>
-                        </button>
-                        <Tooltip content="Clear notification" side="left">
-                          <button
-                            type="button"
-                            aria-label={`Clear notification for ${item.title}`}
-                            onClick={async (e) => {
-                              e.stopPropagation();
-                              await api.clearWishlistNotification(
-                                item.tmdb_id ?? undefined,
-                                item.media_type,
-                              );
-                              await queryClient.invalidateQueries({
-                                queryKey: ["want-to-download"],
-                              });
-                            }}
-                            className="rounded p-1 text-zinc-500 opacity-0 transition hover:bg-white/10 hover:text-zinc-200 group-hover:opacity-100 cursor-pointer"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </Tooltip>
-                      </div>
-                    );
-                  })
+                  availableNotifications.map((item) => (
+                    <NotificationRow
+                      key={`${item.tmdb_id}-${item.media_type}`}
+                      item={item}
+                      onOpen={async (opened) => {
+                        setNotifOpen(false);
+                        if (!opened.notified_read) {
+                          await api.markWishlistNotificationRead(
+                            opened.tmdb_id ?? undefined,
+                            opened.media_type,
+                          );
+                          queryClient.invalidateQueries({
+                            queryKey: ["want-to-download"],
+                          });
+                        }
+                        openDiscoverDetail(
+                          discoverDetailTargetFromWishlistItem(
+                            opened,
+                            localImageUrl(opened.poster_local_path),
+                          ),
+                        );
+                      }}
+                      onClear={async (cleared) => {
+                        await api.clearWishlistNotification(
+                          cleared.tmdb_id ?? undefined,
+                          cleared.media_type,
+                        );
+                        await queryClient.invalidateQueries({
+                          queryKey: ["want-to-download"],
+                        });
+                      }}
+                    />
+                  ))
                 )}
               </div>
               <div className="border-t border-[hsl(var(--border))] px-3.5 py-2">

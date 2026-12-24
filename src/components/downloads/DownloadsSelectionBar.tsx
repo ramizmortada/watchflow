@@ -95,7 +95,6 @@ export default function DownloadsSelectionBar(props: DownloadsSelectionBarProps)
             variant="ghost"
             onClick={actions.clearSelection}
             aria-label="Exit selection mode"
-            title="Done selecting"
           >
             <X className="h-3.5 w-3.5" />
           </Button>

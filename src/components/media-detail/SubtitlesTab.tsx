@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { ToastContent } from "@/components/ui/toast";
 import type { MediaItem, SubtitleOption } from "@/types";
 import type { SubtitleTarget } from "../MediaDetailView";
@@ -135,9 +136,11 @@ export function SubtitlesTab({
                           Local
                         </Badge>
                       </div>
-                      <div className="truncate font-mono text-xs text-[hsl(var(--foreground))]" title={filePath}>
-                        {filePath.split(/[/\\]/).pop()}
-                      </div>
+                      <Tooltip content={filePath} side="top" className="block w-full" multiline>
+                        <div className="truncate font-mono text-xs text-[hsl(var(--foreground))]">
+                          {filePath.split(/[/\\]/).pop()}
+                        </div>
+                      </Tooltip>
                     </div>
                     <Button
                       type="button"

@@ -123,7 +123,7 @@ export function PlayableCard({
             <button
               type="button"
               onClick={onPlay}
-              title={primaryLabel}
+              aria-label={primaryLabel}
               className="group/thumb absolute inset-0 block w-full cursor-pointer"
             >
               <Still src={stillUrl} mediaType={mediaType} />
@@ -214,7 +214,6 @@ export function PlayableCard({
             aria-label={
               onDisk ? `${playLabel} ${epCode}` : `Open ${title}`
             }
-            title={onDisk ? tooltip : `Open ${title}`}
             className="group/thumb absolute inset-0 block w-full cursor-pointer focus-visible:outline-none"
           >
             <Still src={stillUrl} mediaType={mediaType} />
@@ -240,7 +239,6 @@ export function PlayableCard({
             <button
               type="button"
               aria-label="Remove bookmark"
-              title="Remove bookmark"
               disabled={dismissing}
               onClick={(e) => {
                 e.stopPropagation();
@@ -254,22 +252,23 @@ export function PlayableCard({
         </div>
         <CardProgressBar percent={barPct} />
         <div className="min-w-0 space-y-3 p-3">
-          <button
-            type="button"
-            onClick={onOpenTitle}
-            disabled={!onOpenTitle}
-            title={tooltip}
-            className="block w-full cursor-pointer text-left focus-visible:outline-none"
-          >
-            <p className="truncate text-sm font-medium text-[hsl(var(--foreground))] hover:text-[hsl(var(--primary))]">
-              {title}
-            </p>
-            {metaLabel && (
-              <p className="mt-1 truncate text-xs tabular-nums text-[hsl(var(--muted-foreground))]">
-                {metaLabel}
+          <Tooltip content={tooltip} side="top" className="block w-full" multiline>
+            <button
+              type="button"
+              onClick={onOpenTitle}
+              disabled={!onOpenTitle}
+              className="block w-full cursor-pointer text-left focus-visible:outline-none"
+            >
+              <p className="truncate text-sm font-medium text-[hsl(var(--foreground))] hover:text-[hsl(var(--primary))]">
+                {title}
               </p>
-            )}
-          </button>
+              {metaLabel && (
+                <p className="mt-1 truncate text-xs tabular-nums text-[hsl(var(--muted-foreground))]">
+                  {metaLabel}
+                </p>
+              )}
+            </button>
+          </Tooltip>
           <div className="flex items-center gap-2">
             <Button
               type="button"

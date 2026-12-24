@@ -14,6 +14,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { SubtitleChoice, SubtitleTrack } from "@/lib/player/tracks";
 import { SubtitleStyleControls } from "@/components/SubtitleStyleControls";
+import { Tooltip } from "@/components/ui/tooltip";
 import { hasOpenPicker } from "@/lib/ui/pickers";
 import type { SubtitleStyle } from "@/lib/subtitles/style";
 import type { SubtitleOption } from "@/types";
@@ -187,15 +188,16 @@ export default function SubtitleMenu({
       </h2>
     ) : (
       <div className="flex min-w-0 items-center gap-1">
-        <button
-          type="button"
-          onClick={() => setView("tracks")}
-          aria-label="Back to subtitle tracks"
-          title="Back (Esc)"
-          className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none"
-        >
-          <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
-        </button>
+        <Tooltip content="Back (Esc)" side="top">
+          <button
+            type="button"
+            onClick={() => setView("tracks")}
+            aria-label="Back to subtitle tracks"
+            className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none"
+          >
+            <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+        </Tooltip>
         <h2 className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-zinc-100">
           {view === "search" ? (
             <Search className="h-4 w-4 shrink-0 text-zinc-400" strokeWidth={1.75} />
@@ -222,16 +224,21 @@ export default function SubtitleMenu({
                 <FilePlus className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
                 Add file…
               </button>
-              <button
-                type="button"
-                onClick={openSearch}
-                disabled={!!searchDisabledReason}
-                title={searchDisabledReason ?? "Search SubDL for subtitles"}
-                className={actionButton}
+              <Tooltip
+                content={searchDisabledReason ?? "Search SubDL for subtitles"}
+                side="top"
+                className="w-full"
               >
-                <Search className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
-                Find subtitles
-              </button>
+                <button
+                  type="button"
+                  onClick={openSearch}
+                  disabled={!!searchDisabledReason}
+                  className={cn(actionButton, "w-full")}
+                >
+                  <Search className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
+                  Find subtitles
+                </button>
+              </Tooltip>
             </div>
 
             {tracks.length === 0 && (
@@ -324,7 +331,6 @@ export default function SubtitleMenu({
                   type="button"
                   onClick={onDelayReset}
                   disabled={delayMs === 0}
-                  title="Reset the subtitle delay"
                   className={cn(quietButton, "h-7 px-2")}
                 >
                   Reset
@@ -335,7 +341,6 @@ export default function SubtitleMenu({
                   type="button"
                   onClick={() => onDelayChange(-1000)}
                   disabled={delayMs <= -DELAY_LIMIT_MS}
-                  title="Show subtitles 1 second earlier"
                   className={delayStepButton}
                 >
                   −1 s
@@ -344,7 +349,6 @@ export default function SubtitleMenu({
                   type="button"
                   onClick={() => onDelayChange(-100)}
                   disabled={delayMs <= -DELAY_LIMIT_MS}
-                  title="Show subtitles 0.1 second earlier"
                   className={delayStepButton}
                 >
                   −0.1 s
@@ -359,7 +363,6 @@ export default function SubtitleMenu({
                   type="button"
                   onClick={() => onDelayChange(100)}
                   disabled={delayMs >= DELAY_LIMIT_MS}
-                  title="Show subtitles 0.1 second later"
                   className={delayStepButton}
                 >
                   +0.1 s
@@ -368,7 +371,6 @@ export default function SubtitleMenu({
                   type="button"
                   onClick={() => onDelayChange(1000)}
                   disabled={delayMs >= DELAY_LIMIT_MS}
-                  title="Show subtitles 1 second later"
                   className={delayStepButton}
                 >
                   +1 s
@@ -431,19 +433,20 @@ export default function SubtitleMenu({
                 {searchDisabledReason ?? "Results from SubDL for this video."}
               </p>
               {!searchDisabledReason && (
-                <button
-                  type="button"
-                  onClick={() => void runSearch(true)}
-                  disabled={searching}
-                  title="Search SubDL again (ignore the cache)"
-                  className={cn(quietButton, "shrink-0 border border-white/5 bg-white/[0.03]")}
-                >
-                  <RefreshCw
-                    className={cn("h-3.5 w-3.5", searching && "animate-spin")}
-                    strokeWidth={1.75}
-                  />
-                  Refresh
-                </button>
+                <Tooltip content="Search SubDL again (ignore the cache)" side="top" className="shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void runSearch(true)}
+                    disabled={searching}
+                    className={cn(quietButton, "shrink-0 border border-white/5 bg-white/[0.03]")}
+                  >
+                    <RefreshCw
+                      className={cn("h-3.5 w-3.5", searching && "animate-spin")}
+                      strokeWidth={1.75}
+                    />
+                    Refresh
+                  </button>
+                </Tooltip>
               )}
             </div>
 
@@ -497,7 +500,7 @@ export default function SubtitleMenu({
                         type="button"
                         onClick={() => void handleDownload(sub)}
                         disabled={downloadingId !== null}
-                        title={`Download and play this ${sub.language} subtitle`}
+                        aria-label={`Download and play this ${sub.language} subtitle`}
                         className={cn(
                           quietButton,
                           "shrink-0 border border-white/10 bg-white/[0.04] text-zinc-100 hover:border-white/20",

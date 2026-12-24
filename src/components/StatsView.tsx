@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Select } from "@/components/ui/select";
 import { TierIcon } from "@/components/ui/tier-badge";
+import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import type { Tier, TrackStatus } from "@/types";
@@ -267,12 +268,15 @@ export function StatsView({
                       : 0;
                   if (pct <= 0) return null;
                   return (
-                    <div
+                    <Tooltip
                       key={row.id}
+                      content={`${row.label}: ${row.count}`}
+                      side="top"
+                      className="h-full"
                       style={{ width: `${pct}%` }}
-                      className={cn("h-full transition-all", row.bar)}
-                      title={`${row.label}: ${row.count}`}
-                    />
+                    >
+                      <div className={cn("h-full w-full transition-all", row.bar)} />
+                    </Tooltip>
                   );
                 })}
               </div>
@@ -371,10 +375,11 @@ export function StatsView({
                   {stats.activity.map((b) => {
                     const heightPct = Math.max(8, (b.count / maxActivityCount) * 100);
                     return (
-                      <div
+                      <Tooltip
                         key={b.period}
-                        className="flex flex-1 flex-col items-center gap-1.5"
-                        title={`${b.period}: ${b.count} entries`}
+                        content={`${b.period}: ${b.count} entries`}
+                        side="top"
+                        className="flex-1 flex-col items-center gap-1.5"
                       >
                         <span className="font-mono text-[10px] text-[hsl(var(--muted-foreground))] tabular-nums">
                           {b.count}
@@ -388,7 +393,7 @@ export function StatsView({
                         <span className="font-mono text-[9px] text-[hsl(var(--muted-foreground))]">
                           {b.period.slice(2)}
                         </span>
-                      </div>
+                      </Tooltip>
                     );
                   })}
                 </div>

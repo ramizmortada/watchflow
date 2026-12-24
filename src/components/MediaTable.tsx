@@ -326,15 +326,18 @@ export function MediaTable({
                 {/* Type */}
                 {!hideTypeColumn && (
                   <td className="px-3 py-2.5">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectMediaType?.(item.media_type);
-                      }}
-                      title={`Filter by ${item.media_type === "tv" ? "TV Shows" : "Movies"}`}
-                      className="inline-flex items-center gap-1 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2 py-0.5 text-xs text-[hsl(var(--muted-foreground))] transition-colors hover:border-white/25 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                    <Tooltip
+                      content={`Filter by ${item.media_type === "tv" ? "TV Shows" : "Movies"}`}
+                      side="top"
                     >
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectMediaType?.(item.media_type);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2 py-0.5 text-xs text-[hsl(var(--muted-foreground))] transition-colors hover:border-white/25 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                      >
                       {item.media_type === "tv" ? (
                         <>
                           <Tv className="h-3 w-3" />
@@ -346,24 +349,26 @@ export function MediaTable({
                           Movie
                         </>
                       )}
-                    </button>
+                      </button>
+                    </Tooltip>
                   </td>
                 )}
 
                 {/* Year */}
                 <td className="px-3 py-2.5 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
                   {item.year !== null ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectYear?.(item.year!);
-                      }}
-                      title={`Filter by ${item.year}`}
-                      className="hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
-                    >
-                      {item.year}
-                    </button>
+                    <Tooltip content={`Filter by ${item.year}`} side="top">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectYear?.(item.year!);
+                        }}
+                        className="hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                      >
+                        {item.year}
+                      </button>
+                    </Tooltip>
                   ) : (
                     "—"
                   )}
@@ -379,17 +384,18 @@ export function MediaTable({
                 {/* Director */}
                 <td className="max-w-[200px] truncate px-3 py-2.5 text-xs text-[hsl(var(--muted-foreground))]">
                   {item.director ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectDirector?.(item.director!);
-                      }}
-                      title={`Filter by ${item.director}`}
-                      className="max-w-full truncate text-left transition-colors hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
-                    >
-                      {item.director}
-                    </button>
+                    <Tooltip content={`Filter by ${item.director}`} side="top" className="max-w-full">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectDirector?.(item.director!);
+                        }}
+                        className="max-w-full truncate text-left transition-colors hover:text-[hsl(var(--foreground))] hover:underline cursor-pointer"
+                      >
+                        {item.director}
+                      </button>
+                    </Tooltip>
                   ) : (
                     "—"
                   )}
@@ -400,18 +406,18 @@ export function MediaTable({
                   {item.genres.length > 0 ? (
                     <div className="flex flex-wrap gap-1">
                       {item.genres.slice(0, 3).map((g) => (
-                        <button
-                          key={g}
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectGenre?.(g);
-                          }}
-                          title={`Filter by ${g}`}
-                          className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:border-white/20 hover:text-[hsl(var(--foreground))] cursor-pointer"
-                        >
-                          {g}
-                        </button>
+                        <Tooltip key={g} content={`Filter by ${g}`} side="top">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectGenre?.(g);
+                            }}
+                            className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]/70 px-1.5 py-0.5 text-[10px] font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:border-white/20 hover:text-[hsl(var(--foreground))] cursor-pointer"
+                          >
+                            {g}
+                          </button>
+                        </Tooltip>
                       ))}
                     </div>
                   ) : (
@@ -423,21 +429,22 @@ export function MediaTable({
                 {!hideStatusColumn && (
                   <td className="px-3 py-2.5">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectStatus?.(isRevisit ? "revisit" : item.watch_status);
-                        }}
-                        title={`Filter by ${statusLabel}`}
-                        className={cn(
-                          "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium transition-all hover:brightness-125 cursor-pointer",
-                          statusMeta.className,
-                        )}
-                      >
-                        <StatusIcon className="h-3 w-3 shrink-0" strokeWidth={2} />
-                        {statusLabel}
-                      </button>
+                      <Tooltip content={`Filter by ${statusLabel}`} side="top">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectStatus?.(isRevisit ? "revisit" : item.watch_status);
+                          }}
+                          className={cn(
+                            "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium transition-all hover:brightness-125 cursor-pointer",
+                            statusMeta.className,
+                          )}
+                        >
+                          <StatusIcon className="h-3 w-3 shrink-0" strokeWidth={2} />
+                          {statusLabel}
+                        </button>
+                      </Tooltip>
                       {item.tier && <TierBadge tier={item.tier} compact />}
                       {item.want_to_watch && ts !== "planned" && (
                         <Tooltip content="Want to Watch" side="top">

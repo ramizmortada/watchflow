@@ -1,5 +1,6 @@
 import { BookMarked, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Tooltip } from "@/components/ui/tooltip";
 import { currentChapterIndex, type Chapter } from "@/lib/player/chapters";
 import { formatTime } from "./ControlBar";
 import PlayerDockedPanel from "./PlayerDockedPanel";
@@ -53,21 +54,26 @@ export default function ChapterMenu({
           {chapters.map((chapter) => {
             const active = chapter.index === current;
             return (
-              <button
+              <Tooltip
                 key={`${chapter.index}-${chapter.timeMs}`}
-                id={`chapter-${chapter.index}`}
-                type="button"
-                role="option"
-                aria-selected={active}
-                onClick={() => onSelect(chapter.timeMs)}
-                title={`Jump to ${formatTime(chapter.timeMs)} — ${chapter.title}`}
-                className={cn(
-                  "flex w-full cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-none",
-                  active
-                    ? "border-emerald-500/40 bg-emerald-500/10"
-                    : "border-white/5 bg-white/[0.03] hover:border-white/10 hover:bg-white/[0.06]",
-                )}
+                content={`Jump to ${formatTime(chapter.timeMs)} — ${chapter.title}`}
+                side="left"
+                className="w-full"
+                multiline
               >
+                <button
+                  id={`chapter-${chapter.index}`}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onClick={() => onSelect(chapter.timeMs)}
+                  className={cn(
+                    "flex w-full cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-none",
+                    active
+                      ? "border-emerald-500/40 bg-emerald-500/10"
+                      : "border-white/5 bg-white/[0.03] hover:border-white/10 hover:bg-white/[0.06]",
+                  )}
+                >
                 <span
                   className={cn(
                     "w-14 shrink-0 text-right text-[11px] tabular-nums",
@@ -87,7 +93,8 @@ export default function ChapterMenu({
                 {active && (
                   <Check className="h-4 w-4 shrink-0 text-emerald-400" strokeWidth={2} />
                 )}
-              </button>
+                </button>
+              </Tooltip>
             );
           })}
         </div>

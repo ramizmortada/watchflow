@@ -224,12 +224,11 @@ export function DirectorsView({
                 </div>
 
                 <div className="min-w-0 flex-1 space-y-0.5">
-                  <div
-                    className="truncate text-sm font-medium text-[hsl(var(--foreground))]"
-                    title={dir.name}
-                  >
-                    {dir.name}
-                  </div>
+                  <Tooltip content={dir.name} side="top" className="block min-w-0" multiline>
+                    <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                      {dir.name}
+                    </div>
+                  </Tooltip>
                   <div className="truncate text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
                     {dir.items.length} {dir.items.length === 1 ? "title" : "titles"}
                   </div>
@@ -270,12 +269,11 @@ export function DirectorsView({
                   )}
                 </div>
                 <div className="min-w-0 flex-1 space-y-0.5">
-                  <div
-                    className="truncate text-sm font-medium text-[hsl(var(--foreground))]"
-                    title={person.name}
-                  >
-                    {person.name}
-                  </div>
+                  <Tooltip content={person.name} side="top" className="block min-w-0" multiline>
+                    <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                      {person.name}
+                    </div>
+                  </Tooltip>
                   <div className="truncate text-xs text-[hsl(var(--muted-foreground))]">
                     {person.department ?? "TMDB"}
                   </div>

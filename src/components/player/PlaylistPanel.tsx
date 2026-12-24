@@ -3,6 +3,7 @@ import { Download, Eye, ListVideo, Play } from "lucide-react";
 import type { PlaylistRow } from "@/lib/player/playlist";
 import { cn } from "@/lib/utils";
 import { Select } from "@/components/ui/select";
+import { Tooltip } from "@/components/ui/tooltip";
 import PlayerDockedPanel from "./PlayerDockedPanel";
 
 interface PlaylistPanelProps {
@@ -125,21 +126,26 @@ export default function PlaylistPanel({
               );
             }
             return (
-              <button
+              <Tooltip
                 key={`${row.season}-${row.episode}`}
-                ref={row.current ? currentRef : undefined}
-                type="button"
-                role="listitem"
-                onClick={() => onSelect(row)}
-                aria-current={row.current ? "true" : undefined}
-                title={`Play ${code} — ${row.name}`}
-                className={cn(
-                  "flex w-full cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-none",
-                  row.current
-                    ? "border-emerald-500/40 bg-emerald-500/10"
-                    : "border-white/5 bg-white/[0.03] hover:border-white/10 hover:bg-white/[0.06]",
-                )}
+                content={`Play ${code} — ${row.name}`}
+                side="left"
+                className="w-full"
+                multiline
               >
+                <button
+                  ref={row.current ? currentRef : undefined}
+                  type="button"
+                  role="listitem"
+                  onClick={() => onSelect(row)}
+                  aria-current={row.current ? "true" : undefined}
+                  className={cn(
+                    "flex w-full cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-none",
+                    row.current
+                      ? "border-emerald-500/40 bg-emerald-500/10"
+                      : "border-white/5 bg-white/[0.03] hover:border-white/10 hover:bg-white/[0.06]",
+                  )}
+                >
                 {/* Leading marker column: play = now playing, eye = watched. */}
                 <span className="flex w-4 shrink-0 items-center justify-center">
                   {row.current ? (
@@ -177,7 +183,8 @@ export default function PlaylistPanel({
                     {row.runtime}m
                   </span>
                 )}
-              </button>
+                </button>
+              </Tooltip>
             );
           })}
         </div>

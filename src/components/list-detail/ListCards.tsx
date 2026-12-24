@@ -61,7 +61,7 @@ export function SortableMediaWrapper({
       {onRemove && (
         <button
           type="button"
-          title="Remove from list"
+          aria-label="Remove from list"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();

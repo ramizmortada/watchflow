@@ -24,6 +24,38 @@ export function formatTimeLeft(remainingMs: number): string {
   return `${m}:${ss}`;
 }
 
+/**
+ * Short relative label for an RFC 3339 timestamp (UTC or offset-aware):
+ * `just now`, `5 min ago`, `1 h ago`, `yesterday`, then a short date such as
+ * `Dec 18` (with the year when it differs from `now`). Returns `""` for
+ * null, empty, or invalid input.
+ */
+export function formatRelativeTime(
+  iso: string | null | undefined,
+  now: Date = new Date(),
+): string {
+  if (!iso) return "";
+  const then = new Date(iso);
+  const thenMs = then.getTime();
+  if (Number.isNaN(thenMs)) return "";
+  const elapsedMs = now.getTime() - thenMs;
+  const mins = Math.floor(elapsedMs / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const startOfDay = (d: Date) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const dayDiff = Math.round((startOfDay(now) - startOfDay(then)) / 86_400_000);
+  if (dayDiff <= 1) return "yesterday";
+  const sameYear = then.getFullYear() === now.getFullYear();
+  return then.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+}
+
 /** `1:05 left` when the duration is known and ahead of the position, else null. */
 export function timeLeftLabel(
   positionMs: number,

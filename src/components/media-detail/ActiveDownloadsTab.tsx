@@ -177,12 +177,11 @@ export function ActiveDownloadsTab({
                                 {epBadge}
                               </Badge>
                             )}
-                            <span
-                              className="max-w-md truncate text-xs font-medium text-[hsl(var(--foreground))]"
-                              title={t.name}
-                            >
-                              {t.name}
-                            </span>
+                            <Tooltip content={t.name} side="top" className="min-w-0" multiline>
+                              <span className="block max-w-md truncate text-xs font-medium text-[hsl(var(--foreground))]">
+                                {t.name}
+                              </span>
+                            </Tooltip>
                           </div>
                           <div className="mt-0.5 text-[11px] text-[hsl(var(--muted-foreground))] tabular-nums">
                             {t.num_seeds > 0 ? `${t.num_seeds} seeds` : t.state}

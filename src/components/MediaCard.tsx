@@ -329,10 +329,7 @@ export function MediaCard({
             />
           </div>
           {media.mediaType === "tv" && (media.totalEpisodes ?? 0) > 0 && (
-            <CardBadge
-              className="shrink-0"
-              title={`${media.watchedEpisodes ?? 0} of ${media.totalEpisodes} episodes watched`}
-            >
+            <CardBadge className="shrink-0">
               {media.watchedEpisodes ?? 0}/{media.totalEpisodes}
             </CardBadge>
           )}
@@ -395,12 +392,11 @@ export function MediaCard({
 
       <div className="flex flex-1 flex-col justify-between p-3 space-y-2.5">
         <div>
-          <h3
-            className="cursor-pointer text-sm font-medium leading-tight text-[hsl(var(--foreground))] line-clamp-1 hover:text-[hsl(var(--primary))]"
-            title={media.title}
-          >
-            {media.title}
-          </h3>
+          <Tooltip content={media.title} side="top" className="block" multiline>
+            <h3 className="cursor-pointer text-sm font-medium leading-tight text-[hsl(var(--foreground))] line-clamp-1 hover:text-[hsl(var(--primary))]">
+              {media.title}
+            </h3>
+          </Tooltip>
           <p className="mt-1 flex items-center gap-1 text-xs text-[hsl(var(--muted-foreground))] truncate tabular-nums">
             {hasYear ? (
               !selectionMode && onSelectYear ? (

@@ -96,7 +96,6 @@ export default function NextEpisodeCard({
         type="button"
         onClick={onCancel}
         aria-label="Cancel auto-advance"
-        title="Cancel (Esc)"
         className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-zinc-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none"
       >
         {mini ? <X className="h-3.5 w-3.5" strokeWidth={1.75} /> : "Cancel"}

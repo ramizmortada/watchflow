@@ -263,26 +263,27 @@ export default function DownloadsGrid(props: DownloadsGridProps) {
                     {/* Metadata & Actions */}
                     <div className="flex flex-1 flex-col justify-between p-3 space-y-2.5">
                       <div>
-                        <h3
-                          onClick={(e) => {
-                            if (e.ctrlKey || e.metaKey || selectionMode) {
-                              e.preventDefault();
-                              toggleSelectHash(item.hash);
-                              return;
-                            }
-                            openTorrentTitlePage(item);
-                          }}
-                          className={cn(
-                            "text-sm font-medium leading-tight text-[hsl(var(--foreground))] line-clamp-1",
-                            (selectionMode ||
-                              (item.media_item_id && onOpenMedia) ||
-                              (item.is_media && item.tmdb_id && onOpenDiscoverDetail)) &&
-                              "cursor-pointer hover:text-[hsl(var(--primary))]",
-                          )}
-                          title={item.name}
-                        >
-                          {item.title}
-                        </h3>
+                        <Tooltip content={item.name} side="top" className="block" multiline>
+                          <h3
+                            onClick={(e) => {
+                              if (e.ctrlKey || e.metaKey || selectionMode) {
+                                e.preventDefault();
+                                toggleSelectHash(item.hash);
+                                return;
+                              }
+                              openTorrentTitlePage(item);
+                            }}
+                            className={cn(
+                              "text-sm font-medium leading-tight text-[hsl(var(--foreground))] line-clamp-1",
+                              (selectionMode ||
+                                (item.media_item_id && onOpenMedia) ||
+                                (item.is_media && item.tmdb_id && onOpenDiscoverDetail)) &&
+                                "cursor-pointer hover:text-[hsl(var(--primary))]",
+                            )}
+                          >
+                            {item.title}
+                          </h3>
+                        </Tooltip>
                         <p className="mt-1 flex items-center gap-1 text-xs text-[hsl(var(--muted-foreground))] truncate tabular-nums">
                           {item.year !== null || item.director ? (
                             <>

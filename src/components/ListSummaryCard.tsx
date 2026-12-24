@@ -1,5 +1,6 @@
 import type { MouseEvent } from "react";
 import { Copy, Film, ListOrdered, Trash2, Users } from "lucide-react";
+import { Tooltip } from "@/components/ui/tooltip";
 import { localImageUrl } from "@/lib/api";
 import type { CustomListSummary } from "@/types";
 
@@ -115,30 +116,34 @@ export function ListSummaryCard({
           {hasActions && (
             <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
               {onDuplicate && (
-                <button
-                  type="button"
-                  title="Duplicate list"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDuplicate(e, list);
-                  }}
-                  className="rounded p-1 hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                </button>
+                <Tooltip content="Duplicate list" side="top">
+                  <button
+                    type="button"
+                    aria-label={`Duplicate list ${list.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDuplicate(e, list);
+                    }}
+                    className="rounded p-1 hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
               )}
               {onDelete && (
-                <button
-                  type="button"
-                  title="Delete list"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete(e, list);
-                  }}
-                  className="rounded p-1 hover:bg-red-500/15 hover:text-red-400 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                <Tooltip content="Delete list" side="top">
+                  <button
+                    type="button"
+                    aria-label={`Delete list ${list.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDelete(e, list);
+                    }}
+                    className="rounded p-1 hover:bg-red-500/15 hover:text-red-400 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
               )}
             </div>
           )}

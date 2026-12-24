@@ -11,6 +11,7 @@ import {
 import { ColorPicker } from "@/components/ui/color-picker";
 import { Popover } from "@/components/ui/popover";
 import { SegmentedTabs, type SegmentedTabItem } from "@/components/ui/segmented-tabs";
+import { Tooltip } from "@/components/ui/tooltip";
 import { Select } from "@/components/ui/select";
 
 /**
@@ -349,7 +350,6 @@ export function SubtitleStyleControls({
                 key={`${lang.code}-${lang.label}`}
                 type="button"
                 aria-pressed={active}
-                title={lang.label}
                 onClick={() => setPreviewCode(lang.code)}
                 className={cn(
                   "inline-flex h-6 cursor-pointer items-center rounded-full border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none",
@@ -363,16 +363,17 @@ export function SubtitleStyleControls({
             );
           })}
         </div>
-        <button
-          type="button"
-          onClick={onReset}
-          disabled={isDefault}
-          title="Restore the default subtitle style"
-          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
-        >
-          <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-          Reset
-        </button>
+        <Tooltip content="Restore the default subtitle style" side="top">
+          <button
+            type="button"
+            onClick={onReset}
+            disabled={isDefault}
+            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
+          >
+            <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+            Reset
+          </button>
+        </Tooltip>
       </div>
 
       {/* Live preview in the chosen language over a video-like backdrop so the
@@ -435,7 +436,6 @@ export function SubtitleStyleControls({
                 type="button"
                 aria-pressed={value.italic}
                 aria-label="Italic subtitles"
-                title="Italic"
                 onClick={() => onChange({ italic: !value.italic })}
                 className={cn(
                   "inline-flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md px-2 transition-colors duration-150 focus-visible:outline-none",

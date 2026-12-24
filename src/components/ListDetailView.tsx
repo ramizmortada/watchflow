@@ -1122,7 +1122,6 @@ export function ListDetailView({
               size="sm"
               variant="outline"
               onClick={() => handleExport("json")}
-              title="Export as JSON"
             >
               <FileJson className="h-3.5 w-3.5" />
               JSON
@@ -1131,7 +1130,6 @@ export function ListDetailView({
               size="sm"
               variant="outline"
               onClick={() => handleExport("csv")}
-              title="Export as CSV"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
               CSV
@@ -1616,26 +1614,28 @@ export function ListDetailView({
           {isTieredView && (
             <div className="flex items-center gap-1 border-l border-[hsl(var(--border))] pl-2">
               {TIERS.map((t) => (
+                <Tooltip key={t} content={`Set tier: ${TIER_CONFIG[t].label}`} side="top">
+                  <button
+                    type="button"
+                    disabled={selectedIds.size === 0 || bulkBusy}
+                    aria-label={`Set tier: ${TIER_CONFIG[t].label}`}
+                    onClick={() => handleBulkSetListTier(t)}
+                    className="rounded-md p-1.5 hover:bg-[hsl(var(--accent))] disabled:opacity-40 cursor-pointer"
+                  >
+                    <TierIcon tier={t} className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+              ))}
+              <Tooltip content="Clear tier" side="top">
                 <button
-                  key={t}
                   type="button"
                   disabled={selectedIds.size === 0 || bulkBusy}
-                  onClick={() => handleBulkSetListTier(t)}
-                  title={`Set tier: ${TIER_CONFIG[t].label}`}
-                  className="rounded-md p-1.5 hover:bg-[hsl(var(--accent))] disabled:opacity-40 cursor-pointer"
+                  onClick={() => handleBulkSetListTier(null)}
+                  className="rounded-md px-1.5 py-1 text-[11px] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] disabled:opacity-40 cursor-pointer"
                 >
-                  <TierIcon tier={t} className="h-3.5 w-3.5" />
+                  Clear
                 </button>
-              ))}
-              <button
-                type="button"
-                disabled={selectedIds.size === 0 || bulkBusy}
-                onClick={() => handleBulkSetListTier(null)}
-                title="Clear tier"
-                className="rounded-md px-1.5 py-1 text-[11px] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] disabled:opacity-40 cursor-pointer"
-              >
-                Clear
-              </button>
+              </Tooltip>
             </div>
           )}
 

@@ -123,7 +123,6 @@ export function AppTitleBar({
               type="button"
               onClick={() => setProfileMenuOpen((v) => !v)}
               className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[hsl(var(--border))] bg-white/[0.03] px-2.5 text-[11px] leading-none text-[hsl(var(--muted-foreground))] transition-colors hover:bg-white/[0.07] hover:text-[hsl(var(--foreground))] cursor-pointer"
-              title="Switch profile"
             >
               <Users className="h-3 w-3 shrink-0" strokeWidth={1.75} />
               <span className="max-w-[110px] truncate font-medium text-[hsl(var(--foreground))]">

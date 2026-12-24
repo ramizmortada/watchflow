@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 export interface SegmentedTabItem<T extends string> {
@@ -44,14 +45,13 @@ export function SegmentedTabs<T extends string>({
       {items.map(({ id, label, Icon, count, disabled, title }) => {
         const active = value === id;
         const tip = title ?? label;
-        return (
+        const button = (
           <button
             key={id}
             type="button"
             role="tab"
             aria-selected={active}
             disabled={disabled}
-            title={iconOnly ? tip : undefined}
             aria-label={iconOnly ? tip : undefined}
             onClick={() => onChange(id)}
             className={cn(
@@ -71,6 +71,13 @@ export function SegmentedTabs<T extends string>({
               </span>
             )}
           </button>
+        );
+        return iconOnly ? (
+          <Tooltip key={id} content={tip} side="bottom" className={cn(fullWidth && "flex-1 min-w-0")}>
+            {button}
+          </Tooltip>
+        ) : (
+          button
         );
       })}
     </div>

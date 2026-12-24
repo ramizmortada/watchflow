@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, RotateCcw, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   PLAYER_ACTIONS,
   actionForBinding,
@@ -199,49 +200,54 @@ export function PlayerShortcutsSettings({ overrides, onChange }: PlayerShortcuts
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  data-shortcut-capture={action.id}
-                  onClick={() => {
-                    if (isCapturing) {
-                      setConflict(null);
-                      setCapturing(null);
-                    } else {
-                      setConflict(null);
-                      setCapturing(action.id);
-                    }
-                  }}
-                  aria-label={`Change shortcut for ${action.label}`}
-                  aria-pressed={isCapturing}
-                  title={
+                <Tooltip
+                  content={
                     isCapturing
                       ? "Press the new key or combination — Esc cancels"
                       : "Click, then press the new key or combination"
                   }
-                  className={`inline-flex h-8 min-w-[7.5rem] cursor-pointer items-center justify-center rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none ${
-                    isCapturing
-                      ? "border-[hsl(var(--primary))] bg-[hsl(var(--primary))]/10 text-[hsl(var(--primary))]"
-                      : displaced
-                        ? "border-amber-500/40 bg-[hsl(var(--card))] text-amber-500 hover:border-amber-500/70"
-                        : "border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] hover:border-[hsl(var(--primary))]/60"
-                  }`}
+                  side="top"
                 >
-                  {isCapturing ? "Press keys…" : bindingLabel(effective)}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetOne(action.id);
-                    if (capturing === action.id) setCapturing(null);
-                    if (conflict?.action === action.id) setConflict(null);
-                  }}
-                  disabled={!hasOverride}
-                  aria-label={`Reset ${action.label} to ${bindingLabel(action.defaultBinding)}`}
-                  title={`Reset to ${bindingLabel(action.defaultBinding)}`}
-                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] focus-visible:outline-none disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </button>
+                  <button
+                    type="button"
+                    data-shortcut-capture={action.id}
+                    onClick={() => {
+                      if (isCapturing) {
+                        setConflict(null);
+                        setCapturing(null);
+                      } else {
+                        setConflict(null);
+                        setCapturing(action.id);
+                      }
+                    }}
+                    aria-label={`Change shortcut for ${action.label}`}
+                    aria-pressed={isCapturing}
+                    className={`inline-flex h-8 min-w-[7.5rem] cursor-pointer items-center justify-center rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none ${
+                      isCapturing
+                        ? "border-[hsl(var(--primary))] bg-[hsl(var(--primary))]/10 text-[hsl(var(--primary))]"
+                        : displaced
+                          ? "border-amber-500/40 bg-[hsl(var(--card))] text-amber-500 hover:border-amber-500/70"
+                          : "border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] hover:border-[hsl(var(--primary))]/60"
+                    }`}
+                  >
+                    {isCapturing ? "Press keys…" : bindingLabel(effective)}
+                  </button>
+                </Tooltip>
+                <Tooltip content={`Reset to ${bindingLabel(action.defaultBinding)}`} side="top">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetOne(action.id);
+                      if (capturing === action.id) setCapturing(null);
+                      if (conflict?.action === action.id) setConflict(null);
+                    }}
+                    disabled={!hasOverride}
+                    aria-label={`Reset ${action.label} to ${bindingLabel(action.defaultBinding)}`}
+                    className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] focus-visible:outline-none disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                </Tooltip>
               </div>
             </li>
           );

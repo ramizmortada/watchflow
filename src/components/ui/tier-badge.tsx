@@ -16,6 +16,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { PlannedPriority, Tier, TrackStatus } from "@/types";
 import { getStatusLabel, PLANNED_PRIORITY_CONFIG, PLANNED_PRIORITY_ORDER } from "@/lib/mediaStatus";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
@@ -110,19 +111,21 @@ export function TierBadge({ tier, compact = false, solid = false, className }: T
   const cfg = TIER_CONFIG[tier];
   if (!cfg) return null;
   return (
-    <span
-      title={`${cfg.label} — ${cfg.description}`}
-      className={cn(
-        "inline-flex items-center gap-1 rounded-md border font-medium leading-none select-none",
-        compact ? "h-5 w-5 justify-center px-0" : "h-6 px-2 text-xs",
-        cfg.badgeClasses,
-        solid && "bg-zinc-950/95 backdrop-blur-sm shadow-sm",
-        className,
-      )}
-    >
-      <TierIcon tier={tier} className={compact ? "h-2.5 w-2.5" : "h-3 w-3"} />
-      {!compact && <span>{cfg.label}</span>}
-    </span>
+    <Tooltip content={`${cfg.label} — ${cfg.description}`} side="top" multiline>
+      <span
+        aria-label={`${cfg.label} — ${cfg.description}`}
+        className={cn(
+          "inline-flex items-center gap-1 rounded-md border font-medium leading-none select-none",
+          compact ? "h-5 w-5 justify-center px-0" : "h-6 px-2 text-xs",
+          cfg.badgeClasses,
+          solid && "bg-zinc-950/95 backdrop-blur-sm shadow-sm",
+          className,
+        )}
+      >
+        <TierIcon tier={tier} className={compact ? "h-2.5 w-2.5" : "h-3 w-3"} />
+        {!compact && <span>{cfg.label}</span>}
+      </span>
+    </Tooltip>
   );
 }
 
@@ -557,42 +560,46 @@ export function TrackStatusIconBadge({
   if (tier) {
     badges.push(<TierBadge key="tier" tier={tier} compact solid />);
   } else if (statusMeta) {
+    const statusLabel = getStatusLabel(statusMeta.key, mediaType);
     badges.push(
-      <span
-        key="status"
-        title={getStatusLabel(statusMeta.key, mediaType)}
-        className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-zinc-950/90 backdrop-blur-sm"
-      >
-        <statusMeta.Icon
-          className={cn("h-3 w-3", statusMeta.iconClass)}
-          strokeWidth={2.2}
-        />
-      </span>,
+      <Tooltip key="status" content={statusLabel} side="top">
+        <span
+          aria-label={statusLabel}
+          className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-zinc-950/90 backdrop-blur-sm"
+        >
+          <statusMeta.Icon
+            className={cn("h-3 w-3", statusMeta.iconClass)}
+            strokeWidth={2.2}
+          />
+        </span>
+      </Tooltip>,
     );
   } else if (effectivePriority) {
     const prioLabel = PLANNED_PRIORITY_CONFIG[effectivePriority].label;
     badges.push(
-      <span
-        key="planned"
-        title={`Planned: ${prioLabel}`}
-        className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-zinc-950/90 text-amber-400 backdrop-blur-sm"
-      >
-        <PlannedPriorityIcon
-          priority={effectivePriority}
-          filled={effectivePriority === "normal"}
-          className="h-3 w-3"
-        />
-      </span>,
+      <Tooltip key="planned" content={`Planned: ${prioLabel}`} side="top">
+        <span
+          aria-label={`Planned: ${prioLabel}`}
+          className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-zinc-950/90 text-amber-400 backdrop-blur-sm"
+        >
+          <PlannedPriorityIcon
+            priority={effectivePriority}
+            filled={effectivePriority === "normal"}
+            className="h-3 w-3"
+          />
+        </span>
+      </Tooltip>,
     );
   } else if (untracked) {
     badges.push(
-      <span
-        key="untracked"
-        title="Untracked"
-        className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-dashed border-white/25 bg-zinc-950/90 text-zinc-400 backdrop-blur-sm"
-      >
-        <CircleDashed className="h-3 w-3" strokeWidth={2} />
-      </span>,
+      <Tooltip key="untracked" content="Untracked" side="top">
+        <span
+          aria-label="Untracked"
+          className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-dashed border-white/25 bg-zinc-950/90 text-zinc-400 backdrop-blur-sm"
+        >
+          <CircleDashed className="h-3 w-3" strokeWidth={2} />
+        </span>
+      </Tooltip>,
     );
   }
 
@@ -601,17 +608,18 @@ export function TrackStatusIconBadge({
   if (effectivePriority && (tier || statusMeta)) {
     const prioLabel = PLANNED_PRIORITY_CONFIG[effectivePriority].label;
     badges.push(
-      <span
-        key="priority"
-        title={`Planned: ${prioLabel}`}
-        className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-amber-500/30 bg-zinc-950/90 text-amber-400 backdrop-blur-sm"
-      >
-        <PlannedPriorityIcon
-          priority={effectivePriority}
-          filled={effectivePriority === "normal"}
-          className="h-3 w-3"
-        />
-      </span>,
+      <Tooltip key="priority" content={`Planned: ${prioLabel}`} side="top">
+        <span
+          aria-label={`Planned: ${prioLabel}`}
+          className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-amber-500/30 bg-zinc-950/90 text-amber-400 backdrop-blur-sm"
+        >
+          <PlannedPriorityIcon
+            priority={effectivePriority}
+            filled={effectivePriority === "normal"}
+            className="h-3 w-3"
+          />
+        </span>
+      </Tooltip>,
     );
   }
 

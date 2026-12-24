@@ -1,6 +1,7 @@
 import type * as React from "react";
 import * as Flags from "country-flag-icons/react/3x2";
 import { Globe } from "lucide-react";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 type FlagComponent = React.ComponentType<
@@ -34,14 +35,19 @@ export function CountryFlag({ code, className, title }: CountryFlagProps) {
       />
     );
   }
-  return (
+  const flag = (
     <Flag
       className={cn(
         "h-3.5 w-[21px] shrink-0 rounded-[2px] object-cover ring-1 ring-white/10",
         className,
       )}
-      title={title}
       aria-hidden={title ? undefined : true}
     />
+  );
+  if (!title) return flag;
+  return (
+    <Tooltip content={title} side="top" className="shrink-0">
+      {flag}
+    </Tooltip>
   );
 }

@@ -318,25 +318,28 @@ export default function DownloadsToolbar(props: DownloadsToolbarProps) {
                 <Link2 className="h-3.5 w-3.5" />
                 Add Magnet
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => refetchTorrents()}
-                title={`Refresh torrents from ${engineLabel}`}
-                aria-label="Refresh torrents"
-              >
-                <RefreshCw className={cn("h-3.5 w-3.5", torrentsFetching && "animate-spin")} />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={onOpenSettings}
-                title="Download Settings"
-              >
-                <Settings className="h-4 w-4" />
-              </Button>
+              <Tooltip content={`Refresh torrents from ${engineLabel}`} side="bottom">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => refetchTorrents()}
+                  aria-label="Refresh torrents"
+                >
+                  <RefreshCw className={cn("h-3.5 w-3.5", torrentsFetching && "animate-spin")} />
+                </Button>
+              </Tooltip>
+              <Tooltip content="Download Settings" side="bottom">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={onOpenSettings}
+                  aria-label="Download Settings"
+                >
+                  <Settings className="h-4 w-4" />
+                </Button>
+              </Tooltip>
             </div>
           </div>
     </>

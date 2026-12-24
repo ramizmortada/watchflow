@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { TorrentMetadataPreview, WatchedFolder } from "@/types";
 
@@ -79,10 +80,7 @@ export function AddDownloadDialog({
             {/* Left column: Torrent content & files */}
             <div className="min-w-0 space-y-3">
               <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-3.5 space-y-1.5">
-                <div
-                  className="break-words text-sm font-medium text-[hsl(var(--foreground))]"
-                  title={title}
-                >
+                <div className="break-words text-sm font-medium text-[hsl(var(--foreground))]">
                   {title}
                 </div>
                 {metaLine && (
@@ -159,17 +157,18 @@ export function AddDownloadDialog({
                                   className="h-3.5 w-3.5 shrink-0 accent-emerald-500"
                                 />
                               )}
-                              <span
-                                className={cn(
-                                  "truncate font-mono text-[11px]",
-                                  checked
-                                    ? "text-[hsl(var(--foreground))]"
-                                    : "text-[hsl(var(--muted-foreground))] line-through",
-                                )}
-                                title={f.path}
-                              >
-                                {f.path}
-                              </span>
+                              <Tooltip content={f.path} side="top" className="min-w-0" multiline>
+                                <span
+                                  className={cn(
+                                    "block truncate font-mono text-[11px]",
+                                    checked
+                                      ? "text-[hsl(var(--foreground))]"
+                                      : "text-[hsl(var(--muted-foreground))] line-through",
+                                  )}
+                                >
+                                  {f.path}
+                                </span>
+                              </Tooltip>
                             </div>
                             <span className="shrink-0 font-mono text-[11px] tabular-nums text-[hsl(var(--muted-foreground))]">
                               {formatTorrentBytes(f.size)}
@@ -201,18 +200,18 @@ export function AddDownloadDialog({
                       {folders.map((f) => {
                         const active = savePath === f.path;
                         return (
-                          <Button
-                            key={f.id}
-                            type="button"
-                            size="sm"
-                            variant={active ? "secondary" : "outline"}
-                            onClick={() => onSavePathChange(f.path)}
-                            className="justify-start truncate"
-                            title={f.path}
-                          >
-                            <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                            <span className="truncate">{f.path}</span>
-                          </Button>
+                          <Tooltip key={f.id} content={f.path} side="top" className="w-full" multiline>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={active ? "secondary" : "outline"}
+                              onClick={() => onSavePathChange(f.path)}
+                              className="w-full justify-start truncate"
+                            >
+                              <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{f.path}</span>
+                            </Button>
+                          </Tooltip>
                         );
                       })}
                     </div>

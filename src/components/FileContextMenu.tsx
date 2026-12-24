@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FolderOpen, Play, Unlink } from "lucide-react";
+import { Tooltip } from "@/components/ui/tooltip";
 
 interface FileContextMenuProps {
   x: number;
@@ -68,12 +69,11 @@ export function FileContextMenu({
       onClick={(e) => e.stopPropagation()}
       className="fixed z-50 w-60 max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-2 shadow-[0_18px_48px_rgba(0,0,0,0.65)]"
     >
-      <div
-        className="mb-1.5 truncate px-2 text-[10px] font-medium text-zinc-500"
-        title={fileName}
-      >
-        {fileName}
-      </div>
+      <Tooltip content={fileName} side="right" className="mb-1.5 flex w-full" multiline>
+        <div className="truncate px-2 text-[10px] font-medium text-zinc-500">
+          {fileName}
+        </div>
+      </Tooltip>
       <div className="space-y-0.5">
         <button
           type="button"
@@ -102,7 +102,6 @@ export function FileContextMenu({
 
         <button
           type="button"
-          title="Move this file to its own separate entry so it no longer appears under this title"
           onClick={() => {
             onUnlink();
             onClose();

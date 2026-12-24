@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { Tooltip } from "@/components/ui/tooltip";
 import type {
   AppSettings,
   ProfileInfo,
@@ -326,9 +327,9 @@ export function OnboardingDialog({
                           key={f.id}
                           className="flex items-center justify-between gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 py-1.5 text-[11px]"
                         >
-                          <span className="truncate" title={f.path}>
-                            {f.path}
-                          </span>
+                          <Tooltip content={f.path} side="top" className="min-w-0" multiline>
+                            <span className="block truncate">{f.path}</span>
+                          </Tooltip>
                           <button
                             type="button"
                             onClick={() => handleRemoveFolder(f.id)}
@@ -372,9 +373,9 @@ export function OnboardingDialog({
                           key={f.id}
                           className="flex items-center justify-between gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 py-1.5 text-[11px]"
                         >
-                          <span className="truncate" title={f.path}>
-                            {f.path}
-                          </span>
+                          <Tooltip content={f.path} side="top" className="min-w-0" multiline>
+                            <span className="block truncate">{f.path}</span>
+                          </Tooltip>
                           <button
                             type="button"
                             onClick={() => handleRemoveFolder(f.id)}

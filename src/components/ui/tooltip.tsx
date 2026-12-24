@@ -8,6 +8,10 @@ export interface TooltipProps {
   delayMs?: number;
   children: React.ReactNode;
   className?: string;
+  /** Inline style for the trigger wrapper (e.g. a percentage width for chart bars). */
+  style?: React.CSSProperties;
+  /** Let long content wrap instead of staying on one line (for paths, titles, review bodies). */
+  multiline?: boolean;
   /**
    * Optional element that bounds the bubble instead of the viewport. The
    * player uses this so tooltips stay inside the header / footer bar strip
@@ -27,6 +31,8 @@ export function Tooltip({
   delayMs = 150,
   children,
   className,
+  style,
+  multiline = false,
   boundaryRef,
   compact = false,
 }: TooltipProps) {
@@ -133,6 +139,7 @@ export function Tooltip({
       }}
       onBlur={handleHide}
       className={cn("inline-flex", className)}
+      style={style}
     >
       {children}
       {open &&
@@ -143,7 +150,8 @@ export function Tooltip({
             role="tooltip"
             style={{ top: coords.top, left: coords.left }}
             className={cn(
-              "pointer-events-none fixed z-[100] max-w-xs rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--popover))] font-medium text-[hsl(var(--foreground))] shadow-lg whitespace-nowrap",
+              "pointer-events-none fixed z-[100] max-w-xs rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--popover))] font-medium text-[hsl(var(--foreground))] shadow-lg",
+              multiline ? "whitespace-normal break-words text-left" : "whitespace-nowrap",
               compact ? "px-2 py-0.5 text-[10px] leading-tight" : "px-2.5 py-1 text-[11px]",
               !coords.ready && "opacity-0",
             )}

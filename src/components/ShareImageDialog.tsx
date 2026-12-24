@@ -19,6 +19,7 @@ import {
   type ShareFormat,
 } from "@/lib/shareImage";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -191,22 +192,22 @@ export function ShareImageDialog({
                 const active = format === f.id;
                 const Icon = f.id === "portrait" ? Smartphone : Square;
                 return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    aria-pressed={active}
-                    title={f.hint}
-                    onClick={() => setFormat(f.id)}
-                    className={cn(
-                      "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer",
-                      active
-                        ? "border-white/15 bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
-                        : "border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    {f.label}
-                  </button>
+                  <Tooltip key={f.id} content={f.hint} side="top">
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setFormat(f.id)}
+                      className={cn(
+                        "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer",
+                        active
+                          ? "border-white/15 bg-[hsl(var(--accent))] text-[hsl(var(--foreground))]"
+                          : "border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]/50 hover:text-[hsl(var(--foreground))]",
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      {f.label}
+                    </button>
+                  </Tooltip>
                 );
               })}
             </div>

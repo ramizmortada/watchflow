@@ -356,16 +356,20 @@ export function EpisodesTab({
 
                         <div className="flex min-w-0 flex-1 items-center justify-between gap-2 p-3">
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium" title={cardTitle}>
-                              {cardTitle}
-                            </p>
+                            <Tooltip content={cardTitle} side="top" className="block w-full" multiline>
+                              <p className="truncate text-sm font-medium">{cardTitle}</p>
+                            </Tooltip>
                             {showSubtitle && (
-                              <span
-                                className="block truncate text-[11px] text-[hsl(var(--muted-foreground))]"
-                                title={file.file_name}
+                              <Tooltip
+                                content={file.file_name}
+                                side="top"
+                                className="block w-full"
+                                multiline
                               >
-                                {file.file_name}
-                              </span>
+                                <span className="block truncate text-[11px] text-[hsl(var(--muted-foreground))]">
+                                  {file.file_name}
+                                </span>
+                              </Tooltip>
                             )}
                           </div>
                           {item && (
@@ -471,9 +475,9 @@ export function EpisodesTab({
 
                       <div className="flex min-w-0 flex-1 items-center justify-between gap-2 p-3">
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium" title={ep.name}>
-                            {ep.name}
-                          </p>
+                          <Tooltip content={ep.name} side="top" className="block w-full" multiline>
+                            <p className="truncate text-sm font-medium">{ep.name}</p>
+                          </Tooltip>
                           {ep.air_date && (
                             <span className="text-[11px] text-[hsl(var(--muted-foreground))] tabular-nums">
                               {ep.air_date}
@@ -604,16 +608,20 @@ export function EpisodesTab({
                     />
 
                     <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 p-3">
-                      <p className="truncate text-sm font-medium" title={cardTitle}>
-                        {cardTitle}
-                      </p>
+                      <Tooltip content={cardTitle} side="top" className="block w-full" multiline>
+                        <p className="truncate text-sm font-medium">{cardTitle}</p>
+                      </Tooltip>
                       {showSubtitle && (
-                        <span
-                          className="truncate text-[11px] text-[hsl(var(--muted-foreground))]"
-                          title={file.file_name}
+                        <Tooltip
+                          content={file.file_name}
+                          side="top"
+                          className="block w-full"
+                          multiline
                         >
-                          {file.file_name}
-                        </span>
+                          <span className="block truncate text-[11px] text-[hsl(var(--muted-foreground))]">
+                            {file.file_name}
+                          </span>
+                        </Tooltip>
                       )}
                     </div>
                   </div>

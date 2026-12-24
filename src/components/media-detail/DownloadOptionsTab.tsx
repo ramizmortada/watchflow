@@ -477,12 +477,16 @@ export function DownloadOptionsTab({
                             </span>
                           )}
                         </div>
-                        <div
-                          className="truncate text-sm font-medium text-[hsl(var(--foreground))]"
-                          title={getOptionDisplayName(opt)}
+                        <Tooltip
+                          content={getOptionDisplayName(opt)}
+                          side="top"
+                          className="block"
+                          multiline
                         >
-                          {getOptionDisplayName(opt)}
-                        </div>
+                          <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                            {getOptionDisplayName(opt)}
+                          </div>
+                        </Tooltip>
                       </div>
 
                       <div className="flex items-center gap-4 text-xs text-[hsl(var(--muted-foreground))]">

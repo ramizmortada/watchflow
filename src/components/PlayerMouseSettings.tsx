@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Mouse, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover } from "@/components/ui/popover";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import {
   PLAYER_MOUSE_ACTIONS,
@@ -195,16 +196,17 @@ export function PlayerMouseSettings({ overrides, onChange }: PlayerMouseSettings
                   onChange={(next) => setGesture(gesture.id, next)}
                   ariaLabel={`Action for ${gesture.label}`}
                 />
-                <button
-                  type="button"
-                  onClick={() => resetOne(gesture.id)}
-                  disabled={!changed}
-                  aria-label={`Reset ${gesture.label} to ${def.label}`}
-                  title={`Reset to ${def.label}`}
-                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] focus-visible:outline-none disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </button>
+                <Tooltip content={`Reset to ${def.label}`} side="top">
+                  <button
+                    type="button"
+                    onClick={() => resetOne(gesture.id)}
+                    disabled={!changed}
+                    aria-label={`Reset ${gesture.label} to ${def.label}`}
+                    className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] focus-visible:outline-none disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                </Tooltip>
               </div>
             </li>
           );

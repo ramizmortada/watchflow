@@ -566,7 +566,6 @@ export function EntryComposerDialog({
                         <button
                           key={tierKey}
                           type="button"
-                          title={cfg.label}
                           onClick={() => setTier(active ? null : tierKey)}
                           className={cn(
                             "flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition-colors cursor-pointer",

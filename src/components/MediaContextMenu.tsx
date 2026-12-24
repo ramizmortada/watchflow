@@ -25,6 +25,7 @@ import type { MediaItem, Mood, PlannedPriority, Tier, TrackStatus } from "@/type
 import { getStatusLabel, PLANNED_PRIORITY_CONFIG, PLANNED_PRIORITY_ORDER } from "@/lib/mediaStatus";
 import { libraryPlayTarget } from "@/lib/playback";
 import { PlannedPriorityIcon, TierIcon } from "@/components/ui/tier-badge";
+import { Tooltip } from "@/components/ui/tooltip";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
 
@@ -313,21 +314,27 @@ export function MediaContextMenu({
               const cfg = TIER_CONFIG[tierKey];
               const active = target.tier === tierKey;
               return (
-                <button
+                <Tooltip
                   key={tierKey}
-                  type="button"
-                  title={`${cfg.label} — ${cfg.description}`}
-                  onClick={() => {
-                    onSetTier(target, active ? null : tierKey);
-                    onClose();
-                  }}
-                  className={cn(
-                    "flex h-7 items-center justify-center rounded-md transition-colors cursor-pointer",
-                    active ? cfg.badgeClasses : "hover:bg-white/[0.08]",
-                  )}
+                  content={`${cfg.label} — ${cfg.description}`}
+                  side="top"
+                  className="w-full"
                 >
-                  <TierIcon tier={tierKey} className="h-3.5 w-3.5" />
-                </button>
+                  <button
+                    type="button"
+                    aria-label={`${cfg.label} — ${cfg.description}`}
+                    onClick={() => {
+                      onSetTier(target, active ? null : tierKey);
+                      onClose();
+                    }}
+                    className={cn(
+                      "flex h-7 w-full items-center justify-center rounded-md transition-colors cursor-pointer",
+                      active ? cfg.badgeClasses : "hover:bg-white/[0.08]",
+                    )}
+                  >
+                    <TierIcon tier={tierKey} className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
               );
             })}
           </div>

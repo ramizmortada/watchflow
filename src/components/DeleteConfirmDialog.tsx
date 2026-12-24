@@ -6,6 +6,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 export interface DeleteConfirmDialogProps {
@@ -55,9 +56,9 @@ function OptionBody({
       {detail && detail.length > 0 && (
         <span className="mt-1.5 block max-h-24 space-y-0.5 overflow-y-auto rounded-md border border-white/5 bg-black/20 px-2 py-1.5 font-mono text-[11px] leading-relaxed opacity-80">
           {detail.map((name, index) => (
-            <span key={`${name}-${index}`} className="block truncate" title={name}>
-              {name}
-            </span>
+            <Tooltip key={`${name}-${index}`} content={name} side="top" className="flex w-full" multiline>
+              <span className="block truncate">{name}</span>
+            </Tooltip>
           ))}
         </span>
       )}

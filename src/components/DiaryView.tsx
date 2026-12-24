@@ -404,12 +404,16 @@ export function DiaryView({ mediaType, onOpenDetail }: DiaryViewProps) {
                             {/* NOTE */}
                             <td className="hidden md:table-cell px-3 py-2.5">
                               {hasBody ? (
-                                <p
-                                  className="max-w-xs lg:max-w-md line-clamp-2 text-xs text-[hsl(var(--muted-foreground))]"
-                                  title={item.body ?? undefined}
+                                <Tooltip
+                                  content={item.body ?? ""}
+                                  side="top"
+                                  className="block"
+                                  multiline
                                 >
-                                  {item.body}
-                                </p>
+                                  <p className="max-w-xs lg:max-w-md line-clamp-2 text-xs text-[hsl(var(--muted-foreground))]">
+                                    {item.body}
+                                  </p>
+                                </Tooltip>
                               ) : (
                                 <span className="block text-center text-xs text-[hsl(var(--muted-foreground))]/60">
                                   —

@@ -355,10 +355,10 @@ export function LibraryPage({
             <option value="added_at:asc">Oldest Added</option>
             <option value="year:desc">Release Year (Newest)</option>
             <option value="year:asc">Release Year (Oldest)</option>
-            <option value="title:asc">Title (Aâ€“Z)</option>
-            <option value="title:desc">Title (Zâ€“A)</option>
-            <option value="director:asc">Director (Aâ€“Z)</option>
-            <option value="director:desc">Director (Zâ€“A)</option>
+            <option value="title:asc">Title (A–Z)</option>
+            <option value="title:desc">Title (Z–A)</option>
+            <option value="director:asc">Director (A–Z)</option>
+            <option value="director:desc">Director (Z–A)</option>
             {(effectiveWatchStatus === "to_watch" ||
               effectiveWatchStatus === "planned" ||
               effectiveWatchStatus === "revisit" ||

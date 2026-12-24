@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { rankByQuery } from "@/lib/fuzzy";
 import type { ListMediaInput, ListMembershipInfo } from "@/types";
@@ -236,17 +237,19 @@ export function AddToListDialog({
                     </button>
 
                     {onOpenList && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onOpenChange(false);
-                          onOpenList(list.list_id);
-                        }}
-                        title="Open list"
-                        className="rounded p-1 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </button>
+                      <Tooltip content="Open list" side="left">
+                        <button
+                          type="button"
+                          aria-label="Open list"
+                          onClick={() => {
+                            onOpenChange(false);
+                            onOpenList(list.list_id);
+                          }}
+                          className="rounded p-1 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </button>
+                      </Tooltip>
                     )}
                   </div>
                 );
