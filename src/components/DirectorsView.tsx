@@ -137,9 +137,9 @@ export function DirectorsView({
   );
 
   return (
-    <div className="flex min-h-full flex-col gap-5">
-      {/* Sticky Toolbar */}
-      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex h-16 flex-nowrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 backdrop-blur-md">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      {/* Toolbar */}
+      <div className="flex h-10 shrink-0 flex-nowrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-56">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
@@ -188,6 +188,7 @@ export function DirectorsView({
         </span>
       </div>
 
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto scroll-gutter-stable pr-1">
       {filtered.length === 0 ? (
         <div className="space-y-2 rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-10 text-center">
           <User className="mx-auto h-8 w-8 text-[hsl(var(--muted-foreground))]" />
@@ -198,7 +199,7 @@ export function DirectorsView({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 content-start gap-3 min-[440px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
           {paginatedDirectors.map((dir) => {
             const avatarSrc = localImageUrl(avatars[dir.name] ?? null);
             return (
@@ -206,37 +207,35 @@ export function DirectorsView({
                 key={dir.name}
                 type="button"
                 onClick={() => onOpenDirector(dir.name)}
-                className="group flex h-full flex-col gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 text-left transition-colors hover:border-white/25 hover:bg-[hsl(var(--accent))]/40 cursor-pointer"
+                className="group flex h-full items-center gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 text-left transition-colors hover:border-white/25 hover:bg-[hsl(var(--accent))]/40 cursor-pointer"
               >
-                <div className="flex min-w-0 items-center gap-3">
-                  <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full border border-[hsl(var(--border))] bg-zinc-900">
-                    {avatarSrc ? (
-                      <img
-                        src={avatarSrc}
-                        alt={dir.name}
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                        loading="lazy"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-zinc-500">
-                        <User className="h-6 w-6" strokeWidth={1.5} />
-                      </div>
-                    )}
-                  </div>
-                  <Tooltip content={dir.name} side="top" className="block min-w-0 flex-1" multiline>
+                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full border border-[hsl(var(--border))] bg-zinc-900">
+                  {avatarSrc ? (
+                    <img
+                      src={avatarSrc}
+                      alt={dir.name}
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-zinc-500">
+                      <User className="h-6 w-6" strokeWidth={1.5} />
+                    </div>
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <Tooltip content={dir.name} side="top" className="block min-w-0" multiline>
                     <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
                       {dir.name}
                     </div>
                   </Tooltip>
-                </div>
-
-                <div className="mt-auto space-y-1.5">
                   <div className="text-xs leading-snug text-[hsl(var(--muted-foreground))] tabular-nums">
                     {dir.items.length} {dir.items.length === 1 ? "film" : "films"} ·{" "}
                     {dir.watchedCount} watched · {dir.watchedPct}%
                   </div>
                   <div
-                    className="h-1 w-full overflow-hidden rounded-full bg-white/5"
+                    className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-white/5"
                     role="progressbar"
                     aria-label={`${dir.name} watched percentage`}
                     aria-valuemin={0}
@@ -299,6 +298,7 @@ export function DirectorsView({
           </div>
         </div>
       )}
+      </div>
 
       {filtered.length > 0 && (
         <PaginationBar
@@ -307,7 +307,7 @@ export function DirectorsView({
           totalItems={filtered.length}
           pageSize={pageSize}
           onPageChange={setPage}
-          className="mt-auto"
+          className="shrink-0"
         />
       )}
     </div>

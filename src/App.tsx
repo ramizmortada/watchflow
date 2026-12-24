@@ -1317,6 +1317,11 @@ export function App() {
             "relative z-20 flex-1",
             directorTarget === null && selectedId === null && tab === "library" && viewMode === "table"
               ? "flex flex-col overflow-hidden p-6"
+              : directorTarget === null &&
+                  selectedId === null &&
+                  discoverDetailTarget === null &&
+                  tab === "directors"
+                ? "flex flex-col overflow-hidden p-6"
               : directorTarget === null && selectedId === null && discoverDetailTarget === null && tab === "settings"
                 ? "flex overflow-hidden"
                 : selectedId !== null || discoverDetailTarget !== null
