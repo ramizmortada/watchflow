@@ -24,6 +24,7 @@
     "check:downloads-overlay": "node --experimental-strip-types scripts/check-downloads-overlay.mjs",
     "check:stream-rows": "node --experimental-strip-types scripts/check-stream-rows.mjs",
     "check:library-view": "node --experimental-strip-types scripts/check-library-view.mjs",
+    "check:library-selection": "node --experimental-strip-types scripts/check-library-selection.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

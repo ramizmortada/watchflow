@@ -34,6 +34,7 @@ import type {
   WatchedFolder,
 } from "@/types";
 import type { MediaTypeFilter, NavTab } from "./appHelpers";
+import type { DiskDeleteTarget } from "./useLibrarySelection";
 
 type EntryComposerDialogComponent = LazyExoticComponent<
   (typeof import("@/components/EntryComposerDialog"))["EntryComposerDialog"]
@@ -103,20 +104,8 @@ interface UpdateAvailableDialogProps {
 }
 
 interface DeleteDiskDialogProps {
-  diskDeleteTarget: {
-    ids: number[];
-    title: string;
-    description: string;
-    fileNames: string[];
-  } | null;
-  setDiskDeleteTarget: Dispatch<
-    SetStateAction<{
-      ids: number[];
-      title: string;
-      description: string;
-      fileNames: string[];
-    } | null>
-  >;
+  diskDeleteTarget: DiskDeleteTarget | null;
+  clearDiskDeleteTarget: () => void;
   bulkBusy: boolean;
   handleDeleteFromDisk: (ids: number[]) => Promise<void>;
 }
@@ -354,7 +343,7 @@ export function UpdateAvailableDialog({
 
 export function DeleteDiskDialog({
   diskDeleteTarget,
-  setDiskDeleteTarget,
+  clearDiskDeleteTarget,
   bulkBusy,
   handleDeleteFromDisk,
 }: DeleteDiskDialogProps) {
@@ -367,7 +356,7 @@ export function DeleteDiskDialog({
       deleteFilesLabel="Delete from Disk"
       deleteFilesDetail={diskDeleteTarget?.fileNames}
       onOpenChange={(open) => {
-        if (!open && !bulkBusy) setDiskDeleteTarget(null);
+        if (!open && !bulkBusy) clearDiskDeleteTarget();
       }}
       onDeleteFiles={() => {
         if (diskDeleteTarget) {

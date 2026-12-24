@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 
@@ -6,6 +7,13 @@ import { showAppToast } from "@/components/ui/toast";
 import { TIER_CONFIG } from "@/lib/tiers";
 import type { MediaItem, ScanProgress, Tier, TrackStatus } from "@/types";
 import type { NavTab } from "./appHelpers";
+import {
+  planPruneSelection,
+  planSelectAll,
+  planToggleSelection,
+} from "./librarySelection";
+
+export type ScanTarget = "movie" | "tv" | "all" | null;
 
 export interface DiskDeleteTarget {
   ids: number[];
@@ -14,90 +22,50 @@ export interface DiskDeleteTarget {
   fileNames: string[];
 }
 
-type ScanTarget = "movie" | "tv" | "all" | null;
-
-export interface LibraryBulkActionsParams {
+export interface LibrarySelectionParams {
   tab: NavTab;
   paginatedItems: MediaItem[];
-  selectedIds: Set<number>;
-  setSelectedIds: Dispatch<SetStateAction<Set<number>>>;
-  setSelectionMode: Dispatch<SetStateAction<boolean>>;
-  lastSelectedIdRef: { current: number | null };
   scanning: boolean;
-  bulkBusy: boolean;
-  setBulkBusy: Dispatch<SetStateAction<boolean>>;
   setScanTarget: Dispatch<SetStateAction<ScanTarget>>;
   setScanProgress: Dispatch<SetStateAction<ScanProgress | null>>;
-  setDiskDeleteTarget: Dispatch<SetStateAction<DiskDeleteTarget | null>>;
   queryClient: QueryClient;
 }
 
-export interface LibraryBulkActionsResult {
-  toggleSelectId: (id: number, shiftKey?: boolean) => void;
-  clearSelection: () => void;
-  refreshAllLists: () => Promise<void>;
-  handleRematchItems: (ids: number[]) => Promise<void>;
-  handleRemoveFromLibrary: (ids: number[]) => Promise<void>;
-  openDiskDeleteConfirm: (targets: { id: number; title: string }[]) => Promise<void>;
-  handleDeleteFromDisk: (ids: number[]) => Promise<void>;
-  handleBulkClearTracking: (ids: number[]) => Promise<void>;
-  handleBulkTrackStatus: (status: TrackStatus | "revisit") => Promise<void>;
-  handleBulkPlannedPriority: (
-    priority: "up_next" | "high" | "normal" | "remove",
-  ) => Promise<void>;
-  handleBulkTier: (tier: Tier | "clear") => Promise<void>;
-}
-
 /**
- * Selection and bulk library actions for `App.tsx`. Calls no React hooks; the
- * caller owns the selection, scan-progress and disk-delete state.
+ * Owns library selection state and bulk actions for `App.tsx`: selection mode,
+ * selected ids, the shift-range anchor, bulk busy, the disk-delete dialog
+ * target and every mutation/side effect behind the bulk action bar, row
+ * selection and context menu.
  */
-export function useLibraryBulkActions(
-  params: LibraryBulkActionsParams,
-): LibraryBulkActionsResult {
+export function useLibrarySelection(params: LibrarySelectionParams) {
   const {
     tab,
     paginatedItems,
-    selectedIds,
-    setSelectedIds,
-    setSelectionMode,
-    lastSelectedIdRef,
     scanning,
-    bulkBusy,
-    setBulkBusy,
     setScanTarget,
     setScanProgress,
-    setDiskDeleteTarget,
     queryClient,
   } = params;
 
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const lastSelectedIdRef = useRef<number | null>(null);
+  const [diskDeleteTarget, setDiskDeleteTarget] = useState<DiskDeleteTarget | null>(
+    null,
+  );
+
   function toggleSelectId(id: number, shiftKey?: boolean) {
-    const prevAnchor = lastSelectedIdRef.current;
-    if (shiftKey && prevAnchor !== null && tab === "library") {
-      const startIdx = paginatedItems.findIndex((i) => i.id === prevAnchor);
-      const endIdx = paginatedItems.findIndex((i) => i.id === id);
-      if (startIdx !== -1 && endIdx !== -1) {
-        const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
-        const rangeIds = paginatedItems.slice(lo, hi + 1).map((i) => i.id);
-        setSelectedIds((prev) => {
-          const next = new Set(prev);
-          for (const rid of rangeIds) next.add(rid);
-          if (next.size > 0) setSelectionMode(true);
-          return next;
-        });
-        lastSelectedIdRef.current = id;
-        return;
-      }
-    }
+    const anchor = lastSelectedIdRef.current;
+    const rangeIds = tab === "library" ? paginatedItems.map((i) => i.id) : null;
     setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      if (next.size > 0) setSelectionMode(true);
-      return next;
+      const move = planToggleSelection(prev, id, {
+        shiftKey,
+        anchorId: anchor,
+        rangeIds,
+      });
+      if (move.activateMode) setSelectionMode(true);
+      return move.selectedIds;
     });
     lastSelectedIdRef.current = id;
   }
@@ -106,6 +74,34 @@ export function useLibraryBulkActions(
     setSelectedIds(new Set());
     setSelectionMode(false);
     lastSelectedIdRef.current = null;
+  }
+
+  function deselectAll() {
+    setSelectedIds(new Set());
+    lastSelectedIdRef.current = null;
+  }
+
+  function selectAll(ids: number[]) {
+    const move = planSelectAll(ids);
+    setSelectedIds(move.selectedIds);
+    if (move.activateMode) setSelectionMode(true);
+  }
+
+  function toggleSelectionMode() {
+    if (selectionMode) clearSelection();
+    else setSelectionMode(true);
+  }
+
+  function pruneSelected(ids: number[]) {
+    setSelectedIds((prev) => {
+      const move = planPruneSelection(prev, ids);
+      if (move.deactivateMode) setSelectionMode(false);
+      return move.selectedIds;
+    });
+  }
+
+  function clearDiskDeleteTarget() {
+    setDiskDeleteTarget(null);
   }
 
   async function refreshAllLists() {
@@ -164,12 +160,7 @@ export function useLibraryBulkActions(
     setBulkBusy(true);
     try {
       await api.removeMediaItems(ids, true);
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        for (const id of ids) next.delete(id);
-        if (next.size === 0) setSelectionMode(false);
-        return next;
-      });
+      pruneSelected(ids);
       await refreshAllLists();
       await queryClient.invalidateQueries({ queryKey: ["ignored-paths"] });
       showBulkFeedback(
@@ -215,12 +206,7 @@ export function useLibraryBulkActions(
     setBulkBusy(true);
     try {
       const result = await api.deleteMediaFromDisk(ids);
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        for (const id of ids) next.delete(id);
-        if (next.size === 0) setSelectionMode(false);
-        return next;
-      });
+      pruneSelected(ids);
       setDiskDeleteTarget(null);
       await refreshAllLists();
       await queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
@@ -255,12 +241,7 @@ export function useLibraryBulkActions(
     setBulkBusy(true);
     try {
       await runBulkInChunks(ids, (id) => api.clearMediaTracking(id));
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        for (const id of ids) next.delete(id);
-        if (next.size === 0) setSelectionMode(false);
-        return next;
-      });
+      pruneSelected(ids);
       await refreshAllLists();
       showBulkFeedback(`Cleared tracking for ${ids.length} title(s)`, ids.length);
     } catch (err) {
@@ -370,8 +351,16 @@ export function useLibraryBulkActions(
   }
 
   return {
+    selectionMode,
+    selectedIds,
     toggleSelectId,
     clearSelection,
+    deselectAll,
+    selectAll,
+    toggleSelectionMode,
+    bulkBusy,
+    diskDeleteTarget,
+    clearDiskDeleteTarget,
     refreshAllLists,
     handleRematchItems,
     handleRemoveFromLibrary,

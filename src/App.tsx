@@ -126,7 +126,7 @@ import {
   paginateLibraryItems,
   sortLibraryItems,
 } from "@/app/libraryViewModel";
-import { useLibraryBulkActions } from "@/app/useLibraryBulkActions";
+import { useLibrarySelection } from "@/app/useLibrarySelection";
 import { useAppEventListeners } from "@/app/useAppEventListeners";
 
 export function App() {
@@ -203,12 +203,6 @@ export function App() {
     items: ListMediaInput[];
     titleLabel?: string;
   } | null>(null);
-  const [diskDeleteTarget, setDiskDeleteTarget] = useState<{
-    ids: number[];
-    title: string;
-    description: string;
-    fileNames: string[];
-  } | null>(null);
   const [downloadsSearch, setDownloadsSearch] = useState("");
   const [downloadsTypeFilter, setDownloadsTypeFilter] = useState<DownloadsTypeFilter>(
     loadDownloadsTypeFilter,
@@ -241,10 +235,6 @@ export function App() {
   const [scanTarget, setScanTarget] = useState<"movie" | "tv" | "all" | null>(null);
   const scanning = scanTarget !== null;
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [bulkBusy, setBulkBusy] = useState(false);
-  const lastSelectedIdRef = useRef<number | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -917,8 +907,16 @@ export function App() {
   }
 
   const {
+    selectionMode,
+    selectedIds,
     toggleSelectId,
     clearSelection,
+    deselectAll,
+    selectAll,
+    toggleSelectionMode,
+    bulkBusy,
+    diskDeleteTarget,
+    clearDiskDeleteTarget,
     refreshAllLists,
     handleRematchItems,
     handleRemoveFromLibrary,
@@ -928,19 +926,12 @@ export function App() {
     handleBulkTrackStatus,
     handleBulkPlannedPriority,
     handleBulkTier,
-  } = useLibraryBulkActions({
+  } = useLibrarySelection({
     tab,
     paginatedItems,
-    selectedIds,
-    setSelectedIds,
-    setSelectionMode,
-    lastSelectedIdRef,
     scanning,
-    bulkBusy,
-    setBulkBusy,
     setScanTarget,
     setScanProgress,
-    setDiskDeleteTarget,
     queryClient,
   });
 
@@ -1201,8 +1192,7 @@ export function App() {
           e.stopPropagation();
           window.getSelection()?.removeAllRanges();
           if (filteredItems.length > 0) {
-            setSelectionMode(true);
-            setSelectedIds(new Set(filteredItems.map((i) => i.id)));
+            selectAll(filteredItems.map((i) => i.id));
           }
         }
       }
@@ -1600,8 +1590,7 @@ export function App() {
         dimWatched={dimWatched}
         toggleDimWatched={toggleDimWatched}
         selectionMode={selectionMode}
-        clearSelection={clearSelection}
-        setSelectionMode={setSelectionMode}
+        toggleSelectionMode={toggleSelectionMode}
         aiOpen={aiOpen}
         showInlineStatusFilter={showInlineStatusFilter}
         moodWatchStatus={moodWatchStatus}
@@ -1758,8 +1747,8 @@ export function App() {
         allItems={allItems}
         selectedIds={selectedIds}
         bulkBusy={bulkBusy}
-        setSelectedIds={setSelectedIds}
-        lastSelectedIdRef={lastSelectedIdRef}
+        selectAll={selectAll}
+        deselectAll={deselectAll}
         scanning={scanning}
         handleRematchItems={handleRematchItems}
         scanProgress={scanProgress}
@@ -1803,7 +1792,7 @@ export function App() {
       />
       <DeleteDiskDialog
         diskDeleteTarget={diskDeleteTarget}
-        setDiskDeleteTarget={setDiskDeleteTarget}
+        clearDiskDeleteTarget={clearDiskDeleteTarget}
         bulkBusy={bulkBusy}
         handleDeleteFromDisk={handleDeleteFromDisk}
       />

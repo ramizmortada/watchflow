@@ -1,4 +1,4 @@
-import type { Dispatch, RefObject, SetStateAction } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import {
   Bookmark,
   CheckCheck,
@@ -44,8 +44,8 @@ interface FloatingActionBarProps {
   allItems: MediaItem[];
   selectedIds: Set<number>;
   bulkBusy: boolean;
-  setSelectedIds: Dispatch<SetStateAction<Set<number>>>;
-  lastSelectedIdRef: RefObject<number | null>;
+  selectAll: (ids: number[]) => void;
+  deselectAll: () => void;
   scanning: boolean;
   handleRematchItems: (ids: number[]) => Promise<void>;
   scanProgress: ScanProgress | null;
@@ -78,8 +78,8 @@ export function FloatingActionBar({
   allItems,
   selectedIds,
   bulkBusy,
-  setSelectedIds,
-  lastSelectedIdRef,
+  selectAll,
+  deselectAll,
   scanning,
   handleRematchItems,
   scanProgress,
@@ -124,10 +124,9 @@ export function FloatingActionBar({
                 disabled={bulkBusy || selectAllSource.length === 0}
                 onClick={() => {
                   if (allSourceSelected) {
-                    setSelectedIds(new Set());
-                    lastSelectedIdRef.current = null;
+                    deselectAll();
                   } else {
-                    setSelectedIds(new Set(selectAllSource.map((i) => i.id)));
+                    selectAll(selectAllSource.map((i) => i.id));
                   }
                 }}
               >

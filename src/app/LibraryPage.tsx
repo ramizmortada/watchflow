@@ -53,8 +53,7 @@ interface LibraryPageProps {
   dimWatched: boolean;
   toggleDimWatched: () => void;
   selectionMode: boolean;
-  clearSelection: () => void;
-  setSelectionMode: Dispatch<SetStateAction<boolean>>;
+  toggleSelectionMode: () => void;
   aiOpen: boolean;
   showInlineStatusFilter: boolean;
   moodWatchStatus: string;
@@ -127,8 +126,7 @@ export function LibraryPage({
   dimWatched,
   toggleDimWatched,
   selectionMode,
-  clearSelection,
-  setSelectionMode,
+  toggleSelectionMode,
   aiOpen,
   showInlineStatusFilter,
   moodWatchStatus,
@@ -293,8 +291,7 @@ export function LibraryPage({
               className="h-8 w-8 p-0"
               onClick={(e) => {
                 e.stopPropagation();
-                if (selectionMode) clearSelection();
-                else setSelectionMode(true);
+                toggleSelectionMode();
               }}
             >
               <CheckSquare className="h-3.5 w-3.5" />
