@@ -29,7 +29,8 @@
     "check:app-events": "node --experimental-strip-types scripts/check-app-events.mjs",
     "check:discover-title": "node --experimental-strip-types scripts/check-discover-title.mjs",
     "tauri": "tauri",
-    "check:player-chrome": "node --experimental-strip-types scripts/check-player-chrome.mjs"
+    "check:player-chrome": "node --experimental-strip-types scripts/check-player-chrome.mjs",
+    "check:restore-session": "node --experimental-strip-types scripts/check-restore-session.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

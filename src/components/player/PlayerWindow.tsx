@@ -102,6 +102,7 @@ import {
 import { usePlayerOverlayCards } from "./usePlayerOverlayCards";
 import { usePlayerChrome } from "./usePlayerChrome";
 import { usePlayerPlaylist, type PlayerPlaylistBridge } from "./usePlayerPlaylist";
+import { usePlayerRestore } from "./usePlayerRestore";
 import { usePlayerSubtitles } from "./usePlayerSubtitles";
 
 
@@ -185,17 +186,29 @@ export default function PlayerWindow() {
   // at once. Patched on top of each other and flushed on close / unmount.
   const pendingPrefsRef = useRef<PlayerPrefsPatch>({});
   const prefsTimerRef = useRef<number | null>(null);
-  // Track memory (D4): last audio / subtitle choice of the loaded playable.
-  const trackPrefsForRef = useRef<string | null>(null);
-  /** Remembered track choices of the loaded playable, tagged with its path. */
-  const [trackPrefs, setTrackPrefs] = useState<{ path: string; prefs: TrackPrefs } | null>(null);
-  const loadedTrackPrefs = snap?.path && trackPrefs?.path === snap.path ? trackPrefs.prefs : null;
-  /** Path whose remembered audio track was already restored into mpv. */
-  const audioRestoredForRef = useRef<string | null>(null);
-  /** Signature (or "off") already restored as the subtitle choice for the loaded playable. */
-  const subRestoredForRef = useRef<string | null>(null);
-  /** Path whose resolved subtitle files finished being added (D4). */
-  const [subsDonePath, setSubsDonePath] = useState<string | null>(null);
+  // Per-playable restore session: subtitle add, delay, saved track prefs and
+  // audio/subtitle restore markers live in `usePlayerRestore`.
+  const {
+    loadedTrackPrefs,
+    subsDonePath,
+    subDelayMs,
+    reset: resetRestore,
+    beginSubtitleAdd,
+    subtitleAddCurrent,
+    finishSubtitleAdd,
+    beginDelayRestore,
+    delayRestoreCurrent,
+    setRestoredDelay,
+    currentDelay,
+    setManualDelay,
+    beginTrackPrefs,
+    trackPrefsCurrent,
+    setTrackPrefs,
+    isAudioRestored,
+    markAudioRestored,
+    isSubRestored,
+    markSubRestored,
+  } = usePlayerRestore(snap?.path ?? null);
   // A file drag can be over the webview (header/footer/panels) or over the
   // native video area (the host's OLE drop target, reported by Rust); track
   // both so neither channel's leave event hides the hint while the other
@@ -228,18 +241,6 @@ export default function PlayerWindow() {
   currentPathRef.current = currentPath;
   const closingRef = useRef(false);
   const trackerRef = useRef<PlaybackTracker | null>(null);
-  /** Path of the file whose subtitles were already added to the current mpv session. */
-  const subsAddedForRef = useRef<string | null>(null);
-  /** Bumped on every unload so an in-flight subtitle lookup cannot add to a newer load. */
-  const subsGenRef = useRef(0);
-  /** Subtitle delay of the loaded file in milliseconds (C4); mirrored on the native side via `sub-delay`. */
-  const [subDelayMs, setSubDelayMs] = useState(0);
-  const subDelayRef = useRef(0);
-  subDelayRef.current = subDelayMs;
-  /** Path whose saved delay was already restored into mpv. */
-  const delayRestoredForRef = useRef<string | null>(null);
-  /** Bumped on every unload so a stale delay lookup cannot apply to a newer load. */
-  const delayGenRef = useRef(0);
   /** Global subtitle style (C5), editable from the subtitle panel too. */
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle | null>(null);
   const subtitleStyleRef = useRef<SubtitleStyle | null>(null);
@@ -521,20 +522,14 @@ export default function PlayerWindow() {
     if (!snap?.loaded || !snap.path) {
       // The file unloaded / ended / failed: the next load starts over.
       if (!snap?.loaded) {
-        subsAddedForRef.current = null;
-        subsGenRef.current += 1;
-        setSubsDonePath(null);
-        audioRestoredForRef.current = null;
-        subRestoredForRef.current = null;
+        resetRestore();
         setPanel(null);
       }
       return;
     }
     const path = snap.path;
-    if (subsAddedForRef.current === path) return;
-    subsAddedForRef.current = path;
-    setSubsDonePath(null);
-    const gen = ++subsGenRef.current;
+    const token = beginSubtitleAdd(path);
+    if (token === null) return;
     const playback = snap.playback;
     void (async () => {
       try {
@@ -542,7 +537,7 @@ export default function PlayerWindow() {
         for (let i = 0; i < files.length; i++) {
           const current = snapRef.current;
           // A newer load (or nothing) took over by now: drop the stale adds.
-          if (subsGenRef.current !== gen) return;
+          if (!subtitleAddCurrent(token)) return;
           if (!current || current.path !== path || !current.loaded) return;
           const fileName = files[i].split(/[\\/]/).pop() || files[i];
           await playerApi.command(
@@ -554,7 +549,7 @@ export default function PlayerWindow() {
       } finally {
         // D4: the remembered subtitle choice is restored only after the
         // resolved files are in, so the auto-select above cannot override it.
-        if (subsGenRef.current === gen) setSubsDonePath(path);
+        finishSubtitleAdd(token);
       }
     })();
   }, [status, snap?.loaded, snap?.path]);
@@ -564,23 +559,15 @@ export default function PlayerWindow() {
   // delay controls is applied again here (the lookup is keyed like C1).
   useEffect(() => {
     if (status !== "ready") return;
-    if (!snap?.loaded || !snap.path) {
-      if (!snap?.loaded) {
-        delayRestoredForRef.current = null;
-        delayGenRef.current += 1;
-        setSubDelayMs(0);
-      }
-      return;
-    }
+    if (!snap?.loaded || !snap.path) return;
     const path = snap.path;
-    if (delayRestoredForRef.current === path) return;
-    delayRestoredForRef.current = path;
-    const gen = ++delayGenRef.current;
+    const token = beginDelayRestore(path);
+    if (token === null) return;
     const playback = snap.playback;
     void (async () => {
       try {
         const saved = await playerApi.subtitleDelayGet(path, playback);
-        if (delayGenRef.current !== gen) return;
+        if (!delayRestoreCurrent(token)) return;
         const current = snapRef.current;
         if (!current || current.path !== path || !current.loaded) return;
         const clamped = Math.max(
@@ -588,7 +575,7 @@ export default function PlayerWindow() {
           Math.min(SUBTITLE_DELAY_LIMIT_MS, Math.round(saved)),
         );
         if (!Number.isFinite(clamped) || clamped === 0) return;
-        setSubDelayMs(clamped);
+        setRestoredDelay(clamped);
         await playerApi.command(playerCommands.setSubDelay(clamped / 1000));
       } catch {
         // Best effort: a failed lookup just keeps the delay at 0.
@@ -935,17 +922,10 @@ export default function PlayerWindow() {
   // subtitle files have been added so the automatic selection cannot win.
   useEffect(() => {
     if (status !== "ready") return;
-    if (!snap?.loaded || !snap.path) {
-      if (!snap?.loaded) {
-        trackPrefsForRef.current = null;
-        setTrackPrefs(null);
-      }
-      return;
-    }
+    if (!snap?.loaded || !snap.path) return;
     const path = snap.path;
-    if (trackPrefsForRef.current === path) return;
-    trackPrefsForRef.current = path;
-    setTrackPrefs(null);
+    const token = beginTrackPrefs(path);
+    if (token === null) return;
     let cancelled = false;
     const playback = snap.playback;
     void (async () => {
@@ -955,10 +935,10 @@ export default function PlayerWindow() {
       } catch {
         // No remembered tracks: keep mpv's defaults.
       }
-      if (cancelled || trackPrefsForRef.current !== path) return;
+      if (cancelled || !trackPrefsCurrent(token)) return;
       const current = snapRef.current;
       if (!current || current.path !== path || !current.loaded) return;
-      setTrackPrefs({ path, prefs });
+      setTrackPrefs(path, prefs);
     })();
     return () => {
       cancelled = true;
@@ -969,16 +949,16 @@ export default function PlayerWindow() {
   useEffect(() => {
     if (status !== "ready" || !snap?.loaded || !snap.path) return;
     const path = snap.path;
-    if (audioRestoredForRef.current === path) return;
+    if (isAudioRestored(path)) return;
     if (!loadedTrackPrefs) return;
     const saved = loadedTrackPrefs.audioTrack;
     if (!saved) {
-      audioRestoredForRef.current = path;
+      markAudioRestored(path);
       return;
     }
     // Wait for mpv to report the audio tracks before deciding there is no match.
     if (audioTracksList.length === 0) return;
-    audioRestoredForRef.current = path;
+    markAudioRestored(path);
     const id = findTrackIdBySignature(snap.trackList, "audio", saved);
     if (id === null || snap.aid === id) return;
     setSnap((prev) => (prev ? { ...prev, aid: id } : prev));
@@ -998,17 +978,17 @@ export default function PlayerWindow() {
   useEffect(() => {
     if (status !== "ready" || !snap?.loaded || !snap.path) return;
     const path = snap.path;
-    if (subRestoredForRef.current === path) return;
+    if (isSubRestored(path)) return;
     if (!loadedTrackPrefs) return;
     // Wait until the resolved subtitle files are in the track list.
     if (subsDonePath !== path) return;
     const saved = loadedTrackPrefs.subTrack;
     if (!saved) {
-      subRestoredForRef.current = path;
+      markSubRestored(path);
       return;
     }
     if (saved === SUB_TRACK_OFF) {
-      subRestoredForRef.current = path;
+      markSubRestored(path);
       if (snap.sid !== null) {
         setSnap((prev) => (prev ? { ...prev, sid: null } : prev));
         void runCommandQuiet(playerCommands.selectSubtitle("no"));
@@ -1016,7 +996,7 @@ export default function PlayerWindow() {
       return;
     }
     if (subtitleTracksList.length === 0) return;
-    subRestoredForRef.current = path;
+    markSubRestored(path);
     const id = findTrackIdBySignature(snap.trackList, "sub", saved);
     if (id === null || snap.sid === id) return;
     setSnap((prev) => (prev ? { ...prev, sid: id } : prev));
@@ -1047,16 +1027,7 @@ export default function PlayerWindow() {
       // E5: any manual load stops a running countdown.
       playlistBridgeRef.current.clearCountdown();
       setPendingSeek(null);
-      subsAddedForRef.current = null;
-      subsGenRef.current += 1;
-      setSubsDonePath(null);
-      trackPrefsForRef.current = null;
-      setTrackPrefs(null);
-      audioRestoredForRef.current = null;
-      subRestoredForRef.current = null;
-      delayRestoredForRef.current = null;
-      delayGenRef.current += 1;
-      setSubDelayMs(0);
+      resetRestore();
       seekHoldRef.current = null;
       // Match the Rust-side reset so the UI switches files in one step.
       setSnap((prev) =>
@@ -1414,11 +1385,9 @@ export default function PlayerWindow() {
         -SUBTITLE_DELAY_LIMIT_MS,
         Math.min(SUBTITLE_DELAY_LIMIT_MS, Math.round(next)),
       );
-      if (clamped === subDelayRef.current) return;
+      if (clamped === currentDelay()) return;
       // A manual change wins over a still-pending restore lookup.
-      delayGenRef.current += 1;
-      subDelayRef.current = clamped;
-      setSubDelayMs(clamped);
+      setManualDelay(clamped);
       // mpv takes seconds; failures are harmless (the next poll shows mpv's value).
       void runCommandQuiet(playerCommands.setSubDelay(clamped / 1000));
       showOsd(`Subtitle delay ${formatDelay(clamped)}`);
@@ -1430,7 +1399,7 @@ export default function PlayerWindow() {
 
   /** Shifts the subtitle delay by `deltaMs` (the buttons send ±100 / ±1000). */
   const handleDelayChange = useCallback(
-    (deltaMs: number) => applySubDelay(subDelayRef.current + deltaMs),
+    (deltaMs: number) => applySubDelay(currentDelay() + deltaMs),
     [applySubDelay],
   );
 
