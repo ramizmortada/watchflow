@@ -23,7 +23,6 @@ import type {
   ListMediaInput,
   MediaItem,
   MediaQuery,
-  ScanProgress,
   ScanResult,
   Tier,
 } from "@/types";
@@ -90,7 +89,9 @@ import {
   DeleteDiskDialog,
 } from "@/app/AppDialogs";
 import { FloatingActionBar } from "@/app/FloatingActionBar";
-import { ScanProgressToast } from "@/app/ScanProgressToast";
+import { NoticeToast } from "@/app/NoticeToast";
+import { AI_MOOD_NOTICE_MS } from "@/app/noticeChannel";
+import { useNoticeChannel } from "@/app/useNoticeChannel";
 import {
   FILTERS_STORAGE_KEY,
   LAST_PAGE_KEY,
@@ -234,7 +235,13 @@ export function App() {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [scanTarget, setScanTarget] = useState<"movie" | "tv" | "all" | null>(null);
   const scanning = scanTarget !== null;
-  const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
+  const {
+    notice,
+    applyingPosters,
+    show: showNotice,
+    clear: clearNotice,
+    cancelScan,
+  } = useNoticeChannel();
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -759,7 +766,8 @@ export function App() {
     setGlobalLogOpen,
     setLogTarget,
     setIsMaximized,
-    setScanProgress,
+    showNotice,
+    clearNotice,
     setUpdateDialogOpen,
   });
 
@@ -812,7 +820,7 @@ export function App() {
     silentScanRef.current = silent;
     setScanTarget(mediaType ?? "all");
     if (!silent) {
-      setScanProgress({
+      showNotice({
         stage: "scanning",
         message:
           mediaType === "movie"
@@ -830,7 +838,7 @@ export function App() {
       await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
       return res;
     } catch (err) {
-      setScanProgress({
+      showNotice({
         stage: "error",
         message: String(err),
         current: 0,
@@ -846,7 +854,7 @@ export function App() {
   async function handleRematchUnmatched(): Promise<ScanResult | null> {
     if (scanning) return null;
     setScanTarget("all");
-    setScanProgress({
+    showNotice({
       stage: "matching",
       message: "Re-matching unmatched items...",
       current: 0,
@@ -858,7 +866,7 @@ export function App() {
       await queryClient.invalidateQueries({ queryKey: ["filter-options"] });
       return res;
     } catch (err) {
-      setScanProgress({
+      showNotice({
         stage: "error",
         message: String(err),
         current: 0,
@@ -931,7 +939,7 @@ export function App() {
     paginatedItems,
     scanning,
     setScanTarget,
-    setScanProgress,
+    showNotice,
     queryClient,
   });
 
@@ -1657,13 +1665,13 @@ export function App() {
           aiMoodTrigger={aiMoodTrigger}
           onMoodsApplied={async (count) => {
             await refreshAllLists();
-            setScanProgress({
+            showNotice({
               stage: "done",
               message: `Applied ${count} AI mood update${count === 1 ? "" : "s"}`,
               current: count,
               total: count,
+              dismissMs: AI_MOOD_NOTICE_MS,
             });
-            setTimeout(() => setScanProgress(null), 4000);
           }}
         />
       </Suspense>
@@ -1697,7 +1705,7 @@ export function App() {
         openDiscoverDetail={openDiscoverDetail}
         openDirectorPage={openDirectorPage}
         settings={settings}
-        setScanProgress={setScanProgress}
+        showNotice={showNotice}
         toggleSelectId={toggleSelectId}
         handleRemoveFromLibrary={handleRemoveFromLibrary}
         openDiskDeleteConfirm={openDiskDeleteConfirm}
@@ -1751,8 +1759,8 @@ export function App() {
         deselectAll={deselectAll}
         scanning={scanning}
         handleRematchItems={handleRematchItems}
-        scanProgress={scanProgress}
-        setScanProgress={setScanProgress}
+        applyingPosters={applyingPosters}
+        showNotice={showNotice}
         handleBulkTrackStatus={handleBulkTrackStatus}
         handleBulkPlannedPriority={handleBulkPlannedPriority}
         handleBulkTier={handleBulkTier}
@@ -1776,9 +1784,10 @@ export function App() {
         setSelectedListId={setSelectedListId}
         switchTab={switchTab}
       />
-      <ScanProgressToast
-        scanProgress={scanProgress}
-        setScanProgress={setScanProgress}
+      <NoticeToast
+        notice={notice}
+        onDismiss={clearNotice}
+        onCancel={cancelScan}
       />
       {/* Update Available Dialog */}
       <UpdateAvailableDialog

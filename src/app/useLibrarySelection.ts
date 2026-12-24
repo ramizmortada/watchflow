@@ -5,8 +5,10 @@ import type { QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { showAppToast } from "@/components/ui/toast";
 import { TIER_CONFIG } from "@/lib/tiers";
-import type { MediaItem, ScanProgress, Tier, TrackStatus } from "@/types";
+import type { MediaItem, Tier, TrackStatus } from "@/types";
 import type { NavTab } from "./appHelpers";
+import type { NoticeInput } from "./noticeChannel";
+import { BULK_NOTICE_MS } from "./noticeChannel";
 import {
   planPruneSelection,
   planSelectAll,
@@ -27,7 +29,7 @@ export interface LibrarySelectionParams {
   paginatedItems: MediaItem[];
   scanning: boolean;
   setScanTarget: Dispatch<SetStateAction<ScanTarget>>;
-  setScanProgress: Dispatch<SetStateAction<ScanProgress | null>>;
+  showNotice: (input: NoticeInput) => void;
   queryClient: QueryClient;
 }
 
@@ -43,7 +45,7 @@ export function useLibrarySelection(params: LibrarySelectionParams) {
     paginatedItems,
     scanning,
     setScanTarget,
-    setScanProgress,
+    showNotice,
     queryClient,
   } = params;
 
@@ -120,21 +122,19 @@ export function useLibrarySelection(params: LibrarySelectionParams) {
   }
 
   function showBulkFeedback(message: string, total: number, isError = false) {
-    setScanProgress({
+    showNotice({
       stage: isError ? "error" : "done",
       message,
       current: total,
       total,
+      ...(isError ? {} : { dismissMs: BULK_NOTICE_MS }),
     });
-    if (!isError) {
-      setTimeout(() => setScanProgress(null), 3000);
-    }
   }
 
   async function handleRematchItems(ids: number[]) {
     if (scanning || ids.length === 0) return;
     setScanTarget("all");
-    setScanProgress({
+    showNotice({
       stage: "matching",
       message: `Re-matching ${ids.length} item(s)...`,
       current: 0,
@@ -144,7 +144,7 @@ export function useLibrarySelection(params: LibrarySelectionParams) {
       await api.rematchItems(ids);
       await refreshAllLists();
     } catch (err) {
-      setScanProgress({
+      showNotice({
         stage: "error",
         message: String(err),
         current: 0,

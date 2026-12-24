@@ -31,11 +31,12 @@ import type {
   AppSettings,
   ListMediaInput,
   MediaItem,
-  ScanProgress,
   Tier,
   TrackStatus,
 } from "@/types";
 import type { NavTab } from "./appHelpers";
+import type { NoticeInput } from "./noticeChannel";
+import { POSTER_NOTICE_MS } from "./noticeChannel";
 
 interface FloatingActionBarProps {
   selectionMode: boolean;
@@ -48,8 +49,8 @@ interface FloatingActionBarProps {
   deselectAll: () => void;
   scanning: boolean;
   handleRematchItems: (ids: number[]) => Promise<void>;
-  scanProgress: ScanProgress | null;
-  setScanProgress: Dispatch<SetStateAction<ScanProgress | null>>;
+  applyingPosters: boolean;
+  showNotice: (input: NoticeInput) => void;
   handleBulkTrackStatus: (status: TrackStatus | "revisit") => Promise<void>;
   handleBulkPlannedPriority: (
     priority: "up_next" | "high" | "normal" | "remove",
@@ -82,8 +83,8 @@ export function FloatingActionBar({
   deselectAll,
   scanning,
   handleRematchItems,
-  scanProgress,
-  setScanProgress,
+  applyingPosters,
+  showNotice,
   handleBulkTrackStatus,
   handleBulkPlannedPriority,
   handleBulkTier,
@@ -158,14 +159,14 @@ export function FloatingActionBar({
                 disabled={
                   bulkBusy ||
                   selectedIds.size === 0 ||
-                  scanProgress?.stage === "applying_posters"
+                  applyingPosters
                 }
                 onClick={async () => {
                   const ids = Array.from(selectedIds);
                   await api.applyFolderPosters(ids);
                 }}
               >
-                {scanProgress?.stage === "applying_posters" ? (
+                {applyingPosters ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[hsl(var(--primary))]" />
                 ) : (
                   <FolderCheck className="h-3.5 w-3.5 text-[hsl(var(--primary))]" strokeWidth={1.5} />
@@ -181,18 +182,18 @@ export function FloatingActionBar({
                 disabled={
                   bulkBusy ||
                   selectedIds.size === 0 ||
-                  scanProgress?.stage === "applying_posters"
+                  applyingPosters
                 }
                 onClick={async () => {
                   const ids = Array.from(selectedIds);
                   const count = await api.resetFolderPosters(ids);
-                  setScanProgress({
+                  showNotice({
                     stage: "done",
                     message: `Reset folder posters for ${count} of ${ids.length} item(s)`,
                     current: count,
                     total: ids.length,
+                    dismissMs: POSTER_NOTICE_MS,
                   });
-                  setTimeout(() => setScanProgress(null), 3500);
                 }}
               >
                 <RotateCcw className="h-3.5 w-3.5" />

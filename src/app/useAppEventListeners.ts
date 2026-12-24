@@ -12,6 +12,7 @@ import { getGitHubDownloadStats, type GitHubDownloadStats } from "@/lib/github";
 import type { EpisodeDownloadTarget } from "@/components/MediaDetailView";
 import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
 import type { ScanProgress, ScanResult, WatchedFolder } from "@/types";
+import type { NoticeInput } from "./noticeChannel";
 
 type SettingsFocusSection = "torrents" | "yts" | "controls";
 type Setter<T> = Dispatch<SetStateAction<T>>;
@@ -31,7 +32,8 @@ export interface AppEventListenersParams {
   setGlobalLogOpen: Setter<boolean>;
   setLogTarget: Setter<EntryComposerTarget | null>;
   setIsMaximized: Setter<boolean>;
-  setScanProgress: Setter<ScanProgress | null>;
+  showNotice: (input: NoticeInput) => void;
+  clearNotice: () => void;
   setUpdateDialogOpen: Setter<boolean>;
 }
 
@@ -64,7 +66,8 @@ export function useAppEventListeners(
     setGlobalLogOpen,
     setLogTarget,
     setIsMaximized,
-    setScanProgress,
+    showNotice,
+    clearNotice,
     setUpdateDialogOpen,
   } = params;
 
@@ -101,7 +104,6 @@ export function useAppEventListeners(
 
   // Listen for live scan progress events across all tabs
   useEffect(() => {
-    let dismissTimer: ReturnType<typeof setTimeout> | null = null;
     const unlistenPromise = listen<ScanProgress>("scan-progress", (event) => {
       const p = event.payload;
       if (silentScanRef.current) {
@@ -114,12 +116,12 @@ export function useAppEventListeners(
           const nothingChanged =
             p.total === 0 && p.message.includes("(0 new, 0 matched on TMDB)");
           if (nothingChanged) {
-            setScanProgress(null);
+            clearNotice();
             return;
           }
         }
       }
-      setScanProgress(p);
+      showNotice(p);
       if (p.stage === "matching" && (p.current === 0 || p.current % 4 === 0)) {
         queryClient.invalidateQueries({ queryKey: ["media-list"] });
         queryClient.invalidateQueries({ queryKey: ["filter-options"] });
@@ -127,17 +129,12 @@ export function useAppEventListeners(
       if (p.stage === "done") {
         queryClient.invalidateQueries({ queryKey: ["media-list"] });
         queryClient.invalidateQueries({ queryKey: ["filter-options"] });
-        if (dismissTimer) clearTimeout(dismissTimer);
-        dismissTimer = setTimeout(() => {
-          setScanProgress(null);
-        }, 6000);
       }
     });
     return () => {
-      if (dismissTimer) clearTimeout(dismissTimer);
       unlistenPromise.then((u) => u());
     };
-  }, [queryClient]);
+  }, [queryClient, showNotice, clearNotice]);
 
   const hasAutoScannedRef = useRef(false);
   const silentScanRef = useRef(false);

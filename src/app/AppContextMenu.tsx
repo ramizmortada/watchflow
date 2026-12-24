@@ -12,9 +12,10 @@ import type {
   DiscoverItem,
   ListMediaInput,
   MediaItem,
-  ScanProgress,
 } from "@/types";
 import type { NavTab } from "./appHelpers";
+import type { NoticeInput } from "./noticeChannel";
+import { POSTER_NOTICE_MS } from "./noticeChannel";
 
 interface AppContextMenuProps {
   contextMenu: {
@@ -39,7 +40,7 @@ interface AppContextMenuProps {
   openDiscoverDetail: (target: DiscoverDetailTarget) => void;
   openDirectorPage: (dir: string) => void;
   settings: AppSettings | undefined;
-  setScanProgress: Dispatch<SetStateAction<ScanProgress | null>>;
+  showNotice: (input: NoticeInput) => void;
   toggleSelectId: (id: number, shiftKey?: boolean) => void;
   handleRemoveFromLibrary: (ids: number[]) => Promise<void>;
   openDiskDeleteConfirm: (
@@ -71,7 +72,7 @@ export function AppContextMenu({
   openDiscoverDetail,
   openDirectorPage,
   settings,
-  setScanProgress,
+  showNotice,
   toggleSelectId,
   handleRemoveFromLibrary,
   openDiskDeleteConfirm,
@@ -306,7 +307,7 @@ export function AppContextMenu({
           onOpenExplorer={(path) => api.openInExplorer(path)}
           onApplyFolderPoster={async (it) => {
             const count = await api.applyFolderPosters([it.id]);
-            setScanProgress({
+            showNotice({
               stage: "done",
               message:
                 count > 0
@@ -314,18 +315,18 @@ export function AppContextMenu({
                   : `Skipped ${it.title} (no dedicated folder)`,
               current: 1,
               total: 1,
+              dismissMs: POSTER_NOTICE_MS,
             });
-            setTimeout(() => setScanProgress(null), 3500);
           }}
           onResetFolderPoster={async (it) => {
             await api.resetFolderPosters([it.id]);
-            setScanProgress({
+            showNotice({
               stage: "done",
               message: `Reset folder icon for ${it.title}`,
               current: 1,
               total: 1,
+              dismissMs: POSTER_NOTICE_MS,
             });
-            setTimeout(() => setScanProgress(null), 3500);
           }}
           onToggleSelect={toggleSelectId}
           onRemoveFromLibrary={(it) => handleRemoveFromLibrary([it.id])}
