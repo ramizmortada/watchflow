@@ -2,6 +2,7 @@
 import {
   applyFetchedMetadata,
   authorRoleForMediaType,
+  buildImportedCustomTitle,
   fetchedAuthorNames,
   fetchedFieldLabel,
   fetchedGenreNames,
@@ -709,8 +710,7 @@ eq(lbApplied.filled, [
   "poster",
   "author",
   "cast",
-  "watch",
-], "lb: filled fields");
+], "lb: filled fields (watch link stays empty)");
 eq(
   lbApplied.form.credits.map((c) => [c.name, c.roleId]),
   [
@@ -723,9 +723,73 @@ eq(
 );
 eq(
   lbApplied.form.watchUrlInput,
-  "https://letterboxd.com/film/the-substance/",
-  "lb: watch link",
+  "",
+  "lb: letterboxd link is not saved as where to watch",
 );
+eq(
+  summarizeFetchedMetadata(
+    letterboxdFetch,
+    "movie",
+    "https://letterboxd.com/film/the-substance/",
+  ).includes("Where to watch: https://letterboxd.com/film/the-substance/"),
+  false,
+  "lb: summary has no watch line for letterboxd link",
+);
+
+// ----- Non-YouTube sources never become Where to watch ---------------------
+const webFetch = { ...letterboxdFetch, source: "example.com" };
+const webApplied = applyFetchedMetadata(
+  baseForm(),
+  webFetch,
+  "https://example.com/film/the-substance",
+);
+eq(webApplied.form.watchUrlInput, "", "web: source link not saved as watch");
+eq(webApplied.filled.includes("watch"), false, "web: watch not reported filled");
+eq(webApplied.kept.includes("watch"), false, "web: watch not reported kept");
+eq(
+  summarizeFetchedMetadata(webFetch, "movie", "https://example.com/film/x"),
+  summarizeFetchedMetadata(webFetch, "movie"),
+  "web: summary ignores non-YouTube source link",
+);
+const webOverwriteTyped = applyFetchedMetadata(
+  baseForm({ watchUrlInput: "https://example.com/mine" }),
+  webFetch,
+  "https://example.com/film/the-substance",
+);
+eq(
+  webOverwriteTyped.form.watchUrlInput,
+  "https://example.com/mine",
+  "web: overwrite mode leaves existing watch link untouched",
+);
+eq(
+  webOverwriteTyped.filled.includes("watch"),
+  false,
+  "web: existing watch link not replaced",
+);
+// A YouTube fetch still replaces/fills the watch link.
+const ytOverwriteTyped = applyFetchedMetadata(
+  baseForm({ watchUrlInput: "https://example.com/mine" }),
+  fullFetched,
+  "https://www.youtube.com/watch?v=abc",
+);
+eq(
+  ytOverwriteTyped.form.watchUrlInput,
+  "https://www.youtube.com/watch?v=abc",
+  "youtube: overwrite mode replaces watch link",
+);
+eq(
+  ytOverwriteTyped.filled.includes("watch"),
+  true,
+  "youtube: watch reported filled",
+);
+// Same YouTube link already present is not reported as changed.
+const ytSame = applyFetchedMetadata(
+  baseForm({ watchUrlInput: "https://www.youtube.com/watch?v=abc" }),
+  fullFetched,
+  "https://www.youtube.com/watch?v=abc",
+);
+eq(ytSame.form.watchUrlInput, "https://www.youtube.com/watch?v=abc", "youtube: watch unchanged");
+eq(ytSame.filled.includes("watch"), false, "youtube: unchanged watch not filled");
 
 // Multiple directors each become their own credit.
 const twoDirectors = applyFetchedMetadata(baseForm(), {
@@ -1004,6 +1068,74 @@ eq(
   summarizeFetchedMetadata(letterboxdFetch, "tv")[5],
   "Creator: Coralie Fargeat",
   "summary: tv director label uses directors",
+);
+
+// ----- buildImportedCustomTitle (Letterboxd non-TMDB import) ---------------
+const imported = buildImportedCustomTitle(
+  { title: "CSV Title", year: 1999 },
+  letterboxdFetch,
+  "https://letterboxd.com/film/the-substance/",
+);
+eq(imported.title, "The Substance", "import: fetched title replaces CSV title");
+eq(imported.year, 2024, "import: fetched year");
+eq(imported.overview, "A fading celebrity decides to use a drug.", "import: overview");
+eq(imported.runtime, 142, "import: runtime");
+eq(imported.genres, ["Horror", "Science Fiction"], "import: genres");
+eq(
+  imported.credits.map((c) => [c.name, c.credit_type, c.job]),
+  [
+    ["Coralie Fargeat", "crew", "Director"],
+    ["Demi Moore", "cast", "Actor"],
+    ["Margaret Qualley", "cast", "Actor"],
+    ["Dennis Quaid", "cast", "Actor"],
+  ],
+  "import: credits",
+);
+eq(imported.posterUrl, letterboxdFetch.poster_url, "import: poster url");
+eq("watchUrl" in imported, false, "import: no watch field on import values");
+eq(
+  JSON.stringify(imported).includes("letterboxd.com"),
+  false,
+  "import: letterboxd link never appears in saved values",
+);
+
+// No fetched metadata (no film link or fetch failed): CSV fallback only.
+const importedFallback = buildImportedCustomTitle({ title: "  CSV Film  ", year: 1999 });
+eq(importedFallback.title, "CSV Film", "import fallback: CSV title");
+eq(importedFallback.year, 1999, "import fallback: CSV year");
+eq(importedFallback.overview, null, "import fallback: no overview");
+eq(importedFallback.runtime, null, "import fallback: no runtime");
+eq(importedFallback.genres, [], "import fallback: no genres");
+eq(importedFallback.credits, [], "import fallback: no credits");
+eq(importedFallback.posterUrl, null, "import fallback: no poster");
+eq(buildImportedCustomTitle({ title: "No Year Film" }).year, null, "import fallback: no year");
+
+// A page without a year keeps the CSV year; a blank page title keeps the CSV
+// title, and an invalid poster link is ignored.
+const noYearImportFetch = {
+  ...letterboxdFetch,
+  title: "",
+  release_date: null,
+  poster_url: "ftp://bad/x.jpg",
+};
+const importedNoYear = buildImportedCustomTitle(
+  { title: "CSV Title", year: 1999 },
+  noYearImportFetch,
+  "https://letterboxd.com/film/x/",
+);
+eq(importedNoYear.title, "CSV Title", "import: blank fetched title keeps CSV title");
+eq(importedNoYear.year, 1999, "import: missing fetched year keeps CSV year");
+eq(importedNoYear.posterUrl, null, "import: invalid poster url ignored");
+// A YouTube source link still never ends up in the import values.
+const importedYoutube = buildImportedCustomTitle(
+  { title: "Short", year: null },
+  { ...fullFetched, description: null },
+  "https://www.youtube.com/watch?v=abc",
+);
+eq(
+  JSON.stringify(importedYoutube).includes("youtube.com"),
+  false,
+  "import: watch link never derived from source url",
 );
 
 console.log(`check-title-metadata: ${passed} checks passed`);

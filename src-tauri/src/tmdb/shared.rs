@@ -47,6 +47,33 @@ pub(super) fn tmdb_get(client: &reqwest::Client, api_key: &str, path: &str) -> r
     }
 }
 
+/// Formats a non-success TMDB (or proxy) response as an error string. Rate
+/// limits include the `Retry-After` delay so callers can wait and retry.
+pub(super) fn tmdb_status_error(resp: &reqwest::Response) -> String {
+    let retry_after = resp
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    tmdb_error_message(resp.status(), retry_after)
+}
+
+/// Builds the error text for a TMDB status. A 429 carries a parseable
+/// "retry in Ns" hint (the frontend import pacing reads it back).
+pub(super) fn tmdb_error_message(
+    status: reqwest::StatusCode,
+    retry_after_secs: Option<u64>,
+) -> String {
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let secs = retry_after_secs.unwrap_or(60).clamp(1, 600);
+        return format!(
+            "TMDB rate limit reached — retry in {}s. The shared proxy allows 120 new lookups per minute; add your own TMDB API key in Settings for faster lookups.",
+            secs
+        );
+    }
+    format!("TMDB returned status {}", status)
+}
+
 pub(super) const TMDB_IMG_POSTER: &str = "https://image.tmdb.org/t/p/w780";
 pub(super) const TMDB_IMG_BACKDROP: &str = "https://image.tmdb.org/t/p/w1280";
 
@@ -287,4 +314,34 @@ where
         db.set_cached_response(cache_key, &raw, ttl_secs);
     }
     Ok(val)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tmdb_error_message;
+    use reqwest::StatusCode;
+
+    #[test]
+    fn rate_limit_message_includes_retry_after() {
+        let msg = tmdb_error_message(StatusCode::TOO_MANY_REQUESTS, Some(60));
+        assert!(msg.contains("TMDB rate limit reached"));
+        assert!(msg.contains("retry in 60s"));
+    }
+
+    #[test]
+    fn rate_limit_message_defaults_and_clamps_retry_after() {
+        assert!(tmdb_error_message(StatusCode::TOO_MANY_REQUESTS, None).contains("retry in 60s"));
+        assert!(tmdb_error_message(StatusCode::TOO_MANY_REQUESTS, Some(0)).contains("retry in 1s"));
+        assert!(
+            tmdb_error_message(StatusCode::TOO_MANY_REQUESTS, Some(9999)).contains("retry in 600s")
+        );
+    }
+
+    #[test]
+    fn other_statuses_keep_the_old_error_format() {
+        assert_eq!(
+            tmdb_error_message(StatusCode::INTERNAL_SERVER_ERROR, None),
+            "TMDB returned status 500 Internal Server Error"
+        );
+    }
 }

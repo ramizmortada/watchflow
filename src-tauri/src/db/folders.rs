@@ -211,6 +211,11 @@ impl Database {
             )
             .map_err(|e| e.to_string())?;
             super::people::delete_media_credits_conn(&conn, id)?;
+            conn.execute(
+                "DELETE FROM want_to_download WHERE external_key = 'media:' || ?1",
+                params![id],
+            )
+            .map_err(|e| e.to_string())?;
             conn.execute("DELETE FROM media_items WHERE id = ?1", params![id])
                 .map_err(|e| e.to_string())?;
         }
@@ -274,6 +279,11 @@ impl Database {
             )
             .map_err(|e| e.to_string())?;
             super::people::delete_media_credits_conn(&conn, id)?;
+            conn.execute(
+                "DELETE FROM want_to_download WHERE external_key = 'media:' || ?1",
+                params![id],
+            )
+            .map_err(|e| e.to_string())?;
             conn.execute("DELETE FROM media_items WHERE id = ?1", params![id])
                 .map_err(|e| e.to_string())?;
         }

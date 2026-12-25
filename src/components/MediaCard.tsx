@@ -19,6 +19,10 @@ import {
 } from "@/lib/playback";
 import { isItemUntracked } from "@/lib/mediaStatus";
 import { useTitleAvailability } from "@/lib/useTitleAvailability";
+import {
+  availabilityKeyId,
+  localMediaIdFromExternalKey,
+} from "@/lib/wishlistIdentity";
 import type {
   DiscoverItem,
   MediaItem,
@@ -137,7 +141,7 @@ export function mediaFromDiscoverItem(item: DiscoverItem): CardMedia {
 
 export function mediaFromWishlistItem(item: WantToDownloadItem): CardMedia {
   return {
-    libraryId: null,
+    libraryId: localMediaIdFromExternalKey(item.external_key),
     tmdbId: item.tmdb_id,
     mediaType: item.media_type === "tv" ? "tv" : "movie",
     title: item.title,
@@ -210,8 +214,11 @@ export function MediaCard({
 }: MediaCardProps) {
   const isCompleted = media.trackStatus === "completed";
 
+  // Custom titles have no TMDB id; use the local library id sentinel so each
+  // one is checked and cached individually instead of sharing a `0` key.
+  const availabilityId = availabilityKeyId(media.tmdbId, media.libraryId);
   const availability = useTitleAvailability({
-    tmdbId: media.tmdbId,
+    tmdbId: availabilityId,
     imdbId: media.imdbId,
     mediaType: media.mediaType,
     title: media.title,
@@ -237,7 +244,7 @@ export function MediaCard({
 
   const hasYear = media.year !== null && media.year > 0;
   const needsAvailabilityCheck =
-    media.tmdbId != null &&
+    availabilityId != null &&
     !media.onDisk &&
     !media.inWishlist &&
     !downloadMatch &&
@@ -253,7 +260,7 @@ export function MediaCard({
     <div
       data-availability-card="true"
       data-availability-needs-check={needsAvailabilityCheck ? "true" : "false"}
-      data-availability-tmdb-id={media.tmdbId ?? ""}
+      data-availability-tmdb-id={availabilityId ?? ""}
       data-availability-imdb-id={media.imdbId ?? ""}
       data-availability-media-type={media.mediaType}
       data-availability-title={media.title}

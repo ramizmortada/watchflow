@@ -16,7 +16,7 @@ mod status;
 mod tags;
 mod torrents;
 mod tracking;
-mod wishlist;
+pub(crate) mod wishlist;
 
 #[cfg(test)]
 mod tests;

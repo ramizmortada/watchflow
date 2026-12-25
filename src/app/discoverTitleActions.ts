@@ -12,6 +12,7 @@ import type {
   WantToDownloadItem,
 } from "@/types";
 import { TIER_CONFIG } from "../lib/tiers.ts";
+import { localMediaIdFromExternalKey } from "../lib/wishlistIdentity.ts";
 
 /**
  * Discover/TMDB title resolution and tracking actions (A5).
@@ -254,6 +255,8 @@ export function discoverDetailTargetFromWishlistItem(
     director: item.director,
     genres: item.genres,
     runtime: item.runtime,
+    // Local custom-title wishlist rows point back at their library row.
+    inLibraryId: localMediaIdFromExternalKey(item.external_key),
   });
 }
 

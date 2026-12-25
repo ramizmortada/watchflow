@@ -4,6 +4,7 @@ import { MediaContextMenu } from "@/components/MediaContextMenu";
 import type { EntryComposerTarget } from "@/components/EntryComposerDialog";
 import { showAppToast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
+import { toggleDiscoverItemWishlist } from "@/lib/wishlistActions";
 import type { QuickPlayContext } from "@/lib/playback";
 import type {
   AppSettings,
@@ -164,17 +165,7 @@ export function AppContextMenu({
             contextMenu.discoverItem && !contextMenu.discoverItem.on_disk
               ? async () => {
                   const d = contextMenu.discoverItem!;
-                  if (d.in_wishlist) {
-                    await api.removeWantToDownload(d.tmdb_id, d.media_type);
-                  } else {
-                    await api.addWantToDownload({
-                      tmdbId: d.tmdb_id,
-                      mediaType: d.media_type,
-                      title: d.title,
-                      year: d.year,
-                      overview: d.overview,
-                    });
-                  }
+                  await toggleDiscoverItemWishlist(d);
                   await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
                   await queryClient.invalidateQueries({ queryKey: ["tmdb-discover"] });
                   await queryClient.invalidateQueries({ queryKey: ["person"] });

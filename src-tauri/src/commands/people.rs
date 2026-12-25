@@ -1,7 +1,8 @@
 //! Tauri commands for people & credits.
 
 use crate::models::{
-    CreateCustomTitleInput, CreditInput, DuplicateTitleMatch, MediaCredit, Person, PersonSummary,
+    CreateCustomTitleInput, CreditInput, DuplicateTitleMatch, ImportCustomTitleInput,
+    ImportCustomTitleOutcome, MediaCredit, Person, PersonSummary, UnlinkedDirector,
     UpdateMediaDetailsInput,
 };
 use crate::AppState;
@@ -16,6 +17,14 @@ pub(crate) fn create_custom_title(
 }
 
 #[tauri::command]
+pub(crate) fn import_custom_title(
+    state: State<AppState>,
+    input: ImportCustomTitleInput,
+) -> Result<ImportCustomTitleOutcome, String> {
+    state.db.import_custom_title(&input)
+}
+
+#[tauri::command]
 pub(crate) fn update_media_details(
     state: State<AppState>,
     media_id: i64,
@@ -27,6 +36,26 @@ pub(crate) fn update_media_details(
 #[tauri::command]
 pub(crate) fn delete_custom_title(state: State<AppState>, media_id: i64) -> Result<(), String> {
     state.db.delete_custom_title(media_id)
+}
+
+/// Convert a TMDB/Cinemeta title into a local custom title in place. Entries,
+/// lists, credits, files and tracking stay on the same row.
+#[tauri::command]
+pub(crate) fn convert_media_to_custom_title(
+    state: State<AppState>,
+    media_id: i64,
+) -> Result<bool, String> {
+    state.db.convert_media_to_custom_title(media_id)
+}
+
+/// Unlinked director/creator people credited on the given titles (used after a
+/// Letterboxd import to offer manual TMDB linking).
+#[tauri::command]
+pub(crate) fn list_unlinked_directors(
+    state: State<AppState>,
+    media_ids: Vec<i64>,
+) -> Result<Vec<UnlinkedDirector>, String> {
+    state.db.unlinked_directors_for_media(&media_ids)
 }
 
 #[tauri::command]

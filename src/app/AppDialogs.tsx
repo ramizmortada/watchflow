@@ -15,6 +15,8 @@ import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { OnboardingDialog } from "@/components/OnboardingDialog";
+import { api } from "@/lib/api";
+import { isCustomTitle } from "@/lib/titleMetadata";
 
 export interface CreateCustomTitleRequest {
   query: string;
@@ -56,6 +58,11 @@ interface AppDialogsProps {
   libraryMediaTypeFilter: MediaTypeFilter;
   mediaTypeFilter: MediaTypeFilter;
   openDetail: (id: number, logId?: number) => void;
+  /**
+   * Opens a title page in inline Edit Details mode. Used after "Fix Match"
+   * converts a title to a custom title.
+   */
+  onEditDetails: (item: MediaItem) => void;
   externalTorrentSource: string | null;
   onExternalTorrentClose: () => void;
   queryClient: QueryClient;
@@ -123,6 +130,7 @@ export function AppDialogs({
   libraryMediaTypeFilter,
   mediaTypeFilter,
   openDetail,
+  onEditDetails,
   externalTorrentSource,
   onExternalTorrentClose,
   queryClient,
@@ -161,6 +169,7 @@ export function AppDialogs({
           initialType={fixMatchItem.media_type}
           initialYear={fixMatchItem.year}
           isManual={fixMatchItem.metadata_source === "manual"}
+          isCustomTitle={isCustomTitle(fixMatchItem)}
           onMatched={async () => {
             await refreshAllLists();
             await Promise.all([
@@ -173,6 +182,29 @@ export function AppDialogs({
               }),
               queryClient.invalidateQueries({ queryKey: ["director-avatars"] }),
             ]);
+          }}
+          onConverted={async () => {
+            // Converted in place: seed the fresh custom title into the cache
+            // first so the title page opens directly in Edit Details.
+            const item = fixMatchItem;
+            await Promise.all([
+              queryClient.fetchQuery({
+                queryKey: ["media-detail", item.id],
+                queryFn: () => api.getMediaDetail(item.id),
+              }),
+              refreshAllLists(),
+            ]);
+            await Promise.all([
+              queryClient.invalidateQueries({
+                queryKey: ["media-detail", item.id],
+              }),
+              queryClient.invalidateQueries({ queryKey: ["person"] }),
+              queryClient.invalidateQueries({
+                queryKey: ["local-people-search"],
+              }),
+              queryClient.invalidateQueries({ queryKey: ["director-avatars"] }),
+            ]);
+            onEditDetails(item);
           }}
         />
       )}

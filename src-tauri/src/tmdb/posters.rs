@@ -1,4 +1,4 @@
-use super::shared::{http_client, tmdb_get, TMDB_IMG_POSTER};
+use super::shared::{http_client, tmdb_get, tmdb_status_error, TMDB_IMG_POSTER};
 use crate::db::Database;
 use crate::folder_icon;
 use crate::models::TmdbPosterOption;
@@ -82,7 +82,7 @@ pub async fn get_tmdb_posters(
         .map_err(|e| format!("TMDB images request failed: {}", e))?;
 
     if !resp.status().is_success() {
-        return Err(format!("TMDB returned status {}", resp.status()));
+        return Err(tmdb_status_error(&resp));
     }
 
     let parsed: ImagesResponse = resp.json().await.map_err(|e| e.to_string())?;

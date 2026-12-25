@@ -8,7 +8,12 @@
  * `node --experimental-strip-types`.
  */
 
-import { makeCreditDraft, type CreditDraft } from "./people.ts";
+import {
+  creditInputsFromDrafts,
+  makeCreditDraft,
+  type CreditDraft,
+  type CreditInputLike,
+} from "./people.ts";
 import { validatePosterUrl } from "./posterSource.ts";
 import { normalizeGenreNames } from "./genres.ts";
 
@@ -278,10 +283,22 @@ export function summarizeFetchedMetadata(
   const cast = cleanNameList(fetched.cast);
   if (cast.length > 0) lines.push(`Cast: ${truncate(cast.join(", "), 140)}`);
 
-  const watchUrl = parseOptionalWatchUrl(sourceUrl ?? "").value;
+  const watchUrl = fetchedWatchUrl(fetched, sourceUrl);
   if (watchUrl) lines.push(`Where to watch: ${watchUrl}`);
 
   return lines;
+}
+
+/**
+ * The fetched page link becomes "Where to watch" only for YouTube videos.
+ * Other sources (e.g. Letterboxd film pages) never fill the watch link.
+ */
+function fetchedWatchUrl(
+  fetched: FetchedUrlMetadata,
+  sourceUrl?: string | null,
+): string | null {
+  if (fetched.source !== "youtube") return null;
+  return parseOptionalWatchUrl(sourceUrl ?? "").value;
 }
 
 function nameKey(name: string): string {
@@ -571,8 +588,9 @@ export function applyFetchedMetadata(
     }
   }
 
-  // Where-to-watch link from the fetched page URL
-  const watchUrl = parseOptionalWatchUrl(sourceUrl ?? "").value;
+  // Where-to-watch link from the fetched page URL (YouTube only; other
+  // pages such as Letterboxd leave the field untouched)
+  const watchUrl = fetchedWatchUrl(fetched, sourceUrl);
   if (watchUrl) {
     if (overwrite) {
       if (form.watchUrlInput.trim() !== watchUrl) {
@@ -604,5 +622,51 @@ export function applyFetchedMetadata(
     posterUrl,
     year,
     runtime,
+  };
+}
+
+/** Values for saving a non-TMDB import (e.g. a Letterboxd film) as a custom title. */
+export interface ImportedCustomTitleValues {
+  title: string;
+  year: number | null;
+  overview: string | null;
+  runtime: number | null;
+  genres: string[];
+  credits: CreditInputLike[];
+  /** Valid fetched poster URL, otherwise null. */
+  posterUrl: string | null;
+}
+
+/**
+ * Builds the custom-title details for a non-TMDB import from the film's
+ * fallback title/year plus optional fetched page metadata. The page link is
+ * never used as "Where to watch": imported titles keep that field empty.
+ */
+export function buildImportedCustomTitle(
+  fallback: { title: string; year?: number | null },
+  fetched?: FetchedUrlMetadata | null,
+  sourceUrl?: string | null,
+): ImportedCustomTitleValues {
+  const form: TitleMetadataForm = {
+    title: fallback.title,
+    yearInput: fallback.year != null ? String(fallback.year) : "",
+    runtimeInput: "",
+    overview: "",
+    genres: [],
+    mediaType: "movie",
+    credits: [],
+    posterUrlInput: "",
+    watchUrlInput: "",
+  };
+  const applied = fetched ? applyFetchedMetadata(form, fetched, sourceUrl) : null;
+  const merged = applied?.form ?? form;
+  return {
+    title: merged.title.trim() || fallback.title.trim(),
+    year: parseOptionalYear(merged.yearInput).value ?? fallback.year ?? null,
+    overview: merged.overview.trim() || null,
+    runtime: parseOptionalRuntime(merged.runtimeInput).value,
+    genres: merged.genres,
+    credits: creditInputsFromDrafts(merged.credits),
+    posterUrl: applied?.posterUrl ?? null,
   };
 }

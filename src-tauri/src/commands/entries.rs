@@ -86,6 +86,7 @@ pub(crate) async fn import_tracker_item(
     state: State<'_, AppState>,
     tmdb_id: Option<i64>,
     external_id: Option<String>,
+    media_id: Option<i64>,
     media_type: String,
     title: String,
     year: Option<i32>,
@@ -97,14 +98,17 @@ pub(crate) async fn import_tracker_item(
     completed_at: Option<String>,
     skip_existing: bool,
 ) -> Result<(i64, bool), String> {
-    let media_id = state.db.ensure_imported_media_item(
-        tmdb_id,
-        external_id.as_deref(),
-        &media_type,
-        &title,
-        year,
-        None,
-    )?;
+    let media_id = match media_id {
+        Some(id) => id,
+        None => state.db.ensure_imported_media_item(
+            tmdb_id,
+            external_id.as_deref(),
+            &media_type,
+            &title,
+            year,
+            None,
+        )?,
+    };
 
     if let Some(tid) = tmdb_id {
         let needs_enrich = state

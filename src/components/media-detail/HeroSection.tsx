@@ -67,6 +67,8 @@ export interface HeroSectionProps {
   item: MediaItem | null;
   lifecycle: HeroTitleLifecycle;
   mediaType: "movie" | "tv";
+  /** True when the title has a TMDB id or a local library id to notify on. */
+  notifyEnabled: boolean;
   onFilterByDirector: (director: string) => void;
   onFilterByGenre: (genre: string) => void;
   onEditDetails: () => void;
@@ -115,6 +117,7 @@ export function HeroSection({
   item,
   lifecycle,
   mediaType,
+  notifyEnabled,
   onFilterByDirector,
   onFilterByGenre,
   onEditDetails,
@@ -565,7 +568,7 @@ export function HeroSection({
                     )
                   )}
 
-                  {tmdbId !== null && (mediaType === "tv" || !item || item.file_count === 0) && (
+                  {notifyEnabled && (mediaType === "tv" || !item || item.file_count === 0) && (
                     <Button
                       variant={isInWishlist ? "secondary" : "outline"}
                       size="default"

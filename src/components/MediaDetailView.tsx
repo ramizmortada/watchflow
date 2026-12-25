@@ -15,6 +15,7 @@ import { api, localImageUrl } from "@/lib/api";
 import { rankByQuery } from "@/lib/fuzzy";
 import { openInPlayer, type PlaybackMeta } from "@/lib/playback";
 import { useTitleAvailability } from "@/lib/useTitleAvailability";
+import { availabilityKeyId } from "@/lib/wishlistIdentity";
 import {
   useStreamSession,
   withStreamTimeout,
@@ -378,6 +379,11 @@ export function MediaDetailView({
     | "tv";
   const tmdbId = item?.tmdb_id ?? discoverTarget?.tmdbId ?? null;
   const imdbId = item?.imdb_id ?? discoverTarget?.imdbId ?? null;
+  // Availability/wishlist id: the TMDB id, or `-libraryId` for a local custom
+  // title (matches the card/badge sentinel and the backend wishlist key).
+  const hasTmdbId = tmdbId !== null && tmdbId > 0;
+  const localTitleId = hasTmdbId ? null : effectiveMediaId;
+  const availabilityId = availabilityKeyId(tmdbId, localTitleId);
 
   const { data: tmdbDetail } = useQuery({
     queryKey: ["metadata-title-detail", imdbId, tmdbId, mediaType],
@@ -521,11 +527,19 @@ export function MediaDetailView({
     staleTime: 30_000,
   });
 
+  const localWishlistKey =
+    localTitleId !== null ? `media:${localTitleId}` : null;
   const isInWishlist = useMemo(
     () =>
-      tmdbId !== null &&
-      wishlist.some((w) => w.tmdb_id === tmdbId && w.media_type === mediaType),
-    [wishlist, tmdbId, mediaType],
+      wishlist.some(
+        (w) =>
+          w.media_type === mediaType &&
+          ((tmdbId !== null && tmdbId > 0 && w.tmdb_id === tmdbId) ||
+            (localWishlistKey !== null &&
+              w.tmdb_id == null &&
+              w.external_key === localWishlistKey)),
+      ),
+    [wishlist, tmdbId, localWishlistKey, mediaType],
   );
 
   const titleLifecycle = createTitleLifecycle({
@@ -539,13 +553,21 @@ export function MediaDetailView({
     isInWishlist,
     onBack,
     setTrackedLibraryId,
-    getDiscoverIdentity: () => ({ tmdbId, imdbId, mediaType, title, year, overview }),
+    getDiscoverIdentity: () => ({
+      tmdbId,
+      imdbId,
+      mediaType,
+      title,
+      year,
+      overview,
+      inLibraryId: localTitleId,
+    }),
   });
 
   // Same storage-state badge shown on cards, so the detail page reports the
   // same Available / Notifying / On disk / Upcoming / Check availability state.
   const offDiskAvailability = useTitleAvailability({
-    tmdbId,
+    tmdbId: availabilityId,
     mediaType,
     title,
     year,
@@ -950,7 +972,7 @@ export function MediaDetailView({
     },
     title,
     tmdbEpisodes,
-    tmdbId,
+    tmdbId: availabilityId,
     tmdbSeasons,
     year,
   });
@@ -1295,7 +1317,7 @@ export function MediaDetailView({
   }
 
   async function handleToggleNotify() {
-    if (!tmdbId) return;
+    if (availabilityId === null) return;
     setTogglingNotify(true);
     try {
       await titleLifecycle.toggleNotify();
@@ -1416,6 +1438,7 @@ export function MediaDetailView({
         item={item}
         lifecycle={titleLifecycle}
         mediaType={mediaType}
+        notifyEnabled={availabilityId !== null}
         onFilterByDirector={onFilterByDirector}
         onFilterByGenre={onFilterByGenre}
         onEditDetails={() => setEditingDetails(true)}
@@ -1437,7 +1460,7 @@ export function MediaDetailView({
         setSubtitleTarget={setSubtitleTarget}
         showSubtitlesPicker={showSubtitlesPicker}
         title={title}
-        tmdbId={tmdbId}
+        tmdbId={hasTmdbId ? tmdbId : null}
         togglingNotify={togglingNotify}
         trailerAvailable={Boolean(trailer)}
         userPickedTabRef={userPickedTabRef}
@@ -1648,6 +1671,7 @@ export function MediaDetailView({
         folders={folders}
         item={item}
         lifecycle={titleLifecycle}
+        onStartEditing={() => setEditingDetails(true)}
         matchingTorrents={matchingTorrents}
         setChangePosterOpen={setChangePosterOpen}
         setDeleteLibraryOpen={setDeleteLibraryOpen}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Loader2, Search, TriangleAlert } from "lucide-react";
+import { Loader2, PenSquare, Search, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
-import type { MetaCandidate } from "@/types";
+import type { MetaCandidate, TmdbSearchCandidate } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,7 +22,26 @@ interface FixMatchDialogProps {
   initialYear: number | null;
   /** True when the title has custom/manually edited details that a match replaces. */
   isManual?: boolean;
+  /** True when the title is already a local custom title (hides "Convert to custom title"). */
+  isCustomTitle?: boolean;
   onMatched: () => void;
+  /** Called after converting to a custom title; the parent should open Edit Details. */
+  onConverted?: () => void;
+}
+
+function toMetaCandidate(c: TmdbSearchCandidate): MetaCandidate {
+  return {
+    imdb_id: null,
+    tmdb_id: c.tmdb_id,
+    media_type: c.media_type,
+    title: c.title,
+    year: c.year,
+    overview: c.overview,
+    poster_url: c.poster_url,
+    genres: [],
+    rating: null,
+    source: "tmdb",
+  };
 }
 
 export function FixMatchDialog({
@@ -33,7 +52,9 @@ export function FixMatchDialog({
   initialType,
   initialYear,
   isManual = false,
+  isCustomTitle = false,
   onMatched,
+  onConverted,
 }: FixMatchDialogProps) {
   const [query, setQuery] = useState(initialTitle);
   const [mediaType, setMediaType] = useState<"movie" | "tv">(initialType);
@@ -41,25 +62,46 @@ export function FixMatchDialog({
   const [results, setResults] = useState<MetaCandidate[]>([]);
   const [loading, setLoading] = useState(false);
   const [applyingKey, setApplyingKey] = useState<string | null>(null);
+  const [converting, setConverting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmCandidate, setConfirmCandidate] = useState<MetaCandidate | null>(
     null,
   );
+  const [confirmConvert, setConfirmConvert] = useState(false);
 
-  // A pending manual-overwrite confirmation never carries across a new search
-  // or a closed dialog.
+  // Pending confirmations never carry across a new search or a closed dialog.
   useEffect(() => {
     setConfirmCandidate(null);
+    setConfirmConvert(false);
   }, [open, query, mediaType, year]);
 
   async function handleSearch(e: React.FormEvent) {
     e.preventDefault();
     setConfirmCandidate(null);
+    setConfirmConvert(false);
     setLoading(true);
     setError(null);
+    const parsedYear = year.trim() ? Number(year.trim()) : null;
     try {
-      const parsedYear = year.trim() ? Number(year.trim()) : null;
-      const list = await api.searchMetadataCandidates(query, mediaType, parsedYear);
+      // TMDB first: exact title/year results are the usual fix for a wrong
+      // match. Cinemeta fills in only when TMDB is unavailable or has no
+      // results for the query.
+      let list: MetaCandidate[] = [];
+      let tmdbError: unknown = null;
+      try {
+        const tmdb = await api.searchTmdb(query, mediaType, parsedYear);
+        list = tmdb.map(toMetaCandidate);
+      } catch (err) {
+        tmdbError = err;
+      }
+      if (list.length === 0) {
+        try {
+          list = await api.searchMetadataCandidates(query, mediaType, parsedYear);
+        } catch (err) {
+          if (tmdbError) throw tmdbError;
+          throw err;
+        }
+      }
       setResults(list);
     } catch (err) {
       setError(String(err));
@@ -89,13 +131,31 @@ export function FixMatchDialog({
     }
   }
 
+  async function handleConvert() {
+    setConverting(true);
+    setError(null);
+    try {
+      await api.convertMediaToCustomTitle(mediaId);
+      setConfirmConvert(false);
+      onConverted?.();
+      onOpenChange(false);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setConverting(false);
+    }
+  }
+
+  const busy = applyingKey !== null || converting;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent onClose={() => onOpenChange(false)} className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Fix Metadata Match</DialogTitle>
           <DialogDescription>
-            Search by title (Cinemeta by default, or TMDB if enabled in Settings).
+            Search TMDB for the right title. Cinemeta is used when TMDB has no
+            results for the query.
           </DialogDescription>
         </DialogHeader>
 
@@ -119,7 +179,7 @@ export function FixMatchDialog({
             placeholder="Year"
             className="w-24"
           />
-          <Button type="submit" variant="secondary" disabled={loading}>
+          <Button type="submit" variant="secondary" disabled={loading || converting}>
             {loading ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
@@ -129,10 +189,71 @@ export function FixMatchDialog({
           </Button>
         </form>
 
+        {!isCustomTitle && !confirmConvert && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-[hsl(var(--border))] px-3 py-2 text-[11px] text-[hsl(var(--muted-foreground))]">
+            <span>
+              Not the same film at all? Convert it to a custom title and edit it
+              by hand.
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 shrink-0 px-2 text-[11px]"
+              disabled={busy}
+              onClick={() => {
+                setConfirmCandidate(null);
+                setConfirmConvert(true);
+              }}
+            >
+              <PenSquare className="h-3 w-3" />
+              Convert to custom title
+            </Button>
+          </div>
+        )}
+
         {error && (
           <p className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
             {error}
           </p>
+        )}
+
+        {confirmConvert && (
+          <div
+            role="alert"
+            className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200"
+          >
+            <p className="flex items-center gap-1.5 font-medium">
+              <TriangleAlert className="h-3.5 w-3.5" />
+              Convert "{initialTitle}" to a custom title?
+            </p>
+            <p className="mt-1 text-amber-200/90">
+              This removes the TMDB match and opens Edit Details so you can set
+              the title, overview, genres, poster and credits yourself. Your
+              tracking, entries, lists and files stay as they are.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={converting}
+                onClick={() => setConfirmConvert(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={converting}
+                onClick={() => void handleConvert()}
+              >
+                {converting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Convert to custom title
+              </Button>
+            </div>
+          </div>
         )}
 
         {confirmCandidate && (
@@ -219,9 +340,10 @@ export function FixMatchDialog({
                     ? "outline"
                     : "secondary"
                 }
-                disabled={applyingKey !== null}
+                disabled={busy}
                 onClick={() => {
                   if (isManual) {
+                    setConfirmConvert(false);
                     setConfirmCandidate(c);
                   } else {
                     void handleApply(c);

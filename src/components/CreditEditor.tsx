@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowDown,
   ArrowUp,
@@ -23,7 +23,6 @@ import {
   isDuplicateCreditDraft,
   linkCreditDraftToTmdb,
   moveCreditDraft,
-  pickAutoTmdbMatch,
   rankPersonChoices,
   removeCreditDraft,
   rolePreset,
@@ -48,10 +47,6 @@ interface CreditEditorProps {
 
 const LOCAL_LIMIT = 8;
 const TMDB_LIMIT = 8;
-
-type LinkHint =
-  | { state: "checking" }
-  | { state: "matches"; count: number };
 
 /** Remote TMDB portrait for a person id, fetched once and cached. */
 function useTmdbAvatar(tmdbId: number | null, enabled: boolean): string | null {
@@ -119,7 +114,6 @@ function CreditRowAvatar({
   linked,
   onLink,
   onUnlink,
-  hint,
   onMove,
   onRemove,
   onRoleChange,
@@ -132,7 +126,6 @@ function CreditRowAvatar({
   linked: boolean;
   onLink: (person: Pick<TmdbPersonSearchItem, "tmdb_id" | "name" | "profile_url">) => void;
   onUnlink: () => void;
-  hint: LinkHint | undefined;
   canMoveUp: boolean;
   canMoveDown: boolean;
   onMove: (delta: -1 | 1) => void;
@@ -160,7 +153,6 @@ function CreditRowAvatar({
             <CreditLinkControl
               draft={draft}
               linked={linked}
-              hint={hint}
               onLink={onLink}
               onUnlink={onUnlink}
             />
@@ -245,13 +237,11 @@ function CreditRowAvatar({
 function CreditLinkControl({
   draft,
   linked,
-  hint,
   onLink,
   onUnlink,
 }: {
   draft: CreditDraft;
   linked: boolean;
-  hint: LinkHint | undefined;
   onLink: (person: Pick<TmdbPersonSearchItem, "tmdb_id" | "name" | "profile_url">) => void;
   onUnlink: () => void;
 }) {
@@ -282,15 +272,7 @@ function CreditLinkControl({
     canSearch &&
     (results.isFetching || debounced !== query.trim());
 
-  const checking = !linked && hint?.state === "checking";
-  const matchCount = !linked && hint?.state === "matches" ? hint.count : 0;
-  const label = checking
-    ? "Checking TMDB"
-    : linked
-      ? "TMDB"
-      : matchCount > 0
-        ? `${matchCount} TMDB ${matchCount === 1 ? "match" : "matches"}`
-        : "Link to TMDB";
+  const label = linked ? "TMDB" : "Link to TMDB";
 
   function toggleOpen() {
     setOpen((prev) => {
@@ -321,11 +303,7 @@ function CreditLinkControl({
             : "text-[hsl(var(--muted-foreground))]",
         )}
       >
-        {checking ? (
-          <Loader2 className="h-3 w-3 animate-spin" />
-        ) : (
-          <Link2 className="h-3 w-3" />
-        )}
+        <Link2 className="h-3 w-3" />
         <span>{label}</span>
       </button>
 
@@ -431,76 +409,17 @@ function CreditLinkControl({
 
 export function CreditEditor({ drafts, onChange }: CreditEditorProps) {
   const listboxId = useId();
-  const queryClient = useQueryClient();
   const [roleId, setRoleId] = useState("director");
   const [customJob, setCustomJob] = useState("");
   const [personQuery, setPersonQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [listOpen, setListOpen] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
-  const [linkHints, setLinkHints] = useState<Record<string, LinkHint>>({});
-  const draftsRef = useRef(drafts);
-  draftsRef.current = drafts;
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(personQuery.trim()), 180);
     return () => clearTimeout(timer);
   }, [personQuery]);
-
-  function clearHint(key: string) {
-    setLinkHints((prev) => {
-      if (!(key in prev)) return prev;
-      const { [key]: _removed, ...rest } = prev;
-      return rest;
-    });
-  }
-
-  /** Search TMDB by name and link the row when there is one clear match. */
-  async function runAutoLink(draft: CreditDraft) {
-    const name = draft.name.trim();
-    if (!name) return;
-    const key = draft.key;
-    const creditType = rolePreset(draft.roleId).credit_type;
-    setLinkHints((prev) => ({ ...prev, [key]: { state: "checking" } }));
-    try {
-      const data = await queryClient.fetchQuery({
-        queryKey: tmdbPeopleQueryKey(name, 1, TMDB_LIMIT),
-        queryFn: () => api.searchTmdbPeople(name, 1, TMDB_LIMIT),
-        staleTime: 5 * 60 * 1000,
-      });
-      const result = pickAutoTmdbMatch(data.items, name, creditType);
-      const current = draftsRef.current.find((d) => d.key === key);
-      if (!current) {
-        clearHint(key);
-        return;
-      }
-      const untouched =
-        current.tmdbPersonId == null &&
-        !current.unlinkTmdb &&
-        current.name === draft.name;
-      if (result.match && untouched) {
-        const match = result.match;
-        const next = draftsRef.current.map((d) =>
-          d.key === key ? linkCreditDraftToTmdb(d, match) : d,
-        );
-        draftsRef.current = next;
-        onChangeRef.current(next);
-        clearHint(key);
-      } else if (result.exactCount > 0 && untouched) {
-        setLinkHints((prev) => ({
-          ...prev,
-          [key]: { state: "matches", count: result.exactCount },
-        }));
-      } else {
-        clearHint(key);
-      }
-    } catch {
-      // No TMDB key or offline: the row simply stays unlinked.
-      clearHint(key);
-    }
-  }
 
   const trimmedQuery = personQuery.trim();
   const localEnabled = listOpen && trimmedQuery.length >= 1;
@@ -572,16 +491,9 @@ export function CreditEditor({ drafts, onChange }: CreditEditorProps) {
       setAddError("That credit is already on the list.");
       return;
     }
-    const next = [...drafts, draft];
-    // Keep the ref in sync now so a cached auto-link lookup sees the row
-    // even before the parent re-renders.
-    draftsRef.current = next;
-    onChange(next);
+    onChange([...drafts, draft]);
     resetAddRow();
     if (preset.freeJob) setCustomJob("");
-    if (draft.tmdbPersonId == null) {
-      void runAutoLink(draft);
-    }
   }
 
   function handleRoleChange(nextRoleId: string) {
@@ -618,7 +530,6 @@ export function CreditEditor({ drafts, onChange }: CreditEditorProps) {
                 key={draft.key}
                 draft={draft}
                 linked={linked}
-                hint={linkHints[draft.key]}
                 canMoveUp={index > 0}
                 canMoveDown={index < drafts.length - 1}
                 onMove={(delta) => onChange(moveCreditDraft(drafts, index, delta))}
@@ -632,14 +543,12 @@ export function CreditEditor({ drafts, onChange }: CreditEditorProps) {
                 onCustomJobChange={(value) =>
                   updateDraft(index, { customJob: value })
                 }
-                onLink={(person) => {
-                  updateDraft(index, linkCreditDraftToTmdb(draft, person));
-                  clearHint(draft.key);
-                }}
-                onUnlink={() => {
-                  updateDraft(index, unlinkCreditDraftTmdb(draft));
-                  clearHint(draft.key);
-                }}
+                onLink={(person) =>
+                  updateDraft(index, linkCreditDraftToTmdb(draft, person))
+                }
+                onUnlink={() =>
+                  updateDraft(index, unlinkCreditDraftTmdb(draft))
+                }
               />
             );
           })}
@@ -796,9 +705,9 @@ export function CreditEditor({ drafts, onChange }: CreditEditorProps) {
 
         {!showList && (
           <p className="mt-2 text-[11px] text-[hsl(var(--muted-foreground))]">
-            Pick a person from the list to add the credit. Typed names are
-            matched on TMDB automatically when there is one clear match; use
-            the link control on a row to change or remove the match.
+            Pick a person from the list to add the credit, or type a new name
+            to add it locally. People are not linked to TMDB automatically; use
+            the link control on a row to link a person to TMDB.
           </p>
         )}
       </div>

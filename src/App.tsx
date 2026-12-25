@@ -1843,6 +1843,7 @@ export function App() {
         libraryMediaTypeFilter={libraryMediaTypeFilter}
         mediaTypeFilter={mediaTypeFilter}
         openDetail={openDetail}
+        onEditDetails={openDetailInEdit}
         externalTorrentSource={externalTorrentSource}
         onExternalTorrentClose={dismissExternalTorrent}
         queryClient={queryClient}

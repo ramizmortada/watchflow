@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { api, localImageUrl } from "@/lib/api";
 import { discoverDetailTargetFromItem } from "@/app/discoverTitleActions";
+import { discoverWishlistToggleKey } from "@/lib/wishlistIdentity";
+import { toggleDiscoverItemWishlist } from "@/lib/wishlistActions";
 import { rankByQuery } from "@/lib/fuzzy";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
@@ -283,22 +285,15 @@ export function PersonView({
   }, [filteredItems, safePage, pageSize]);
 
   async function toggleWishlist(item: DiscoverItem) {
-    const key = `${item.media_type}-${item.tmdb_id}`;
+    const key = discoverWishlistToggleKey(item);
     setTogglingId(key);
     try {
-      if (item.in_wishlist) {
-        await api.removeWantToDownload(item.tmdb_id, item.media_type);
-        showToast(`Removed "${item.title}" from Notifying`);
-      } else {
-        await api.addWantToDownload({
-          tmdbId: item.tmdb_id,
-          mediaType: item.media_type,
-          title: item.title,
-          year: item.year,
-          overview: item.overview,
-        });
-        showToast(`Added "${item.title}" to Notifying`);
-      }
+      await toggleDiscoverItemWishlist(item);
+      showToast(
+        item.in_wishlist
+          ? `Removed "${item.title}" from Notifying`
+          : `Added "${item.title}" to Notifying`,
+      );
       queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
       queryClient.invalidateQueries({ queryKey: ["person"] });
     } finally {
@@ -549,7 +544,7 @@ export function PersonView({
               key={key}
               media={mediaFromDiscoverItem(item)}
               downloadMatch={findInDownloads(item)}
-              isTogglingWishlist={togglingId === key}
+              isTogglingWishlist={togglingId === discoverWishlistToggleKey(item)}
               selectedGenres={selectedGenres}
               onSelect={() => openDiscoverItem(item)}
               onOpenLibrary={
@@ -566,7 +561,9 @@ export function PersonView({
                 )
               }
               onToggleWishlist={
-                item.tmdb_id > 0 ? () => toggleWishlist(item) : undefined
+                item.tmdb_id > 0 || item.in_library_id != null
+                  ? () => toggleWishlist(item)
+                  : undefined
               }
               onContextMenu={(e) => {
                 if (onDiscoverContextMenu) {

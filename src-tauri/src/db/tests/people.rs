@@ -847,6 +847,333 @@ fn create_custom_title_dedupes_exact_matches_and_validates() {
     remove_db_files(&path);
 }
 
+fn import_credit(
+    name: &str,
+    credit_type: &str,
+    department: &str,
+    job: &str,
+    position: i32,
+) -> CreditInput {
+    credit(name, credit_type, department, job, position)
+}
+
+fn import_input(title: &str, year: Option<i32>) -> ImportCustomTitleInput {
+    ImportCustomTitleInput {
+        title: title.to_string(),
+        media_type: "movie".to_string(),
+        year,
+        overview: Some("Fetched overview".to_string()),
+        runtime: Some(142),
+        genres: vec!["Horror".to_string(), "Science Fiction".to_string()],
+        credits: vec![
+            import_credit("Coralie Fargeat", "crew", "Directing", "Director", 0),
+            import_credit("Demi Moore", "cast", "Acting", "Actor", 0),
+        ],
+        legacy_external_id: None,
+    }
+}
+
+#[test]
+fn import_custom_title_creates_custom_row_with_empty_watch_url() {
+    let path = temp_db_path("people_import_custom");
+    let db = Database::init(path.clone()).unwrap();
+    let mut input = import_input("  The   Substance ", Some(2024));
+    input.legacy_external_id = Some("letterboxd:film/the-substance".to_string());
+
+    let outcome = db.import_custom_title(&input).unwrap();
+    assert!(outcome.applied);
+    let id = outcome.media_id;
+    let detail = db.get_media_detail(id).unwrap();
+    assert_eq!(detail.item.title, "The Substance");
+    assert_eq!(detail.item.media_type, "movie");
+    assert_eq!(detail.item.year, Some(2024));
+    assert_eq!(detail.item.overview.as_deref(), Some("Fetched overview"));
+    assert_eq!(detail.item.runtime, Some(142));
+    assert_eq!(detail.item.genres, vec!["Horror", "Science Fiction"]);
+    assert_eq!(detail.item.tmdb_id, None);
+    assert_eq!(detail.item.external_id, None);
+    // Imports never set a where-to-watch link.
+    assert_eq!(detail.item.watch_url, None);
+    assert_eq!(detail.item.metadata_source, "manual");
+    assert!(db.is_manual_metadata(id));
+    assert_eq!(detail.item.track_status, "none");
+    assert!(!detail.item.want_to_watch);
+    assert_eq!(
+        query_i64(&db, "SELECT auto_match_disabled FROM media_items WHERE id = 1"),
+        1
+    );
+    assert_eq!(
+        query_string(&db, "SELECT origin FROM media_items WHERE id = 1"),
+        "local"
+    );
+    assert_eq!(detail.item.director.as_deref(), Some("Coralie Fargeat"));
+    assert_eq!(detail.item.cast_members, vec!["Demi Moore"]);
+    assert_eq!(detail.credits.len(), 2);
+    // The legacy external id is only used to find older rows.
+    assert_eq!(
+        query_i64(
+            &db,
+            "SELECT COUNT(*) FROM media_items WHERE external_id IS NOT NULL"
+        ),
+        0
+    );
+
+    // Validation mirrors create_custom_title.
+    assert!(db
+        .import_custom_title(&ImportCustomTitleInput {
+            title: "   ".to_string(),
+            ..input.clone()
+        })
+        .is_err());
+    assert!(db
+        .import_custom_title(&ImportCustomTitleInput {
+            media_type: "anime".to_string(),
+            ..input.clone()
+        })
+        .is_err());
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn import_custom_title_upgrades_legacy_letterboxd_row_in_place() {
+    let path = temp_db_path("people_import_legacy");
+    let db = Database::init(path.clone()).unwrap();
+    // A film from an earlier import: local row with a `letterboxd:` external
+    // id, automatic metadata and some tracking state.
+    let legacy_id = db
+        .ensure_imported_media_item(
+            None,
+            Some("letterboxd:film/the-substance"),
+            "movie",
+            "The Substance",
+            Some(2024),
+            None,
+        )
+        .unwrap();
+    db.apply_imported_tracker_fields(
+        legacy_id,
+        Some("completed"),
+        Some(false),
+        None,
+        Some("liked"),
+        None,
+        Some("2024-06-01T00:00:00Z"),
+        false,
+    )
+    .unwrap();
+    {
+        let conn = db.conn.lock().unwrap();
+        // Even if an old import had stored the Letterboxd page as the watch
+        // link, upgrading clears it.
+        conn.execute(
+            "UPDATE media_items SET watch_url = 'https://letterboxd.com/film/the-substance/'
+             WHERE id = ?1",
+            params![legacy_id],
+        )
+        .unwrap();
+    }
+    assert!(!db.is_manual_metadata(legacy_id));
+
+    let mut input = import_input("The Substance", Some(2024));
+    input.legacy_external_id = Some("letterboxd:film/the-substance".to_string());
+    let outcome = db.import_custom_title(&input).unwrap();
+    assert!(outcome.applied);
+    assert_eq!(outcome.media_id, legacy_id);
+    assert_eq!(query_i64(&db, "SELECT COUNT(*) FROM media_items"), 1);
+
+    let detail = db.get_media_detail(legacy_id).unwrap();
+    assert_eq!(detail.item.title, "The Substance");
+    assert_eq!(detail.item.year, Some(2024));
+    assert_eq!(detail.item.overview.as_deref(), Some("Fetched overview"));
+    assert_eq!(detail.item.runtime, Some(142));
+    assert_eq!(detail.item.genres, vec!["Horror", "Science Fiction"]);
+    assert_eq!(detail.item.external_id, None);
+    assert_eq!(detail.item.watch_url, None);
+    assert_eq!(detail.item.metadata_source, "manual");
+    assert!(db.is_manual_metadata(legacy_id));
+    // Now a custom title: editable, no auto-matching, tracking preserved.
+    assert_eq!(
+        query_i64(&db, "SELECT auto_match_disabled FROM media_items WHERE id = 1"),
+        1
+    );
+    assert_eq!(detail.item.track_status, "completed");
+    assert_eq!(detail.item.tier.as_deref(), Some("liked"));
+    assert_eq!(
+        detail.item.completed_at.as_deref(),
+        Some("2024-06-01T00:00:00Z")
+    );
+    // Fetched credits are written.
+    assert_eq!(detail.item.director.as_deref(), Some("Coralie Fargeat"));
+    assert_eq!(detail.item.cast_members, vec!["Demi Moore"]);
+    assert_eq!(detail.credits.len(), 2);
+    // Editing through the custom-title path is now allowed.
+    db.update_media_details(
+        legacy_id,
+        &UpdateMediaDetailsInput {
+            title: "The Substance".to_string(),
+            original_title: None,
+            year: Some(2024),
+            overview: Some("Fetched overview".to_string()),
+            runtime: Some(142),
+            genres: vec!["Horror".to_string(), "Science Fiction".to_string()],
+            credits: vec![
+                import_credit("Coralie Fargeat", "crew", "Directing", "Director", 0),
+                import_credit("Demi Moore", "cast", "Acting", "Actor", 0),
+            ],
+            watch_url: None,
+        },
+    )
+    .unwrap();
+
+    // Re-importing after the upgrade finds the custom title and leaves it as-is.
+    let mut second = import_input("The Substance", Some(2024));
+    second.overview = Some("Changed overview".to_string());
+    second.legacy_external_id = Some("letterboxd:film/the-substance".to_string());
+    second.credits = vec![];
+    let again = db.import_custom_title(&second).unwrap();
+    assert!(!again.applied);
+    assert_eq!(again.media_id, legacy_id);
+    assert_eq!(query_i64(&db, "SELECT COUNT(*) FROM media_items"), 1);
+    let unchanged = db.get_media_detail(legacy_id).unwrap();
+    assert_eq!(unchanged.item.overview.as_deref(), Some("Fetched overview"));
+    assert_eq!(unchanged.credits.len(), 2);
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn import_custom_title_upgrades_legacy_row_matched_by_title() {
+    let path = temp_db_path("people_import_legacy_title");
+    let db = Database::init(path.clone()).unwrap();
+    // An older diary-only import had no film link, so its external id used the
+    // title/year fallback instead of the film page link used now.
+    let legacy_id = db
+        .ensure_imported_media_item(
+            None,
+            Some("letterboxd:the-substance:2024"),
+            "movie",
+            "The Substance",
+            Some(2024),
+            None,
+        )
+        .unwrap();
+    let mut input = import_input("The Substance", Some(2024));
+    input.legacy_external_id = Some("letterboxd:boxd.it/abc123".to_string());
+    let outcome = db.import_custom_title(&input).unwrap();
+    assert!(outcome.applied);
+    assert_eq!(outcome.media_id, legacy_id);
+    assert_eq!(query_i64(&db, "SELECT COUNT(*) FROM media_items"), 1);
+    let detail = db.get_media_detail(legacy_id).unwrap();
+    assert_eq!(detail.item.external_id, None);
+    assert_eq!(detail.item.tmdb_id, None);
+    assert_eq!(detail.item.watch_url, None);
+    assert_eq!(detail.item.metadata_source, "manual");
+    assert_eq!(detail.item.overview.as_deref(), Some("Fetched overview"));
+    assert_eq!(detail.item.director.as_deref(), Some("Coralie Fargeat"));
+    assert_eq!(detail.credits.len(), 2);
+    assert_eq!(
+        query_i64(&db, "SELECT auto_match_disabled FROM media_items WHERE id = 1"),
+        1
+    );
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn import_custom_title_reuses_existing_custom_title_untouched() {
+    let path = temp_db_path("people_import_existing");
+    let db = Database::init(path.clone()).unwrap();
+    let existing = db
+        .create_custom_title(&CreateCustomTitleInput {
+            title: "Coastal".to_string(),
+            media_type: "movie".to_string(),
+            year: Some(2020),
+            overview: Some("My own notes".to_string()),
+            runtime: None,
+            genres: vec!["Drama".to_string()],
+            credits: vec![],
+            watch_url: Some("https://example.com/watch".to_string()),
+        })
+        .unwrap();
+
+    let mut input = import_input("  coastal ", Some(2020));
+    input.legacy_external_id = Some("letterboxd:film/coastal".to_string());
+    let outcome = db.import_custom_title(&input).unwrap();
+    assert!(!outcome.applied);
+    assert_eq!(outcome.media_id, existing);
+    assert_eq!(query_i64(&db, "SELECT COUNT(*) FROM media_items"), 1);
+    let detail = db.get_media_detail(existing).unwrap();
+    assert_eq!(detail.item.title, "Coastal");
+    assert_eq!(detail.item.overview.as_deref(), Some("My own notes"));
+    assert_eq!(detail.item.genres, vec!["Drama"]);
+    assert_eq!(
+        detail.item.watch_url.as_deref(),
+        Some("https://example.com/watch")
+    );
+    assert_eq!(detail.credits.len(), 0);
+    assert_eq!(query_i64(&db, "SELECT COUNT(*) FROM people"), 0);
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn import_custom_title_leaves_tmdb_and_other_identified_rows_untouched() {
+    let path = temp_db_path("people_import_untouched");
+    let db = Database::init(path.clone()).unwrap();
+    // A TMDB-matched row that happens to own the legacy external id.
+    let matched = insert_media(&db, "Matched Film");
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE media_items SET tmdb_id = 555, external_id = 'letterboxd:film/matched',
+                metadata_source = 'auto' WHERE id = ?1",
+            params![matched],
+        )
+        .unwrap();
+    }
+    let mut matched_input = import_input("Matched Film", None);
+    matched_input.legacy_external_id = Some("letterboxd:film/matched".to_string());
+    let outcome = db.import_custom_title(&matched_input).unwrap();
+    assert!(!outcome.applied);
+    assert_eq!(outcome.media_id, matched);
+    assert_eq!(query_i64(&db, "SELECT COUNT(*) FROM media_items"), 1);
+    let detail = db.get_media_detail(matched).unwrap();
+    assert_eq!(detail.item.title, "Matched Film");
+    assert_eq!(detail.item.tmdb_id, Some(555));
+    assert_eq!(
+        detail.item.external_id.as_deref(),
+        Some("letterboxd:film/matched")
+    );
+    assert_eq!(detail.item.metadata_source, "auto");
+    assert_eq!(detail.item.overview, None);
+
+    // A non-letterboxd external id is not upgraded; an exact duplicate is
+    // reused untouched.
+    let other = insert_media(&db, "Other Film");
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE media_items SET external_id = 'imdb:tt1', metadata_source = 'auto'
+             WHERE id = ?1",
+            params![other],
+        )
+        .unwrap();
+    }
+    let mut other_input = import_input("Other Film", None);
+    other_input.legacy_external_id = Some("imdb:tt1".to_string());
+    let outcome = db.import_custom_title(&other_input).unwrap();
+    assert!(!outcome.applied);
+    assert_eq!(outcome.media_id, other);
+    assert_eq!(query_i64(&db, "SELECT COUNT(*) FROM media_items"), 2);
+    let other_detail = db.get_media_detail(other).unwrap();
+    assert_eq!(other_detail.item.external_id.as_deref(), Some("imdb:tt1"));
+    assert_eq!(other_detail.item.metadata_source, "auto");
+    assert_eq!(other_detail.item.title, "Other Film");
+    drop(db);
+    remove_db_files(&path);
+}
+
 #[test]
 fn update_media_details_updates_custom_titles_only() {
     let path = temp_db_path("people_update_details");
@@ -1254,6 +1581,152 @@ fn delete_custom_title_removes_only_custom_titles() {
     assert_eq!(credits_left, 0);
     drop(conn);
     assert!(db.delete_custom_title(custom).is_err());
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn convert_media_to_custom_title_keeps_row_and_attached_data() {
+    let path = temp_db_path("people_convert_custom");
+    let db = Database::init(path.clone()).unwrap();
+    let matched = insert_media(&db, "Matched Film");
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE media_items SET
+                tmdb_id = 42, external_id = '42', imdb_id = 'tt42',
+                original_title = 'Original', overview = 'Provider overview',
+                year = 2021, poster_local_path = 'posters/p.jpg'
+             WHERE id = ?1",
+            params![matched],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entries (media_item_id, status, logged_date, date_precision, created_at, updated_at)
+             VALUES (?1, 'completed', '2025-01-02', 'day', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            params![matched],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO playback_progress (media_item_id, season_number, episode_number, position_ms, updated_at)
+             VALUES (?1, 0, 0, 1200, '2026-01-01T00:00:00Z')",
+            params![matched],
+        )
+        .unwrap();
+    }
+    db.replace_media_credits(
+        matched,
+        &[
+            credit("Jane Director", "crew", "Directing", "Director", 0),
+            credit("Tom Actor", "cast", "Acting", "Actor", 0),
+        ],
+    )
+    .unwrap();
+
+    assert!(db.convert_media_to_custom_title(matched).unwrap());
+
+    let detail = db.get_media_detail(matched).unwrap();
+    assert_eq!(detail.item.id, matched);
+    assert_eq!(detail.item.title, "Matched Film");
+    assert_eq!(detail.item.tmdb_id, None);
+    assert_eq!(detail.item.external_id, None);
+    assert_eq!(detail.item.imdb_id, None);
+    assert_eq!(detail.item.metadata_source, "manual");
+    // Details, poster, credits and tracking stay on the same row.
+    assert_eq!(detail.item.overview.as_deref(), Some("Provider overview"));
+    assert_eq!(detail.item.year, Some(2021));
+    assert_eq!(
+        detail.item.poster_local_path.as_deref(),
+        Some("posters/p.jpg")
+    );
+    assert_eq!(detail.credits.len(), 2);
+    assert_eq!(
+        query_i64(&db, "SELECT auto_match_disabled FROM media_items WHERE id = 1"),
+        1
+    );
+    let conn = db.conn.lock().unwrap();
+    let entries: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM entries WHERE media_item_id = ?1",
+            params![matched],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let progress: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM playback_progress WHERE media_item_id = ?1",
+            params![matched],
+            |r| r.get(0),
+        )
+        .unwrap();
+    drop(conn);
+    assert_eq!(entries, 1);
+    assert_eq!(progress, 1);
+    assert!(db.is_manual_metadata(matched));
+
+    // Idempotent: an already-custom title is left alone; missing ids error.
+    assert!(!db.convert_media_to_custom_title(matched).unwrap());
+    assert!(db.convert_media_to_custom_title(9999).is_err());
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn unlinked_directors_for_media_lists_only_unlinked_creators() {
+    let path = temp_db_path("people_unlinked_directors");
+    let db = Database::init(path.clone()).unwrap();
+    let a = insert_media(&db, "Film A");
+    let b = insert_media(&db, "Film B");
+    let c = insert_media(&db, "Film C");
+    let mut linked_dir = credit("Linked Director", "crew", "Directing", "Director", 0);
+    linked_dir.tmdb_person_id = Some(9001);
+    db.replace_media_credits(
+        a,
+        &[
+            credit("Joel Haver", "crew", "Directing", "Director", 0),
+            linked_dir,
+            credit("Tom Actor", "cast", "Acting", "Actor", 0),
+            credit("Wes Writer", "crew", "Writing", "Writer", 1),
+        ],
+    )
+    .unwrap();
+    db.replace_media_credits(
+        b,
+        &[
+            credit("Joel Haver", "crew", "Directing", "Director", 0),
+            credit("Series Creator", "crew", "Production", "Creator", 0),
+        ],
+    )
+    .unwrap();
+    db.replace_media_credits(
+        c,
+        &[credit("Elsewhere Director", "crew", "Directing", "Director", 0)],
+    )
+    .unwrap();
+
+    let listed = db.unlinked_directors_for_media(&[a, b]).unwrap();
+    let names: Vec<(String, i64)> = listed
+        .iter()
+        .map(|d| (d.name.clone(), d.film_count))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            ("Joel Haver".to_string(), 2),
+            ("Series Creator".to_string(), 1),
+        ]
+    );
+    assert!(listed.iter().all(|d| d.person_id > 0));
+    assert!(db.unlinked_directors_for_media(&[]).unwrap().is_empty());
+
+    // Once the person is linked to TMDB they drop off the list.
+    let joel = listed[0].person_id;
+    db.link_person(Some(joel), None, 555).unwrap();
+    let remaining = db.unlinked_directors_for_media(&[a, b]).unwrap();
+    assert_eq!(
+        remaining.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+        vec!["Series Creator"]
+    );
     drop(db);
     remove_db_files(&path);
 }

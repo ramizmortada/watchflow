@@ -10,7 +10,8 @@ export interface VisibleAvailabilityTarget {
  * Collects all cards on the active page whose badge currently needs an
  * availability check (data-availability-needs-check="true" — automatically
  * skipping cards already on disk, available, notifying, or downloading),
- * deduped by media type + TMDB id.
+ * deduped by media type + availability id (TMDB id, or a negative sentinel
+ * for local custom titles).
  */
 export function collectVisibleAvailabilityTargets(): VisibleAvailabilityTarget[] {
   const nodes = document.querySelectorAll<HTMLElement>(
@@ -27,7 +28,7 @@ export function collectVisibleAvailabilityTargets(): VisibleAvailabilityTarget[]
     const imdbId = el.dataset.availabilityImdbId?.trim() || null;
     const mediaType = el.dataset.availabilityMediaType;
     const title = el.dataset.availabilityTitle ?? "";
-    if (!Number.isFinite(tmdbId) || tmdbId <= 0) continue;
+    if (!Number.isFinite(tmdbId) || tmdbId === 0) continue;
     if (mediaType !== "movie" && mediaType !== "tv") continue;
     if (!title.trim()) continue;
 

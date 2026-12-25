@@ -40,6 +40,7 @@ import { api, localImageUrl } from "@/lib/api";
 import { discoverDetailTargetFromWishlistItem } from "./discoverTitleActions";
 import { NotificationRow } from "./NotificationRow";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
+import { wishlistItemKey } from "@/lib/wishlistIdentity";
 import { cn } from "@/lib/utils";
 import type {
   CustomListSummary,
@@ -573,7 +574,7 @@ export function AppTopBar({
                 ) : (
                   availableNotifications.map((item) => (
                     <NotificationRow
-                      key={`${item.tmdb_id}-${item.media_type}`}
+                      key={wishlistItemKey(item)}
                       item={item}
                       onOpen={async (opened) => {
                         setNotifOpen(false);
@@ -581,6 +582,7 @@ export function AppTopBar({
                           await api.markWishlistNotificationRead(
                             opened.tmdb_id ?? undefined,
                             opened.media_type,
+                            opened.external_key ?? undefined,
                           );
                           queryClient.invalidateQueries({
                             queryKey: ["want-to-download"],
@@ -597,6 +599,7 @@ export function AppTopBar({
                         await api.clearWishlistNotification(
                           cleared.tmdb_id ?? undefined,
                           cleared.media_type,
+                          cleared.external_key ?? undefined,
                         );
                         await queryClient.invalidateQueries({
                           queryKey: ["want-to-download"],

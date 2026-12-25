@@ -3,6 +3,21 @@ use crate::models::*;
 use rusqlite::{params};
 use chrono::Utc;
 
+/// `media:{media_id}` external key for wishlist rows backed by a local library
+/// row (custom titles without a TMDB id).
+pub fn local_media_external_key(media_id: i64) -> String {
+    format!("media:{}", media_id)
+}
+
+/// Local library row id encoded in a `media:{id}` wishlist external key.
+pub fn local_media_id_from_external_key(external_key: Option<&str>) -> Option<i64> {
+    external_key
+        .map(str::trim)
+        .and_then(|k| k.strip_prefix("media:"))
+        .and_then(|rest| rest.parse::<i64>().ok())
+        .filter(|id| *id > 0)
+}
+
 impl Database {
     pub fn list_want_to_download(&self) -> Result<Vec<WantToDownloadItem>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
@@ -66,11 +81,57 @@ impl Database {
         label: &str,
         mark_read: bool,
     ) -> Result<(), String> {
+        self.set_want_to_download_tv_progress_by(
+            "tmdb_id",
+            rusqlite::types::Value::Integer(tmdb_id),
+            media_type,
+            season,
+            episode,
+            label,
+            mark_read,
+        )
+    }
+
+    /// TV progress update keyed by `external_key` (local custom titles have no
+    /// TMDB id and use the `media:{media_id}` key instead).
+    pub fn set_want_to_download_tv_progress_by_key(
+        &self,
+        external_key: &str,
+        media_type: &str,
+        season: i32,
+        episode: i32,
+        label: &str,
+        mark_read: bool,
+    ) -> Result<(), String> {
+        self.set_want_to_download_tv_progress_by(
+            "external_key",
+            rusqlite::types::Value::Text(external_key.to_string()),
+            media_type,
+            season,
+            episode,
+            label,
+            mark_read,
+        )
+    }
+
+    fn set_want_to_download_tv_progress_by(
+        &self,
+        key_column: &str,
+        key: rusqlite::types::Value,
+        media_type: &str,
+        season: i32,
+        episode: i32,
+        label: &str,
+        mark_read: bool,
+    ) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let prev: Option<(Option<i32>, Option<i32>)> = conn
             .query_row(
-                "SELECT last_seen_season, last_seen_episode FROM want_to_download WHERE tmdb_id = ?1 AND media_type = ?2",
-                params![tmdb_id, media_type],
+                &format!(
+                    "SELECT last_seen_season, last_seen_episode FROM want_to_download WHERE {} = ?1 AND media_type = ?2",
+                    key_column
+                ),
+                params![&key, media_type],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .ok();
@@ -84,35 +145,41 @@ impl Database {
         let now = Utc::now().to_rfc3339();
         if is_newer {
             conn.execute(
-                "UPDATE want_to_download
-                 SET is_available = 1,
-                     available_at = ?1,
-                     last_seen_season = ?2,
-                     last_seen_episode = ?3,
-                     latest_release_label = ?4,
-                     notified_read = ?5,
-                     notified_cleared = ?5
-                 WHERE tmdb_id = ?6 AND media_type = ?7",
+                &format!(
+                    "UPDATE want_to_download
+                     SET is_available = 1,
+                         available_at = ?1,
+                         last_seen_season = ?2,
+                         last_seen_episode = ?3,
+                         latest_release_label = ?4,
+                         notified_read = ?5,
+                         notified_cleared = ?5
+                     WHERE {} = ?6 AND media_type = ?7",
+                    key_column
+                ),
                 params![
                     now,
                     season,
                     episode,
                     label,
                     if mark_read { 1 } else { 0 },
-                    tmdb_id,
+                    &key,
                     media_type
                 ],
             )
             .map_err(|e| e.to_string())?;
         } else {
             conn.execute(
-                "UPDATE want_to_download
-                 SET is_available = 1,
-                     available_at = COALESCE(available_at, ?1),
-                     notified_read = CASE WHEN ?4 = 1 THEN 1 ELSE notified_read END,
-                     notified_cleared = CASE WHEN ?4 = 1 THEN 1 ELSE notified_cleared END
-                 WHERE tmdb_id = ?2 AND media_type = ?3",
-                params![now, tmdb_id, media_type, if mark_read { 1 } else { 0 }],
+                &format!(
+                    "UPDATE want_to_download
+                     SET is_available = 1,
+                         available_at = COALESCE(available_at, ?1),
+                         notified_read = CASE WHEN ?4 = 1 THEN 1 ELSE notified_read END,
+                         notified_cleared = CASE WHEN ?4 = 1 THEN 1 ELSE notified_cleared END
+                     WHERE {} = ?2 AND media_type = ?3",
+                    key_column
+                ),
+                params![now, &key, media_type, if mark_read { 1 } else { 0 }],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -126,44 +193,80 @@ impl Database {
         available: bool,
         baseline_only: bool,
     ) -> Result<(), String> {
+        self.set_want_to_download_availability_by(
+            "tmdb_id",
+            rusqlite::types::Value::Integer(tmdb_id),
+            media_type,
+            available,
+            baseline_only,
+        )
+    }
+
+    /// Availability update keyed by `external_key` (used for local custom
+    /// titles whose wishlist row has no TMDB id).
+    pub fn set_want_to_download_availability_by_key(
+        &self,
+        external_key: &str,
+        media_type: &str,
+        available: bool,
+        baseline_only: bool,
+    ) -> Result<(), String> {
+        self.set_want_to_download_availability_by(
+            "external_key",
+            rusqlite::types::Value::Text(external_key.to_string()),
+            media_type,
+            available,
+            baseline_only,
+        )
+    }
+
+    fn set_want_to_download_availability_by(
+        &self,
+        key_column: &str,
+        key: rusqlite::types::Value,
+        media_type: &str,
+        available: bool,
+        baseline_only: bool,
+    ) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
         if available {
-            if baseline_only {
-                conn.execute(
+            let sql = if baseline_only {
+                format!(
                     "UPDATE want_to_download
                      SET is_available = 1,
                          available_at = COALESCE(available_at, ?1),
                          notified_read = 1,
                          notified_cleared = 1
-                     WHERE tmdb_id = ?2 AND media_type = ?3",
-                    params![now, tmdb_id, media_type],
+                     WHERE {} = ?2 AND media_type = ?3",
+                    key_column
                 )
-                .map_err(|e| e.to_string())?;
             } else {
-                conn.execute(
+                format!(
                     "UPDATE want_to_download
                      SET is_available = 1,
                          available_at = COALESCE(available_at, ?1),
                          notified_read = CASE WHEN is_available = 0 THEN 0 ELSE notified_read END,
                          notified_cleared = CASE WHEN is_available = 0 THEN 0 ELSE notified_cleared END
-                     WHERE tmdb_id = ?2 AND media_type = ?3",
-                    params![now, tmdb_id, media_type],
+                     WHERE {} = ?2 AND media_type = ?3",
+                    key_column
                 )
+            };
+            conn.execute(&sql, params![now, &key, media_type])
                 .map_err(|e| e.to_string())?;
-            }
         } else {
-            conn.execute(
+            let sql = format!(
                 "UPDATE want_to_download
                  SET is_available = 0,
                      available_at = NULL,
                      notified_read = 0,
                      notified_cleared = 0,
                      latest_release_label = NULL
-                 WHERE tmdb_id = ?1 AND media_type = ?2",
-                params![tmdb_id, media_type],
-            )
-            .map_err(|e| e.to_string())?;
+                 WHERE {} = ?1 AND media_type = ?2",
+                key_column
+            );
+            conn.execute(&sql, params![&key, media_type])
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     }
@@ -171,14 +274,22 @@ impl Database {
     pub fn mark_wishlist_notification_read(
         &self,
         tmdb_id: Option<i64>,
+        external_key: Option<&str>,
         media_type: Option<&str>,
     ) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        match (tmdb_id, media_type) {
-            (Some(id), Some(mt)) => {
+        match (tmdb_id, external_key, media_type) {
+            (Some(id), _, Some(mt)) => {
                 conn.execute(
                     "UPDATE want_to_download SET notified_read = 1 WHERE tmdb_id = ?1 AND media_type = ?2",
                     params![id, mt],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            (None, Some(ek), Some(mt)) => {
+                conn.execute(
+                    "UPDATE want_to_download SET notified_read = 1 WHERE external_key = ?1 AND media_type = ?2",
+                    params![ek, mt],
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -196,14 +307,22 @@ impl Database {
     pub fn clear_want_to_download_notification(
         &self,
         tmdb_id: Option<i64>,
+        external_key: Option<&str>,
         media_type: Option<&str>,
     ) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        match (tmdb_id, media_type) {
-            (Some(id), Some(mt)) => {
+        match (tmdb_id, external_key, media_type) {
+            (Some(id), _, Some(mt)) => {
                 conn.execute(
                     "UPDATE want_to_download SET notified_cleared = 1, notified_read = 1 WHERE tmdb_id = ?1 AND media_type = ?2",
                     params![id, mt],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            (None, Some(ek), Some(mt)) => {
+                conn.execute(
+                    "UPDATE want_to_download SET notified_cleared = 1, notified_read = 1 WHERE external_key = ?1 AND media_type = ?2",
+                    params![ek, mt],
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -292,6 +411,20 @@ impl Database {
         conn.execute(
             "DELETE FROM want_to_download WHERE tmdb_id = ?1 AND media_type = ?2",
             params![tmdb_id, media_type],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn remove_want_to_download_by_key(
+        &self,
+        external_key: &str,
+        media_type: &str,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM want_to_download WHERE external_key = ?1 AND media_type = ?2",
+            params![external_key, media_type],
         )
         .map_err(|e| e.to_string())?;
         Ok(())

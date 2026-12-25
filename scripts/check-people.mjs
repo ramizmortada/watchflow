@@ -13,7 +13,6 @@ import {
   linkCreditDraftToTmdb,
   makeCreditDraft,
   moveCreditDraft,
-  pickAutoTmdbMatch,
   rankPersonChoices,
   removeCreditDraft,
   roleForCredit,
@@ -535,58 +534,9 @@ eq(
   "duplicate: other role differs by free job",
 );
 
-// ----- TMDB link helpers ----------------------------------------------------
-const tmdbA = { tmdb_id: 900, name: "Jane Doe", department: "Directing", profile_url: "https://img/900.jpg" };
-const tmdbA2 = { tmdb_id: 901, name: "Jane Doe", department: "Acting", profile_url: null };
-const tmdbOther = { tmdb_id: 902, name: "Jane Doe Smith", department: "Acting", profile_url: null };
+// ----- TMDB link helpers (manual only) --------------------------------------
 const tmdbActor = { tmdb_id: 903, name: "Tom Stone", department: "Actor", profile_url: "https://img/903.jpg" };
-const tmdbWriter = { tmdb_id: 904, name: "Tom Stone", department: "Writer", profile_url: null };
-
-eq(
-  pickAutoTmdbMatch([tmdbA, tmdbOther], "  jane   doe ", "crew"),
-  { match: tmdbA, exactCount: 1 },
-  "auto-link: single exact name match for crew",
-);
-eq(
-  pickAutoTmdbMatch([tmdbA, tmdbA2], "Jane Doe", "crew"),
-  { match: null, exactCount: 2 },
-  "auto-link: two exact-name people are ambiguous",
-);
-eq(
-  pickAutoTmdbMatch([tmdbA2, tmdbA], "Jane Doe", "cast"),
-  { match: null, exactCount: 2 },
-  "auto-link: ambiguous cast stays unlinked",
-);
-eq(
-  pickAutoTmdbMatch([tmdbOther], "Jane Doe", "crew"),
-  { match: null, exactCount: 0 },
-  "auto-link: partial name does not match",
-);
-eq(
-  pickAutoTmdbMatch([tmdbActor], "Tom Stone", "cast"),
-  { match: tmdbActor, exactCount: 1 },
-  "auto-link: acting department matches cast",
-);
-eq(
-  pickAutoTmdbMatch([tmdbWriter], "Tom Stone", "cast"),
-  { match: null, exactCount: 1 },
-  "auto-link: non-acting person is not auto-linked to cast",
-);
-eq(
-  pickAutoTmdbMatch([tmdbWriter, tmdbActor], "Tom Stone", "cast"),
-  { match: null, exactCount: 2 },
-  "auto-link: two exact-name people stay ambiguous even when one is not acting",
-);
-eq(
-  pickAutoTmdbMatch([tmdbActor, { ...tmdbActor }], "Tom Stone", "cast"),
-  { match: tmdbActor, exactCount: 1 },
-  "auto-link: repeated tmdb id deduped",
-);
-eq(
-  pickAutoTmdbMatch([tmdbActor], "   ", "cast"),
-  { match: null, exactCount: 0 },
-  "auto-link: blank name returns nothing",
-);
+const tmdbA = { tmdb_id: 900, name: "Jane Doe", department: "Directing", profile_url: "https://img/900.jpg" };
 
 const linked = linkCreditDraftToTmdb(fromCreateChoice, tmdbActor);
 eq(

@@ -684,11 +684,24 @@ fn parse_generic_html(html: &str, base: &reqwest::Url) -> UrlMetadata {
     if out.genres.is_empty() {
         out.genres = extract_genre_links(html);
     }
+    out.tmdb_id = extract_tmdb_movie_id(html);
     out
 }
 
 static TITLE_YEAR_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(.*\S)\s*\((\d{4})\)$").expect("valid regex"));
+static TMDB_MOVIE_LINK_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)themoviedb\.org/movie/(\d+)"#).expect("valid regex")
+});
+
+/// TMDB movie id linked from a page (Letterboxd film pages link their TMDB
+/// entry). Callers must still verify the linked title before trusting it.
+fn extract_tmdb_movie_id(html: &str) -> Option<i64> {
+    TMDB_MOVIE_LINK_RE
+        .captures(html)
+        .and_then(|c| c.get(1))
+        .and_then(|m| m.as_str().parse::<i64>().ok())
+}
 static GENRE_LINK_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)<a\b[^>]*href\s*=\s*["'][^"']*/films/genre/[^"']*["'][^>]*>(.*?)</a>"#)
         .expect("valid regex")
@@ -1452,10 +1465,13 @@ mod tests {
                "genre":["Horror","Science Fiction"]}
               /* ]]> */
               </script>
-            </head><body></body></html>
+            </head><body>
+              <a href="https://www.themoviedb.org/movie/933260-the-substance">TMDB</a>
+            </body></html>
         "#;
         let parsed = parse_generic_html(html, &url("https://letterboxd.com/film/the-substance/"));
         assert_eq!(parsed.title.as_deref(), Some("The Substance"));
+        assert_eq!(parsed.tmdb_id, Some(933260));
         assert_eq!(parsed.release_date.as_deref(), Some("2024-05-19"));
         assert_eq!(parsed.runtime, Some(142));
         assert_eq!(
@@ -1470,6 +1486,13 @@ mod tests {
             vec!["Demi Moore".to_string(), "Margaret Qualley".to_string(), "Dennis Quaid".to_string()]
         );
         assert_eq!(parsed.genres, vec!["Horror".to_string(), "Science Fiction".to_string()]);
+    }
+
+    #[test]
+    fn letterboxd_film_without_tmdb_link_has_no_tmdb_id() {
+        let html = r#"<meta property="og:title" content="Some Film (2025)">"#;
+        let parsed = parse_generic_html(html, &url("https://letterboxd.com/film/some-film/"));
+        assert_eq!(parsed.tmdb_id, None);
     }
 
     #[test]

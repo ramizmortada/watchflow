@@ -4,6 +4,8 @@ import { ArrowUpDown, Plus, Search, Settings, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { OFFICIAL_GENRES, normalizeGenreNames } from "@/lib/genres";
 import { discoverDetailTargetFromItem } from "@/app/discoverTitleActions";
+import { discoverWishlistToggleKey } from "@/lib/wishlistIdentity";
+import { toggleDiscoverItemWishlist } from "@/lib/wishlistActions";
 import type { DiscoverDetailTarget, DiscoverItem, TorrentItem } from "@/types";
 import { MediaCard, mediaFromDiscoverItem } from "@/components/MediaCard";
 import { MediaGridSkeleton } from "@/components/ui/skeleton";
@@ -323,22 +325,15 @@ export function DiscoverView({
   }
 
   async function toggleWishlist(item: DiscoverItem) {
-    const key = `${item.media_type}-${item.tmdb_id}`;
+    const key = discoverWishlistToggleKey(item);
     setTogglingId(key);
     try {
-      if (item.in_wishlist) {
-        await api.removeWantToDownload(item.tmdb_id, item.media_type);
-        showToast(`Removed "${item.title}" from Notifying`);
-      } else {
-        await api.addWantToDownload({
-          tmdbId: item.tmdb_id,
-          mediaType: item.media_type,
-          title: item.title,
-          year: item.year,
-          overview: item.overview,
-        });
-        showToast(`Added "${item.title}" to Notifying`);
-      }
+      await toggleDiscoverItemWishlist(item);
+      showToast(
+        item.in_wishlist
+          ? `Removed "${item.title}" from Notifying`
+          : `Added "${item.title}" to Notifying`,
+      );
       queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
       queryClient.invalidateQueries({ queryKey: ["discover-media"] });
     } finally {
@@ -544,7 +539,7 @@ export function DiscoverView({
                 key={key}
                 media={mediaFromDiscoverItem(item)}
                 downloadMatch={findInDownloads(item)}
-                isTogglingWishlist={togglingId === key}
+                isTogglingWishlist={togglingId === discoverWishlistToggleKey(item)}
                 selectedGenres={selectedGenres}
                 onSelect={() => openDiscoverItem(item)}
                 onOpenLibrary={

@@ -264,13 +264,24 @@ pub(crate) async fn check_availability_internal(
                     .set_cached_response(&cache_key, if v { "1" } else { "0" }, ttl);
                 // A manual recheck also refreshes Notifying entries so those
                 // cards flip to Available alongside the regular badge.
+                // Local custom titles use a negative sentinel (-library id)
+                // and are stored under their `media:{id}` external key.
                 if force {
-                    let _ = state.db.set_want_to_download_availability(
-                        tmdb_id,
-                        &media_type,
-                        v,
-                        false,
-                    );
+                    if tmdb_id < 0 {
+                        let _ = state.db.set_want_to_download_availability_by_key(
+                            &crate::db::wishlist::local_media_external_key(-tmdb_id),
+                            &media_type,
+                            v,
+                            false,
+                        );
+                    } else {
+                        let _ = state.db.set_want_to_download_availability(
+                            tmdb_id,
+                            &media_type,
+                            v,
+                            false,
+                        );
+                    }
                 }
                 out.insert(k, v);
             } else {

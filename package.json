@@ -36,6 +36,8 @@
     "check:progress": "node --disable-warning=ExperimentalWarning --experimental-transform-types scripts/check-progress.mjs",
     "check:director-stats": "node --experimental-strip-types scripts/check-director-stats.mjs",
     "check:letterboxd": "node --experimental-strip-types scripts/check-letterboxd-import.mjs",
+    "check:tmdb-gate": "node --experimental-strip-types scripts/check-tmdb-gate.mjs",
+    "check:letterboxd-match": "node --experimental-strip-types scripts/check-letterboxd-match.mjs",
     "check:tags": "node --experimental-strip-types scripts/check-tags.mjs",
     "check:bulk": "node --experimental-strip-types scripts/check-bulk-actions.mjs",
     "check:posters": "node --experimental-strip-types scripts/check-posters.mjs",

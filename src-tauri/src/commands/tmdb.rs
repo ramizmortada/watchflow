@@ -16,7 +16,14 @@ pub(crate) async fn search_tmdb(
     year: Option<i32>,
 ) -> Result<Vec<TmdbSearchCandidate>, String> {
     let settings = state.db.get_settings()?;
-    tmdb::search_candidates(settings.effective_tmdb_api_key(), &query, &media_type, year).await
+    tmdb::search_candidates_cached(
+        &state.db,
+        settings.effective_tmdb_api_key(),
+        &query,
+        &media_type,
+        year,
+    )
+    .await
 }
 
 #[tauri::command]

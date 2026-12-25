@@ -1,4 +1,4 @@
-use super::shared::{http_client, parse_year, tmdb_get};
+use super::shared::{http_client, parse_year, tmdb_get, tmdb_status_error};
 use crate::db::Database;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -398,7 +398,7 @@ pub async fn fetch_person_filmography(
         .map_err(|e| format!("TMDB person search failed: {}", e))?;
 
     if !search_resp.status().is_success() {
-        return Err(format!("TMDB returned status {}", search_resp.status()));
+        return Err(tmdb_status_error(&search_resp));
     }
     let search_parsed: PersonSearchResp = search_resp.json().await.map_err(|e| e.to_string())?;
     let trimmed_name = person_name.trim();
@@ -439,7 +439,7 @@ pub async fn fetch_person_profile_by_tmdb_id(
         .map_err(|e| format!("TMDB person detail failed: {}", e))?;
 
     if !detail_resp.status().is_success() {
-        return Err(format!("TMDB returned status {}", detail_resp.status()));
+        return Err(tmdb_status_error(&detail_resp));
     }
 
     let detail: PersonDetailResp = detail_resp.json().await.map_err(|e| e.to_string())?;

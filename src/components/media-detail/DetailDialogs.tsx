@@ -30,6 +30,8 @@ export interface DetailDialogsProps {
   handleBrowseFolder: () => void;
   item: MediaItem | null;
   lifecycle: DetailDialogsLifecycle;
+  /** Enters inline Edit Details on the open title (after converting to custom). */
+  onStartEditing: () => void;
   matchingTorrents: TorrentItem[];
   optionPreview: TorrentMetadataPreview | null;
   optionPreviewLoading: boolean;
@@ -62,6 +64,7 @@ export function DetailDialogs({
   handleBrowseFolder,
   item,
   lifecycle,
+  onStartEditing,
   matchingTorrents,
   optionPreview,
   optionPreviewLoading,
@@ -123,7 +126,17 @@ export function DetailDialogs({
             initialType={item.media_type}
             initialYear={item.year}
             isManual={item.metadata_source === "manual"}
+            isCustomTitle={isCustomTitle(item)}
             onMatched={refreshAfterCreditsChange}
+            onConverted={async () => {
+              // Wait for the refreshed title (now a custom title) so the
+              // inline editor can open on it immediately.
+              await queryClient.refetchQueries({
+                queryKey: ["media-detail", item.id],
+              });
+              onStartEditing();
+              await refreshAfterCreditsChange();
+            }}
           />
           <ChangePosterDialog
             item={item}

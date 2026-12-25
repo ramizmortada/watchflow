@@ -650,6 +650,13 @@ export interface Person {
   updated_at: string;
 }
 
+/** A local director/creator with no TMDB link, offered after import. */
+export interface UnlinkedDirector {
+  person_id: number;
+  name: string;
+  film_count: number;
+}
+
 export interface PersonSummary {
   id: number;
   uid?: string;
@@ -698,6 +705,25 @@ export interface CreateCustomTitleInput {
   watch_url?: string | null;
 }
 
+/** A non-TMDB import saved as a local custom title (watch link stays empty). */
+export interface ImportCustomTitleInput {
+  title: string;
+  media_type: "movie" | "tv";
+  year?: number | null;
+  overview?: string | null;
+  runtime?: number | null;
+  genres?: string[];
+  credits?: CreditInput[];
+  /** External id used by older imports (e.g. `letterboxd:...`) to upgrade in place. */
+  legacy_external_id?: string | null;
+}
+
+export interface ImportCustomTitleOutcome {
+  media_id: number;
+  /** False when an existing custom title was kept as-is. */
+  applied: boolean;
+}
+
 export interface UpdateMediaDetailsInput {
   title: string;
   original_title?: string | null;
@@ -728,6 +754,8 @@ export interface UrlMetadata {
   directors: string[];
   cast: string[];
   genres: string[];
+  /** TMDB movie id linked from the page (Letterboxd film pages carry one). */
+  tmdb_id?: number | null;
   source: string;
 }
 
@@ -813,6 +841,7 @@ export interface TmdbSearchCandidate {
   tmdb_id: number;
   media_type: "movie" | "tv";
   title: string;
+  original_title?: string | null;
   year: number | null;
   overview: string | null;
   poster_url: string | null;
@@ -1032,6 +1061,7 @@ export interface StreamBufferStatus {
 
 export interface TmdbTitleDetail {
   title: string;
+  original_title?: string | null;
   year: number | null;
   overview: string | null;
   rating: number | null;

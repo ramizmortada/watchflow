@@ -15,3 +15,4 @@ mod playback;
 mod settings;
 mod shelf;
 mod status;
+mod wishlist;

@@ -167,6 +167,7 @@ pub async fn fetch_title_detail(
         .or_else(|| detail.episode_run_time.and_then(|v| v.into_iter().next()));
 
     Ok(crate::models::TmdbTitleDetail {
+        original_title: detail.original_title.or(detail.original_name),
         title,
         year,
         overview: detail.overview.filter(|o| !o.trim().is_empty()),

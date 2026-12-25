@@ -7,8 +7,9 @@
 
 use super::Database;
 use crate::models::{
-    CreateCustomTitleInput, CreditInput, DiscoverItem, DuplicateTitleMatch, MediaCredit, Person,
-    PersonLibraryTitle, PersonLocalTitle, PersonSummary, UpdateMediaDetailsInput,
+    CreateCustomTitleInput, CreditInput, DiscoverItem, DuplicateTitleMatch,
+    ImportCustomTitleInput, ImportCustomTitleOutcome, MediaCredit, Person, PersonLibraryTitle,
+    PersonLocalTitle, PersonSummary, UnlinkedDirector, UpdateMediaDetailsInput,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -824,6 +825,167 @@ impl Database {
         Ok(id)
     }
 
+    /// Save an imported non-TMDB film (e.g. from Letterboxd) as a local custom
+    /// title. An existing row from an older import (matched by its legacy
+    /// `letterboxd:` external id, no TMDB id) is upgraded in place; an existing
+    /// exact duplicate (e.g. a custom title the user already edited) is reused
+    /// untouched with `applied: false`. The where-to-watch link always stays
+    /// empty for imports.
+    pub fn import_custom_title(
+        &self,
+        input: &ImportCustomTitleInput,
+    ) -> Result<ImportCustomTitleOutcome, String> {
+        let title = clean_title(&input.title);
+        if title.is_empty() {
+            return Err("Title is required".to_string());
+        }
+        let media_type = normalize_custom_media_type(&input.media_type)?;
+        let year = input.year.filter(|y| *y > 0);
+        let overview = optional_trimmed(input.overview.as_deref());
+        let runtime = input.runtime.filter(|r| *r > 0);
+        let genres = crate::db::normalize_genres(input.genres.clone());
+        let genres_json = serde_json::to_string(&genres).unwrap_or_else(|_| "[]".to_string());
+        let legacy_external_id = optional_trimmed(input.legacy_external_id.as_deref());
+
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let now = chrono::Utc::now().to_rfc3339();
+
+        // Older Letterboxd imports stored local films with a `letterboxd:...`
+        // external id. Such rows are upgraded in place so they become custom
+        // titles instead of creating duplicates. Rows matched to TMDB are
+        // never touched.
+        let mut upgrade_id: Option<i64> = None;
+        let mut reuse_id: Option<i64> = None;
+
+        if let Some(legacy_ext) = legacy_external_id.as_deref() {
+            if legacy_ext.to_ascii_lowercase().starts_with("letterboxd:") {
+                let existing: Option<(i64, Option<i64>)> = tx
+                    .query_row(
+                        "SELECT id, tmdb_id FROM media_items
+                         WHERE external_id = ?1 AND media_type = ?2
+                         ORDER BY id ASC
+                         LIMIT 1",
+                        params![legacy_ext, media_type],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?;
+                if let Some((id, tmdb_id)) = existing {
+                    if tmdb_id.is_some() {
+                        reuse_id = Some(id);
+                    } else {
+                        upgrade_id = Some(id);
+                    }
+                }
+            }
+        }
+
+        if upgrade_id.is_none() && reuse_id.is_none() {
+            if let Some(existing) = find_exact_duplicate_conn(&tx, &title, &media_type, year)? {
+                // A duplicate created by an older Letterboxd import (no TMDB
+                // id, `letterboxd:` external id, automatic metadata) is
+                // upgraded too; any other existing title (e.g. a custom title
+                // the user already edited) is reused untouched.
+                let row: Option<(Option<i64>, Option<String>, String)> = tx
+                    .query_row(
+                        "SELECT tmdb_id, external_id, COALESCE(metadata_source, 'auto')
+                         FROM media_items WHERE id = ?1",
+                        params![existing],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?;
+                let legacy_letterboxd = row
+                    .map(|(tmdb_id, ext, source)| {
+                        tmdb_id.is_none()
+                            && source != "manual"
+                            && ext
+                                .as_deref()
+                                .map(|e| e.trim().to_ascii_lowercase().starts_with("letterboxd:"))
+                                .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                if legacy_letterboxd {
+                    upgrade_id = Some(existing);
+                } else {
+                    reuse_id = Some(existing);
+                }
+            }
+        }
+
+        if let Some(id) = reuse_id {
+            return Ok(ImportCustomTitleOutcome {
+                media_id: id,
+                applied: false,
+            });
+        }
+
+        if let Some(id) = upgrade_id {
+            tx.execute(
+                "UPDATE media_items SET
+                    title = ?1,
+                    year = ?2,
+                    overview = ?3,
+                    runtime = ?4,
+                    genres_json = ?5,
+                    external_id = NULL,
+                    metadata_source = 'manual',
+                    auto_match_disabled = 1,
+                    watch_url = NULL,
+                    updated_at = ?6
+                 WHERE id = ?7",
+                params![
+                    title,
+                    year,
+                    overview,
+                    runtime,
+                    genres_json,
+                    now,
+                    id
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            if !input.credits.is_empty() {
+                replace_media_credits_conn(&tx, id, &input.credits)?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+            return Ok(ImportCustomTitleOutcome {
+                media_id: id,
+                applied: true,
+            });
+        }
+
+        tx.execute(
+            &format!(
+                "INSERT INTO media_items
+                    (uid, origin, tmdb_id, external_id, media_type, title, year, overview,
+                     genres_json, runtime, metadata_source, auto_match_disabled,
+                     track_status, want_to_watch, watch_status, watch_url, added_at, updated_at)
+                 VALUES ({}, 'local', NULL, NULL, ?1, ?2, ?3, ?4, ?5, ?6,
+                         'manual', 1, 'none', 0, 'untracked', NULL, ?7, ?7)",
+                NEW_UID_SQL
+            ),
+            params![
+                media_type,
+                title,
+                year,
+                overview,
+                genres_json,
+                runtime,
+                now
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        let id = tx.last_insert_rowid();
+        replace_media_credits_conn(&tx, id, &input.credits)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(ImportCustomTitleOutcome {
+            media_id: id,
+            applied: true,
+        })
+    }
+
     /// Edit a local custom title's details and replace its credits. Only
     /// custom titles (manual metadata, no TMDB or external id) are editable;
     /// provider-matched titles keep their TMDB data and are rejected. Media
@@ -923,6 +1085,7 @@ impl Database {
             "DELETE FROM playback_progress WHERE media_item_id = ?1",
             "DELETE FROM custom_list_items WHERE media_item_id = ?1",
             "DELETE FROM media_files WHERE media_item_id = ?1",
+            "DELETE FROM want_to_download WHERE external_key = 'media:' || ?1",
         ] {
             tx.execute(sql, params![media_id])
                 .map_err(|e| e.to_string())?;
@@ -955,7 +1118,9 @@ impl Database {
                                WHERE c.media_id = mi.id AND c.person_id = ?1
                                  AND c.credit_type = 'cast'),
                         EXISTS(SELECT 1 FROM want_to_download w
-                               WHERE w.tmdb_id = mi.tmdb_id AND w.media_type = mi.media_type)
+                               WHERE w.media_type = mi.media_type
+                                 AND (w.tmdb_id = mi.tmdb_id
+                                      OR w.external_key = 'media:' || mi.id))
                  FROM media_items mi
                  WHERE EXISTS(SELECT 1 FROM credits c
                               WHERE c.media_id = mi.id AND c.person_id = ?1)
@@ -1332,6 +1497,106 @@ impl Database {
         for row in rows {
             out.push(row.map_err(|e| e.to_string())?);
         }
+        Ok(out)
+    }
+
+    /// Convert a provider-matched title into a local custom title in place.
+    /// The row keeps its id, so entries, credits, lists, files, tracking state
+    /// and screenshots stay attached. Idempotent: a custom title is left
+    /// unchanged. Returns true when the row was changed.
+    pub fn convert_media_to_custom_title(&self, media_id: i64) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM media_items WHERE id = ?1",
+                params![media_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if exists.is_none() {
+            return Err("Title not found".to_string());
+        }
+        if is_custom_title_metadata_conn(&conn, media_id)? {
+            return Ok(false);
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE media_items SET
+                tmdb_id = NULL,
+                imdb_id = NULL,
+                external_id = NULL,
+                metadata_source = 'manual',
+                auto_match_disabled = 1,
+                updated_at = ?1
+             WHERE id = ?2",
+            params![now, media_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+
+    /// Local people credited as director/creator on the given titles who are
+    /// not linked to TMDB. Used after a Letterboxd import to offer one-click
+    /// linking; linking itself is always manual. Ordered by title count, then
+    /// name.
+    pub fn unlinked_directors_for_media(
+        &self,
+        media_ids: &[i64],
+    ) -> Result<Vec<UnlinkedDirector>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        if media_ids.is_empty() || !credits_table_exists(&conn) {
+            return Ok(Vec::new());
+        }
+        let mut totals: std::collections::HashMap<i64, (String, i64)> =
+            std::collections::HashMap::new();
+        for chunk in media_ids.chunks(400) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT p.id, p.name, COUNT(DISTINCT c.media_id)
+                 FROM credits c
+                 JOIN people p ON p.id = c.person_id
+                 WHERE c.media_id IN ({})
+                   AND c.credit_type = 'crew'
+                   AND {}
+                   AND p.tmdb_person_id IS NULL
+                 GROUP BY p.id, p.name",
+                placeholders, DIRECTOR_JOB_FILTER
+            );
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let (person_id, name, count) = row.map_err(|e| e.to_string())?;
+                let entry = totals.entry(person_id).or_insert((name, 0));
+                entry.1 += count;
+            }
+        }
+        let mut out: Vec<UnlinkedDirector> = totals
+            .into_iter()
+            .map(|(person_id, (name, film_count))| UnlinkedDirector {
+                person_id,
+                name,
+                film_count,
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            b.film_count
+                .cmp(&a.film_count)
+                .then_with(|| {
+                    a.name
+                        .to_lowercase()
+                        .cmp(&b.name.to_lowercase())
+                })
+                .then_with(|| a.person_id.cmp(&b.person_id))
+        });
         Ok(out)
     }
 

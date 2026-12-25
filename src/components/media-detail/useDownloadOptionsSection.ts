@@ -156,6 +156,10 @@ export function useDownloadOptionsSection(
     year,
   } = params;
 
+  // `tmdbId` may be a negative sentinel for local custom titles (availability
+  // cache key only); never send the sentinel to TMDB-keyed download APIs.
+  const torrentTmdbId = tmdbId !== null && tmdbId > 0 ? tmdbId : null;
+
   // ----- state: prefs + search/filters + selection + add-download dialog ----
   const [initialDownloadPrefs] = useState<SavedDownloadOptionPrefs>(() =>
     loadDownloadOptionPrefs(),
@@ -461,7 +465,7 @@ export function useDownloadOptionsSection(
             title: title || option.title,
             year,
             mediaType,
-            tmdbId,
+            tmdbId: torrentTmdbId,
           }),
         );
         queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
@@ -495,7 +499,7 @@ export function useDownloadOptionsSection(
       director,
       genres,
       media_type: mediaType,
-      tmdb_id: tmdbId,
+      tmdb_id: torrentTmdbId,
       poster_local_path: null,
       rating,
       runtime,
@@ -529,12 +533,16 @@ export function useDownloadOptionsSection(
         title,
         year: year ?? undefined,
         resolution: option.quality ?? undefined,
-        tmdbId: tmdbId ?? undefined,
+        tmdbId: torrentTmdbId ?? undefined,
         mediaType,
         onlyFiles: onlyFilesParam,
       });
       if (mediaType === "movie" && isInWishlist && tmdbId) {
-        api.removeWantToDownload(tmdbId, "movie").catch(() => {});
+        if (tmdbId < 0) {
+          api.removeLocalTitleWantToDownload(-tmdbId, "movie").catch(() => {});
+        } else {
+          api.removeWantToDownload(tmdbId, "movie").catch(() => {});
+        }
       }
       queryClient.invalidateQueries({ queryKey: ["qbt-torrents"] });
       queryClient.invalidateQueries({ queryKey: ["want-to-download"] });

@@ -577,6 +577,15 @@ pub struct PersonSummary {
     pub title_count: i64,
 }
 
+/// A local director/creator with no TMDB link, offered for linking after import.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnlinkedDirector {
+    pub person_id: i64,
+    pub name: String,
+    /// Number of the imported titles this person is credited on.
+    pub film_count: i64,
+}
+
 fn default_person_origin() -> String {
     "local".to_string()
 }
@@ -637,6 +646,36 @@ pub struct CreateCustomTitleInput {
     pub watch_url: Option<String>,
 }
 
+/// Input for saving a non-TMDB import (e.g. a Letterboxd film) as a local
+/// custom title. `legacy_external_id` identifies rows created by older imports
+/// (e.g. `letterboxd:...`) so they can be upgraded in place. The where-to-watch
+/// link is never set from an import.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportCustomTitleInput {
+    pub title: String,
+    pub media_type: String,
+    #[serde(default)]
+    pub year: Option<i32>,
+    #[serde(default)]
+    pub overview: Option<String>,
+    #[serde(default)]
+    pub runtime: Option<i32>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub credits: Vec<CreditInput>,
+    #[serde(default)]
+    pub legacy_external_id: Option<String>,
+}
+
+/// Result of `import_custom_title`: the media item id and whether the imported
+/// details were written (`false` when an existing custom title was kept as-is).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportCustomTitleOutcome {
+    pub media_id: i64,
+    pub applied: bool,
+}
+
 /// Input for editing a title's details (media type and poster are separate).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateMediaDetailsInput {
@@ -692,6 +731,9 @@ pub struct UrlMetadata {
     /// Genre labels as written on the page (empty when unknown).
     #[serde(default)]
     pub genres: Vec<String>,
+    /// TMDB movie id linked from the page (Letterboxd film pages carry one).
+    #[serde(default)]
+    pub tmdb_id: Option<i64>,
     #[serde(default)]
     pub source: String,
 }
@@ -782,6 +824,9 @@ pub struct TmdbSearchCandidate {
     pub tmdb_id: i64,
     pub media_type: String,
     pub title: String,
+    /// Original-language title, used to recognise re-titled films on import.
+    #[serde(default)]
+    pub original_title: Option<String>,
     pub year: Option<i32>,
     pub overview: Option<String>,
     pub poster_url: Option<String>,
@@ -1455,6 +1500,8 @@ pub struct StreamBufferStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TmdbTitleDetail {
     pub title: String,
+    #[serde(default)]
+    pub original_title: Option<String>,
     pub year: Option<i32>,
     pub overview: Option<String>,
     pub rating: Option<f64>,

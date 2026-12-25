@@ -22,6 +22,8 @@ import type {
   Entry,
   FilterOptions,
   HomeShelf,
+  ImportCustomTitleInput,
+  ImportCustomTitleOutcome,
   LibraryStats,
   ListMediaInput,
   ListMembershipInfo,
@@ -51,6 +53,7 @@ import type {
   TmdbPersonProfile,
   TmdbPosterOption,
   TmdbSearchCandidate,
+  UnlinkedDirector,
   TitleTrailer,
   TmdbTitleDetail,
   TmdbTvEpisode,
@@ -188,6 +191,8 @@ export const api = {
   importTrackerItem: (params: {
     tmdbId?: number | null;
     externalId?: string | null;
+    /** Target an existing media item (e.g. an imported custom title). */
+    mediaId?: number | null;
     mediaType: "movie" | "tv";
     title: string;
     year?: number | null;
@@ -202,6 +207,7 @@ export const api = {
     invoke<[number, boolean]>("import_tracker_item", {
       tmdbId: params.tmdbId ?? null,
       externalId: params.externalId ?? null,
+      mediaId: params.mediaId ?? null,
       mediaType: params.mediaType,
       title: params.title,
       year: params.year ?? null,
@@ -641,6 +647,16 @@ export const api = {
     }),
   removeWantToDownload: (tmdbId: number, mediaType: "movie" | "tv") =>
     invoke<void>("remove_want_to_download", { tmdbId, mediaType }),
+  addLocalTitleWantToDownload: (mediaId: number) =>
+    invoke<void>("add_local_title_want_to_download", { mediaId }),
+  removeLocalTitleWantToDownload: (
+    mediaId: number,
+    mediaType: "movie" | "tv",
+  ) =>
+    invoke<void>("remove_local_title_want_to_download", {
+      mediaId,
+      mediaType,
+    }),
   checkDiscoverAvailability: (
     items: Array<{
       tmdb_id: number;
@@ -667,14 +683,24 @@ export const api = {
     invoke<WantToDownloadItem[]>("refresh_wishlist_availability", {
       baselineOnly: baselineOnly ?? false,
     }),
-  markWishlistNotificationRead: (tmdbId?: number, mediaType?: "movie" | "tv") =>
+  markWishlistNotificationRead: (
+    tmdbId?: number,
+    mediaType?: "movie" | "tv",
+    externalKey?: string,
+  ) =>
     invoke<void>("mark_wishlist_notification_read", {
       tmdbId: tmdbId ?? null,
+      externalKey: externalKey ?? null,
       mediaType: mediaType ?? null,
     }),
-  clearWishlistNotification: (tmdbId?: number, mediaType?: "movie" | "tv") =>
+  clearWishlistNotification: (
+    tmdbId?: number,
+    mediaType?: "movie" | "tv",
+    externalKey?: string,
+  ) =>
     invoke<void>("clear_wishlist_notification", {
       tmdbId: tmdbId ?? null,
+      externalKey: externalKey ?? null,
       mediaType: mediaType ?? null,
     }),
   searchTorrentsForTitle: (params: {
@@ -1030,6 +1056,8 @@ export const api = {
     }),
   createCustomTitle: (input: CreateCustomTitleInput) =>
     invoke<number>("create_custom_title", { input }),
+  importCustomTitle: (input: ImportCustomTitleInput) =>
+    invoke<ImportCustomTitleOutcome>("import_custom_title", { input }),
   updateMediaDetails: (mediaId: number, input: UpdateMediaDetailsInput) =>
     invoke<void>("update_media_details", { mediaId, input }),
   deleteCustomTitle: (mediaId: number) =>
@@ -1074,6 +1102,12 @@ export const api = {
     }),
   unlinkPersonTmdb: (personId: number) =>
     invoke<Person>("unlink_person_tmdb", { personId }),
+  /** Turn a provider-matched title into a local custom title in place. */
+  convertMediaToCustomTitle: (mediaId: number) =>
+    invoke<boolean>("convert_media_to_custom_title", { mediaId }),
+  /** Unlinked directors/creators credited on the given titles. */
+  listUnlinkedDirectors: (mediaIds: number[]) =>
+    invoke<UnlinkedDirector[]>("list_unlinked_directors", { mediaIds }),
   deletePerson: (personId: number) => invoke<void>("delete_person", { personId }),
   listLibraryPeople: () => invoke<PersonSummary[]>("list_library_people"),
   getLibraryStats: (params?: {

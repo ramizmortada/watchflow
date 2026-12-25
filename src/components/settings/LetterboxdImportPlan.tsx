@@ -14,7 +14,15 @@ import {
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import { FixMatchDialog } from "@/components/FixMatchDialog";
+import { LinkTmdbPersonDialog } from "@/components/LinkTmdbPersonDialog";
 import { cn } from "@/lib/utils";
+import {
+  decideFilmMatch,
+  reviewReasonText,
+  tmdbLinkMatchesFilm,
+  type FilmMatchReviewReason,
+} from "@/lib/letterboxdMatch";
 import {
   parseLetterboxdArchive,
   type ParsedLetterboxdArchive,
@@ -43,15 +51,71 @@ import {
   type LetterboxdListDestination,
   type LetterboxdSelection,
 } from "@/lib/letterboxdPlan";
+import { buildImportedCustomTitle } from "@/lib/titleMetadata";
+import { createTmdbGate, tmdbIntervalMs } from "@/lib/tmdbRateLimit";
 import type {
   CustomListSummary,
+  ImportCustomTitleInput,
   ImportDiaryEntryInput,
   ListMediaInput,
   TmdbSearchCandidate,
   Tier,
+  UnlinkedDirector,
+  UrlMetadata,
 } from "@/types";
 
 const IMPORT_CONCURRENCY = 6;
+
+/**
+ * Saves a non-TMDB Letterboxd film as a local custom title. When the export
+ * provides the film's Letterboxd link, the page is fetched for details,
+ * credits and poster; the link itself is never used as "Where to watch".
+ * Older local rows with a `letterboxd:` external id are upgraded in place.
+ * `prefetched` supplies page metadata already read for link verification so
+ * the page is not fetched twice (`metadata: null` means the fetch failed).
+ */
+async function importLocalFilmAsCustomTitle(
+  film: LetterboxdFilmEntry,
+  prefetched?: { metadata: UrlMetadata | null },
+): Promise<FilmBaseInput> {
+  let fetched: UrlMetadata | null = null;
+  if (prefetched) {
+    fetched = prefetched.metadata;
+  } else if (film.filmUri) {
+    try {
+      fetched = await api.fetchUrlMetadata(film.filmUri);
+    } catch {
+      // Fall back to the CSV title/year when the Letterboxd page can't be read.
+    }
+  }
+  const { posterUrl, ...values } = buildImportedCustomTitle(
+    { title: film.title, year: film.year ?? null },
+    fetched,
+    film.filmUri,
+  );
+  const input: ImportCustomTitleInput = {
+    ...values,
+    media_type: "movie",
+    legacy_external_id: letterboxdFallbackId(film),
+  };
+  const saved = await api.importCustomTitle(input);
+  // Only apply the fetched poster when the details were actually written (a
+  // new custom title or an upgraded legacy row), never over an existing one.
+  if (saved.applied && posterUrl) {
+    try {
+      await api.setMediaPosterFromUrl(saved.media_id, posterUrl);
+    } catch {
+      // The custom title is saved; a failed poster download is not fatal.
+    }
+  }
+  return {
+    tmdbId: null,
+    mediaId: saved.media_id,
+    mediaType: "movie",
+    title: input.title,
+    year: input.year ?? null,
+  };
+}
 
 export interface LetterboxdImportPlanProps {
   onNotify?: (msg: string) => void;
@@ -115,6 +179,8 @@ interface LetterboxdImportResult {
   filmsTotal: number;
   tmdbMatched: number;
   localTitles: string[];
+  /** Custom titles flagged as ambiguous matches ("Needs review"). */
+  needsReviewCount: number;
   watched: TitleSectionResult;
   watchlist: TitleSectionResult;
   diary: DiarySectionResult;
@@ -126,7 +192,8 @@ interface LetterboxdImportResult {
 
 interface FilmBaseInput {
   tmdbId: number | null;
-  externalId: string | null;
+  /** Existing media item to track (imported custom titles). */
+  mediaId: number | null;
   mediaType: "movie";
   title: string;
   year: number | null;
@@ -139,20 +206,14 @@ interface FilmMatchInfo {
   base: FilmBaseInput;
 }
 
-function pickBestTmdbMatch(
-  candidates: TmdbSearchCandidate[],
-  year?: number,
-): TmdbSearchCandidate | null {
-  if (candidates.length === 0) return null;
-  if (year) {
-    const exact = candidates.find((c) => c.year === year);
-    if (exact) return exact;
-    const close = candidates.find(
-      (c) => c.year !== null && Math.abs(c.year - year) <= 1,
-    );
-    if (close) return close;
-  }
-  return candidates[0];
+/** A custom title that was saved because its TMDB match was ambiguous. */
+interface NeedsReviewItem {
+  mediaId: number;
+  filmKey: string;
+  title: string;
+  year: number | null;
+  reason: FilmMatchReviewReason;
+  candidates: TmdbSearchCandidate[];
 }
 
 async function runWithConcurrency<T>(
@@ -463,6 +524,15 @@ export function LetterboxdImportPlan({
     enabled: !targeted && Boolean(archive),
     staleTime: 30 * 1000,
   });
+
+  const { data: importSettings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: () => api.getSettings(),
+    enabled: Boolean(plan),
+  });
+  const importUsesOwnTmdbKey = Boolean(
+    importSettings?.use_custom_tmdb_key && importSettings.tmdb_api_key.trim(),
+  );
   const mediaListOptions = useMemo(
     () => customLists.filter((l) => l.list_type === "media"),
     [customLists],
@@ -476,7 +546,23 @@ export function LetterboxdImportPlan({
     total: number;
     label: string;
   } | null>(null);
+  const [rateLimitNotice, setRateLimitNotice] = useState<string | null>(null);
   const [result, setResult] = useState<LetterboxdImportResult | null>(null);
+  // Ambiguous TMDB matches from the last import: saved as custom titles and
+  // listed here until the user picks a TMDB match or keeps the custom title.
+  const [needsReview, setNeedsReview] = useState<NeedsReviewItem[]>([]);
+  const [reviewMatchItem, setReviewMatchItem] = useState<NeedsReviewItem | null>(
+    null,
+  );
+  // Local directors/creators from the last import that have no TMDB link yet.
+  const [unlinkedDirectors, setUnlinkedDirectors] = useState<
+    UnlinkedDirector[]
+  >([]);
+  const [linkDirector, setLinkDirector] = useState<UnlinkedDirector | null>(
+    null,
+  );
+  /** Library ids touched by the last import (used to refresh the lists above). */
+  const [importedMediaIds, setImportedMediaIds] = useState<number[]>([]);
 
   const selection: LetterboxdSelection = useMemo(() => {
     const listIndexes: number[] = [];
@@ -626,7 +712,12 @@ export function LetterboxdImportPlan({
     setImporting(true);
     onRunningChange?.(true);
     setResult(null);
+    setNeedsReview([]);
+    setReviewMatchItem(null);
+    setUnlinkedDirectors([]);
+    setImportedMediaIds([]);
     setError(null);
+    setRateLimitNotice(null);
 
     const watched = emptyTitleStats();
     const watchlist = emptyTitleStats();
@@ -664,6 +755,11 @@ export function LetterboxdImportPlan({
     const diaryInputs: ImportDiaryEntryInput[] = [];
     const reviewInputs: ImportDiaryEntryInput[] = [];
     const filmResults = new Map<string, FilmMatchInfo>();
+    const reviewByKey = new Map<
+      string,
+      { reason: FilmMatchReviewReason; candidates: TmdbSearchCandidate[] }
+    >();
+    const reviewItems: NeedsReviewItem[] = [];
 
     const totalUnits =
       films.length +
@@ -709,40 +805,144 @@ export function LetterboxdImportPlan({
       return snapshot;
     };
 
+    // All TMDB lookups during the import go through one paced gate so a large
+    // import stays under the proxy's limits (60 requests / 10s, 120 cache
+    // misses / min). When a rate limit still happens, every worker pauses for
+    // the Retry-After delay and the request is retried instead of failing the
+    // film. A personal TMDB API key in Settings bypasses the proxy quota.
+    let hasOwnTmdbKey = false;
+    try {
+      const settings = await api.getSettings();
+      hasOwnTmdbKey = Boolean(
+        settings.use_custom_tmdb_key && settings.tmdb_api_key.trim(),
+      );
+    } catch {
+      // Assume the shared proxy and keep the conservative pacing.
+    }
+    const tmdbGate = createTmdbGate({
+      minIntervalMs: tmdbIntervalMs(hasOwnTmdbKey),
+      onRateLimit: ({ retryAfterSeconds }) => {
+        setRateLimitNotice(
+          hasOwnTmdbKey
+            ? `TMDB asked us to slow down — pausing ${retryAfterSeconds}s, then continuing.`
+            : `TMDB proxy limit reached — pausing ${retryAfterSeconds}s, then continuing. Add your own TMDB API key in Settings to import without this wait.`,
+        );
+      },
+    });
+    const runGated = async <T,>(task: () => Promise<T>): Promise<T> => {
+      const value = await tmdbGate.run(task);
+      // Keep the notice while another worker's request has us paused again.
+      if (!tmdbGate.snapshot().rateLimited) setRateLimitNotice(null);
+      return value;
+    };
+    const searchTmdb = (film: LetterboxdFilmEntry) =>
+      runGated(() => api.searchTmdb(film.title, "movie", film.year ?? null));
+    // Importing a TMDB-matched title also fetches its details (one more TMDB
+    // request), so those imports share the gate too. Custom titles never hit
+    // TMDB, so they are not paced.
+    const importTracked = (
+      params: Parameters<typeof api.importTrackerItem>[0],
+    ): Promise<[number, boolean]> =>
+      params.tmdbId != null
+        ? runGated(() => api.importTrackerItem(params))
+        : api.importTrackerItem(params);
+
     try {
       await runWithConcurrency(films, IMPORT_CONCURRENCY, async (film) => {
         try {
           let candidates: TmdbSearchCandidate[];
           try {
-            candidates = await api.searchTmdb(
-              film.title,
-              "movie",
-              film.year ?? null,
-            );
+            candidates = await searchTmdb(film);
           } catch (err) {
-            errors.push(`${filmLabel(film)}: TMDB search failed — ${errorMessage(err)}`);
+            errors.push(`${filmLabel(film)}: TMDB search failed - ${errorMessage(err)}`);
             failedForFilm(film);
             return;
           }
-          const match = pickBestTmdbMatch(candidates, film.year);
-          const isLocal = !match;
-          if (match) tmdbMatched += 1;
-          if (isLocal) {
+          // Only a certain match is linked automatically: a unique same-title
+          // TMDB result with the exact same year. Anything else first checks
+          // the TMDB id linked from the Letterboxd page (verified against the
+          // film's title and year) and otherwise stays a custom title.
+          const decision = decideFilmMatch(candidates, {
+            title: film.title,
+            year: film.year ?? null,
+          });
+          const isLocal = decision.kind !== "match";
+          let base: FilmBaseInput;
+          let linkedMatch: { tmdbId: number; title: string; year: number | null } | null =
+            null;
+          let pageMetadata: UrlMetadata | null = null;
+          let pageFetched = false;
+          if (decision.kind !== "match" && film.filmUri) {
+            pageFetched = true;
+            try {
+              pageMetadata = await api.fetchUrlMetadata(film.filmUri);
+            } catch {
+              pageMetadata = null;
+            }
+            const linkedId = pageMetadata?.tmdb_id ?? null;
+            if (linkedId != null) {
+              try {
+                // Verifying the linked id costs one TMDB request; it goes
+                // through the same gate as search and import.
+                const detail = await runGated(() =>
+                  api.getTmdbTitleDetail(linkedId, "movie"),
+                );
+                if (
+                  tmdbLinkMatchesFilm(detail, {
+                    title: film.title,
+                    year: film.year ?? null,
+                  })
+                ) {
+                  linkedMatch = {
+                    tmdbId: linkedId,
+                    title: detail.title,
+                    year: detail.year ?? null,
+                  };
+                }
+              } catch {
+                // The linked TMDB id doesn't resolve (or TMDB is unreachable):
+                // fall back to a custom title rather than guessing a match.
+              }
+            }
+          }
+          if (decision.kind === "match") {
+            const match = decision.match;
+            tmdbMatched += 1;
+            base = {
+              tmdbId: match.tmdb_id,
+              mediaId: null,
+              mediaType: "movie",
+              title: match.title || film.title,
+              year: match.year ?? film.year ?? null,
+            };
+          } else if (linkedMatch) {
+            tmdbMatched += 1;
+            base = {
+              tmdbId: linkedMatch.tmdbId,
+              mediaId: null,
+              mediaType: "movie",
+              title: linkedMatch.title || film.title,
+              year: linkedMatch.year ?? film.year ?? null,
+            };
+          } else {
             localTitles.add(filmLabel(film));
             if (film.inWatched) watched.local += 1;
             if (film.inDiary) diary.local += 1;
             if (film.inWatchlist) watchlist.local += 1;
             if (film.inRatings) ratings.local += 1;
             if (film.inReviews) reviews.local += 1;
+            // Save unmatched films as custom titles before tracking them.
+            base = await importLocalFilmAsCustomTitle(
+              film,
+              pageFetched ? { metadata: pageMetadata } : undefined,
+            );
+            if (decision.kind === "review") {
+              reviewByKey.set(film.key, {
+                reason: decision.reason,
+                candidates: decision.candidates,
+              });
+            }
           }
-
-          const base: FilmBaseInput = {
-            tmdbId: match?.tmdb_id ?? null,
-            externalId: match ? null : letterboxdFallbackId(film),
-            mediaType: "movie",
-            title: match?.title || film.title,
-            year: match?.year ?? film.year ?? null,
-          };
 
           let mediaId: number | null = null;
           let completedInThisRun = false;
@@ -752,7 +952,7 @@ export function LetterboxdImportPlan({
             const completedAt = completionDateForFilm(film) ?? null;
             const tier: Tier | null = film.inRatings ? film.ratingTier ?? null : null;
             try {
-              const [id, didUpdate] = await api.importTrackerItem({
+              const [id, didUpdate] = await importTracked({
                 ...base,
                 status: "completed",
                 wantToWatch: false,
@@ -794,7 +994,7 @@ export function LetterboxdImportPlan({
             // put back on Want to Watch; otherwise existing completed titles
             // are guarded in the backend too.
             try {
-              const [id, didUpdate] = await api.importTrackerItem({
+              const [id, didUpdate] = await importTracked({
                 ...base,
                 status: null,
                 wantToWatch: true,
@@ -819,7 +1019,7 @@ export function LetterboxdImportPlan({
           // media item without changing status/want-to-watch/tier.
           if (mediaId === null && !completedInThisRun && film.inLists) {
             try {
-              const [id] = await api.importTrackerItem({
+              const [id] = await importTracked({
                 ...base,
                 status: null,
                 wantToWatch: null,
@@ -840,6 +1040,18 @@ export function LetterboxdImportPlan({
             completedInThisRun,
             base,
           });
+
+          const ambiguous = reviewByKey.get(film.key);
+          if (ambiguous && base.mediaId != null) {
+            reviewItems.push({
+              mediaId: base.mediaId,
+              filmKey: film.key,
+              title: base.title,
+              year: base.year,
+              reason: ambiguous.reason,
+              candidates: ambiguous.candidates,
+            });
+          }
 
           if (mediaId !== null && film.inDiary) {
             const rows = diaryByFilm.get(film.key) ?? [];
@@ -1036,7 +1248,7 @@ export function LetterboxdImportPlan({
                 continue;
               }
               try {
-                const [, didUpdate] = await api.importTrackerItem(
+                const [, didUpdate] = await importTracked(
                   destination === "want_to_watch"
                     ? {
                         ...info.base,
@@ -1077,10 +1289,34 @@ export function LetterboxdImportPlan({
       }
 
       const localList = Array.from(localTitles);
+      const reviewList = [...reviewItems].sort((a, b) =>
+        a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
+      );
+      // Offer manual linking for directors/creators on the titles this run
+      // touched. Nothing is linked automatically; a failure here is harmless.
+      const importedIds = Array.from(
+        new Set(
+          Array.from(filmResults.values())
+            .map((info) => info.mediaId)
+            .filter((id): id is number => id != null),
+        ),
+      );
+      let directors: UnlinkedDirector[] = [];
+      if (importedIds.length > 0) {
+        try {
+          directors = await api.listUnlinkedDirectors(importedIds);
+        } catch {
+          directors = [];
+        }
+      }
+      setNeedsReview(reviewList);
+      setUnlinkedDirectors(directors);
+      setImportedMediaIds(importedIds);
       const nextResult: LetterboxdImportResult = {
         filmsTotal: films.length,
         tmdbMatched,
         localTitles: localList,
+        needsReviewCount: reviewList.length,
         watched,
         watchlist,
         diary,
@@ -1141,7 +1377,13 @@ export function LetterboxdImportPlan({
         }
       }
       const localSuffix =
-        localList.length > 0 ? ` · ${localList.length} saved as local titles` : "";
+        localList.length > 0
+          ? ` · ${localList.length} saved as custom titles${
+              reviewList.length > 0
+                ? ` (${reviewList.length} need${reviewList.length === 1 ? "s" : ""} review)`
+                : ""
+            }`
+          : "";
       onNotify?.(
         `Letterboxd import finished: ${parts.join(", ") || "nothing imported"}${localSuffix}`,
       );
@@ -1154,7 +1396,52 @@ export function LetterboxdImportPlan({
       setImporting(false);
       onRunningChange?.(false);
       setProgress(null);
+      setRateLimitNotice(null);
     }
+  };
+
+  const refreshAfterLibraryChange = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["media-list"] }),
+      queryClient.invalidateQueries({ queryKey: ["media-detail"] }),
+      queryClient.invalidateQueries({ queryKey: ["entries"] }),
+      queryClient.invalidateQueries({ queryKey: ["diary"] }),
+      queryClient.invalidateQueries({ queryKey: ["unified-diary"] }),
+      queryClient.invalidateQueries({ queryKey: ["all-entries"] }),
+      queryClient.invalidateQueries({ queryKey: ["media-entries"] }),
+      queryClient.invalidateQueries({ queryKey: ["library-stats"] }),
+      queryClient.invalidateQueries({ queryKey: ["filter-options"] }),
+      queryClient.invalidateQueries({ queryKey: ["custom-lists"] }),
+      queryClient.invalidateQueries({ queryKey: ["custom-list-detail"] }),
+      queryClient.invalidateQueries({ queryKey: ["lists-for-media"] }),
+      queryClient.invalidateQueries({ queryKey: ["person"] }),
+      queryClient.invalidateQueries({ queryKey: ["local-people-search"] }),
+      queryClient.invalidateQueries({ queryKey: ["director-avatars"] }),
+    ]);
+  };
+
+  const refreshUnlinkedDirectors = async () => {
+    if (importedMediaIds.length === 0) return;
+    try {
+      setUnlinkedDirectors(await api.listUnlinkedDirectors(importedMediaIds));
+    } catch {
+      // Keep the list we already have; linking still succeeded.
+    }
+  };
+
+  const keepAsCustomTitle = (mediaId: number) => {
+    setNeedsReview((prev) => prev.filter((item) => item.mediaId !== mediaId));
+  };
+
+  const handleReviewMatched = async (item: NeedsReviewItem) => {
+    setNeedsReview((prev) => prev.filter((row) => row.mediaId !== item.mediaId));
+    await refreshAfterLibraryChange();
+    await refreshUnlinkedDirectors();
+  };
+
+  const handleDirectorLinked = async () => {
+    await refreshUnlinkedDirectors();
+    await refreshAfterLibraryChange();
   };
 
   const unmatchedPreview = result ? result.localTitles.slice(0, 12) : [];
@@ -1500,6 +1787,13 @@ export function LetterboxdImportPlan({
               </span>
             )}
           </div>
+          {!importing && !importUsesOwnTmdbKey && selectedFilms.length >= 60 && (
+            <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+              Large imports are paced to stay under the shared TMDB rate limit,
+              so matching many films can take a while. Adding your own free TMDB
+              API key in Settings removes the wait.
+            </p>
+          )}
         </div>
       )}
 
@@ -1521,6 +1815,12 @@ export function LetterboxdImportPlan({
               }}
             />
           </div>
+          {rateLimitNotice && (
+            <div className="flex items-start gap-1.5 text-[11px] text-amber-400/90">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{rateLimitNotice}</span>
+            </div>
+          )}
         </div>
       )}
 
@@ -1531,10 +1831,63 @@ export function LetterboxdImportPlan({
             <span>
               {result.filmsTotal} film{result.filmsTotal === 1 ? "" : "s"} processed ·{" "}
               {result.tmdbMatched} matched on TMDB ·{" "}
-              {result.localTitles.length} saved as local title
-              {result.localTitles.length === 1 ? "" : "s"} (no TMDB match)
+              {result.localTitles.length} saved as custom title
+              {result.localTitles.length === 1 ? "" : "s"}
+              {result.needsReviewCount > 0
+                ? ` (${result.needsReviewCount} need${result.needsReviewCount === 1 ? "s" : ""} review)`
+                : ""}
             </span>
           </div>
+
+          {needsReview.length > 0 && (
+            <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-200/90">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Needs review ({needsReview.length}) — kept as custom titles
+                  until you choose
+                </span>
+              </div>
+              <ul className="space-y-1.5">
+                {needsReview.map((item) => (
+                  <li
+                    key={item.mediaId}
+                    className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-[hsl(var(--foreground))]">
+                        {item.year != null
+                          ? `${item.title} (${item.year})`
+                          : item.title}
+                      </div>
+                      <div className="text-[hsl(var(--muted-foreground))]">
+                        {reviewReasonText(item.reason, item, item.candidates)}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="h-7 px-2 text-[11px]"
+                        onClick={() => setReviewMatchItem(item)}
+                      >
+                        Choose TMDB match
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-[11px]"
+                        onClick={() => keepAsCustomTitle(item.mediaId)}
+                      >
+                        Keep custom title
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="space-y-1 text-[11px] text-[hsl(var(--muted-foreground))]">
             {selection.watched && (
               <div>
@@ -1607,7 +1960,7 @@ export function LetterboxdImportPlan({
           {unmatchedPreview.length > 0 && (
             <details className="text-[11px] text-[hsl(var(--muted-foreground))]">
               <summary className="cursor-pointer select-none">
-                Saved as local titles without a TMDB match ({result.localTitles.length})
+                Saved as custom titles ({result.localTitles.length})
               </summary>
               <ul className="mt-1.5 space-y-0.5 pl-4 list-disc">
                 {unmatchedPreview.map((title, idx) => (
@@ -1620,6 +1973,41 @@ export function LetterboxdImportPlan({
             </details>
           )}
 
+          {unlinkedDirectors.length > 0 && (
+            <div className="rounded-lg border border-[hsl(var(--border))] p-3 space-y-1.5">
+              <div className="text-[11px] font-medium text-[hsl(var(--foreground))]">
+                Directors not linked to TMDB
+              </div>
+              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                Linking a person once updates every title that credits them.
+              </p>
+              <ul className="space-y-1">
+                {unlinkedDirectors.map((director) => (
+                  <li
+                    key={director.person_id}
+                    className="flex items-center justify-between gap-2 text-[11px]"
+                  >
+                    <span className="min-w-0 truncate">
+                      {director.name}{" "}
+                      <span className="text-[hsl(var(--muted-foreground))]">
+                        · {director.film_count} title
+                        {director.film_count === 1 ? "" : "s"}
+                      </span>
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 shrink-0 px-2 text-[11px]"
+                      onClick={() => setLinkDirector(director)}
+                    >
+                      Link to TMDB
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {result.errors.length > 0 && (
             <ul className="space-y-1 text-[11px] text-red-400 pl-6 list-disc">
               {result.errors.map((err, idx) => (
@@ -1628,6 +2016,36 @@ export function LetterboxdImportPlan({
             </ul>
           )}
         </div>
+      )}
+
+      {reviewMatchItem && (
+        <FixMatchDialog
+          open={true}
+          onOpenChange={(open) => {
+            if (!open) setReviewMatchItem(null);
+          }}
+          mediaId={reviewMatchItem.mediaId}
+          initialTitle={reviewMatchItem.title}
+          initialType="movie"
+          initialYear={reviewMatchItem.year}
+          isManual={true}
+          isCustomTitle={true}
+          onMatched={() => {
+            void handleReviewMatched(reviewMatchItem);
+          }}
+        />
+      )}
+
+      {linkDirector && (
+        <LinkTmdbPersonDialog
+          open={true}
+          onOpenChange={(open) => {
+            if (!open) setLinkDirector(null);
+          }}
+          personId={linkDirector.person_id}
+          initialQuery={linkDirector.name}
+          onLinked={handleDirectorLinked}
+        />
       )}
     </div>
   );

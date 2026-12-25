@@ -481,52 +481,6 @@ export function isDuplicateCreditDraft(
   });
 }
 
-/** Key used to compare person names for TMDB auto-linking. */
-export function personNameKey(name: string): string {
-  return name.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-export interface TmdbAutoLinkResult {
-  /** The single confident TMDB match, or null when none or ambiguous. */
-  match: TmdbPersonLike | null;
-  /** Distinct TMDB people whose name equals the query exactly. */
-  exactCount: number;
-}
-
-/**
- * Pick the TMDB person a typed credit name should link to automatically.
- *
- * Only a single distinct exact-name result counts as confident. Cast roles
- * additionally require the person to be known for acting. Several exact-name
- * people are treated as ambiguous: nothing is picked, the count is returned so
- * the UI can ask.
- */
-export function pickAutoTmdbMatch(
-  tmdb: readonly TmdbPersonLike[],
-  name: string,
-  creditType: CreditType,
-): TmdbAutoLinkResult {
-  const key = personNameKey(name);
-  if (!key) return { match: null, exactCount: 0 };
-  const seen = new Set<number>();
-  const exact: TmdbPersonLike[] = [];
-  for (const person of tmdb) {
-    if (seen.has(person.tmdb_id)) continue;
-    seen.add(person.tmdb_id);
-    if (personNameKey(person.name) === key) exact.push(person);
-  }
-  if (exact.length === 0) return { match: null, exactCount: 0 };
-  if (exact.length > 1) return { match: null, exactCount: exact.length };
-  const only = exact[0];
-  if (creditType === "cast") {
-    const dept = (only.department ?? "").trim().toLowerCase();
-    const acting =
-      dept === "actor" || dept === "acting" || dept === "actress";
-    if (!acting) return { match: null, exactCount: 1 };
-  }
-  return { match: only, exactCount: 1 };
-}
-
 /** Link a draft credit to a TMDB person (first link or a corrected match). */
 export function linkCreditDraftToTmdb(
   draft: CreditDraft,

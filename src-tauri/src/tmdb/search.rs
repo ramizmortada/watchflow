@@ -1,7 +1,7 @@
 use super::posters::download_image;
 use super::shared::{
-    detail_origin_countries, http_client, parse_year, tmdb_get, DetailResponse,
-    TMDB_IMG_BACKDROP, TMDB_IMG_POSTER,
+    cached_tmdb_json, detail_origin_countries, http_client, parse_year, tmdb_get,
+    tmdb_status_error, DetailResponse, TMDB_IMG_BACKDROP, TMDB_IMG_POSTER,
 };
 use crate::db::Database;
 use crate::folder_icon;
@@ -20,6 +20,8 @@ struct SearchResultItem {
     id: i64,
     title: Option<String>,
     name: Option<String>,
+    original_title: Option<String>,
+    original_name: Option<String>,
     release_date: Option<String>,
     first_air_date: Option<String>,
     overview: Option<String>,
@@ -67,6 +69,7 @@ pub async fn search_candidates(
                     tmdb_id: d.id,
                     media_type: endpoint.to_string(),
                     title,
+                    original_title: d.original_title.or(d.original_name),
                     year: yr,
                     overview: d.overview,
                     poster_url,
@@ -94,7 +97,7 @@ pub async fn search_candidates(
         .map_err(|e| format!("TMDB request failed: {}", e))?;
 
     if !resp.status().is_success() {
-        return Err(format!("TMDB returned status {}", resp.status()));
+        return Err(tmdb_status_error(&resp));
     }
 
     let parsed: SearchResponse = resp.json().await.map_err(|e| e.to_string())?;
@@ -112,6 +115,7 @@ pub async fn search_candidates(
                 tmdb_id: r.id,
                 media_type: endpoint.to_string(),
                 title,
+                original_title: r.original_title.or(r.original_name),
                 year: yr,
                 overview: r.overview,
                 poster_url,
@@ -141,6 +145,7 @@ pub async fn search_candidates(
                             tmdb_id: d.id,
                             media_type: endpoint.to_string(),
                             title,
+                            original_title: d.original_title.or(d.original_name),
                             year: yr,
                             overview: d.overview,
                             poster_url,
@@ -152,6 +157,28 @@ pub async fn search_candidates(
     }
 
     Ok(candidates)
+}
+
+/// Searches TMDB through the app-level response cache (6 hours, matching the
+/// proxy's search cache). Re-running an import or retrying after a partial
+/// failure reuses earlier results instead of spending rate-limit quota.
+pub async fn search_candidates_cached(
+    db: &Database,
+    api_key: &str,
+    query: &str,
+    media_type: &str,
+    year: Option<i32>,
+) -> Result<Vec<TmdbSearchCandidate>, String> {
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" };
+    let normalized = query.trim().to_lowercase();
+    let year_key = year
+        .map(|y| y.to_string())
+        .unwrap_or_else(|| "any".to_string());
+    let cache_key = format!("tmdb:search:{}:{}:{}", endpoint, year_key, normalized);
+    cached_tmdb_json(db, &cache_key, 6 * 60 * 60, || {
+        search_candidates(api_key, query, media_type, year)
+    })
+    .await
 }
 
 pub async fn enrich_media_item(
@@ -166,10 +193,10 @@ pub async fn enrich_media_item(
     if db.is_manual_metadata(item_id) {
         return Ok(());
     }
-    let mut candidates = search_candidates(api_key, title, media_type, year).await?;
+    let mut candidates = search_candidates_cached(db, api_key, title, media_type, year).await?;
     // Fallback without year if year-constrained search returned empty
     if candidates.is_empty() && year.is_some() {
-        candidates = search_candidates(api_key, title, media_type, None).await?;
+        candidates = search_candidates_cached(db, api_key, title, media_type, None).await?;
     }
     let Some(best) = candidates.into_iter().next() else {
         return Err("No TMDB match found".to_string());
@@ -195,7 +222,7 @@ pub async fn apply_tmdb_match(
         .map_err(|e| format!("TMDB detail failed: {}", e))?;
 
     if !resp.status().is_success() {
-        return Err(format!("TMDB returned status {}", resp.status()));
+        return Err(tmdb_status_error(&resp));
     }
 
     let detail: DetailResponse = resp.json().await.map_err(|e| e.to_string())?;
@@ -366,6 +393,32 @@ pub async fn apply_tmdb_match(
                 params![target_id, item_id],
             )
             .map_err(|e| e.to_string())?;
+            // Diary entries, torrent links, resume points and screenshots are
+            // keyed by the item id directly (no cascade), so they must follow
+            // the merge too or deleting the source row would drop them.
+            conn.execute(
+                "UPDATE entries SET media_item_id = ?1 WHERE media_item_id = ?2",
+                params![target_id, item_id],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE torrent_matches SET media_item_id = ?1 WHERE media_item_id = ?2",
+                params![target_id, item_id],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.execute(
+                "INSERT OR IGNORE INTO playback_progress
+                    (media_item_id, season_number, episode_number, position_ms, duration_ms, watch_seconds, finished_at, updated_at)
+                 SELECT ?1, season_number, episode_number, position_ms, duration_ms, watch_seconds, finished_at, updated_at
+                 FROM playback_progress WHERE media_item_id = ?2",
+                params![target_id, item_id],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE screenshots SET media_item_id = ?1 WHERE media_item_id = ?2",
+                params![target_id, item_id],
+            )
+            .map_err(|e| e.to_string())?;
             // If target had no tracking state yet, preserve any tracking state from the source item
             let target_untracked: bool = conn
                 .query_row(
@@ -526,7 +579,7 @@ pub async fn fetch_torrent_tmdb_match(
         .map_err(|e| format!("TMDB request failed: {}", e))?;
 
     if !resp.status().is_success() {
-        return Err(format!("TMDB returned status {}", resp.status()));
+        return Err(tmdb_status_error(&resp));
     }
 
     let detail: DetailResponse = resp.json().await.map_err(|e| e.to_string())?;

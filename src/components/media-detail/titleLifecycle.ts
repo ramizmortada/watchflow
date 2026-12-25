@@ -235,6 +235,8 @@ export interface TitleDiscoverIdentity {
   title: string;
   year: number | null;
   overview: string | null;
+  /** Library row id for a local custom title (no TMDB id). */
+  inLibraryId?: number | null;
 }
 
 export interface TrackDiscoverParams {
@@ -286,6 +288,11 @@ export interface TitleLifecycleApi {
   }): Promise<unknown>;
   removeWantToDownload(
     tmdbId: number,
+    mediaType: "movie" | "tv",
+  ): Promise<unknown>;
+  addLocalTitleWantToDownload(mediaId: number): Promise<unknown>;
+  removeLocalTitleWantToDownload(
+    mediaId: number,
     mediaType: "movie" | "tv",
   ): Promise<unknown>;
   markTitleAvailable(
@@ -553,19 +560,38 @@ export function createTitleLifecycle(
 
   async function toggleNotify(): Promise<void> {
     const identity = getDiscoverIdentity();
-    if (!identity.tmdbId) return;
+    const tmdbId = identity.tmdbId;
+    const localId =
+      tmdbId !== null && tmdbId > 0 ? null : (identity.inLibraryId ?? null);
+    if (tmdbId !== null && tmdbId > 0) {
+      try {
+        if (isInWishlist) {
+          await api.removeWantToDownload(tmdbId, identity.mediaType);
+          showToast(NOTIFY_REMOVED_MESSAGE);
+        } else {
+          await api.addWantToDownload({
+            tmdbId,
+            mediaType: identity.mediaType,
+            title: identity.title,
+            year: identity.year,
+            overview: identity.overview,
+          });
+          showToast(notifyToggleMessage(false, identity.mediaType));
+        }
+        await invalidateKeys(queryClient, notifyKeys());
+      } catch (err) {
+        showToast(errorText(err));
+      }
+      return;
+    }
+    // Local custom titles notify through their library row id.
+    if (localId === null) return;
     try {
       if (isInWishlist) {
-        await api.removeWantToDownload(identity.tmdbId, identity.mediaType);
+        await api.removeLocalTitleWantToDownload(localId, identity.mediaType);
         showToast(NOTIFY_REMOVED_MESSAGE);
       } else {
-        await api.addWantToDownload({
-          tmdbId: identity.tmdbId,
-          mediaType: identity.mediaType,
-          title: identity.title,
-          year: identity.year,
-          overview: identity.overview,
-        });
+        await api.addLocalTitleWantToDownload(localId);
         showToast(notifyToggleMessage(false, identity.mediaType));
       }
       await invalidateKeys(queryClient, notifyKeys());

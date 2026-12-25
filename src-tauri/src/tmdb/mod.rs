@@ -33,6 +33,7 @@ pub use posters::{
 #[allow(unused_imports)]
 pub use search::{
     apply_tmdb_match, enrich_media_item, fetch_torrent_tmdb_match, search_candidates,
+    search_candidates_cached,
 };
 #[allow(unused_imports)]
 pub use tv::{

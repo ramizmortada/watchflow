@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { api, localImageUrl } from "../lib/api";
 import { discoverDetailTargetFromWishlistItem } from "@/app/discoverTitleActions";
+import { wishlistItemKey } from "@/lib/wishlistIdentity";
+import { removeWishlistItem } from "@/lib/wishlistActions";
 import { rankByQuery } from "../lib/fuzzy";
 import type {
   AppSettings,
@@ -154,12 +156,10 @@ export function WantToDownloadView({
   };
 
   const handleRemove = async (item: WantToDownloadItem) => {
-    const key = `${item.tmdb_id ?? item.external_key ?? item.id}-${item.media_type}`;
+    const key = wishlistItemKey(item);
     setRemovingKey(key);
     try {
-      if (item.tmdb_id != null) {
-        await api.removeWantToDownload(item.tmdb_id, item.media_type);
-      }
+      await removeWishlistItem(item);
       await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
       await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
       showToast(`Removed "${item.title}" from Notifying`);
@@ -317,7 +317,7 @@ export function WantToDownloadView({
       ) : (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
           {filteredItems.map((item) => {
-            const key = `${item.tmdb_id}-${item.media_type}`;
+            const key = wishlistItemKey(item);
             const isRemoving = removingKey === key;
             const isUpcoming =
               !item.is_available &&
