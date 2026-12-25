@@ -72,7 +72,11 @@ export const DOWNLOAD_TABLE_COLUMNS: readonly DownloadTableColumn[] = [
     align: "left",
     locked: false,
     defaultSortDir: "asc",
-    compare: (a, b) => statusOrder(a) - statusOrder(b) || b.added_on - a.added_on,
+    compare: (a, b) =>
+      statusOrder(a) - statusOrder(b) ||
+      b.added_on - a.added_on ||
+      (a.title || a.name).localeCompare(b.title || b.name) ||
+      a.hash.localeCompare(b.hash),
   },
   {
     key: "progress",

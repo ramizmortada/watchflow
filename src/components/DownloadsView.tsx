@@ -13,7 +13,8 @@ import { api, localImageUrl } from "@/lib/api";
 import { buildDiscoverDetailTarget } from "@/app/discoverTitleActions";
 import { openInPlayer } from "@/lib/playback";
 import { useStreamSession, withStreamTimeout } from "@/lib/useStreamSession";
-import type { MediaItem, TorrentItem, TmdbSearchCandidate } from "@/types";
+import type { MediaItem, MetaCandidate, TorrentItem } from "@/types";
+import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { Button } from "@/components/ui/button";
 import { PaginationBar } from "@/components/ui/pagination-bar";
 import { Toast, useToast } from "@/components/ui/toast";
@@ -37,7 +38,7 @@ import DownloadsGrid from "./downloads/DownloadsGrid";
 import {
   AddMagnetDialog,
   DeleteTorrentDialog,
-  FixMatchDialog,
+  FixNonMediaDialog,
   SetLocationDialog,
 } from "./downloads/DownloadsDialogs";
 import {
@@ -296,10 +297,6 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
 
   // Fix match dialog
   const [fixTarget, setFixTarget] = useState<TorrentItem | null>(null);
-  const [fixQuery, setFixQuery] = useState("");
-  const [fixMediaType, setFixMediaType] = useState<"movie" | "tv">("movie");
-  const [fixResults, setFixResults] = useState<TmdbSearchCandidate[]>([]);
-  const [fixSearching, setFixSearching] = useState(false);
   const [fixTitle, setFixTitle] = useState("");
   const [fixNonMediaType, setFixNonMediaType] = useState<
     "game" | "program" | "other"
@@ -651,8 +648,6 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
 
   function openFixMatch(item: TorrentItem) {
     setFixTarget(item);
-    setFixQuery(item.title);
-    setFixMediaType(item.media_type === "tv" ? "tv" : "movie");
     setFixTitle(item.title);
     setFixNonMediaType(
       item.media_type === "game"
@@ -661,7 +656,6 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
           ? "program"
           : "other",
     );
-    setFixResults([]);
     setFixClearing(false);
   }
 
@@ -693,37 +687,31 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
       showToast(`Cleared match for "${itemLabel}"`);
     } catch (err) {
       setActionError(String(err));
+      throw err;
     } finally {
       setFixClearing(false);
     }
   }
 
-  async function runFixSearch(e: React.FormEvent) {
-    e.preventDefault();
-    if (!fixQuery.trim()) return;
-    setFixSearching(true);
-    try {
-      const res = await api.searchTmdb(fixQuery.trim(), fixMediaType, null);
-      setFixResults(res);
-    } catch (err) {
-      setActionError(String(err));
-    } finally {
-      setFixSearching(false);
-    }
-  }
-
-  async function applyFixCandidate(c: TmdbSearchCandidate) {
+  /**
+   * Applies a TMDB match from the shared Fix Match dialog to this download.
+   * The backend updates the saved torrent match and any linked library row.
+   */
+  async function applyDownloadFix(candidate: MetaCandidate) {
     if (!fixTarget) return;
-    try {
-      await api.qbtFixMatch(fixTarget.hash, c.tmdb_id, c.media_type);
-      setFixTarget(null);
-      await refetchTorrents();
-      queryClient.invalidateQueries({ queryKey: ["media-list"] });
-      queryClient.invalidateQueries({ queryKey: ["media-detail"] });
-      showToast(`Matched to ${c.title}`);
-    } catch (err) {
-      setActionError(String(err));
+    if (candidate.tmdb_id == null) {
+      throw new Error(
+        "This result has no TMDB ID. Pick a TMDB result instead.",
+      );
     }
+    const item = fixTarget;
+    await api.qbtFixMatch(item.hash, candidate.tmdb_id, candidate.media_type);
+    await refetchTorrents();
+    queryClient.invalidateQueries({ queryKey: ["media-list"] });
+    queryClient.invalidateQueries({ queryKey: ["media-detail"] });
+    queryClient.invalidateQueries({ queryKey: ["filter-options"] });
+    showToast(`Matched "${item.title || item.name}"`);
+    return libraryItemForTorrent(item)?.id;
   }
 
   const {
@@ -1006,26 +994,39 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
         handleConfirmDelete={deleteDialog.handleConfirmDelete}
       />
 
-      {/* Fix Match Dialog */}
-      <FixMatchDialog
-        applyFixCandidate={applyFixCandidate}
-        applyNonMediaFix={applyNonMediaFix}
-        clearFixMatch={clearFixMatch}
-        fixClearing={fixClearing}
-        fixMediaType={fixMediaType}
-        fixNonMediaType={fixNonMediaType}
-        fixQuery={fixQuery}
-        fixResults={fixResults}
-        fixSearching={fixSearching}
-        fixTarget={fixTarget}
-        fixTitle={fixTitle}
-        runFixSearch={runFixSearch}
-        setFixMediaType={setFixMediaType}
-        setFixNonMediaType={setFixNonMediaType}
-        setFixQuery={setFixQuery}
-        setFixTarget={setFixTarget}
-        setFixTitle={setFixTitle}
-      />
+      {/* Media Fix Match Dialog (shared with library/detail pages) */}
+      {fixTarget?.is_media && (
+        <FixMatchDialog
+          open={true}
+          onOpenChange={(open) => {
+            if (!open && !fixClearing) setFixTarget(null);
+          }}
+          mediaId={libraryItemForTorrent(fixTarget)?.id ?? null}
+          initialTitle={fixTarget.title || fixTarget.name}
+          initialType={fixTarget.media_type === "tv" ? "tv" : "movie"}
+          initialYear={fixTarget.year}
+          isCustomTitle
+          applyCandidate={applyDownloadFix}
+          onClearMatch={clearFixMatch}
+          clearing={fixClearing}
+          onMatched={() => setFixTarget(null)}
+        />
+      )}
+
+      {/* Non-media Fix Match Dialog */}
+      {fixTarget && !fixTarget.is_media && (
+        <FixNonMediaDialog
+          applyNonMediaFix={applyNonMediaFix}
+          clearFixMatch={clearFixMatch}
+          fixClearing={fixClearing}
+          fixNonMediaType={fixNonMediaType}
+          fixTarget={fixTarget}
+          fixTitle={fixTitle}
+          setFixNonMediaType={setFixNonMediaType}
+          setFixTarget={setFixTarget}
+          setFixTitle={setFixTitle}
+        />
+      )}
 
       {/* Card Right-Click Context Menu */}
       {ctxMenu && (

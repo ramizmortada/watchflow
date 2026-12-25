@@ -62,7 +62,13 @@ impl DirectDownloadManager {
             .values()
             .filter_map(|e| e.item.lock().ok().map(|i| i.clone()))
             .collect();
-        items.sort_by(|a, b| b.added_on.cmp(&a.added_on));
+        items.sort_by(|a, b| {
+            let a_title = if a.title.is_empty() { &a.name } else { &a.title };
+            let b_title = if b.title.is_empty() { &b.name } else { &b.title };
+            crate::torrent_engine::cmp_added_desc(
+                a.added_on, a_title, &a.hash, b.added_on, b_title, &b.hash,
+            )
+        });
         items
     }
 

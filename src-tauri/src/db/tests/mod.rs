@@ -16,4 +16,5 @@ mod playback;
 mod settings;
 mod shelf;
 mod status;
+mod torrents;
 mod wishlist;

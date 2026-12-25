@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, Loader2, PenSquare, Search, TriangleAlert } from "lucide-react";
+import {
+  ExternalLink,
+  Loader2,
+  PenSquare,
+  Search,
+  TriangleAlert,
+  Unlink,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import { buildImportedCustomTitle } from "@/lib/titleMetadata";
 import { showAppToast } from "@/components/ui/toast";
@@ -18,7 +25,8 @@ import { Select } from "@/components/ui/select";
 interface FixMatchDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  mediaId: number;
+  /** Library row to match; omitted when matching a download that has no row yet. */
+  mediaId?: number | null;
   initialTitle: string;
   initialType: "movie" | "tv";
   initialYear: number | null;
@@ -30,6 +38,16 @@ interface FixMatchDialogProps {
   letterboxdUrl?: string | null;
   /** Current "Where to watch" link, kept when details are fetched from Letterboxd. */
   watchUrl?: string | null;
+  /**
+   * Applies the match instead of the default library metadata update. Used by
+   * downloads, where fixing a match also updates the torrent's saved match.
+   * May return the surviving library row id when one exists.
+   */
+  applyCandidate?: (candidate: MetaCandidate) => Promise<number | void>;
+  /** Optional Clear Match action shown under the results. */
+  onClearMatch?: () => Promise<void>;
+  /** Disables the dialog controls while a clear is in flight. */
+  clearing?: boolean;
   /** Receives the surviving library row id (may differ when merged into an existing title). */
   onMatched: (finalMediaId: number) => void;
   /** Called after converting to a custom title; the parent should open Edit Details. */
@@ -62,6 +80,9 @@ export function FixMatchDialog({
   isCustomTitle = false,
   letterboxdUrl = null,
   watchUrl = null,
+  applyCandidate,
+  onClearMatch,
+  clearing = false,
   onMatched,
   onConverted,
 }: FixMatchDialogProps) {
@@ -127,13 +148,20 @@ export function FixMatchDialog({
     setError(null);
     setConfirmCandidate(null);
     try {
-      const finalMediaId = await api.applyMetadataMatch(
-        mediaId,
-        candidate.imdb_id,
-        candidate.tmdb_id,
-        candidate.media_type,
-      );
-      onMatched(typeof finalMediaId === "number" ? finalMediaId : mediaId);
+      if (applyCandidate) {
+        const result = await applyCandidate(candidate);
+        onMatched(
+          typeof result === "number" ? result : (mediaId ?? 0),
+        );
+      } else if (mediaId != null) {
+        const finalMediaId = await api.applyMetadataMatch(
+          mediaId,
+          candidate.imdb_id,
+          candidate.tmdb_id,
+          candidate.media_type,
+        );
+        onMatched(typeof finalMediaId === "number" ? finalMediaId : mediaId);
+      }
       onOpenChange(false);
     } catch (err) {
       setError(String(err));
@@ -143,6 +171,7 @@ export function FixMatchDialog({
   }
 
   async function handleConvert() {
+    if (mediaId == null) return;
     setConverting(true);
     setError(null);
     try {
@@ -164,7 +193,7 @@ export function FixMatchDialog({
    * opens with the link prefilled for a manual retry.
    */
   async function handleConvertAndFetch() {
-    if (!letterboxdUrl) return;
+    if (!letterboxdUrl || mediaId == null) return;
     setConverting(true);
     setError(null);
     try {
@@ -212,7 +241,21 @@ export function FixMatchDialog({
     }
   }
 
-  const busy = applyingKey !== null || converting;
+  async function handleClear() {
+    if (!onClearMatch) return;
+    setError(null);
+    setConfirmCandidate(null);
+    setConfirmConvert(null);
+    try {
+      await onClearMatch();
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
+  const busy = applyingKey !== null || converting || clearing;
+  // Converting to a custom title only applies to an existing library row.
+  const showConvert = mediaId != null && !isCustomTitle;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -255,7 +298,7 @@ export function FixMatchDialog({
           </Button>
         </form>
 
-        {!isCustomTitle && confirmConvert === null && (
+        {showConvert && confirmConvert === null && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-[hsl(var(--border))] px-3 py-2 text-[11px] text-[hsl(var(--muted-foreground))]">
             <span>
               Not the same film at all? Convert it to a custom movie and edit it
@@ -452,6 +495,30 @@ export function FixMatchDialog({
             );
           })}
         </div>
+
+        {onClearMatch && (
+          <div className="mt-4 flex items-center justify-between gap-2.5 border-t border-[hsl(var(--border))] pt-3">
+            <p className="text-[11px] leading-tight text-[hsl(var(--muted-foreground))]">
+              Wrong title? Clear the match to unlink it from this TMDB ID and
+              let it match again.
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="shrink-0 gap-1.5 text-rose-400 hover:bg-rose-500/10 hover:text-rose-300"
+              disabled={busy}
+              onClick={() => void handleClear()}
+            >
+              {clearing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Unlink className="h-3.5 w-3.5" />
+              )}
+              Clear Match
+            </Button>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );

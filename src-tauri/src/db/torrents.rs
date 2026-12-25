@@ -184,7 +184,7 @@ impl Database {
                 "SELECT hash, url, headers_json, title, year, media_type, tmdb_id, save_path, out_path,
                         total_size, downloaded, state, chunk_size, completed_json, etag, last_modified,
                         added_on, updated_at
-                 FROM direct_downloads ORDER BY added_on DESC",
+                 FROM direct_downloads ORDER BY added_on DESC, hash ASC",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
@@ -216,6 +216,37 @@ impl Database {
             out.push(row.map_err(|e| e.to_string())?);
         }
         Ok(out)
+    }
+
+    pub fn get_torrent_added_on(&self, hash: &str) -> Result<Option<i64>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT added_on FROM torrent_added WHERE hash = ?1",
+            params![hash.to_ascii_lowercase()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn set_torrent_added_on(&self, hash: &str, added_on: i64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT OR IGNORE INTO torrent_added (hash, added_on) VALUES (?1, ?2)",
+            params![hash.to_ascii_lowercase(), added_on],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_torrent_added_on(&self, hash: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM torrent_added WHERE hash = ?1",
+            params![hash.to_ascii_lowercase()],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn delete_direct_download(&self, hash: &str) -> Result<(), String> {

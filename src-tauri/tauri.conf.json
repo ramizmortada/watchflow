@@ -1,10 +1,10 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Watchflow",
-  "version": "0.2.24",
+  "version": "0.2.25",
   "identifier": "com.ramiz.watchflow",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "node scripts/ensure-thumb-dll.mjs && npm run dev",
     "devUrl": "http://127.0.0.1:5173",
     "beforeBuildCommand": "npm run build && npm run player:fetch-mpv",
     "frontendDist": "../dist"

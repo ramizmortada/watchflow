@@ -475,7 +475,9 @@ pub async fn fetch_torrent_tmdb_match(
     resolution: Option<String>,
     explicit_tmdb_id: Option<i64>,
 ) -> Result<crate::models::TorrentMatch, String> {
-    if api_key.trim().is_empty() {
+    // The built-in proxy works without a user-supplied key, matching how
+    // search and metadata fetches already resolve TMDB access.
+    if !super::has_tmdb_key_or_proxy(api_key) {
         return Err("TMDB API key is not configured".to_string());
     }
     let endpoint = if media_type == "tv" { "tv" } else { "movie" };

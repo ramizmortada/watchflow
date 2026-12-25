@@ -166,6 +166,15 @@ export function hasActiveFilters(state: DownloadFacetState): boolean {
   );
 }
 
+/** Newest first; ties break on title then hash so the order survives restarts. */
+export function compareAddedDesc(a: TorrentItem, b: TorrentItem): number {
+  return (
+    b.added_on - a.added_on ||
+    (a.title || a.name).localeCompare(b.title || b.name) ||
+    a.hash.localeCompare(b.hash)
+  );
+}
+
 export function sortDownloads(
   torrents: TorrentItem[],
   searchText: string,
@@ -179,18 +188,18 @@ export function sortDownloads(
     }
     switch (sortBy) {
       case "status":
-        return statusOrder(a) - statusOrder(b) || b.added_on - a.added_on;
+        return statusOrder(a) - statusOrder(b) || compareAddedDesc(a, b);
       case "type":
         return typeOrder(a) - typeOrder(b) || a.title.localeCompare(b.title);
       case "progress_desc":
-        return b.progress - a.progress || b.added_on - a.added_on;
+        return b.progress - a.progress || compareAddedDesc(a, b);
       case "size_desc":
         return b.size - a.size;
       case "title_asc":
         return a.title.localeCompare(b.title);
       case "added_desc":
       default:
-        return b.added_on - a.added_on;
+        return compareAddedDesc(a, b);
     }
   });
 

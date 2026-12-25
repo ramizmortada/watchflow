@@ -278,6 +278,11 @@ impl Database {
                 added_on INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS torrent_added (
+                hash TEXT PRIMARY KEY,
+                added_on INTEGER NOT NULL
+            );
             ",
         )
         .map_err(|e| e.to_string())?;

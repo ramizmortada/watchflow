@@ -1,3 +1,4 @@
+use crate::db::Database;
 use crate::torrent_engine::{RawTorrent, TorrentFileEntry, TorrentProperties};
 use librqbit::api::TorrentIdOrHash;
 use librqbit::limits::LimitsConfig;
@@ -25,16 +26,18 @@ pub struct BuiltinTorrentEngine {
     persistence_folder: PathBuf,
     session: OnceCell<Arc<Session>>,
     added_on: Mutex<HashMap<String, i64>>,
+    db: Arc<Database>,
     initial_limits: Mutex<LimitsConfig>,
 }
 
 impl BuiltinTorrentEngine {
-    pub fn new(default_output_folder: PathBuf, data_dir: &Path) -> Self {
+    pub fn new(default_output_folder: PathBuf, data_dir: &Path, db: Arc<Database>) -> Self {
         Self {
             default_output_folder,
             persistence_folder: data_dir.join("rqbit_session"),
             session: OnceCell::new(),
             added_on: Mutex::new(HashMap::new()),
+            db,
             initial_limits: Mutex::new(LimitsConfig::default()),
         }
     }
@@ -89,11 +92,26 @@ impl BuiltinTorrentEngine {
     }
 
     fn record_added_time(&self, hash: &str) -> i64 {
-        let now = chrono::Utc::now().timestamp();
-        if let Ok(mut map) = self.added_on.lock() {
-            return *map.entry(hash.to_lowercase()).or_insert(now);
+        let key = hash.to_lowercase();
+        if let Ok(map) = self.added_on.lock() {
+            if let Some(ts) = map.get(&key) {
+                return *ts;
+            }
         }
-        now
+        // Recover the original add time after a restart; only stamp "now"
+        // (and persist it) the first time a torrent is ever seen.
+        let ts = match self.db.get_torrent_added_on(&key).ok().flatten() {
+            Some(ts) => ts,
+            None => {
+                let now = chrono::Utc::now().timestamp();
+                let _ = self.db.set_torrent_added_on(&key, now);
+                now
+            }
+        };
+        if let Ok(mut map) = self.added_on.lock() {
+            map.insert(key, ts);
+        }
+        ts
     }
 
     fn find_handle_by_hash(session: &Session, hash: &str) -> Option<Arc<ManagedTorrent>> {
@@ -211,7 +229,11 @@ impl BuiltinTorrentEngine {
             .collect()
         });
 
-        items.sort_by(|a, b| b.added_on.cmp(&a.added_on));
+        items.sort_by(|a, b| {
+            crate::torrent_engine::cmp_added_desc(
+                a.added_on, &a.name, &a.hash, b.added_on, &b.name, &b.hash,
+            )
+        });
         Ok(items)
     }
 
@@ -476,9 +498,11 @@ impl BuiltinTorrentEngine {
                     .delete(id_or_hash, delete_files)
                     .await
                     .map_err(|e| format!("Failed to delete torrent: {}", e))?;
+                let key = h.to_lowercase();
                 if let Ok(mut map) = self.added_on.lock() {
-                    map.remove(&h.to_lowercase());
+                    map.remove(&key);
                 }
+                let _ = self.db.delete_torrent_added_on(&key);
             }
         }
         Ok(())

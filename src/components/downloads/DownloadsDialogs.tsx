@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import type { TmdbSearchCandidate, TorrentItem, WatchedFolder } from "@/types";
+import type { TorrentItem, WatchedFolder } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -370,43 +370,27 @@ export function DeleteTorrentDialog(props: DeleteTorrentDialogProps) {
   );
 }
 
-export interface FixMatchDialogProps {
-  applyFixCandidate: (c: TmdbSearchCandidate) => Promise<void>;
+export interface FixNonMediaDialogProps {
   applyNonMediaFix: (e: FormEvent) => Promise<void>;
   clearFixMatch: () => Promise<void>;
   fixClearing: boolean;
-  fixMediaType: "movie" | "tv";
   fixNonMediaType: "game" | "program" | "other";
-  fixQuery: string;
-  fixResults: TmdbSearchCandidate[];
-  fixSearching: boolean;
   fixTarget: TorrentItem | null;
   fixTitle: string;
-  runFixSearch: (e: FormEvent) => Promise<void>;
-  setFixMediaType: Dispatch<SetStateAction<"movie" | "tv">>;
   setFixNonMediaType: Dispatch<SetStateAction<"game" | "program" | "other">>;
-  setFixQuery: Dispatch<SetStateAction<string>>;
   setFixTarget: Dispatch<SetStateAction<TorrentItem | null>>;
   setFixTitle: Dispatch<SetStateAction<string>>;
 }
 
-export function FixMatchDialog(props: FixMatchDialogProps) {
+export function FixNonMediaDialog(props: FixNonMediaDialogProps) {
   const {
-    applyFixCandidate,
     applyNonMediaFix,
     clearFixMatch,
     fixClearing,
-    fixMediaType,
     fixNonMediaType,
-    fixQuery,
-    fixResults,
-    fixSearching,
     fixTarget,
     fixTitle,
-    runFixSearch,
-    setFixMediaType,
     setFixNonMediaType,
-    setFixQuery,
     setFixTarget,
     setFixTitle,
   } = props;
@@ -419,153 +403,84 @@ export function FixMatchDialog(props: FixMatchDialogProps) {
           if (!o && !fixClearing) setFixTarget(null);
         }}
       >
-        <DialogContent className="max-w-lg">
+        <DialogContent
+          className="max-w-lg"
+          onClose={() => {
+            if (!fixClearing) setFixTarget(null);
+          }}
+        >
           <DialogHeader>
-            <DialogTitle>
-              {fixTarget?.is_media ? "Fix TMDB Match" : "Fix Match"}
-            </DialogTitle>
+            <DialogTitle>Fix Match</DialogTitle>
             <DialogDescription className="line-clamp-1">
               {fixTarget?.name}
             </DialogDescription>
           </DialogHeader>
-          {fixTarget?.is_media ? (
-            <>
-              <form onSubmit={runFixSearch} className="flex gap-2">
-                <Input
-                  value={fixQuery}
-                  onChange={(e) => setFixQuery(e.target.value)}
-                  placeholder="Title or TMDB ID..."
-                  autoFocus
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setFixMediaType((m) => (m === "movie" ? "tv" : "movie"))}
-                >
-                  {fixMediaType === "movie" ? "Movie" : "TV"}
-                </Button>
-                <Button type="submit" disabled={fixSearching}>
-                  {fixSearching ? <Loader2 className="h-4 w-4 animate-spin" /> : "Search"}
-                </Button>
-              </form>
-              <div className="max-h-72 space-y-2 overflow-y-auto">
-            {fixResults.map((c) => (
-              <button
-                key={`${c.media_type}-${c.tmdb_id}`}
+          <form onSubmit={applyNonMediaFix} className="space-y-4">
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                Title
+              </label>
+              <Input
+                value={fixTitle}
+                onChange={(e) => setFixTitle(e.target.value)}
+                placeholder="Title..."
+                autoFocus
+              />
+            </div>
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
+                Type
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: "game", label: "Game", Icon: Gamepad2, color: "text-violet-400" },
+                    { id: "program", label: "Program", Icon: AppWindow, color: "text-zinc-300" },
+                    { id: "other", label: "Other", Icon: FolderOpen, color: "text-amber-400" },
+                  ] as const
+                ).map(({ id, label, Icon, color }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setFixNonMediaType(id)}
+                    className={cn(
+                      "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer",
+                      fixNonMediaType === id
+                        ? "border-[hsl(var(--primary))]/60 bg-[hsl(var(--primary))]/15 text-[hsl(var(--foreground))]"
+                        : "border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
+                    )}
+                  >
+                    <Icon className={cn("h-3.5 w-3.5", color)} />
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-[11px] leading-tight text-[hsl(var(--muted-foreground))]">
+              Clear the saved match to unlink this download and let Watchflow
+              re-detect its title and type from the torrent name.
+            </p>
+            <div className="flex items-center justify-between gap-2 border-t border-[hsl(var(--border))] pt-3">
+              <Button
                 type="button"
-                onClick={() => applyFixCandidate(c)}
-                className="flex w-full items-center gap-3 rounded-lg border border-[hsl(var(--border))] p-2 text-left hover:bg-[hsl(var(--accent))]/50 cursor-pointer"
+                size="sm"
+                variant="outline"
+                className="gap-1.5 text-rose-400 hover:bg-rose-500/10 hover:text-rose-300"
+                disabled={fixClearing}
+                onClick={() => void clearFixMatch().catch(() => {})}
               >
-                {c.poster_url ? (
-                  <img
-                    src={c.poster_url}
-                    alt={c.title}
-                    className="h-14 w-10 rounded object-cover"
-                  />
+                {fixClearing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <div className="flex h-14 w-10 items-center justify-center rounded bg-zinc-900">
-                    <Film className="h-4 w-4 opacity-40" />
-                  </div>
+                  <Unlink className="h-3.5 w-3.5" />
                 )}
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium">{c.title}</div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                    {c.year ?? "Unknown"} · {c.media_type.toUpperCase()}
-                  </div>
-                </div>
-              </button>
-            ))}
-              </div>
-              <div className="flex items-center justify-between gap-2.5 border-t border-[hsl(var(--border))] pt-3">
-                <p className="text-[11px] leading-tight text-[hsl(var(--muted-foreground))]">
-                  Wrong title? Clear the match to unlink it from this TMDB ID and
-                  let it match again.
-                </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0 gap-1.5 text-rose-400 hover:bg-rose-500/10 hover:text-rose-300"
-                  disabled={fixClearing}
-                  onClick={() => void clearFixMatch()}
-                >
-                  {fixClearing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Unlink className="h-3.5 w-3.5" />
-                  )}
-                  Clear Match
-                </Button>
-              </div>
-            </>
-          ) : (
-            <form onSubmit={applyNonMediaFix} className="space-y-4">
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                  Title
-                </label>
-                <Input
-                  value={fixTitle}
-                  onChange={(e) => setFixTitle(e.target.value)}
-                  placeholder="Title..."
-                  autoFocus
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                  Type
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      { id: "game", label: "Game", Icon: Gamepad2, color: "text-violet-400" },
-                      { id: "program", label: "Program", Icon: AppWindow, color: "text-zinc-300" },
-                      { id: "other", label: "Other", Icon: FolderOpen, color: "text-amber-400" },
-                    ] as const
-                  ).map(({ id, label, Icon, color }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setFixNonMediaType(id)}
-                      className={cn(
-                        "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer",
-                        fixNonMediaType === id
-                          ? "border-[hsl(var(--primary))]/60 bg-[hsl(var(--primary))]/15 text-[hsl(var(--foreground))]"
-                          : "border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]",
-                      )}
-                    >
-                      <Icon className={cn("h-3.5 w-3.5", color)} />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <p className="text-[11px] leading-tight text-[hsl(var(--muted-foreground))]">
-                Clear the saved match to unlink this download and let Watchflow
-                re-detect its title and type from the torrent name.
-              </p>
-              <div className="flex items-center justify-between gap-2 border-t border-[hsl(var(--border))] pt-3">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="gap-1.5 text-rose-400 hover:bg-rose-500/10 hover:text-rose-300"
-                  disabled={fixClearing}
-                  onClick={() => void clearFixMatch()}
-                >
-                  {fixClearing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Unlink className="h-3.5 w-3.5" />
-                  )}
-                  Clear Match
-                </Button>
-                <Button type="submit" size="sm">
-                  Save
-                </Button>
-              </div>
-            </form>
-          )}
+                Clear Match
+              </Button>
+              <Button type="submit" size="sm">
+                Save
+              </Button>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
     </>

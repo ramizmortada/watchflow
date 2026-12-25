@@ -219,6 +219,7 @@ pub fn run() {
             let builtin_torrent = Arc::new(builtin_torrent::BuiltinTorrentEngine::new(
                 default_dl,
                 &data_dir,
+                db.clone(),
             ));
             if let Some(ref s) = initial_settings {
                 let (dl, ul) = s.active_speed_limits();

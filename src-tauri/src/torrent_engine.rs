@@ -2,9 +2,27 @@ use crate::builtin_torrent::BuiltinTorrentEngine;
 use crate::db::Database;
 use crate::models::{AppSettings, TorrentItem};
 use crate::torrent_enrichment;
+use std::cmp::Ordering;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+
+/// Stable "Last Added" ordering: newest first, with ties broken by title and
+/// hash so the list keeps the same order across restarts even when several
+/// torrents share the same second-resolution timestamp.
+pub fn cmp_added_desc(
+    a_added: i64,
+    a_title: &str,
+    a_hash: &str,
+    b_added: i64,
+    b_title: &str,
+    b_hash: &str,
+) -> Ordering {
+    b_added
+        .cmp(&a_added)
+        .then_with(|| a_title.to_lowercase().cmp(&b_title.to_lowercase()))
+        .then_with(|| a_hash.cmp(b_hash))
+}
 
 #[derive(Debug, Clone)]
 pub struct RawTorrent {

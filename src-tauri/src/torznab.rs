@@ -132,7 +132,7 @@ fn detect_torrent_type(title: &str) -> String {
     }
 }
 
-fn extract_magnet_btih(magnet: &str) -> Option<String> {
+pub(crate) fn extract_magnet_btih(magnet: &str) -> Option<String> {
     let lower = magnet.to_lowercase();
     let idx = lower.find("xt=urn:btih:")?;
     let rest = &lower[idx + "xt=urn:btih:".len()..];
