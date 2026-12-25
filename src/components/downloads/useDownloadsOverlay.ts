@@ -74,6 +74,21 @@ export function useDownloadsOverlay(options: UseDownloadsOverlayOptions) {
     setSelectedHashes(new Set());
   }
 
+  /**
+   * Keeps only selections present in the current page slice; leaves selection
+   * mode when the page no longer contains any selected row.
+   */
+  function pruneSelection(keepHashes: Iterable<string>) {
+    const keep = new Set(keepHashes);
+    const next = new Set<string>();
+    for (const hash of selectedHashes) {
+      if (keep.has(hash)) next.add(hash);
+    }
+    if (next.size === selectedHashes.size) return;
+    setSelectedHashes(next);
+    if (next.size === 0) setSelectionMode(false);
+  }
+
   function toggleSelectHash(hash: string) {
     setSelectedHashes((prev) => toggleSelectedHash(prev, hash));
     if (!selectionMode) setSelectionMode(true);
@@ -292,6 +307,7 @@ export function useDownloadsOverlay(options: UseDownloadsOverlayOptions) {
     selectedHashes,
     clearSelection,
     deselectAll,
+    pruneSelection,
     toggleSelectHash,
     selectAllVisible,
     allVisibleSelected: visibleAllSelected,

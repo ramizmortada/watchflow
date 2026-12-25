@@ -344,6 +344,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
     selectedHashes,
     clearSelection,
     deselectAll,
+    pruneSelection,
     toggleSelectHash,
     removeOne,
     removeTargets,
@@ -523,7 +524,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
   }
 
   async function handleBulkResume() {
-    const targets = torrents.filter((t) => selectedHashes.has(t.hash));
+    const targets = paginatedTorrents.filter((t) => selectedHashes.has(t.hash));
     if (targets.length === 0 || bulkBusy) return;
     setBulkBusy(true);
     setActionError(null);
@@ -545,7 +546,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
   }
 
   async function handleBulkPause() {
-    const targets = torrents.filter((t) => selectedHashes.has(t.hash));
+    const targets = paginatedTorrents.filter((t) => selectedHashes.has(t.hash));
     if (targets.length === 0 || bulkBusy) return;
     setBulkBusy(true);
     setActionError(null);
@@ -753,12 +754,19 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
   }, [searchText, stateFilter, mediaTypeFilter, selectedGenres, selectedYear, sortBy, tableSort]);
   const { totalPages, safePage, items: paginatedTorrents } = paginateDownloads(sortedTorrents, page);
 
+  // Selection only refers to the current page: Select All and bulk actions
+  // never include rows on other pages.
+  useEffect(() => {
+    if (selectionMode) pruneSelection(paginatedTorrents.map((t) => t.hash));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortedTorrents, page, selectionMode]);
+
   const ctxSelected =
     ctxMenu !== null && selectionMode && selectedHashes.has(ctxMenu.item.hash);
   const ctxBulk = ctxSelected && ctxMenu !== null && selectedHashes.size > 1;
   const ctxTargets = ctxMenu
     ? ctxBulk
-      ? torrents.filter((t) => selectedHashes.has(t.hash))
+      ? paginatedTorrents.filter((t) => selectedHashes.has(t.hash))
       : [ctxMenu.item]
     : [];
   const ctxTitleKey = ctxMenu ? torrentTitleKey(ctxMenu.item) : null;
@@ -789,14 +797,14 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
       {/* Floating Multi-Action Bar */}
       {selectionMode && (
         <DownloadsSelectionBar
-          allVisibleSelected={overlay.allVisibleSelected(sortedTorrents)}
-          canSelectAll={sortedTorrents.length > 0}
+          allVisibleSelected={overlay.allVisibleSelected(paginatedTorrents)}
+          canSelectAll={paginatedTorrents.length > 0}
           bulkBusy={bulkBusy}
           selectedHashes={selectedHashes}
           actions={{
             clearSelection,
             deselectAll,
-            selectAll: () => overlay.selectAllVisible(sortedTorrents),
+            selectAll: () => overlay.selectAllVisible(paginatedTorrents),
             bulkResume: handleBulkResume,
             bulkPause: handleBulkPause,
             recheck: handleRecheck,

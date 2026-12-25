@@ -43,7 +43,7 @@ export function BulkActionBar({
       onClick={(e) => e.stopPropagation()}
       className={cn(
         "fixed left-1/2 z-40 flex max-w-[95vw] -translate-x-1/2 flex-nowrap items-center gap-1.5 overflow-visible whitespace-nowrap rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)] transition-[bottom] duration-200",
-        footerActive ? "bottom-[5.5rem]" : "bottom-5",
+        footerActive ? "bottom-[3.75rem]" : "bottom-5",
       )}
     >
       <span className="inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-full bg-[hsl(var(--primary))]/15 px-2 font-mono text-xs font-semibold text-[hsl(var(--primary))] tabular-nums">

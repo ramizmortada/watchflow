@@ -6,7 +6,6 @@ import {
   Download,
   Edit3,
   Film,
-  Loader2,
   Plus,
   RotateCcw,
   Search,
@@ -41,6 +40,7 @@ import { PaginationBar } from "@/components/ui/pagination-bar";
 import { Select } from "@/components/ui/select";
 import { SelectionCheck } from "@/components/ui/selection-check";
 import { SelectionToggleButton } from "@/components/ui/selection-toggle";
+import { DiaryLedgerSkeleton } from "@/components/ui/skeleton";
 import { TagFilter } from "@/components/ui/tag-filter";
 import { EntryTypeFilterSelect } from "@/components/ui/entry-filter-selects";
 import { TierBadge, TierFilterSelect } from "@/components/ui/tier-badge";
@@ -238,24 +238,25 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
     rootRef.current?.closest("main")?.scrollTo({ top: 0 });
   }, [safePage, mediaType, entryType, tierFilter, selectedMonth, rewatchesOnly, selectedTags, search]);
 
-  const visibleIds = useMemo(
-    () => visibleItems.map((item) => item.id),
-    [visibleItems],
+  // Selection only refers to the current page: Select All and bulk actions
+  // never include rows on other pages.
+  const pageIds = useMemo(
+    () => pageItems.map((item) => item.id),
+    [pageItems],
   );
   const indexById = useMemo(
-    () => new Map(visibleIds.map((id, idx) => [id, idx])),
-    [visibleIds],
+    () => new Map(pageIds.map((id, idx) => [id, idx])),
+    [pageIds],
   );
 
-  // Selection only refers to what is currently visible.
   useEffect(() => {
-    if (selectionMode) prune(visibleIds);
+    if (selectionMode) prune(pageIds);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleIds, selectionMode]);
+  }, [pageIds, selectionMode]);
 
   const selectedItems = useMemo(
-    () => visibleItems.filter((item) => selectedIds.has(item.id)),
-    [visibleItems, selectedIds],
+    () => pageItems.filter((item) => selectedIds.has(item.id)),
+    [pageItems, selectedIds],
   );
   const selectedTagOptions = useMemo(
     () => collectTagOptions(selectedItems.map((item) => item.tags)),
@@ -373,7 +374,7 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
   return (
     <div ref={rootRef} className="flex flex-col gap-4">
       {/* Compact Header Toolbar */}
-      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex min-h-16 flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-2 backdrop-blur-md">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
           <Input
@@ -442,7 +443,7 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
             selectionMode={selectionMode}
             onToggle={() => (selectionMode ? exitSelection() : enterSelection())}
             label="Select entries"
-            disabled={!selectionMode && visibleIds.length === 0}
+            disabled={!selectionMode && visibleItems.length === 0}
           />
 
           <Button
@@ -463,10 +464,7 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
       {/* Month-grouped Table Ledger (Musubi style) */}
       <div>
         {isLoading ? (
-          <div className="flex h-48 items-center justify-center gap-2 text-sm text-[hsl(var(--muted-foreground))]">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading diary...
-          </div>
+          <DiaryLedgerSkeleton />
         ) : visibleItems.length === 0 ? (
           <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[hsl(var(--border))] text-center">
             <Calendar className="h-8 w-8 text-[hsl(var(--muted-foreground))]/60" />
@@ -513,11 +511,17 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
                     <thead>
                       <tr className="border-b border-[hsl(var(--border))] text-[10px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
                         {selectionMode && (
-                          <th className="w-10 px-4 py-2.5">
+                          <th className="w-10 py-2.5 pl-3 pr-1">
                             <span className="sr-only">Select</span>
                           </th>
                         )}
-                        <th className="w-20 px-4 py-2.5">Day</th>
+                        <th
+                          className={`w-20 py-2.5 ${
+                            selectionMode ? "pl-1 pr-4" : "px-4"
+                          }`}
+                        >
+                          Day
+                        </th>
                         <th className="px-3 py-2.5">Title</th>
                         <th className="w-28 px-3 py-2.5 text-center">Type</th>
                         <th className="w-32 px-3 py-2.5 text-center">Rating</th>
@@ -547,7 +551,7 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
                                   item.id,
                                   indexById.get(item.id) ?? 0,
                                   e.shiftKey,
-                                  visibleIds,
+                                  pageIds,
                                 );
                                 return;
                               }
@@ -567,13 +571,19 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
                           >
                             {/* SELECT */}
                             {selectionMode && (
-                              <td className="w-10 px-4 py-2.5">
+                              <td className="w-10 py-2.5 pl-3 pr-1">
                                 <SelectionCheck checked={selected} />
                               </td>
                             )}
 
                             {/* DAY */}
-                            <td className="px-4 py-2.5">
+                            <td
+                              className={
+                                selectionMode
+                                  ? "py-2.5 pl-1 pr-4"
+                                  : "px-4 py-2.5"
+                              }
+                            >
                               <div className="flex h-11 w-11 flex-col items-center justify-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] leading-tight tabular-nums">
                                 <span className="text-sm font-semibold text-[hsl(var(--foreground))]">
                                   {day}
@@ -638,7 +648,7 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
                                   >
                                     {item.title}
                                   </button>
-                                  {item.year && (
+                                  {item.year != null && item.year > 0 && (
                                     <span className="shrink-0 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
                                       {item.year}
                                     </span>
@@ -749,9 +759,9 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
       {selectionMode && (
         <BulkActionBar
           count={selectedIds.size}
-          allSelected={allSelected(visibleIds)}
-          canSelectAll={visibleIds.length > 0}
-          onSelectAll={() => selectAll(visibleIds)}
+          allSelected={allSelected(pageIds)}
+          canSelectAll={pageIds.length > 0}
+          onSelectAll={() => selectAll(pageIds)}
           onClearSelection={clearSelection}
           onExit={exitSelection}
           busy={bulkDeleting || exporting}

@@ -65,12 +65,17 @@ export function loadSavedFilters(): SavedFilters {
     const watchStatus = rawStatus === "up_next" ? "to_watch" : rawStatus;
     const moodWatchStatus =
       typeof parsed.moodWatchStatus === "string" ? parsed.moodWatchStatus : "all";
-    const sortBy =
+    const savedSortBy =
       typeof parsed.sortBy === "string" && parsed.sortBy.includes(":")
-        ? (parsed.sortBy as `${SortField}:${SortDirection}`)
+        ? parsed.sortBy
         : watchStatus === "watched"
           ? "last_watched_at:desc"
           : "added_at:desc";
+    // Type sorting was removed from the library UI; fall back to Date Added
+    // for older saved preferences.
+    const sortBy = (
+      savedSortBy.startsWith("media_type:") ? "added_at:desc" : savedSortBy
+    ) as `${SortField}:${SortDirection}`;
     const rawGenres = Array.isArray(parsed.genres)
       ? parsed.genres.filter((g): g is string => typeof g === "string")
       : typeof parsed.genre === "string" && parsed.genre !== "all"

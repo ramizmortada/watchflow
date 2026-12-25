@@ -371,12 +371,6 @@ export function LibraryPage({
             {effectiveWatchStatus === "all" && (
               <option value="watch_status:asc">Status</option>
             )}
-            {libraryMediaTypeFilter === "all" && (
-              <>
-                <option value="media_type:asc">Type (Movies â†’ TV)</option>
-                <option value="media_type:desc">Type (TV â†’ Movies)</option>
-              </>
-            )}
           </Select>
 
           {/* Collapsed Filters Popover on far right when AI sidebar is open or window is narrower */}

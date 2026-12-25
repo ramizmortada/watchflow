@@ -168,10 +168,11 @@ export function MediaTable({
     field: SortField;
     label: string;
     className?: string;
+    sortable?: boolean;
   }[] = [
     { field: "title", label: "Title" },
     ...(!hideTypeColumn
-      ? [{ field: "media_type" as const, label: "Type", className: "w-24" }]
+      ? [{ field: "media_type" as const, label: "Type", className: "w-24", sortable: false }]
       : []),
     { field: "year", label: "Year", className: "w-20" },
     { field: "runtime", label: "Duration", className: "w-24" },
@@ -195,8 +196,15 @@ export function MediaTable({
         <thead className="sticky top-0 z-10 bg-[hsl(var(--card))] shadow-[0_1px_0_0_hsl(var(--border))]">
           <tr className="text-xs font-medium text-[hsl(var(--muted-foreground))]">
             {showCheckboxes && <th className="w-10 px-3 py-3" />}
-            {columns.map(({ field, label, className }) => {
-              const active = sortField === field;
+            {columns.map(({ field, label, className, sortable = true }) => {
+              const active = sortable && sortField === field;
+              if (!sortable) {
+                return (
+                  <th key={field} className={cn("px-3 py-3", className)}>
+                    <span className="inline-block px-1 -ml-1">{label}</span>
+                  </th>
+                );
+              }
               return (
                 <th key={field} className={cn("px-3 py-3", className)}>
                   <button
@@ -359,7 +367,7 @@ export function MediaTable({
 
                 {/* Year */}
                 <td className="px-3 py-2.5 font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                  {item.year !== null ? (
+                  {item.year !== null && item.year > 0 ? (
                     <Tooltip content={`Filter by ${item.year}`} side="top">
                       <button
                         type="button"

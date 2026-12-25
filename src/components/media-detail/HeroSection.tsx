@@ -368,7 +368,7 @@ export function HeroSection({
 
                 <h1 className="mt-3 text-3xl font-medium tracking-tight tabular-nums">
                   {title}{" "}
-                  {year && (
+                  {year != null && year > 0 && (
                     <span className="font-normal text-[hsl(var(--muted-foreground))]">
                       ({year})
                     </span>
@@ -377,13 +377,13 @@ export function HeroSection({
               </div>
 
               <div className="flex flex-wrap items-center gap-4 text-sm text-[hsl(var(--muted-foreground))] tabular-nums">
-                {rating && tmdbId !== null && (
+                {rating != null && rating > 0 && tmdbId !== null && (
                   <span className="inline-flex items-center gap-1.5 font-medium text-[hsl(var(--foreground))]">
                     <Star className="h-4 w-4 fill-[hsl(var(--primary))] text-[hsl(var(--primary))]" />
                     {rating.toFixed(1)}
                   </span>
                 )}
-                {runtime && runtime > 0 && (
+                {runtime != null && runtime > 0 && (
                   <span className="inline-flex items-center gap-1.5">
                     <Clock className="h-4 w-4" />
                     {formatDuration(runtime)}

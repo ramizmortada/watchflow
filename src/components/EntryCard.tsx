@@ -157,7 +157,7 @@ export function EntryCard({
               >
                 {item.title}
               </button>
-              {item.year && (
+              {item.year != null && item.year > 0 && (
                 <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
                   {item.year}
                 </span>

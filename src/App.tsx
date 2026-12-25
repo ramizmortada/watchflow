@@ -29,7 +29,12 @@ import { collectVisibleAvailabilityTargets } from "@/lib/visibleAvailability";
 import { runPageAvailabilityRecheck } from "@/lib/useTitleAvailability";
 import { isKeyCaptureActive } from "@/lib/ui/keyCapture";
 import type { StorageFilter } from "@/components/ui/storage-filter-select";
-import { MediaGridSkeleton, SettingsSkeleton } from "@/components/ui/skeleton";
+import {
+  DiaryPageSkeleton,
+  EntriesPageSkeleton,
+  MediaGridSkeleton,
+  SettingsSkeleton,
+} from "@/components/ui/skeleton";
 import type { SortDirection, SortField } from "@/lib/mediaSort";
 import { isTrackedItem } from "@/lib/mediaStatus";
 const MediaDetailView = lazy(() =>
@@ -1331,8 +1336,8 @@ export function App() {
           e.preventDefault();
           e.stopPropagation();
           window.getSelection()?.removeAllRanges();
-          if (filteredItems.length > 0) {
-            selectAll(filteredItems.map((i) => i.id));
+          if (paginatedItems.length > 0) {
+            selectAll(paginatedItems.map((i) => i.id));
           }
         }
       }
@@ -1352,7 +1357,7 @@ export function App() {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("mouseup", onMouseUp);
     };
-  }, [selectedId, tab, watchStatus, filteredItems, navIndex, navHistory, selectedListId]);
+  }, [selectedId, tab, watchStatus, paginatedItems, navIndex, navHistory, selectedListId]);
 
   function filterByYear(y: number) {
     setSelectedId(null);
@@ -1539,6 +1544,18 @@ export function App() {
             fallback={
               tab === "settings" ? (
                 <SettingsSkeleton />
+              ) : tab === "diary" &&
+                selectedId === null &&
+                discoverDetailTarget === null &&
+                directorTarget === null &&
+                createCustomRequest === null ? (
+                <DiaryPageSkeleton />
+              ) : tab === "entries" &&
+                selectedId === null &&
+                discoverDetailTarget === null &&
+                directorTarget === null &&
+                createCustomRequest === null ? (
+                <EntriesPageSkeleton />
               ) : (
                 <MediaGridSkeleton count={12} showSectionTitle />
               )
@@ -1637,9 +1654,6 @@ export function App() {
             ) : (
               <ListsView
                 onOpenList={openList}
-                onOpenImportIntoList={() => {
-                  switchTab("settings");
-                }}
                 onNotify={notifyMessage}
                 selectedTags={listTagFilter}
                 onSelectedTagsChange={setListTagFilter}
@@ -1831,7 +1845,7 @@ export function App() {
         {paginationFooter.footerActive && (
           <footer
             ref={paginationFooter.footerRef}
-            className="flex h-16 shrink-0 items-center gap-4 border-t border-[hsl(var(--border))] px-6"
+            className="flex h-10 shrink-0 items-center gap-4 border-t border-[hsl(var(--border))] px-6"
           />
         )}
       </div>
@@ -1940,7 +1954,7 @@ export function App() {
       <FloatingActionBar
         selectionMode={selectionMode}
         tab={tab}
-        filteredItems={filteredItems}
+        pageItems={paginatedItems}
         allItems={allItems}
         selectedIds={selectedIds}
         bulkBusy={bulkBusy}

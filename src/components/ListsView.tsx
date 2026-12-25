@@ -8,7 +8,6 @@ import {
   Plus,
   Search,
   Trash2,
-  Upload,
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -42,7 +41,6 @@ import type { CustomListSummary, ListMode, ListType } from "@/types";
 
 interface ListsViewProps {
   onOpenList: (listId: number) => void;
-  onOpenImportIntoList?: () => void;
   onNotify?: (msg: string) => void;
   /** Controlled tag filter so list-detail tag clicks can navigate here filtered. */
   selectedTags: string[];
@@ -51,7 +49,6 @@ interface ListsViewProps {
 
 export function ListsView({
   onOpenList,
-  onOpenImportIntoList,
   onNotify,
   selectedTags,
   onSelectedTagsChange,
@@ -280,12 +277,6 @@ export function ListsView({
             label="Select lists"
             disabled={!selectionMode && filtered.length === 0}
           />
-          {onOpenImportIntoList && (
-            <Button variant="outline" size="sm" onClick={onOpenImportIntoList}>
-              <Upload className="h-3.5 w-3.5" />
-              Import to List
-            </Button>
-          )}
           <div className="relative" ref={menuRef}>
             <Button size="sm" onClick={() => setMenuOpen((o) => !o)}>
               <Plus className="h-3.5 w-3.5" />

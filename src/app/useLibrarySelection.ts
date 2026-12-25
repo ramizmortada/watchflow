@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 
@@ -103,6 +103,14 @@ export function useLibrarySelection(params: LibrarySelectionParams) {
       return move.selectedIds;
     });
   }
+
+  // Selection only refers to the current page: when the page slice changes
+  // (page navigation, filter or sort change) drop ids that left the page.
+  useEffect(() => {
+    if (!selectionMode && selectedIds.size === 0) return;
+    pruneSelected(paginatedItems.map((item) => item.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paginatedItems]);
 
   function clearDiskDeleteTarget() {
     setDiskDeleteTarget(null);

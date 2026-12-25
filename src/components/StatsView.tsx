@@ -7,6 +7,7 @@ import {
   Clock,
   Film,
   HardDrive,
+  Library,
   Tv,
   User,
 } from "lucide-react";
@@ -195,14 +196,13 @@ export function StatsView({
       <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex h-16 flex-nowrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 backdrop-blur-md">
         <div className="flex min-w-0 items-center gap-2">
           <SegmentedTabs
-            size="sm"
             ariaLabel="Stats mode"
             value={mode}
             onChange={setMode}
             className="shrink-0"
             items={[
-              { id: "library", label: "Library" },
-              { id: "diary", label: "Diary" },
+              { id: "library", label: "Library", Icon: Library },
+              { id: "diary", label: "Diary", Icon: BookOpen },
             ]}
           />
           {diaryMode && (

@@ -5,7 +5,6 @@ import {
   Download,
   Edit3,
   LayoutList,
-  Loader2,
   Plus,
   Search,
   Share2,
@@ -46,6 +45,7 @@ import {
 import { StatusFilterSelect } from "@/components/ui/status-filter-select";
 import { TierFilterSelect } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
+import { EntryFeedSkeleton } from "@/components/ui/skeleton";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { ShareImageDialog } from "@/components/ShareImageDialog";
 import { shareCardFromDiaryEntry } from "@/lib/shareImage";
@@ -167,7 +167,6 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
     () => paginateItems(visibleEntries, page, ENTRIES_PAGE_SIZE),
     [visibleEntries, page],
   );
-  const pageStartIndex = (safePage - 1) * ENTRIES_PAGE_SIZE;
 
   // Page and filter changes start at the top of the page like the other list
   // views; the initial mount keeps App's restored scroll position.
@@ -179,20 +178,21 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
     rootRef.current?.closest("main")?.scrollTo({ top: 0 });
   }, [safePage, mediaType, entryType, statusFilter, tierFilter, sortBy, selectedTags, search]);
 
-  const visibleIds = useMemo(
-    () => visibleEntries.map((entry) => entry.id),
-    [visibleEntries],
+  // Selection only refers to the current page: Select All and bulk actions
+  // never include rows on other pages.
+  const pageIds = useMemo(
+    () => pagedEntries.map((entry) => entry.id),
+    [pagedEntries],
   );
 
-  // Selection only refers to what is currently visible.
   useEffect(() => {
-    if (selectionMode) prune(visibleIds);
+    if (selectionMode) prune(pageIds);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleIds, selectionMode]);
+  }, [pageIds, selectionMode]);
 
   const selectedEntries = useMemo(
-    () => visibleEntries.filter((entry) => selectedIds.has(entry.id)),
-    [visibleEntries, selectedIds],
+    () => pagedEntries.filter((entry) => selectedIds.has(entry.id)),
+    [pagedEntries, selectedIds],
   );
   const selectedTagOptions = useMemo(
     () => collectTagOptions(selectedEntries.map((entry) => entry.tags)),
@@ -310,7 +310,7 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
   return (
     <div ref={rootRef} className="flex flex-col gap-4">
       {/* Compact Header Toolbar */}
-      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex min-h-16 flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-2 backdrop-blur-md">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
           <Input
@@ -362,7 +362,7 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
             selectionMode={selectionMode}
             onToggle={() => (selectionMode ? exitSelection() : enterSelection())}
             label="Select entries"
-            disabled={!selectionMode && visibleIds.length === 0}
+            disabled={!selectionMode && visibleEntries.length === 0}
           />
 
           <Button
@@ -384,10 +384,7 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
       <div className="mx-auto flex w-full max-w-xl flex-col gap-4">
         <div>
           {isLoading ? (
-          <div className="flex h-48 items-center justify-center gap-2 text-sm text-[hsl(var(--muted-foreground))]">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading entries...
-          </div>
+          <EntryFeedSkeleton />
         ) : visibleEntries.length === 0 ? (
           <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[hsl(var(--border))] text-center">
             <LayoutList className="h-8 w-8 text-[hsl(var(--muted-foreground))]/60" />
@@ -420,7 +417,7 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
                 selectionMode={selectionMode}
                 selected={selectedIds.has(item.id)}
                 onToggleSelect={(shiftKey) =>
-                  toggle(item.id, pageStartIndex + idx, shiftKey, visibleIds)
+                  toggle(item.id, idx, shiftKey, pageIds)
                 }
                 selectedTags={selectedTags}
                 onTagClick={(tag) =>
@@ -494,9 +491,9 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
       {selectionMode && (
         <BulkActionBar
           count={selectedIds.size}
-          allSelected={allSelected(visibleIds)}
-          canSelectAll={visibleIds.length > 0}
-          onSelectAll={() => selectAll(visibleIds)}
+          allSelected={allSelected(pageIds)}
+          canSelectAll={pageIds.length > 0}
+          onSelectAll={() => selectAll(pageIds)}
           onClearSelection={clearSelection}
           onExit={exitSelection}
           busy={bulkDeleting || exporting}

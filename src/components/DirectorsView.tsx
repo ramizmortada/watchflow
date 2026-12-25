@@ -67,14 +67,18 @@ export function DirectorsView({
   });
   const [page, setPage] = useState(1);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
-  const [pageSize, setPageSize] = useState(24);
+  const [layout, setLayout] = useState({ cols: 4, rows: 6 });
+  const pageSize = layout.cols * layout.rows;
 
-  // Fit whole rows into the available grid area so cards fill the page.
+  // Fit whole rows into the available grid area. Rows then stretch evenly to
+  // fill the page height, so there is no bottom gap and no scrollbar.
   useEffect(() => {
     const el = scrollAreaRef.current;
     if (!el) return;
-    const DEFAULT_CARD_HEIGHT = 80;
-    const ROW_GAP = 12;
+    const MIN_CARD_HEIGHT = 72;
+    const ROW_GAP = 16;
+    // Matches the scroll area's symmetric py-2 (8px top + 8px bottom).
+    const PADDING_Y = 16;
     const compute = () => {
       const cols =
         window.innerWidth >= 1280
@@ -84,16 +88,16 @@ export function DirectorsView({
             : window.innerWidth >= 440
               ? 2
               : 1;
-      const cards = el.querySelectorAll<HTMLElement>("[data-director-card]");
-      let cardHeight = DEFAULT_CARD_HEIGHT;
-      cards.forEach((card) => {
-        cardHeight = Math.max(cardHeight, card.getBoundingClientRect().height);
-      });
       const rows = Math.max(
         1,
-        Math.floor((el.clientHeight + ROW_GAP) / (cardHeight + ROW_GAP)),
+        Math.floor(
+          (el.clientHeight - PADDING_Y + ROW_GAP) /
+            (MIN_CARD_HEIGHT + ROW_GAP),
+        ),
       );
-      setPageSize(cols * rows);
+      setLayout((prev) =>
+        prev.cols === cols && prev.rows === rows ? prev : { cols, rows },
+      );
     };
     compute();
     const observer = new ResizeObserver(compute);
@@ -388,7 +392,7 @@ export function DirectorsView({
       <div
         ref={scrollAreaRef}
         data-page-scroll
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto scroll-gutter-stable pr-1"
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto scroll-gutter-stable py-2 pr-1"
       >
       {filtered.length === 0 ? (
         <div className="space-y-2 rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))] p-10 text-center">
@@ -400,7 +404,12 @@ export function DirectorsView({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 content-start gap-3 min-[440px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
+        <div
+          className="grid flex-1 grid-cols-1 gap-4 min-[440px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
+          style={{
+            gridTemplateRows: `repeat(${layout.rows}, minmax(72px, 1fr))`,
+          }}
+        >
           {paginatedDirectors.map((dir) => {
             const avatarSrc = localImageUrl(avatars[dir.name] ?? null);
             return (
@@ -411,7 +420,7 @@ export function DirectorsView({
                 onClick={() => onOpenDirector(dir.name)}
                 className="group flex h-full items-center gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 text-left transition-colors hover:border-white/25 hover:bg-[hsl(var(--accent))]/40 cursor-pointer"
               >
-                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full border border-[hsl(var(--border))] bg-zinc-900">
+                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-full border border-[hsl(var(--border))] bg-zinc-900">
                   {avatarSrc ? (
                     <img
                       src={avatarSrc}
@@ -421,7 +430,7 @@ export function DirectorsView({
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-zinc-500">
-                      <User className="h-6 w-6" strokeWidth={1.5} />
+                      <User className="h-5 w-5" strokeWidth={1.5} />
                     </div>
                   )}
                 </div>
@@ -430,12 +439,12 @@ export function DirectorsView({
                   <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
                     {dir.name}
                   </div>
-                  <div className="text-xs leading-snug text-[hsl(var(--muted-foreground))] tabular-nums">
+                  <div className="truncate text-xs leading-snug text-[hsl(var(--muted-foreground))] tabular-nums">
                     {dir.items.length} {dir.items.length === 1 ? "title" : "titles"} •{" "}
                     {dir.watchedCount} watched • {dir.watchedPct}%
                   </div>
                   <div
-                    className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-white/5"
+                    className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/5"
                     role="progressbar"
                     aria-label={`${dir.name} watched percentage`}
                     aria-valuemin={0}
