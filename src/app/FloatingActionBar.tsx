@@ -288,7 +288,7 @@ export function FloatingActionBar({
               >
                 <option value="placeholder">Add to Planned</option>
                 <option value="up_next">Up Next</option>
-                <option value="high">High Priority</option>
+                <option value="high">Soon</option>
                 <option value="normal">Someday</option>
                 <option value="remove">Remove from Planned</option>
               </Select>

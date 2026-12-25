@@ -241,7 +241,7 @@ export function AppTopBar({
                 ),
               },
               prio_high: {
-                label: "High Priority",
+                label: "Soon",
                 icon: (
                   <PlannedPriorityIcon
                     priority="high"

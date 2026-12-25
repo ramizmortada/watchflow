@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import {
   BookMarked,
   Captions,
+  CloudOff,
   Download,
   FolderOpen,
   Keyboard,
@@ -256,6 +257,17 @@ export default function ControlBar({
         )}
 
         <div className="min-w-2 flex-1" />
+
+        {snap.playback?.remoteOnly && (
+          <span
+            role="status"
+            title="This stream plays directly from the source and is not saved to your library or Downloads."
+            className="mr-1 inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-400/25 bg-amber-400/10 px-2 py-0.5 text-[11px] font-medium text-amber-200"
+          >
+            <CloudOff className="h-3 w-3 shrink-0" strokeWidth={2} />
+            Remote stream — not saved
+          </span>
+        )}
 
         {streamStatus && streamPhase && (
           <div className="mr-1 flex shrink-0 items-center gap-1.5">

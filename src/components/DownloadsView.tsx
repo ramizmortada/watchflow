@@ -175,10 +175,7 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
       const session = await withStreamTimeout(
         api.streamExistingTorrent(item.hash, item.tmdb_id, item.media_type),
       );
-      if (!isStartCurrent(ticket)) {
-        if (session.hash) void api.cancelStream(session.hash).catch(() => {});
-        return;
-      }
+      if (!isStartCurrent(ticket)) return;
       beginStream(session, {
         title: item.title || item.name,
         key: `qbt-${hash}`,

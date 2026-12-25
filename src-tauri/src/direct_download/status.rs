@@ -53,7 +53,10 @@ impl DirectDownloadManager {
             "pausedDL" => false,
             _ => {
                 if entry.is_hls {
-                    false
+                    // HLS can start once the playlist is resolved, the init
+                    // segment (if any) exists and the first segment is on disk;
+                    // the rest keeps downloading while the player reads it.
+                    entry.hls_head_ready()
                 } else {
                     // Only contiguous bytes from offset 0 count: a large total
                     // spread across far-ahead chunks can't start playback.
@@ -62,13 +65,20 @@ impl DirectDownloadManager {
                 }
             }
         };
-        if state == "downloading" && !entry.is_hls {
-            let available = entry.shared.available_end(0);
-            if !ready && available > 0 && downloaded > 0 {
-                state = "downloading".to_string();
-            }
-            if !ready && available == 0 && downloaded == 0 {
-                state = "connecting".to_string();
+        if state == "downloading" {
+            if entry.is_hls {
+                // Still resolving the source playlist.
+                if entry.hls_plan_snapshot().is_none() {
+                    state = "connecting".to_string();
+                }
+            } else {
+                let available = entry.shared.available_end(0);
+                if !ready && available > 0 && downloaded > 0 {
+                    state = "downloading".to_string();
+                }
+                if !ready && available == 0 && downloaded == 0 {
+                    state = "connecting".to_string();
+                }
             }
         }
         if (st == "pausedDL") && error_message.is_none() {

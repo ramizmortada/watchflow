@@ -231,14 +231,15 @@ pub fn run() {
                     });
                 }
             }
+            let direct_downloads = Arc::new(direct_download::DirectDownloadManager::new(db.clone()));
             let stream_server = tauri::async_runtime::block_on(stream::start_server(
                 db.clone(),
                 qbt_client.clone(),
                 builtin_torrent.clone(),
+                direct_downloads.clone(),
             ))
             .expect("failed to start local stream server");
             let initial_external = extract_external_torrents(std::env::args().skip(1));
-            let direct_downloads = Arc::new(direct_download::DirectDownloadManager::new(db.clone()));
             direct_downloads.restore();
             let db_for_facets = db.clone();
             let state = AppState {

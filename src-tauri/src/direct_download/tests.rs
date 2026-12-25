@@ -265,6 +265,8 @@ use super::*;
     fn hls_playlist(segments: &[&str], init_url: Option<&str>) -> MediaPlaylist {
         MediaPlaylist {
             segments: segments.iter().map(|s| s.to_string()).collect(),
+            durations: vec![4.0; segments.len()],
+            target_duration: 4.0,
             init_url: init_url.map(|s| s.to_string()),
             ext: if init_url.is_some() { "mp4" } else { "ts" }.to_string(),
             encrypted: false,
@@ -279,6 +281,8 @@ use super::*;
                 "https://c.dl365s.com/hls/1/tok1/seg-1.ts".to_string(),
                 "https://c.dl365s.com/hls/1/tok1/seg-2.ts".to_string(),
             ],
+            durations: vec![4.0, 4.0, 4.0],
+            target_duration: 4.0,
             init_url: None,
             ext: "ts".to_string(),
             completed: vec![true, false, true],
@@ -335,6 +339,48 @@ use super::*;
         let (merged, reset) = reconcile_hls_plan(&old, &other);
         assert!(reset);
         assert_eq!(merged.completed, vec![false, false, false]);
+    }
+
+    #[test]
+    fn reconcile_hls_plan_fills_missing_durations() {
+        let old = HlsPlan {
+            segments: vec![
+                "https://c.dl365s.com/hls/seg-0.ts".to_string(),
+                "https://c.dl365s.com/hls/seg-1.ts".to_string(),
+            ],
+            durations: Vec::new(),
+            target_duration: 0.0,
+            init_url: None,
+            ext: "ts".to_string(),
+            completed: vec![true, false],
+            bytes: 2048,
+        };
+        let mut fresh = hls_playlist(
+            &[
+                "https://c.dl365s.com/hls/seg-0.ts?t=9",
+                "https://c.dl365s.com/hls/seg-1.ts?t=9",
+            ],
+            None,
+        );
+        fresh.durations = vec![9.5, 4.25];
+        fresh.target_duration = 10.0;
+        let (merged, reset) = reconcile_hls_plan(&old, &fresh);
+        assert!(!reset);
+        assert_eq!(merged.completed, vec![true, false]);
+        assert_eq!(merged.durations, vec![9.5, 4.25]);
+        assert_eq!(merged.target_duration, 10.0);
+    }
+
+    #[test]
+    fn detects_hls_urls_including_percent_encoded() {
+        assert!(looks_like_hls_url("https://cdn.example.com/a/b.m3u8?token=x"));
+        assert!(looks_like_hls_url("https://cdn.example.com/stream.M3U8"));
+        assert!(looks_like_hls_url(
+            "http://proxy.local/bound?d=https%3A%2F%2Ftv.example%2Fhls%2F81599083%2Em3u8%3Fin%3Dx"
+        ));
+        assert!(!looks_like_hls_url(
+            "http://proxy.local/bound?d=https%3A%2F%2Ftv.example%2Fvideo.mp4"
+        ));
     }
 
     #[test]

@@ -218,9 +218,9 @@ export const PLANNED_PRIORITY_CONFIG: Record<
     badgeClass: "bg-amber-500/20 text-amber-300 border-amber-500/50",
   },
   high: {
-    label: "High Priority",
-    shortLabel: "High",
-    description: "Shortlist — get to soon",
+    label: "Soon",
+    shortLabel: "Soon",
+    description: "Shortlist — watch soon",
     rank: 2,
     badgeClass: "bg-amber-500/15 text-amber-300/90 border-amber-500/35",
   },

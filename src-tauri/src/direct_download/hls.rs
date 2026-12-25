@@ -81,6 +81,8 @@ pub(super) fn parse_master_playlist(text: &str) -> Option<(u64, String)> {
 
 pub(super) struct MediaPlaylist {
     pub(super) segments: Vec<String>,
+    pub(super) durations: Vec<f64>,
+    pub(super) target_duration: f64,
     pub(super) init_url: Option<String>,
     pub(super) ext: String,
     pub(super) encrypted: bool,
@@ -88,12 +90,28 @@ pub(super) struct MediaPlaylist {
 
 pub(super) fn parse_media_playlist(text: &str, base_url: &str) -> MediaPlaylist {
     let mut segments = Vec::new();
+    let mut durations = Vec::new();
+    let mut target_duration = 0.0f64;
+    let mut pending_duration: Option<f64> = None;
     let mut init_url = None;
     let mut encrypted = false;
     let mut seg_ext_hint = String::new();
     for line in text.lines() {
         let t = line.trim();
         if t.is_empty() {
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("#EXT-X-TARGETDURATION:") {
+            if let Ok(v) = rest.trim().parse::<f64>() {
+                if v > 0.0 {
+                    target_duration = v;
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("#EXTINF:") {
+            let num = rest.split(',').next().unwrap_or("").trim();
+            pending_duration = num.parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.0);
             continue;
         }
         if t.starts_with("#EXT-X-KEY:") {
@@ -125,6 +143,7 @@ pub(super) fn parse_media_playlist(text: &str, base_url: &str) -> MediaPlaylist 
                 }
             }
             segments.push(u);
+            durations.push(pending_duration.take().unwrap_or(0.0));
         }
     }
     let ext = if init_url.is_some() || seg_ext_hint == "mp4" {
@@ -134,6 +153,8 @@ pub(super) fn parse_media_playlist(text: &str, base_url: &str) -> MediaPlaylist 
     };
     MediaPlaylist {
         segments,
+        durations,
+        target_duration,
         init_url,
         ext,
         encrypted,
@@ -190,13 +211,13 @@ async fn fetch_text(
     Err(last_err)
 }
 
-async fn resolve_media_playlist(
+async fn resolve_playlist_text(
     client: &reqwest::Client,
-    entry: &DirectEntry,
+    url: &str,
+    headers: &HashMap<String, String>,
     cancel: &watch::Receiver<bool>,
 ) -> Result<MediaPlaylist, String> {
-    let entry_url = entry.url();
-    let (mut text, mut base) = fetch_text(client, &entry_url, &entry.headers, cancel).await?;
+    let (mut text, mut base) = fetch_text(client, url, headers, cancel).await?;
     for _ in 0..3 {
         if is_cancelled(cancel) {
             return Err(CANCELLED_ERR.to_string());
@@ -208,8 +229,7 @@ async fn resolve_media_playlist(
             let Some(variant_url) = resolve_url(&base, &variant) else {
                 return Err("Could not resolve HLS variant URL".to_string());
             };
-            let (next_text, next_base) =
-                fetch_text(client, &variant_url, &entry.headers, cancel).await?;
+            let (next_text, next_base) = fetch_text(client, &variant_url, headers, cancel).await?;
             text = next_text;
             base = next_base;
         } else {
@@ -224,6 +244,64 @@ async fn resolve_media_playlist(
         return Err("HLS playlist contains no segments".to_string());
     }
     Ok(playlist)
+}
+
+async fn resolve_media_playlist(
+    client: &reqwest::Client,
+    entry: &DirectEntry,
+    cancel: &watch::Receiver<bool>,
+) -> Result<MediaPlaylist, String> {
+    let entry_url = entry.url();
+    resolve_playlist_text(client, &entry_url, &entry.headers, cancel).await
+}
+
+/// Fetches and validates a source playlist without creating a download entry.
+/// Used by Stream to decide whether the native downloader can save this HLS
+/// stream (unencrypted, has segments) or whether it must fall back to remote
+/// playback.
+pub(super) async fn probe_hls_playlist(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &HashMap<String, String>,
+) -> Result<(), String> {
+    let (_tx, rx) = watch::channel(false);
+    resolve_playlist_text(client, url, headers, &rx)
+        .await
+        .map(|_| ())
+}
+
+/// Builds a static VOD media playlist pointing at the local `/hls/<hash>/…`
+/// endpoints. Durations and target duration are preserved so the player shows
+/// the full timeline and can seek across already-downloaded segments.
+pub(super) fn build_local_playlist(hash: &str, plan: &HlsPlan) -> String {
+    let max_seg = plan.durations.iter().cloned().fold(0.0f64, f64::max);
+    let target = plan
+        .target_duration
+        .max(max_seg)
+        .ceil()
+        .max(1.0) as u64;
+    let has_init = plan.init_url.is_some();
+    let mut out = String::new();
+    out.push_str("#EXTM3U\n");
+    out.push_str(&format!("#EXT-X-VERSION:{}\n", if has_init { 7 } else { 3 }));
+    out.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
+    out.push_str(&format!("#EXT-X-TARGETDURATION:{}\n", target));
+    out.push_str("#EXT-X-MEDIA-SEQUENCE:0\n");
+    if has_init {
+        out.push_str("#EXT-X-MAP:URI=\"init\"\n");
+    }
+    for i in 0..plan.segments.len() {
+        let dur = plan
+            .durations
+            .get(i)
+            .copied()
+            .filter(|d| d.is_finite() && *d > 0.0)
+            .unwrap_or(target as f64);
+        out.push_str(&format!("#EXTINF:{:.3},\nseg-{}\n", dur, i));
+    }
+    out.push_str("#EXT-X-ENDLIST\n");
+    let _ = hash;
+    out
 }
 
 pub(super) async fn fetch_bytes_to_file(
@@ -394,6 +472,8 @@ pub(super) fn reconcile_hls_plan(old: &HlsPlan, fresh: &MediaPlaylist) -> (HlsPl
     (
         HlsPlan {
             segments: fresh.segments.clone(),
+            durations: fresh.durations.clone(),
+            target_duration: fresh.target_duration,
             init_url: fresh.init_url.clone(),
             ext: fresh.ext.clone(),
             completed,
@@ -401,6 +481,58 @@ pub(super) fn reconcile_hls_plan(old: &HlsPlan, fresh: &MediaPlaylist) -> (HlsPl
         },
         reset,
     )
+}
+
+/// Fills in missing segment durations / target duration on a saved plan from
+/// the source playlist. Used on resume when the saved `.part.json` predates
+/// duration tracking (or was written without them) so the local playlist
+/// keeps the real timeline. Only applied when the segment layout matches; it
+/// never resets completed flags or deletes segment files.
+pub(super) async fn refresh_hls_durations(
+    entry: &Arc<DirectEntry>,
+    mgr: &Arc<DirectDownloadManager>,
+    cancel: &watch::Receiver<bool>,
+) -> bool {
+    let Some(old) = entry.hls_plan_snapshot() else {
+        return false;
+    };
+    if old.segments.is_empty() {
+        return false;
+    }
+    let needs = old.durations.len() != old.segments.len()
+        || old.target_duration <= 0.0
+        || old.durations.iter().any(|d| !d.is_finite() || *d <= 0.0);
+    if !needs {
+        return false;
+    }
+    let playlist = match resolve_playlist_with_refresh(entry, mgr, cancel).await {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    if playlist.target_duration <= 0.0
+        || playlist.durations.len() != playlist.segments.len()
+        || playlist.durations.iter().any(|d| !d.is_finite() || *d <= 0.0)
+    {
+        return false;
+    }
+    let (new_plan, reset) = reconcile_hls_plan(&old, &playlist);
+    if reset {
+        return false;
+    }
+    let changed =
+        new_plan.durations != old.durations || new_plan.target_duration != old.target_duration;
+    if !changed {
+        return false;
+    }
+    if let Ok(mut g) = entry.hls.lock() {
+        if let Some(p) = g.as_mut() {
+            p.durations = new_plan.durations;
+            p.target_duration = new_plan.target_duration;
+        }
+    }
+    entry.save_part_state(&mgr.db);
+    entry.hls_wake.notify_waiters();
+    true
 }
 
 /// Re-fetches the playlist (refreshing the entry URL first if it was
@@ -415,12 +547,7 @@ pub(super) async fn refresh_hls_plan(
         Ok(p) => p,
         Err(_) => return false,
     };
-    let old = match entry
-        .hls
-        .lock()
-        .ok()
-        .and_then(|g| g.as_ref().map(|p| p.clone_hls()))
-    {
+    let old = match entry.hls_plan_snapshot() {
         Some(p) => p,
         None => return false,
     };
@@ -430,7 +557,12 @@ pub(super) async fn refresh_hls_plan(
         (None, None) => false,
         _ => true,
     };
-    if !reset && !init_changed && new_plan.segments == old.segments {
+    if !reset
+        && !init_changed
+        && new_plan.segments == old.segments
+        && new_plan.durations == old.durations
+        && new_plan.target_duration == old.target_duration
+    {
         return false;
     }
     let segs_dir = segments_dir_for(&entry.out_path);

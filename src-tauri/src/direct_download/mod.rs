@@ -14,6 +14,7 @@ use std::time::Duration;
 mod entry;
 mod hls;
 mod hls_download;
+mod hls_stream;
 mod http;
 mod manager;
 mod orchestration;
@@ -26,7 +27,9 @@ mod tests;
 mod util;
 mod worker;
 
+pub use hls_stream::{HlsPlaylist, HlsServeError};
 pub use manager::DirectDownloadManager;
+pub use util::looks_like_hls_url;
 pub use stream::get_stream_shared;
 
 const DEFAULT_WORKERS: usize = 8;
@@ -50,4 +53,10 @@ const CANCELLED_ERR: &str = "__cancelled__";
 /// Upper bound for waiting on a download task to wind down after cancel.
 const STOP_GRACE: Duration = Duration::from_secs(8);
 const HLS_SEGMENT_CONCURRENCY: usize = 4;
+/// When a stream client asks for segment `i`, segments `i..i+LOOKAHEAD` are
+/// fetched before the sequential frontier.
+const HLS_SEGMENT_LOOKAHEAD: usize = 4;
+/// How long per-segment files are kept after an HLS download finishes, so a
+/// player that is mid-stream on the local playlist can finish its tail.
+const HLS_SEGMENT_GRACE: Duration = Duration::from_secs(120);
 const BUFFER_TARGET_BYTES: u64 = 2 * 1024 * 1024;

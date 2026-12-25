@@ -268,7 +268,7 @@ export function AppSidebar({
                 {(
                   [
                     { id: "prio_up_next", prio: "up_next", label: "Up Next", count: priorityCounts.up_next, color: "text-amber-400" },
-                    { id: "prio_high", prio: "high", label: "High Priority", count: priorityCounts.high, color: "text-amber-400" },
+                    { id: "prio_high", prio: "high", label: "Soon", count: priorityCounts.high, color: "text-amber-400" },
                     { id: "prio_normal", prio: "normal", label: "Someday", count: priorityCounts.normal, color: "text-amber-400" },
                   ] as const
                 ).map(({ id, prio, label, count, color }) => (

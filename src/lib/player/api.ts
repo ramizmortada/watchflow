@@ -20,6 +20,8 @@ export interface PlaybackContext {
   /** TMDB context for streams without a library item (SubDL subtitle search). */
   tmdbId: number | null;
   mediaType: string | null;
+  /** Stream plays from the remote source and is not saved locally. */
+  remoteOnly?: boolean;
 }
 
 /**

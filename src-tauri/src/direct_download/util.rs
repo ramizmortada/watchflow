@@ -28,6 +28,16 @@ pub fn plan_chunks(total: u64, ranged: bool, workers: usize) -> (u64, Vec<(u64, 
     (chunk_size, layout)
 }
 
+/// Whether a URL points at an HLS playlist (`.m3u8`), tolerating
+/// percent-encoded characters such as `%2E` (`.` in a proxied target URL).
+pub fn looks_like_hls_url(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains(".m3u8") {
+        return true;
+    }
+    lower.replace("%2e", ".").contains(".m3u8")
+}
+
 pub fn canonical_url(raw: &str) -> String {
     let trimmed = raw.trim();
     let Ok(url) = reqwest::Url::parse(trimmed) else {

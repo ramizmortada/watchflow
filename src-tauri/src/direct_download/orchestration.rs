@@ -128,7 +128,6 @@ async fn progress_ticker(
 }
 
 async fn finalize_complete(entry: &Arc<DirectEntry>, mgr: &Arc<DirectDownloadManager>) {
-    let _ = &mgr;
     let mut final_path = entry.out_path.clone();
     if entry.is_hls {
         final_path = match entry.hls.lock().ok().and_then(|g| g.as_ref().map(|p| p.ext.clone())) {
@@ -199,12 +198,31 @@ async fn finalize_complete(entry: &Arc<DirectEntry>, mgr: &Arc<DirectDownloadMan
             item.size = size;
             item.content_path = final_path.to_string_lossy().to_string();
         }
-        if let Ok(mut g) = entry.hls.lock() {
-            *g = None;
-        }
+        // Keep the HlsPlan (and the per-segment files for a short grace
+        // period) so a player that is already reading the local playlist can
+        // finish the tail of the stream while the final file is served to new
+        // requests via `/stream/<hash>`.
+        let cleanup_entry = entry.clone();
+        let cleanup_mgr = mgr.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(super::HLS_SEGMENT_GRACE).await;
+            let key = cleanup_entry.hash.clone();
+            let same_entry = cleanup_mgr
+                .entry(&key)
+                .map(|e| Arc::ptr_eq(&e, &cleanup_entry))
+                .unwrap_or(false);
+            if same_entry
+                && cleanup_entry.item_state() == "pausedUP"
+                && !cleanup_entry.deleting.load(Ordering::SeqCst)
+            {
+                let _ = std::fs::remove_dir_all(segments_dir_for(&cleanup_entry.out_path));
+            }
+        });
     }
     let _ = std::fs::remove_file(&entry.state_path);
-    let _ = std::fs::remove_dir_all(segments_dir_for(&entry.out_path));
+    if !entry.is_hls {
+        let _ = std::fs::remove_dir_all(segments_dir_for(&entry.out_path));
+    }
     entry.persist(&mgr.db);
 }
 

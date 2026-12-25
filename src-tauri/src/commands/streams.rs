@@ -30,8 +30,40 @@ pub(crate) async fn start_direct_stream(
     if trimmed.is_empty() {
         return Err("Direct stream URL is empty".to_string());
     }
-    let is_hls = trimmed.to_lowercase().contains(".m3u8");
+    let is_hls = crate::direct_download::looks_like_hls_url(&trimmed);
     if is_hls {
+        // Unencrypted finite VOD HLS streams are saved segment-by-segment by
+        // the direct downloader and played from the local playlist; anything
+        // we cannot download natively (AES-128, live/unsupported, unreachable)
+        // falls back to plain remote playback with no tracked download.
+        let probe_headers = headers.clone().unwrap_or_default();
+        let trackable = state
+            .direct_downloads
+            .probe_hls(&trimmed, &probe_headers)
+            .await
+            .is_ok();
+        if trackable {
+            let (dl_hash, _out_path) = state
+                .direct_downloads
+                .start(
+                    trimmed,
+                    headers,
+                    save_path,
+                    title.unwrap_or_else(|| "Direct Stream".to_string()),
+                    year,
+                    media_type,
+                    tmdb_id,
+                )
+                .await?;
+            state.direct_downloads.request_stream(&dl_hash);
+            return Ok(StreamSession {
+                stream_url: format!(
+                    "http://127.0.0.1:{}/hls/{}/index.m3u8",
+                    state.stream_port, dl_hash
+                ),
+                hash: dl_hash,
+            });
+        }
         let needs_proxy = headers.as_ref().map(|h| !h.is_empty()).unwrap_or(false);
         let stream_url = if needs_proxy {
             let token = stream::register_direct_proxy(trimmed, headers);
@@ -191,8 +223,20 @@ pub(crate) async fn stream_existing_torrent(
             state.direct_downloads.resume(&[hash_lc.clone()]).await?;
             state.direct_downloads.request_stream(&hash_lc);
         }
+        let is_hls = state.direct_downloads.is_hls(&hash_lc);
+        // In-progress HLS downloads stream from the local segment playlist;
+        // finished ones (and plain HTTP downloads) use the contiguous file
+        // proxy, which reads the finalized file.
+        let stream_url = if is_hls && st != "pausedup" {
+            format!(
+                "http://127.0.0.1:{}/hls/{}/index.m3u8",
+                state.stream_port, hash_lc
+            )
+        } else {
+            format!("http://127.0.0.1:{}/stream/{}", state.stream_port, hash_lc)
+        };
         return Ok(StreamSession {
-            stream_url: format!("http://127.0.0.1:{}/stream/{}", state.stream_port, hash_lc),
+            stream_url,
             hash: hash_lc,
         });
     }
