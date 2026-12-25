@@ -98,8 +98,8 @@ export const api = {
   rematchUnmatched: () => invoke<ScanResult>("rematch_unmatched"),
   rematchItems: (mediaIds: number[]) =>
     invoke<ScanResult>("rematch_items", { mediaIds }),
-  removeMediaItems: (mediaIds: number[], ignoreFiles = true) =>
-    invoke<void>("remove_media_items", { mediaIds, ignoreFiles }),
+  removeMediaItems: (mediaIds: number[], ignoreFiles = true, deleteEntries = false) =>
+    invoke<void>("remove_media_items", { mediaIds, ignoreFiles, deleteEntries }),
   deleteMediaFromDisk: (mediaIds: number[]) =>
     invoke<DeleteMediaFilesResult>("delete_media_from_disk", { mediaIds }),
   listIgnoredPaths: () =>
@@ -203,6 +203,8 @@ export const api = {
     addedAt?: string | null;
     completedAt?: string | null;
     skipExisting: boolean;
+    /** Letterboxd film page link to remember on the imported title. */
+    letterboxdUrl?: string | null;
   }) =>
     invoke<[number, boolean]>("import_tracker_item", {
       tmdbId: params.tmdbId ?? null,
@@ -218,6 +220,7 @@ export const api = {
       addedAt: params.addedAt ?? null,
       completedAt: params.completedAt ?? null,
       skipExisting: params.skipExisting,
+      letterboxdUrl: params.letterboxdUrl ?? null,
     }),
   importWatchedEpisodes: (
     mediaItemId: number,
@@ -473,14 +476,15 @@ export const api = {
     tmdbId: number | null,
     mediaType: string,
   ) =>
-    invoke<void>("apply_metadata_match", {
+    invoke<number>("apply_metadata_match", {
       mediaId,
       imdbId,
       tmdbId,
       mediaType,
     }),
+  /** Returns the surviving library row id (the match may merge into an existing title). */
   fixTmdbMatch: (mediaId: number, tmdbId: number, mediaType: string) =>
-    invoke<void>("fix_tmdb_match", { mediaId, tmdbId, mediaType }),
+    invoke<number>("fix_tmdb_match", { mediaId, tmdbId, mediaType }),
   importFolderAsTitle: (
     folderPath: string,
     mediaType: "movie" | "tv",
@@ -941,6 +945,11 @@ export const api = {
   deleteTag: (tag: string) => invoke<void>("delete_tag", { tag }),
   bulkDeleteCustomLists: (listIds: number[]) =>
     invoke<number>("bulk_delete_custom_lists", { listIds }),
+  bulkUpdateCustomListMode: (
+    listIds: number[],
+    listMode: "standard" | "ranked",
+  ) =>
+    invoke<number>("bulk_update_custom_list_mode", { listIds, listMode }),
   bulkUpdateListTags: (params: {
     listIds: number[];
     addTags?: string[];

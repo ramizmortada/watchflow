@@ -46,11 +46,13 @@ interface AppContextMenuProps {
   settings: AppSettings | undefined;
   showNotice: (input: NoticeInput) => void;
   toggleSelectId: (id: number, shiftKey?: boolean) => void;
-  handleRemoveFromLibrary: (ids: number[]) => Promise<void>;
+  openRemoveFromLibraryConfirm: (
+    targets: { id: number; title: string }[],
+  ) => void;
   openDiskDeleteConfirm: (
     targets: { id: number; title: string }[],
   ) => Promise<void>;
-  onDeleteCustomTitle: (item: { id: number; title: string }) => void;
+  onDeleteCustomTitle: (targets: { id: number; title: string }[]) => void;
   setContextMenu: Dispatch<SetStateAction<ContextMenuRequest | null>>;
 }
 
@@ -74,7 +76,7 @@ export function AppContextMenu({
   settings,
   showNotice,
   toggleSelectId,
-  handleRemoveFromLibrary,
+  openRemoveFromLibraryConfirm,
   openDiskDeleteConfirm,
   onDeleteCustomTitle,
   setContextMenu,
@@ -204,12 +206,14 @@ export function AppContextMenu({
             });
           }}
           onToggleSelect={toggleSelectId}
-          onRemoveFromLibrary={(it) => handleRemoveFromLibrary([it.id])}
+          onRemoveFromLibrary={(it) =>
+            openRemoveFromLibraryConfirm([{ id: it.id, title: it.title }])
+          }
           onDeleteFromDisk={(it) =>
             void openDiskDeleteConfirm([{ id: it.id, title: it.title }])
           }
           onDeleteCustomTitle={(it) =>
-            onDeleteCustomTitle({ id: it.id, title: it.title })
+            onDeleteCustomTitle([{ id: it.id, title: it.title }])
           }
         />
       )}

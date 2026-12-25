@@ -319,10 +319,10 @@ pub(crate) async fn qbt_fix_match(
         let _ = tmdb::apply_tmdb_match(
             &state.db,
             &state.cache_dir,
-            &media_type,
-            tmdb_id,
-            mid,
             settings.effective_tmdb_api_key(),
+            mid,
+            tmdb_id,
+            &media_type,
         )
         .await;
     }

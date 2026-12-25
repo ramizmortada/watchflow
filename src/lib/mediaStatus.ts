@@ -242,6 +242,26 @@ export function normalizePlannedPriority(
   return "normal";
 }
 
+/**
+ * A title belongs to the Library once it carries any tracking signal: a track
+ * status, want-to-watch, favorite, or tier. Untracked rows stay in the database
+ * so diary entries, lists, search and metadata keep working, but the Library
+ * hides them.
+ */
+export function isTrackedItem(item: {
+  track_status?: TrackStatus | null;
+  want_to_watch?: boolean;
+  is_favorite?: boolean;
+  tier?: string | null;
+}): boolean {
+  return (
+    (item.track_status != null && item.track_status !== "none") ||
+    Boolean(item.want_to_watch) ||
+    Boolean(item.is_favorite) ||
+    (item.tier != null && item.tier.trim() !== "")
+  );
+}
+
 export function isItemUntracked(item: {
   file_count: number;
   track_status?: TrackStatus;

@@ -37,7 +37,11 @@ export interface LetterboxdPlanSection {
   listName?: string;
   /** Index into `archive.lists` for `kind === "list"` sections. */
   listIndex?: number;
-  /** Whether the source list carries explicit positions (imported as ranked). */
+  /**
+   * Whether the list is imported as ranked by default. Letterboxd list exports
+   * fill `Position` for manual order too, so imports default to standard
+   * lists; the review screen can opt a list into ranked mode.
+   */
   ranked?: boolean;
 }
 
@@ -217,7 +221,11 @@ export function diaryEntryKey(
 
 // ---------- list helpers ----------
 
-/** A list is imported as ranked only when its rows carry `Position`. */
+/**
+ * True when list rows carry explicit `Position` values. Real Letterboxd CSVs
+ * fill `Position` for manually ordered lists as well, so this only decides
+ * item ordering on import and never forces a ranked list by itself.
+ */
 export function listIsRanked(list: Pick<ParsedLetterboxdList, "items">): boolean {
   return list.items.some((item) => item.position !== undefined);
 }
@@ -422,7 +430,8 @@ export function buildLetterboxdImportPlan(
   });
 
   archive.lists.forEach((list, index) => {
-    const ranked = listIsRanked(list);
+    // List imports always default to standard lists; `Position` only orders
+    // the items. The user can opt into ranked per list in the review screen.
     sections.push({
       id: `list:${index}`,
       kind: "list",
@@ -431,10 +440,10 @@ export function buildLetterboxdImportPlan(
       uniqueFilms: uniqueFilmCount(list.items),
       enabled: true,
       defaultChecked: false,
-      destination: ranked ? "New ranked custom list" : "New custom list",
+      destination: "New custom list",
       listName: list.name,
       listIndex: index,
-      ranked,
+      ranked: false,
     });
   });
 
@@ -493,6 +502,13 @@ export interface LetterboxdFilmEntry {
    * stable title+year slug.
    */
   filmUri?: string;
+  /**
+   * Letterboxd link stored on the imported title: the film page URI when any
+   * selected section has one, otherwise a diary/review entry URI (which still
+   * opens the film on Letterboxd). Independent from `filmUri` so the stable
+   * local-title fallback id is unchanged.
+   */
+  letterboxdUrl?: string;
   inWatched: boolean;
   inDiary: boolean;
   inWatchlist: boolean;
@@ -509,6 +525,45 @@ export interface LetterboxdFilmEntry {
   reviewDate?: string;
   /** Rating/log date from ratings.csv, if any. */
   ratingDate?: string;
+}
+
+/**
+ * Letterboxd page to fetch film details from: the film page URI when a
+ * selected section has one, otherwise the stored Letterboxd link (e.g. a
+ * diary or review entry link). Diary/review-only selections leave `filmUri`
+ * empty, so this fallback lets their pages be fetched too.
+ */
+export function filmPageFetchUrl(
+  film: Pick<LetterboxdFilmEntry, "filmUri" | "letterboxdUrl">,
+): string | null {
+  for (const candidate of [film.filmUri, film.letterboxdUrl]) {
+    const url = candidate?.trim();
+    if (url && /^https?:\/\//i.test(url)) return url;
+  }
+  return null;
+}
+
+/**
+ * Films shorter than this (in minutes) count as short films for the optional
+ * "Skip short films" import setting. Letterboxd CSV exports carry no runtime,
+ * so the runtime is read from TMDB or the film's Letterboxd page.
+ */
+export const SHORT_FILM_MAX_RUNTIME_MINUTES = 40;
+
+/**
+ * True when a known runtime is a short film (under 40 minutes). Unknown or
+ * non-positive runtimes return false so the import keeps the film instead of
+ * guessing.
+ */
+export function isShortFilmRuntime(
+  runtime: number | null | undefined,
+): boolean {
+  return (
+    typeof runtime === "number" &&
+    Number.isFinite(runtime) &&
+    runtime > 0 &&
+    runtime < SHORT_FILM_MAX_RUNTIME_MINUTES
+  );
 }
 
 export function collectSelectedFilms(
@@ -529,6 +584,7 @@ export function collectSelectedFilms(
         title: item.title.trim(),
         year: item.year,
         filmUri: useAsFilmUri && item.uri ? item.uri : undefined,
+        letterboxdUrl: item.uri,
         inWatched: false,
         inDiary: false,
         inWatchlist: false,
@@ -540,6 +596,10 @@ export function collectSelectedFilms(
     } else {
       if (entry.year === undefined && item.year !== undefined) entry.year = item.year;
       if (useAsFilmUri && item.uri && !entry.filmUri) entry.filmUri = item.uri;
+      // Prefer a film page link over a diary/review entry link.
+      if (item.uri && (useAsFilmUri || !entry.letterboxdUrl)) {
+        entry.letterboxdUrl = item.uri;
+      }
     }
     return entry;
   };

@@ -27,6 +27,17 @@ static PAGE_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .expect("failed to build page metadata client")
 });
 
+/// Same client without automatic redirects, used for Letterboxd links so each
+/// hop can be rewritten to the public film page (see `canonical_letterboxd_film_url`).
+static PAGE_CLIENT_NO_REDIRECT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("failed to build page metadata client")
+});
+
 /// Fetch metadata for a public http(s) URL. Returns only what was found.
 pub async fn fetch_url_metadata(raw_url: &str) -> Result<UrlMetadata, String> {
     let url = parse_http_url(raw_url)?;
@@ -70,6 +81,38 @@ fn is_youtube_host(host: &str) -> bool {
         host,
         "youtube.com" | "www.youtube.com" | "m.youtube.com" | "youtu.be"
     )
+}
+
+fn is_letterboxd_host(host: &str) -> bool {
+    matches!(
+        host,
+        "letterboxd.com" | "www.letterboxd.com" | "boxd.it" | "www.boxd.it"
+    )
+}
+
+/// Public film page for a Letterboxd film page, member diary/review entry
+/// (`/<member>/film/<slug>/...`) or other film sub-page link. Diary and
+/// review links often hit a login/Cloudflare check, while the film page
+/// carries the poster, director and description.
+fn canonical_letterboxd_film_url(url: &reqwest::Url) -> Option<reqwest::Url> {
+    let host = normalized_host(url);
+    if host != "letterboxd.com" && host != "www.letterboxd.com" {
+        return None;
+    }
+    let segments: Vec<&str> = url
+        .path()
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let slug = match segments.as_slice() {
+        ["film", slug, ..] => *slug,
+        [_, "film", slug, ..] => *slug,
+        _ => return None,
+    };
+    if slug.is_empty() {
+        return None;
+    }
+    reqwest::Url::parse(&format!("https://letterboxd.com/film/{}/", slug)).ok()
 }
 
 fn display_host(host: &str) -> String {
@@ -146,8 +189,11 @@ async fn read_limited_text(mut resp: reqwest::Response) -> Result<String, String
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-async fn fetch_html(url: &reqwest::Url) -> Result<String, String> {
-    let resp = PAGE_CLIENT
+async fn send_page(
+    client: &reqwest::Client,
+    url: &reqwest::Url,
+) -> Result<reqwest::Response, String> {
+    client
         .get(url.clone())
         .header(reqwest::header::USER_AGENT, BROWSER_UA)
         .header(
@@ -163,7 +209,10 @@ async fn fetch_html(url: &reqwest::Url) -> Result<String, String> {
             } else {
                 format!("Couldn't open that link: {}", e)
             }
-        })?;
+        })
+}
+
+async fn read_html_response(resp: reqwest::Response) -> Result<String, String> {
     let status = resp.status();
     if !status.is_success() {
         return Err(format!("That link returned HTTP {}.", status.as_u16()));
@@ -189,6 +238,44 @@ async fn fetch_html(url: &reqwest::Url) -> Result<String, String> {
         }
     }
     read_limited_text(resp).await
+}
+
+async fn fetch_html(url: &reqwest::Url) -> Result<String, String> {
+    let resp = send_page(&PAGE_CLIENT, url).await?;
+    read_html_response(resp).await
+}
+
+/// Fetch a Letterboxd link, following redirects one hop at a time and
+/// rewriting short-link targets / diary entry links to the canonical public
+/// film page. Returns the HTML and the page URL it was loaded from.
+async fn fetch_letterboxd_html(
+    url: &reqwest::Url,
+) -> Result<(String, reqwest::Url), String> {
+    let mut current = canonical_letterboxd_film_url(url).unwrap_or_else(|| url.clone());
+    for _ in 0..=MAX_REDIRECTS {
+        let resp = send_page(&PAGE_CLIENT_NO_REDIRECT, &current).await?;
+        let status = resp.status();
+        if status.is_redirection() {
+            let location = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| format!("That link returned HTTP {}.", status.as_u16()))?;
+            let next = current
+                .join(location)
+                .map_err(|_| "That link redirected to an invalid address.".to_string())?;
+            if !matches!(next.scheme(), "http" | "https") {
+                return Err("Only http and https links are supported.".to_string());
+            }
+            current = canonical_letterboxd_film_url(&next).unwrap_or(next);
+            continue;
+        }
+        let html = read_html_response(resp).await?;
+        return Ok((html, current));
+    }
+    Err("That link redirected too many times.".to_string())
 }
 
 // ----- YouTube --------------------------------------------------------------
@@ -459,8 +546,12 @@ fn extract_youtube_length_minutes(html: &str) -> Option<i32> {
 // ----- Generic HTML ---------------------------------------------------------
 
 async fn fetch_generic(url: &reqwest::Url, host: &str) -> Result<UrlMetadata, String> {
-    let html = fetch_html(url).await?;
-    let mut parsed = parse_generic_html(&html, url);
+    let (html, effective_url) = if is_letterboxd_host(host) {
+        fetch_letterboxd_html(url).await?
+    } else {
+        (fetch_html(url).await?, url.clone())
+    };
+    let mut parsed = parse_generic_html(&html, &effective_url);
     if parsed.title.is_none()
         && parsed.description.is_none()
         && parsed.poster_url.is_none()
@@ -470,7 +561,7 @@ async fn fetch_generic(url: &reqwest::Url, host: &str) -> Result<UrlMetadata, St
     {
         return Err("No title or details were found on that page.".to_string());
     }
-    parsed.source = display_host(host);
+    parsed.source = display_host(&normalized_host(&effective_url));
     Ok(parsed)
 }
 
@@ -1145,6 +1236,36 @@ mod tests {
         assert!(parse_http_url("file:///c:/x.html").is_err());
         assert!(parse_http_url("javascript:alert(1)").is_err());
         assert!(parse_http_url("not a url").is_err());
+    }
+
+    #[test]
+    fn letterboxd_links_resolve_to_the_public_film_page() {
+        assert!(is_letterboxd_host("letterboxd.com"));
+        assert!(is_letterboxd_host("boxd.it"));
+        assert!(!is_letterboxd_host("example.com"));
+
+        let film = canonical_letterboxd_film_url(&url("https://letterboxd.com/film/hiccups-2024/"));
+        assert_eq!(
+            film.map(|u| u.to_string()),
+            Some("https://letterboxd.com/film/hiccups-2024/".to_string())
+        );
+        // Member diary entries and sub-pages map to the film page.
+        for raw in [
+            "https://letterboxd.com/joelhaver/film/hiccups-2024/1/",
+            "https://letterboxd.com/joelhaver/film/hiccups-2024/",
+            "https://www.letterboxd.com/film/hiccups-2024/reviews/",
+            "https://letterboxd.com/film/hiccups-2024/?sort=date",
+        ] {
+            assert_eq!(
+                canonical_letterboxd_film_url(&url(raw)).map(|u| u.to_string()),
+                Some("https://letterboxd.com/film/hiccups-2024/".to_string()),
+                "canonical film page for {raw}"
+            );
+        }
+        // Short links are resolved by following redirects; non-film pages stay.
+        assert!(canonical_letterboxd_film_url(&url("https://boxd.it/abc")).is_none());
+        assert!(canonical_letterboxd_film_url(&url("https://letterboxd.com/joelhaver/lists/")).is_none());
+        assert!(canonical_letterboxd_film_url(&url("https://example.com/film/x/")).is_none());
     }
 
     #[test]

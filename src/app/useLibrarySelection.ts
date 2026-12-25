@@ -22,7 +22,7 @@ export interface DiskDeleteTarget {
   title: string;
   description: string;
   fileNames: string[];
-  kind?: "disk" | "custom-title";
+  kind?: "disk" | "custom-title" | "remove-library";
 }
 
 export interface LibrarySelectionParams {
@@ -60,7 +60,8 @@ export function useLibrarySelection(params: LibrarySelectionParams) {
 
   function toggleSelectId(id: number, shiftKey?: boolean) {
     const anchor = lastSelectedIdRef.current;
-    const rangeIds = tab === "library" ? paginatedItems.map((i) => i.id) : null;
+    const rangeIds =
+      tab === "library" ? paginatedItems.map((i) => i.id) : null;
     setSelectedIds((prev) => {
       const move = planToggleSelection(prev, id, {
         shiftKey,
@@ -156,17 +157,57 @@ export function useLibrarySelection(params: LibrarySelectionParams) {
     }
   }
 
-  async function handleRemoveFromLibrary(ids: number[]) {
+  function openRemoveFromLibraryConfirm(
+    targets: { id: number; title: string }[],
+  ) {
+    if (targets.length === 0) return;
+    const single = targets.length === 1;
+    setDiskDeleteTarget({
+      ids: targets.map((t) => t.id),
+      title: single
+        ? `Remove "${targets[0].title}" from your library?`
+        : `Remove ${targets.length} titles from your library?`,
+      description: single
+        ? "The title and its tracking are removed; files stay on disk."
+        : "The titles and their tracking are removed; files stay on disk.",
+      // Single removals keep the compact dialog; bulk removals list the
+      // titles so the user can confirm exactly what is leaving the library.
+      fileNames: single ? [] : targets.map((t) => t.title),
+      kind: "remove-library",
+    });
+  }
+
+  async function handleRemoveFromLibrary(
+    ids: number[],
+    deleteEntries = false,
+  ) {
     if (bulkBusy || ids.length === 0) return;
     setBulkBusy(true);
     try {
-      await api.removeMediaItems(ids, true);
+      await api.removeMediaItems(ids, true, deleteEntries);
       pruneSelected(ids);
+      setDiskDeleteTarget(null);
       await refreshAllLists();
+      await queryClient.invalidateQueries({ queryKey: ["media-detail"] });
       await queryClient.invalidateQueries({ queryKey: ["ignored-paths"] });
-      showBulkFeedback(
-        `Hidden ${ids.length} title(s) from library (files kept)`,
-        ids.length,
+      await queryClient.invalidateQueries({ queryKey: ["person"] });
+      await queryClient.invalidateQueries({ queryKey: ["local-people-search"] });
+      await queryClient.invalidateQueries({ queryKey: ["director-avatars"] });
+      await queryClient.invalidateQueries({ queryKey: ["diary"] });
+      await queryClient.invalidateQueries({ queryKey: ["entries"] });
+      await queryClient.invalidateQueries({ queryKey: ["unified-diary"] });
+      await queryClient.invalidateQueries({ queryKey: ["all-entries"] });
+      await queryClient.invalidateQueries({ queryKey: ["media-entries"] });
+      await queryClient.invalidateQueries({ queryKey: ["custom-lists"] });
+      await queryClient.invalidateQueries({ queryKey: ["custom-list-detail"] });
+      await queryClient.invalidateQueries({ queryKey: ["lists-for-media"] });
+      await queryClient.invalidateQueries({ queryKey: ["want-to-download"] });
+      await queryClient.invalidateQueries({ queryKey: ["title-availability"] });
+      await queryClient.invalidateQueries({ queryKey: ["discover-media"] });
+      showAppToast(
+        deleteEntries
+          ? `Removed ${ids.length} title${ids.length === 1 ? "" : "s"} from library and deleted related entries`
+          : `Removed ${ids.length} title${ids.length === 1 ? "" : "s"} from library (files kept)`,
       );
     } catch (err) {
       showBulkFeedback(String(err), ids.length, true);
@@ -203,13 +244,22 @@ export function useLibrarySelection(params: LibrarySelectionParams) {
     });
   }
 
-  function openCustomTitleDeleteConfirm(item: { id: number; title: string }) {
+  function openCustomTitleDeleteConfirm(
+    targets: { id: number; title: string }[],
+  ) {
+    if (targets.length === 0) return;
+    const single = targets.length === 1;
     setDiskDeleteTarget({
-      ids: [item.id],
-      title: `Delete custom title "${item.title}"?`,
-      description:
-        "Permanently delete this custom title, its credits and tracking data. This cannot be undone.",
-      fileNames: [],
+      ids: targets.map((t) => t.id),
+      title: single
+        ? `Delete custom movie "${targets[0].title}"?`
+        : `Delete ${targets.length} custom movies?`,
+      description: single
+        ? "Permanently delete this custom movie, its credits and tracking data. This cannot be undone."
+        : "Permanently delete these custom movies, their credits and tracking data. This cannot be undone.",
+      // Single deletes keep the compact dialog; bulk deletes list the titles
+      // so the user can confirm exactly what will be removed.
+      fileNames: single ? [] : targets.map((t) => t.title),
       kind: "custom-title",
     });
   }
@@ -236,7 +286,7 @@ export function useLibrarySelection(params: LibrarySelectionParams) {
       await queryClient.invalidateQueries({ queryKey: ["unified-diary"] });
       await queryClient.invalidateQueries({ queryKey: ["all-entries"] });
       showAppToast(
-        `Deleted ${ids.length} custom title${ids.length === 1 ? "" : "s"}`,
+        `Deleted ${ids.length} custom movie${ids.length === 1 ? "" : "s"}`,
       );
     } catch (err) {
       showBulkFeedback(String(err), ids.length, true);
@@ -408,6 +458,7 @@ export function useLibrarySelection(params: LibrarySelectionParams) {
     refreshAllLists,
     handleRematchItems,
     handleRemoveFromLibrary,
+    openRemoveFromLibraryConfirm,
     openDiskDeleteConfirm,
     handleDeleteFromDisk,
     openCustomTitleDeleteConfirm,

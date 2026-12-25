@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
@@ -18,6 +18,7 @@ import { api, localImageUrl } from "@/lib/api";
 import { entriesToCsv } from "@/lib/entriesExport";
 import { rankByQuery } from "@/lib/fuzzy";
 import { downloadFile } from "@/lib/letterboxd";
+import { DIARY_PAGE_SIZE, paginateItems } from "@/lib/pagination";
 import { entryFuzzyFields } from "@/lib/search";
 import {
   collectTagOptions,
@@ -36,6 +37,7 @@ import { BulkTagAction } from "@/components/ui/bulk-tag-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MediaTypeBadge } from "@/components/ui/media-type-badge";
+import { PaginationBar } from "@/components/ui/pagination-bar";
 import { Select } from "@/components/ui/select";
 import { SelectionCheck } from "@/components/ui/selection-check";
 import { SelectionToggleButton } from "@/components/ui/selection-toggle";
@@ -58,6 +60,35 @@ function formatMonthHeading(ym: string): string {
   const d = new Date(Number(year), monthIdx, 1);
   if (Number.isNaN(d.getTime())) return ym;
   return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+}
+
+interface DiaryGroup {
+  key: string;
+  label: string;
+  items: DiaryEntryItem[];
+}
+
+/** Group a slice of diary rows by month; search results stay one flat group. */
+function groupDiaryItems(
+  items: DiaryEntryItem[],
+  searchActive: boolean,
+): DiaryGroup[] {
+  if (searchActive) {
+    return items.length > 0
+      ? [{ key: "search", label: "Search results", items }]
+      : [];
+  }
+  const groups: DiaryGroup[] = [];
+  const map = new Map<string, DiaryEntryItem[]>();
+  for (const item of items) {
+    const ym = item.logged_date ? item.logged_date.slice(0, 7) : "unknown";
+    if (!map.has(ym)) {
+      map.set(ym, []);
+      groups.push({ key: ym, label: formatMonthHeading(ym), items: map.get(ym)! });
+    }
+    map.get(ym)!.push(item);
+  }
+  return groups;
 }
 
 function getDayAndWeekday(
@@ -170,32 +201,43 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
       ),
     [diary, selectedTags],
   );
-  const grouped = useMemo(() => {
-    const items = tagFilteredItems;
-    if (searchActive) {
-      // Relevance first, shown as one flat "Search results" group.
-      const ranked = rankByQuery(items, search, entryFuzzyFields).map((r) => r.item);
-      return ranked.length > 0
-        ? [{ key: "search", label: "Search results", items: ranked }]
-        : [];
-    }
-    const groups: { key: string; label: string; items: DiaryEntryItem[] }[] = [];
-    const map = new Map<string, DiaryEntryItem[]>();
-    for (const item of items) {
-      const ym = item.logged_date ? item.logged_date.slice(0, 7) : "unknown";
-      if (!map.has(ym)) {
-        map.set(ym, []);
-        groups.push({ key: ym, label: formatMonthHeading(ym), items: map.get(ym)! });
-      }
-      map.get(ym)!.push(item);
-    }
-    return groups;
-  }, [tagFilteredItems, search, searchActive]);
-
+  // Search ranks the whole filtered set; month groups are built from the
+  // current page slice afterwards so no rows are skipped between pages.
   const visibleItems = useMemo(
-    () => grouped.flatMap((group) => group.items),
-    [grouped],
+    () =>
+      searchActive
+        ? rankByQuery(tagFilteredItems, search, entryFuzzyFields).map((r) => r.item)
+        : tagFilteredItems,
+    [tagFilteredItems, search, searchActive],
   );
+
+  const [page, setPage] = useState(1);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const skipScrollResetRef = useRef(true);
+
+  useEffect(() => {
+    setPage(1);
+  }, [mediaType, entryType, tierFilter, selectedMonth, rewatchesOnly, selectedTags, search]);
+
+  const { items: pageItems, totalPages, safePage } = useMemo(
+    () => paginateItems(visibleItems, page, DIARY_PAGE_SIZE),
+    [visibleItems, page],
+  );
+  const pagedGroups = useMemo(
+    () => groupDiaryItems(pageItems, searchActive),
+    [pageItems, searchActive],
+  );
+
+  // Page and filter changes start at the top of the page like the other list
+  // views; the initial mount keeps App's restored scroll position.
+  useEffect(() => {
+    if (skipScrollResetRef.current) {
+      skipScrollResetRef.current = false;
+      return;
+    }
+    rootRef.current?.closest("main")?.scrollTo({ top: 0 });
+  }, [safePage, mediaType, entryType, tierFilter, selectedMonth, rewatchesOnly, selectedTags, search]);
+
   const visibleIds = useMemo(
     () => visibleItems.map((item) => item.id),
     [visibleItems],
@@ -329,9 +371,9 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
     : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
+    <div ref={rootRef} className="flex flex-col gap-4">
       {/* Compact Header Toolbar */}
-      <div className="-mx-6 -mt-6 flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] px-6 py-3">
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
           <Input
@@ -419,13 +461,13 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
       </div>
 
       {/* Month-grouped Table Ledger (Musubi style) */}
-      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+      <div>
         {isLoading ? (
           <div className="flex h-48 items-center justify-center gap-2 text-sm text-[hsl(var(--muted-foreground))]">
             <Loader2 className="h-4 w-4 animate-spin" />
             Loading diary...
           </div>
-        ) : grouped.length === 0 ? (
+        ) : visibleItems.length === 0 ? (
           <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[hsl(var(--border))] text-center">
             <Calendar className="h-8 w-8 text-[hsl(var(--muted-foreground))]/60" />
             <p className="text-sm font-medium text-[hsl(var(--foreground))]">
@@ -448,8 +490,8 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
             </p>
           </div>
         ) : (
-          <div className="space-y-5 pb-8">
-            {grouped.map((group) => (
+          <div className="space-y-5">
+            {pagedGroups.map((group) => (
               <section key={group.key} className="space-y-2.5">
                 {/* Month Pill Bar */}
                 <div className="flex items-center justify-between rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-2.5">
@@ -693,6 +735,16 @@ export function DiaryView({ mediaType, onOpenDetail, onNotify }: DiaryViewProps)
           </div>
         )}
       </div>
+
+      {!isLoading && visibleItems.length > 0 && (
+        <PaginationBar
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={visibleItems.length}
+          pageSize={DIARY_PAGE_SIZE}
+          onPageChange={setPage}
+        />
+      )}
 
       {selectionMode && (
         <BulkActionBar

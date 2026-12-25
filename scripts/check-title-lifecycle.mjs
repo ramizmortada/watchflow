@@ -10,6 +10,8 @@ import {
   MEDIA_LIST_KEY,
   NOTIFY_REMOVED_MESSAGE,
   QBT_TORRENTS_KEY,
+  REMOVED_FROM_LIBRARY_ENTRIES_MESSAGE,
+  REMOVED_FROM_LIBRARY_MESSAGE,
   TITLE_AVAILABILITY_KEY,
   TORRENT_DELETE_FILES_MESSAGE,
   TORRENT_KEEP_FILES_MESSAGE,
@@ -26,12 +28,15 @@ import {
   diskDeleteToast,
   ensureTrackedKeys,
   errorText,
+  fixMatchAppliedKeys,
   manualCompleteUndoMessage,
   markTitleAvailableIfNeeded,
   mediaDetailKey,
   notifyKeys,
   notifyToggleMessage,
   rateUndoMessage,
+  removeFromLibraryKeys,
+  removeFromLibraryMessage,
   shouldClearStreamForTorrent,
   shouldUpdateMood,
   titleAvailabilityKey,
@@ -115,6 +120,89 @@ eq(
 );
 eq(diskDeleteGoneKeys(), [["media-list"]], "disk delete gone keys");
 eq(
+  removeFromLibraryKeys(7),
+  [
+    ["media-list"],
+    ["filter-options"],
+    ["media-detail", 7],
+    ["ignored-paths"],
+    ["person"],
+    ["local-people-search"],
+    ["director-avatars"],
+    ["media-entries", 7],
+    ["diary"],
+    ["entries"],
+    ["unified-diary"],
+    ["all-entries"],
+    ["custom-lists"],
+    ["custom-list-detail"],
+    ["lists-for-media"],
+    ["want-to-download"],
+    ["title-availability"],
+    ["discover-media"],
+  ],
+  "remove from library keys",
+);
+const fixMatchTail = [
+  ["person"],
+  ["local-people-search"],
+  ["director-avatars"],
+  ["diary"],
+  ["entries"],
+  ["unified-diary"],
+  ["all-entries"],
+  ["custom-lists"],
+  ["custom-list-detail"],
+  ["lists-for-media"],
+  ["want-to-download"],
+  ["title-availability"],
+  ["discover-media"],
+];
+eq(
+  fixMatchAppliedKeys(7, 7),
+  [
+    ["media-list"],
+    ["filter-options"],
+    ["media-detail", 7],
+    ["watched-episodes", 7],
+    ["media-entries", 7],
+    ...fixMatchTail,
+  ],
+  "fix match keys keep id",
+);
+eq(
+  fixMatchAppliedKeys(7),
+  [
+    ["media-list"],
+    ["filter-options"],
+    ["media-detail", 7],
+    ["watched-episodes", 7],
+    ["media-entries", 7],
+    ...fixMatchTail,
+  ],
+  "fix match keys without final id",
+);
+eq(
+  fixMatchAppliedKeys(7, 9),
+  [
+    ["media-list"],
+    ["filter-options"],
+    ["media-detail", 7],
+    ["watched-episodes", 7],
+    ["media-entries", 7],
+    ["media-detail", 9],
+    ["watched-episodes", 9],
+    ["media-entries", 9],
+    ...fixMatchTail,
+  ],
+  "fix match keys include merged target id",
+);
+// Entry views must refresh after a match so the renamed title shows there too.
+const fixKeys = JSON.stringify(fixMatchAppliedKeys(7, 9));
+for (const key of [["diary"], ["entries"], ["unified-diary"], ["all-entries"], ["media-entries", 7], ["media-entries", 9]]) {
+  eq(fixKeys.includes(JSON.stringify(key)), true, `fix match refreshes ${JSON.stringify(key)}`);
+}
+eq(
   customTitleDeleteKeys(7),
   [
     ["media-list"],
@@ -151,7 +239,15 @@ eq(TRACKING_CLEARED_MESSAGE, "Tracking cleared", "cleared copy");
 eq(TORRENT_KEEP_FILES_MESSAGE, "Removed from Downloads (files kept)", "keep files copy");
 eq(TORRENT_DELETE_FILES_MESSAGE, "Deleted torrent and downloaded files", "delete files copy");
 eq(NOTIFY_REMOVED_MESSAGE, "Removed from Notifying", "notify removed copy");
-eq(CUSTOM_TITLE_DELETED_MESSAGE, "Custom title deleted", "custom title deleted copy");
+eq(CUSTOM_TITLE_DELETED_MESSAGE, "Custom movie deleted", "custom title deleted copy");
+eq(REMOVED_FROM_LIBRARY_MESSAGE, "Removed from library", "remove from library copy");
+eq(
+  REMOVED_FROM_LIBRARY_ENTRIES_MESSAGE,
+  "Removed from library and deleted related entries",
+  "remove from library with entries copy",
+);
+eq(removeFromLibraryMessage(false), REMOVED_FROM_LIBRARY_MESSAGE, "remove message keeps entries");
+eq(removeFromLibraryMessage(true), REMOVED_FROM_LIBRARY_ENTRIES_MESSAGE, "remove message deletes entries");
 eq(UNDO_TOAST_DURATION_MS, 8000, "undo toast duration");
 eq(errorText(new Error("boom")), "boom", "errorText Error");
 eq(errorText("plain"), "plain", "errorText string");
@@ -336,6 +432,10 @@ function makeHarness(overrides = {}) {
     },
     deleteCustomTitle: async (id) => {
       calls.push(["deleteCustomTitle", id]);
+      return {};
+    },
+    removeMediaItems: async (ids, ignoreFiles, deleteEntries) => {
+      calls.push(["removeMediaItems", ids, ignoreFiles, deleteEntries]);
       return {};
     },
     addWantToDownload: async (params) => {
@@ -673,67 +773,75 @@ const TORRENT = {
   );
 }
 
-// ----- clearTrackingFromDialog ---------------------------------------------
+// ----- removeFromLibrary ---------------------------------------------------
 {
   const h = makeHarness();
-  await h.lifecycle.clearTrackingFromDialog(9, () => {
+  await h.lifecycle.removeFromLibrary(9, false, () => {
     h.calls.push(["close"]);
   });
   eq(
     h.calls,
     [
-      ["clearMediaTracking", 9],
-      ["getMediaDetail", 9],
-      ["close"],
-      ["appToast", "Tracking cleared"],
-      ["invalidate", "media-detail", 42],
-      ["invalidate", "watched-episodes", 42],
+      ["removeMediaItems", [9], true, false],
       ["invalidate", "media-list"],
       ["invalidate", "filter-options"],
-    ],
-    "dialog clear tracking order existing",
-  );
-  eq(h.state.backCount, 0, "dialog clear existing no back");
-  eq(h.localToasts, [], "dialog clear existing local toasts empty");
-}
-{
-  const h = makeHarness({
-    api: {
-      getMediaDetail: async () => {
-        throw new Error("gone");
-      },
-    },
-  });
-  await h.lifecycle.clearTrackingFromDialog(9, () => {
-    h.calls.push(["close"]);
-  });
-  eq(
-    h.calls,
-    [
-      ["clearMediaTracking", 9],
+      ["invalidate", "media-detail", 9],
+      ["invalidate", "ignored-paths"],
+      ["invalidate", "person"],
+      ["invalidate", "local-people-search"],
+      ["invalidate", "director-avatars"],
+      ["invalidate", "media-entries", 9],
+      ["invalidate", "diary"],
+      ["invalidate", "entries"],
+      ["invalidate", "unified-diary"],
+      ["invalidate", "all-entries"],
+      ["invalidate", "custom-lists"],
+      ["invalidate", "custom-list-detail"],
+      ["invalidate", "lists-for-media"],
+      ["invalidate", "want-to-download"],
+      ["invalidate", "title-availability"],
+      ["invalidate", "discover-media"],
       ["close"],
-      ["appToast", "Tracking cleared"],
-      ["invalidate", "media-list"],
-      ["invalidate", "filter-options"],
+      ["appToast", "Removed from library"],
       ["onBack"],
     ],
-    "dialog clear tracking gone backs",
+    "remove from library keeps entries, closes, toasts and backs",
   );
-  eq(h.state.backCount, 1, "dialog clear gone back count");
+  eq(h.state.backCount, 1, "remove from library backs");
+  eq(h.localToasts, [], "remove from library success no local toast");
+}
+{
+  const h = makeHarness();
+  await h.lifecycle.removeFromLibrary(9, true, () => {
+    h.calls.push(["close"]);
+  });
+  eq(
+    h.calls[0],
+    ["removeMediaItems", [9], true, true],
+    "remove from library forwards delete entries toggle",
+  );
+  eq(
+    h.appToasts,
+    ["Removed from library and deleted related entries"],
+    "remove from library entries toast",
+  );
+  eq(h.state.backCount, 1, "remove from library entries backs");
+  eq(h.calls.at(-1), ["onBack"], "remove from library entries backs last");
 }
 {
   const h = makeHarness({
     api: {
-      clearMediaTracking: async () => {
-        throw new Error("dialog clear failed");
+      removeMediaItems: async () => {
+        throw new Error("remove failed");
       },
     },
   });
-  await h.lifecycle.clearTrackingFromDialog(9, () => {
+  await h.lifecycle.removeFromLibrary(9, false, () => {
     h.calls.push(["close"]);
   });
-  eq(h.calls, [["localToast", "dialog clear failed"]], "dialog clear error only toast");
-  eq(h.appToasts, [], "dialog clear error no app toast");
+  eq(h.calls, [["localToast", "remove failed"]], "remove from library error only toast");
+  eq(h.appToasts, [], "remove from library error no app toast");
+  eq(h.state.backCount, 0, "remove from library error stays on page");
 }
 
 // ----- setPlannedPriority / setMood ----------------------------------------
@@ -1105,12 +1213,12 @@ const TORRENT = {
       ["invalidate", "unified-diary"],
       ["invalidate", "all-entries"],
       ["close"],
-      ["appToast", "Custom title deleted"],
+      ["appToast", "Custom movie deleted"],
       ["onBack"],
     ],
     "custom title delete invalidates, closes, toasts and backs",
   );
-  eq(h.appToasts, ["Custom title deleted"], "custom title delete app toast");
+  eq(h.appToasts, ["Custom movie deleted"], "custom title delete app toast");
   eq(h.localToasts, [], "custom title delete success no local toast");
   eq(h.state.backCount, 1, "custom title delete backs");
 }

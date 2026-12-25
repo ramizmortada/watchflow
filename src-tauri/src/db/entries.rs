@@ -455,8 +455,7 @@ impl Database {
                  LEFT JOIN media_items mi ON mi.id = e.media_item_id
                  WHERE e.status IS NOT NULL AND e.status != ''
                    AND e.logged_date IS NOT NULL AND e.logged_date != ''
-                 ORDER BY e.logged_date DESC, e.created_at DESC
-                 LIMIT 500",
+                 ORDER BY e.logged_date DESC, e.created_at DESC",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
@@ -614,7 +613,6 @@ impl Database {
     }
 
     /// All diary rows with just the fields needed to derive watch dates.
-    /// Not capped by the list views' 500-row limit.
     pub fn list_diary_activity(&self) -> Result<Vec<DiaryActivityRow>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
@@ -654,8 +652,7 @@ impl Database {
                     CASE WHEN mi.id IS NULL THEN 0 ELSE 1 END, e.tags_json
              FROM entries e
              LEFT JOIN media_items mi ON mi.id = e.media_item_id
-             {}
-             LIMIT 500",
+             {}",
             order_sql
         );
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;

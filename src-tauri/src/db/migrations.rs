@@ -535,6 +535,7 @@ impl Database {
             ("uid", "TEXT"),
             ("origin", "TEXT NOT NULL DEFAULT 'local'"),
             ("watch_url", "TEXT"),
+            ("letterboxd_url", "TEXT"),
         ] {
             if !media_cols.iter().any(|n| n == col_name) {
                 let sql = format!("ALTER TABLE media_items ADD COLUMN {} {}", col_name, col_def);
@@ -1019,6 +1020,57 @@ impl Database {
                 let _ = conn.execute(ddl, []);
             }
         }
+
+        // Diary/entry rows keep a detached snapshot of their title so they
+        // survive removal from the library. Keep those snapshots in step with
+        // the live title: Fix Match and inline edits then show up in entry
+        // views, and removing a title freezes its latest metadata.
+        conn.execute_batch(
+            "
+            UPDATE entries
+            SET snapshot_title = (SELECT mi.title FROM media_items mi WHERE mi.id = entries.media_item_id),
+                snapshot_media_type = (SELECT mi.media_type FROM media_items mi WHERE mi.id = entries.media_item_id),
+                snapshot_year = (SELECT mi.year FROM media_items mi WHERE mi.id = entries.media_item_id),
+                snapshot_poster_local_path = (SELECT mi.poster_local_path FROM media_items mi WHERE mi.id = entries.media_item_id),
+                snapshot_runtime = (SELECT mi.runtime FROM media_items mi WHERE mi.id = entries.media_item_id)
+            WHERE EXISTS (
+                SELECT 1 FROM media_items mi
+                WHERE mi.id = entries.media_item_id
+                  AND (entries.snapshot_title IS NOT mi.title
+                       OR entries.snapshot_media_type IS NOT mi.media_type
+                       OR entries.snapshot_year IS NOT mi.year
+                       OR entries.snapshot_poster_local_path IS NOT mi.poster_local_path
+                       OR entries.snapshot_runtime IS NOT mi.runtime)
+            );
+
+            CREATE TRIGGER IF NOT EXISTS trg_media_entries_snapshot_update
+            AFTER UPDATE OF title, media_type, year, poster_local_path, runtime ON media_items
+            FOR EACH ROW
+            BEGIN
+                UPDATE entries
+                SET snapshot_title = NEW.title,
+                    snapshot_media_type = NEW.media_type,
+                    snapshot_year = NEW.year,
+                    snapshot_poster_local_path = NEW.poster_local_path,
+                    snapshot_runtime = NEW.runtime
+                WHERE media_item_id = NEW.id;
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_media_entries_snapshot_delete
+            BEFORE DELETE ON media_items
+            FOR EACH ROW
+            BEGIN
+                UPDATE entries
+                SET snapshot_title = OLD.title,
+                    snapshot_media_type = OLD.media_type,
+                    snapshot_year = OLD.year,
+                    snapshot_poster_local_path = OLD.poster_local_path,
+                    snapshot_runtime = OLD.runtime
+                WHERE media_item_id = OLD.id;
+            END;
+            ",
+        )
+        .map_err(|e| e.to_string())?;
 
         Ok(conn)
     }

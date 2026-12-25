@@ -124,9 +124,9 @@ export function DiscoverView({
 }: DiscoverViewProps) {
   const queryClient = useQueryClient();
   const [initialFilters] = useState<SavedDiscoverFilters>(() => loadSavedDiscoverFilters());
-  const [storageFilter, setStorageFilter] = useState<
-    "all" | "on_disk" | "not_on_disk" | "downloads" | "wishlist"
-  >(initialFilters.storageFilter);
+  const [storageFilter, setStorageFilter] = useState<StorageFilter>(
+    initialFilters.storageFilter,
+  );
   const [trackStatusFilter, setTrackStatusFilter] = useState<string>(
     initialFilters.trackStatusFilter,
   );
@@ -505,7 +505,7 @@ export function DiscoverView({
                     onClick={() => onCreateCustomTitle(trimmedSubmittedQuery)}
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Create custom title "{trimmedSubmittedQuery}"
+                    Create custom movie "{trimmedSubmittedQuery}"
                   </Button>
                 )}
                 <Button size="sm" variant="outline" onClick={clearSearch}>

@@ -255,7 +255,8 @@ function DownloadsViewInner({ typeFilter, onTypeFilterChange, searchText, onSear
   // Library state for title actions on matched downloads (same cache key as App).
   const { data: libraryItems = [] } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
-    queryFn: () => api.listMedia({ sort_by: "added_desc" }),
+    queryFn: () =>
+      api.listMedia({ sort_by: "added_desc", include_untracked: true }),
   });
   const libraryById = useMemo(() => {
     const map = new Map<number, MediaItem>();

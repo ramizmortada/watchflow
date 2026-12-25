@@ -4,7 +4,7 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { ChangePosterDialog } from "@/components/ChangePosterDialog";
 import { AddDownloadDialog } from "@/components/AddDownloadDialog";
-import type { Dispatch, SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type {
   MediaItem,
   TorrentItem,
@@ -14,7 +14,11 @@ import type {
 } from "@/types";
 import { isCustomTitle } from "@/lib/titleMetadata";
 import { getOptionDisplayName, providerLabel } from "./helpers";
-import type { DetailDialogsLifecycle } from "./titleLifecycle";
+import {
+  fixMatchAppliedKeys,
+  invalidateKeys,
+  type DetailDialogsLifecycle,
+} from "./titleLifecycle";
 
 export interface DetailDialogsProps {
   addError: string | null;
@@ -30,6 +34,8 @@ export interface DetailDialogsProps {
   handleBrowseFolder: () => void;
   item: MediaItem | null;
   lifecycle: DetailDialogsLifecycle;
+  /** Opens another library title (Fix Match may merge into an existing row). */
+  onOpenMedia: (mediaId: number) => void;
   /** Enters inline Edit Details on the open title (after converting to custom). */
   onStartEditing: () => void;
   matchingTorrents: TorrentItem[];
@@ -64,6 +70,7 @@ export function DetailDialogs({
   handleBrowseFolder,
   item,
   lifecycle,
+  onOpenMedia,
   onStartEditing,
   matchingTorrents,
   optionPreview,
@@ -86,6 +93,12 @@ export function DetailDialogs({
   // Backend only deletes rows with no media_files as custom titles.
   const customTitle = isCustomTitle(item) && (item?.file_count ?? 0) === 0;
   const canDeleteFiles = customTitle || diskDeleteNames.length > 0;
+  const [deleteEntries, setDeleteEntries] = useState(false);
+
+  // Fresh dialog each time it opens / switches title: default to keeping entries.
+  useEffect(() => {
+    setDeleteEntries(false);
+  }, [deleteLibraryOpen, item?.id]);
 
   async function refreshAfterCreditsChange() {
     await lifecycle.refresh();
@@ -100,6 +113,17 @@ export function DetailDialogs({
       queryClient.invalidateQueries({ queryKey: ["unified-diary"] }),
       queryClient.invalidateQueries({ queryKey: ["all-entries"] }),
     ]);
+  }
+
+  async function handleMatched(finalMediaId: number) {
+    if (!item) return;
+    await invalidateKeys(
+      queryClient,
+      fixMatchAppliedKeys(item.id, finalMediaId),
+    );
+    // The chosen match may already exist in the library; the backend folds
+    // this title into that row, so follow it to the surviving id.
+    if (finalMediaId !== item.id) onOpenMedia(finalMediaId);
   }
 
   async function handleRemoveTorrent(deleteFiles: boolean) {
@@ -127,7 +151,9 @@ export function DetailDialogs({
             initialYear={item.year}
             isManual={item.metadata_source === "manual"}
             isCustomTitle={isCustomTitle(item)}
-            onMatched={refreshAfterCreditsChange}
+            letterboxdUrl={item.letterboxd_url ?? null}
+            watchUrl={item.watch_url ?? null}
+            onMatched={handleMatched}
             onConverted={async () => {
               // Wait for the refreshed title (now a custom title) so the
               // inline editor can open on it immediately.
@@ -163,19 +189,23 @@ export function DetailDialogs({
         open={deleteLibraryOpen}
         busy={deletingLibrary}
         title={`What should happen to "${title}"?`}
-        untrackLabel="Clear Tracking"
-        untrackDescription="Reset status, rating, progress and other tracking. The title and files stay in your library."
+        removeLibraryLabel="Remove from Library"
+        removeLibraryDescription="Remove the title from your library and clear its tracking. Files stay on disk."
+        toggleLabel="Also delete all related entries"
+        toggleDescription="Permanently delete every diary entry logged for this title. Off keeps them as standalone entries."
+        toggleChecked={deleteEntries}
+        onToggleChange={setDeleteEntries}
         deleteFilesLabel={
           canDeleteFiles
             ? customTitle
-              ? "Delete Custom Title"
+              ? "Delete Custom Movie"
               : "Delete from Disk"
             : undefined
         }
         deleteFilesDescription={
           canDeleteFiles
             ? customTitle
-              ? "Permanently delete this custom title, its credits and tracking data."
+              ? "Permanently delete this custom movie, its credits and tracking data."
               : `Permanently delete the ${diskDeleteNames.length} ${
                   diskDeleteNames.length === 1 ? "item" : "items"
                 } below. Tracking is not changed.`
@@ -183,12 +213,14 @@ export function DetailDialogs({
         }
         deleteFilesDetail={customTitle ? undefined : diskDeleteNames}
         onOpenChange={setDeleteLibraryOpen}
-        onUntrack={async () => {
+        onRemoveLibrary={async () => {
           if (!item) return;
           setDeletingLibrary(true);
           try {
-            await lifecycle.clearTrackingFromDialog(item.id, () =>
-              setDeleteLibraryOpen(false),
+            await lifecycle.removeFromLibrary(
+              item.id,
+              deleteEntries,
+              () => setDeleteLibraryOpen(false),
             );
           } finally {
             setDeletingLibrary(false);

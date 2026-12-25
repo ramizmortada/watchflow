@@ -97,6 +97,7 @@ pub(crate) async fn import_tracker_item(
     added_at: Option<String>,
     completed_at: Option<String>,
     skip_existing: bool,
+    letterboxd_url: Option<String>,
 ) -> Result<(i64, bool), String> {
     let media_id = match media_id {
         Some(id) => id,
@@ -109,6 +110,12 @@ pub(crate) async fn import_tracker_item(
             None,
         )?,
     };
+
+    // Store the Letterboxd link on every imported title (TMDB-matched,
+    // local-matched, or custom). Existing user edits are kept.
+    if let Some(url) = letterboxd_url.as_deref() {
+        let _ = state.db.set_letterboxd_url_if_missing(media_id, url);
+    }
 
     if let Some(tid) = tmdb_id {
         let needs_enrich = state

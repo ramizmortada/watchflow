@@ -197,7 +197,7 @@ export function HeroSection({
                   <div className="flex flex-wrap items-center gap-2">
                     <MediaTypeBadge mediaType={mediaType} className="h-6 w-6" />
                     {item?.metadata_source === "manual" && (
-                      <Badge variant="outline" title="Custom title or manually edited details">
+                      <Badge variant="outline" title="Custom movie or manually edited details">
                         Custom
                       </Badge>
                     )}
@@ -259,6 +259,18 @@ export function HeroSection({
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
                         Watch
+                      </Button>
+                    )}
+                    {item?.letterboxd_url && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          if (item.letterboxd_url) void openUrl(item.letterboxd_url);
+                        }}
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Letterboxd
                       </Button>
                     )}
                     {isInLibrary && item && isCustomTitle(item) && (

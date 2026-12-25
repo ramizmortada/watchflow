@@ -102,8 +102,11 @@ pub(crate) fn remove_media_items(
     state: State<AppState>,
     media_ids: Vec<i64>,
     ignore_files: bool,
+    delete_entries: Option<bool>,
 ) -> Result<(), String> {
-    state.db.remove_media_items(&media_ids, ignore_files)
+    state
+        .db
+        .remove_media_items(&media_ids, ignore_files, delete_entries.unwrap_or(false))
 }
 
 #[tauri::command]

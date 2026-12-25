@@ -32,7 +32,7 @@ pub(crate) async fn fix_tmdb_match(
     media_id: i64,
     tmdb_id: i64,
     media_type: String,
-) -> Result<(), String> {
+) -> Result<i64, String> {
     let settings = state.db.get_settings()?;
     tmdb::apply_tmdb_match(
         &state.db,

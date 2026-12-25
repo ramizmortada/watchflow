@@ -59,6 +59,7 @@ export function TitleDetailsEditor({
       genres: values.genres,
       credits: values.credits,
       watch_url: values.watchUrl,
+      letterboxd_url: values.letterboxdUrl,
     };
     await api.updateMediaDetails(item.id, input);
 
@@ -107,6 +108,7 @@ export function TitleDetailsEditor({
             runtime: item.runtime,
             overview: item.overview ?? "",
             watchUrl: item.watch_url ?? "",
+            letterboxdUrl: item.letterboxd_url ?? "",
             genres: normalizeGenreNames(item.genres ?? []),
             credits: creditDraftsFromCredits(credits ?? []),
           }}
@@ -128,7 +130,7 @@ export function TitleDetailsEditor({
                 </span>
               </div>
               <p className="text-xs leading-relaxed text-[hsl(var(--muted-foreground))]">
-                Custom title: automatic updates leave these details alone. Fix
+                Custom movie: automatic updates leave these details alone. Fix
                 Match replaces them with provider data.
               </p>
             </div>

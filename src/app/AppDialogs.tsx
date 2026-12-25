@@ -1,5 +1,7 @@
 import {
   Suspense,
+  useEffect,
+  useState,
   type Dispatch,
   type LazyExoticComponent,
   type SetStateAction,
@@ -17,6 +19,10 @@ import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { OnboardingDialog } from "@/components/OnboardingDialog";
 import { api } from "@/lib/api";
 import { isCustomTitle } from "@/lib/titleMetadata";
+import {
+  fixMatchAppliedKeys,
+  invalidateKeys,
+} from "@/components/media-detail/titleLifecycle";
 
 export interface CreateCustomTitleRequest {
   query: string;
@@ -118,6 +124,10 @@ interface DeleteDiskDialogProps {
   bulkBusy: boolean;
   handleDeleteFromDisk: (ids: number[]) => Promise<void>;
   handleDeleteCustomTitle: (ids: number[]) => Promise<void>;
+  handleRemoveFromLibrary: (
+    ids: number[],
+    deleteEntries?: boolean,
+  ) => Promise<void>;
 }
 
 export function AppDialogs({
@@ -170,18 +180,14 @@ export function AppDialogs({
           initialYear={fixMatchItem.year}
           isManual={fixMatchItem.metadata_source === "manual"}
           isCustomTitle={isCustomTitle(fixMatchItem)}
-          onMatched={async () => {
+          letterboxdUrl={fixMatchItem.letterboxd_url ?? null}
+          watchUrl={fixMatchItem.watch_url ?? null}
+          onMatched={async (finalMediaId) => {
             await refreshAllLists();
-            await Promise.all([
-              queryClient.invalidateQueries({
-                queryKey: ["media-detail", fixMatchItem.id],
-              }),
-              queryClient.invalidateQueries({ queryKey: ["person"] }),
-              queryClient.invalidateQueries({
-                queryKey: ["local-people-search"],
-              }),
-              queryClient.invalidateQueries({ queryKey: ["director-avatars"] }),
-            ]);
+            await invalidateKeys(
+              queryClient,
+              fixMatchAppliedKeys(fixMatchItem.id, finalMediaId),
+            );
           }}
           onConverted={async () => {
             // Converted in place: seed the fresh custom title into the cache
@@ -384,26 +390,80 @@ export function DeleteDiskDialog({
   bulkBusy,
   handleDeleteFromDisk,
   handleDeleteCustomTitle,
+  handleRemoveFromLibrary,
 }: DeleteDiskDialogProps) {
   const customTitle = diskDeleteTarget?.kind === "custom-title";
+  const removeLibrary = diskDeleteTarget?.kind === "remove-library";
+  const single = (diskDeleteTarget?.ids.length ?? 0) === 1;
+  const [deleteEntries, setDeleteEntries] = useState(false);
+
+  // Fresh confirm each time a new target opens; default to keeping entries.
+  useEffect(() => {
+    setDeleteEntries(false);
+  }, [diskDeleteTarget]);
+
   return (
     <DeleteConfirmDialog
       open={Boolean(diskDeleteTarget)}
       busy={bulkBusy}
       title={diskDeleteTarget?.title ?? ""}
       description={diskDeleteTarget?.description ?? ""}
-      deleteFilesLabel={customTitle ? "Delete Custom Title" : "Delete from Disk"}
-      deleteFilesDetail={customTitle ? undefined : diskDeleteTarget?.fileNames}
+      removeLibraryLabel={removeLibrary ? "Remove from Library" : undefined}
+      removeLibraryDescription={
+        removeLibrary
+          ? "The title and its tracking are removed; files stay on disk."
+          : undefined
+      }
+      toggleLabel={removeLibrary ? "Also delete all related entries" : undefined}
+      toggleDescription={
+        removeLibrary
+          ? single
+            ? "Permanently delete every diary entry logged for this title. Off keeps them as standalone entries."
+            : "Permanently delete every diary entry logged for these titles. Off keeps them as standalone entries."
+          : undefined
+      }
+      toggleChecked={deleteEntries}
+      onToggleChange={setDeleteEntries}
+      onRemoveLibrary={
+        removeLibrary
+          ? () => {
+              if (diskDeleteTarget) {
+                void handleRemoveFromLibrary(
+                  diskDeleteTarget.ids,
+                  deleteEntries,
+                );
+              }
+            }
+          : undefined
+      }
+      deleteFilesLabel={
+        !removeLibrary
+          ? customTitle
+            ? (diskDeleteTarget?.ids.length ?? 0) > 1
+              ? "Delete Custom Movies"
+              : "Delete Custom Movie"
+            : "Delete from Disk"
+          : undefined
+      }
+      deleteFilesDetail={
+        !removeLibrary && !customTitle
+          ? diskDeleteTarget?.fileNames
+          : undefined
+      }
       onOpenChange={(open) => {
         if (!open && !bulkBusy) clearDiskDeleteTarget();
       }}
-      onDeleteFiles={() => {
-        if (diskDeleteTarget) {
-          void (customTitle
-            ? handleDeleteCustomTitle(diskDeleteTarget.ids)
-            : handleDeleteFromDisk(diskDeleteTarget.ids));
-        }
-      }}
+      onDeleteFiles={
+        removeLibrary
+          ? undefined
+          : () => {
+              if (diskDeleteTarget) {
+                void (customTitle
+                  ? handleDeleteCustomTitle(diskDeleteTarget.ids)
+                  : handleDeleteFromDisk(diskDeleteTarget.ids));
+              }
+            }
+      }
     />
   );
 }

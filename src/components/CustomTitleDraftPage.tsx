@@ -65,6 +65,7 @@ export function CustomTitleDraftPage({
       genres: values.genres,
       credits: values.credits,
       watch_url: values.watchUrl,
+      letterboxd_url: values.letterboxdUrl,
     };
     const id = await api.createCustomTitle(input);
 

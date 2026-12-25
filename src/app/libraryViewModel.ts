@@ -10,6 +10,7 @@ import {
   isItemUntracked,
   isPlannedItem,
   isRevisitItem,
+  isTrackedItem,
   matchesStatusFilter,
 } from "../lib/mediaStatus.ts";
 import {
@@ -18,6 +19,7 @@ import {
   type SortField,
 } from "../lib/mediaSort.ts";
 import { mediaFuzzyFields } from "../lib/search.ts";
+import { isCustomTitle } from "../lib/titleMetadata.ts";
 import {
   TMDB_COUNTRY_OPTIONS,
   TMDB_LANGUAGE_OPTIONS,
@@ -39,7 +41,8 @@ export type LibraryPresenceFilter =
   | "on_disk"
   | "not_on_disk"
   | "downloads"
-  | "wishlist";
+  | "wishlist"
+  | "custom";
 export type LibraryTierFilter = "all" | Tier | "unrated";
 
 export interface LibraryFilterState {
@@ -255,6 +258,10 @@ export function filterLibraryItems(
       query.planned_priority &&
       query.planned_priority !== "all",
   );
+  // Untracked reference rows never show in the Library; only the "Untracked"
+  // view (file-backed rows) or an explicit opt-in may include them.
+  const asksForUntracked = query.library_presence === "untracked";
+  const includeUntracked = asksForUntracked || query.include_untracked === true;
   return items.filter((item) => {
     if (
       query.media_type &&
@@ -263,10 +270,16 @@ export function filterLibraryItems(
     ) {
       return false;
     }
+    if (
+      query.library_presence === "untracked"
+        ? !isItemUntracked(item)
+        : !includeUntracked && !isTrackedItem(item)
+    ) {
+      return false;
+    }
     if (query.library_presence) {
       if (query.library_presence === "in_library" && item.file_count === 0) return false;
       if (query.library_presence === "not_in_library" && item.file_count > 0) return false;
-      if (query.library_presence === "untracked" && !isItemUntracked(item)) return false;
     }
     if (
       query.track_status &&
@@ -341,6 +354,12 @@ export function applyPresenceFilter(
         input.wishlistKeySet.has(`${item.media_type}:${item.tmdb_id}`),
     );
   }
+  if (input.libraryPresence === "custom") {
+    // Local custom movies (manual metadata, no TMDB or external link): the
+    // "Custom movies" filter on the Movies / Library pages replaced the old
+    // separate Custom Titles page.
+    return items.filter((item) => isCustomTitle(item));
+  }
   return items;
 }
 
@@ -399,6 +418,8 @@ export interface LibraryFacetInput {
   languageFilter: string;
   countryFilter: string;
   searchScores: Map<number, number> | null;
+  /** Client-side presence filter; only "custom" narrows the facet pool. */
+  libraryPresence?: LibraryPresenceFilter;
 }
 
 /** Faceted filter options: only values available in the current view. */
@@ -412,9 +433,22 @@ export function deriveFilterOptions({
   languageFilter,
   countryFilter,
   searchScores,
+  libraryPresence = "all",
 }: LibraryFacetInput): FilterOptionsResult {
+  const includeUntracked =
+    query.include_untracked === true || query.library_presence === "untracked";
   const basePool = items.filter((item) => {
     if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
+      return false;
+    }
+    if (
+      query.library_presence === "untracked"
+        ? !isItemUntracked(item)
+        : !includeUntracked && !isTrackedItem(item)
+    ) {
+      return false;
+    }
+    if (libraryPresence === "custom" && !isCustomTitle(item)) {
       return false;
     }
     if (query.track_status) {
@@ -549,6 +583,11 @@ export function deriveSidebarCounts(
     if (libraryMediaTypeFilter !== "all" && item.media_type !== libraryMediaTypeFilter) {
       continue;
     }
+    if (isItemUntracked(item)) {
+      counts.untracked += 1;
+      continue;
+    }
+    if (!isTrackedItem(item)) continue;
     counts.all += 1;
     const ts = item.track_status ?? "none";
     if (isPlannedItem(item)) counts.planned += 1;
@@ -558,7 +597,6 @@ export function deriveSidebarCounts(
     else if (ts === "completed") counts.completed += 1;
     if (ts === "on_hold") counts.on_hold += 1;
     if (ts === "dropped") counts.dropped += 1;
-    if (isItemUntracked(item)) counts.untracked += 1;
   }
   return counts;
 }

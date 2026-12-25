@@ -3,6 +3,7 @@
 import {
   candidateHasTitle,
   decideFilmMatch,
+  MATCH_YEAR_TOLERANCE,
   normalizeTitle,
   reviewReasonText,
   tmdbLinkMatchesFilm,
@@ -152,13 +153,83 @@ ok(!candidateHasTitle(cand(1, "The Text", 2024), ""), "title: empty film title n
   );
 }
 {
-  // One exact-year result plus same-title results from other years is still ambiguous.
+  // One exact-year result plus same-title results from other years is safe:
+  // the same-year film is the one the user logged (e.g. Dune 2021, not 1984).
   const d = decideFilmMatch(
     [cand(1, "Dune", 1984), cand(2, "Dune", 2021)],
     { title: "Dune", year: 2021 },
   );
-  eq(d.kind, "review", "same-year plus older same-title: needs review");
-  eq(d.kind === "review" ? d.candidates[0].tmdb_id : null, 2, "same-year candidate sorted first");
+  eq(d.kind, "match", "same-year plus older same-title: matches the same-year film");
+  eq(d.kind === "match" ? d.match.tmdb_id : null, 2, "same-year match picks the 2021 film");
+}
+{
+  // Three same-title results where only one is from the film's year.
+  const d = decideFilmMatch(
+    [cand(1, "The Mummy", 1932), cand(2, "The Mummy", 1999), cand(3, "The Mummy", 2017)],
+    { title: "The Mummy", year: 1999 },
+  );
+  eq(d.kind, "match", "unique exact-year among several remakes: matches");
+  eq(d.kind === "match" ? d.match.tmdb_id : null, 2, "unique exact-year: picks 1999");
+}
+
+// ----- unique same-title in a nearby year → match ------------------------
+{
+  eq(MATCH_YEAR_TOLERANCE, 2, "tolerance is two years");
+  // Letterboxd 2014 (festival) vs TMDB 2015 (release), e.g. Goodnight Mommy.
+  const d = decideFilmMatch([cand(1, "Goodnight Mommy", 2015)], {
+    title: "Goodnight Mommy",
+    year: 2014,
+  });
+  eq(d.kind, "match", "nearby year: one year off matches");
+  eq(d.kind === "match" ? d.match.tmdb_id : null, 1, "nearby year: picks the only result");
+}
+{
+  const d = decideFilmMatch([cand(1, "Room 666", 1985)], { title: "Room 666", year: 1982 });
+  eq(d.kind, "review", "nearby year: three years off still needs review");
+  eq(d.kind === "review" ? d.reason : null, "other-year", "nearby year: three years off reason");
+}
+{
+  // Unique result inside tolerance, other same-name films far away: match.
+  const d = decideFilmMatch(
+    [cand(1, "Shadows", 1960), cand(2, "Shadows", 1930), cand(3, "Shadows", 1951)],
+    { title: "Shadows", year: 1959 },
+  );
+  eq(d.kind, "match", "nearby year: unique in tolerance despite distant namesakes");
+  eq(d.kind === "match" ? d.match.tmdb_id : null, 1, "nearby year: picks the in-tolerance result");
+}
+{
+  // Two same-title results without an exact-year match but both inside the
+  // tolerance window cannot be told apart.
+  const d = decideFilmMatch(
+    [cand(1, "The Fall", 2008), cand(2, "The Fall", 2006), cand(3, "The Fall", 1990)],
+    { title: "The Fall", year: 2007 },
+  );
+  eq(d.kind, "review", "nearby year: two close results need review");
+  eq(d.kind === "review" ? d.reason : null, "ambiguous", "nearby year: two close results reason");
+  eq(
+    d.kind === "review" ? d.candidates.map((c) => c.tmdb_id) : [],
+    [1, 2, 3],
+    "nearby year: closest year first",
+  );
+  eq(
+    d.kind === "review" ? reviewReasonText(d.reason, { title: "The Fall", year: 2007 }, d.candidates) : "",
+    'TMDB has 2 titles named "The Fall" within 2 years of 2007 (2006, 2008).',
+    "nearby year: two close results text",
+  );
+}
+{
+  // Two exact-year results stay ambiguous even if another year is nearby.
+  const d = decideFilmMatch(
+    [cand(1, "Hush", 2016), cand(2, "Hush", 2016), cand(3, "Hush", 2015)],
+    { title: "Hush", year: 2016 },
+  );
+  eq(d.kind, "review", "nearby year: two exact-year results still need review");
+  eq(d.kind === "review" ? d.reason : null, "ambiguous", "nearby year: exact-year ambiguity reason");
+  eq(
+    d.kind === "review" ? reviewReasonText(d.reason, { title: "Hush", year: 2016 }, d.candidates) : "",
+    'TMDB has 2 different titles named "Hush (2016)".',
+    "nearby year: exact-year ambiguity text",
+  );
 }
 
 // ----- no same-title result → none --------------------------------------
@@ -187,6 +258,16 @@ ok(!candidateHasTitle(cand(1, "The Text", 2024), ""), "title: empty film title n
   });
   eq(d.kind, "review", "Joel Haver style: title exists but from another year");
   eq(d.kind === "review" ? d.reason : null, "other-year", "Joel Haver style: other-year reason");
+}
+{
+  // The real Joel Haver film is 2020; TMDB's same-name entry is 2017. The
+  // three-year gap is outside the tolerance, so it is not auto-matched.
+  const d = decideFilmMatch([cand(5, "Pretend That You Love Me", 2017)], {
+    title: "Pretend That You Love Me",
+    year: 2020,
+  });
+  eq(d.kind, "review", "Joel Haver 2020 vs 2017: three-year gap stays in review");
+  eq(d.kind === "review" ? d.reason : null, "other-year", "Joel Haver 2020 vs 2017: reason");
 }
 
 // ----- unknown film year → review --------------------------------------
@@ -218,8 +299,35 @@ ok(
   "link: diacritics tolerated",
 );
 ok(
-  !tmdbLinkMatchesFilm({ title: "The Substance", year: 2024 }, { title: "The Substance", year: 2025 }),
-  "link: year mismatch rejects",
+  tmdbLinkMatchesFilm({ title: "Goodnight Mommy", year: 2015 }, { title: "Goodnight Mommy", year: 2014 }),
+  "link: one-year release difference accepts",
+);
+ok(
+  tmdbLinkMatchesFilm({ title: "The Substance", year: 2025 }, { title: "The Substance", year: 2024 }),
+  "link: one-year difference accepts",
+);
+ok(
+  tmdbLinkMatchesFilm({ title: "Shadows", year: 1960 }, { title: "Shadows", year: 1958 }),
+  "link: two-year difference accepts",
+);
+ok(
+  !tmdbLinkMatchesFilm({ title: "Room 666", year: 1985 }, { title: "Room 666", year: 1982 }),
+  "link: three-year difference rejects",
+);
+ok(
+  !tmdbLinkMatchesFilm(
+    { title: "Pretend That You Love Me", year: 2017 },
+    { title: "Pretend That You Love Me", year: 2020 },
+  ),
+  "link: Joel Haver 2020 vs 2017 rejects",
+);
+ok(
+  !tmdbLinkMatchesFilm({ title: "The Substance", year: 2024 }, { title: "The Substance", year: 2030 }),
+  "link: large year mismatch rejects",
+);
+ok(
+  tmdbLinkMatchesFilm({ title: "The Substance", year: null }, { title: "The Substance", year: 2024 }),
+  "link: unknown TMDB year accepts a matching title",
 );
 ok(
   tmdbLinkMatchesFilm({ title: "The Substance", original_title: "The Substance", year: 2024 }, { title: "The Substance", year: null }),

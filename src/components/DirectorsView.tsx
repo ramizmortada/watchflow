@@ -387,6 +387,7 @@ export function DirectorsView({
 
       <div
         ref={scrollAreaRef}
+        data-page-scroll
         className="min-h-0 flex-1 space-y-4 overflow-y-auto scroll-gutter-stable pr-1"
       >
       {filtered.length === 0 ? (
@@ -426,11 +427,9 @@ export function DirectorsView({
                 </div>
 
                 <div className="min-w-0 flex-1 space-y-0.5">
-                  <Tooltip content={dir.name} side="top" className="block min-w-0" multiline>
-                    <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
-                      {dir.name}
-                    </div>
-                  </Tooltip>
+                  <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                    {dir.name}
+                  </div>
                   <div className="text-xs leading-snug text-[hsl(var(--muted-foreground))] tabular-nums">
                     {dir.items.length} {dir.items.length === 1 ? "title" : "titles"} •{" "}
                     {dir.watchedCount} watched • {dir.watchedPct}%
@@ -485,11 +484,9 @@ export function DirectorsView({
                   )}
                 </div>
                 <div className="min-w-0 flex-1 space-y-0.5">
-                  <Tooltip content={person.name} side="top" className="block min-w-0" multiline>
-                    <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
-                      {person.name}
-                    </div>
-                  </Tooltip>
+                  <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
+                    {person.name}
+                  </div>
                   <div className="truncate text-xs text-[hsl(var(--muted-foreground))]">
                     {person.department ?? "TMDB"}
                   </div>

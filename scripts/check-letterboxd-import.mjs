@@ -23,8 +23,11 @@ import {
   existingListFilmKeySet,
   existingListTargetLabel,
   filmKey,
+  filmPageFetchUrl,
+  isShortFilmRuntime,
   isSingleLetterboxdListArchive,
   latestDiaryDateByFilm,
+  SHORT_FILM_MAX_RUNTIME_MINUTES,
   LETTERBOXD_SINGLE_LIST_DESTINATIONS,
   LETTERBOXD_LIST_DESTINATIONS,
   letterboxdFallbackId,
@@ -292,9 +295,9 @@ eq(section("list:0").label, "List: favorite movies i haven't forgot:)", "plan li
 eq(section("list:0").count, 2, "plan list count");
 eq(section("list:0").enabled, true, "plan list enabled");
 eq(section("list:0").defaultChecked, false, "plan list default unchecked");
-eq(section("list:0").ranked, true, "plan ranked list detected when rows carry Position");
+eq(section("list:0").ranked, false, "plan list defaults to standard even when rows carry Position");
 eq(section("list:0").listIndex, 0, "plan list carries archive list index");
-eq(section("list:0").destination, "New ranked custom list", "plan list destination");
+eq(section("list:0").destination, "New custom list", "plan list destination defaults to a standard list");
 eq(plan.totalRows, 3 + 5 + 1 + 0 + 0 + 2, "plan total rows");
 eq(plan.uniqueFilms, 10, "plan unique film count across sections");
 eq(plan.importable, true, "plan importable");
@@ -434,7 +437,9 @@ eq(
   "diaryEntryKey separates different watch dates",
 );
 
-// List ranked detection, ordering, dedupe and notes.
+// List position detection (ordering only), ordering, dedupe and notes.
+// Position values are common in real exports even for standard lists, so
+// they never force ranked mode on import.
 const rankedFixtureList = {
   name: "Ranked",
   tags: [],
@@ -445,7 +450,7 @@ const rankedFixtureList = {
     { title: "C", year: 2002, position: 4, notes: "kept" },
   ],
 };
-eq(listIsRanked(rankedFixtureList), true, "listIsRanked true when rows carry Position");
+eq(listIsRanked(rankedFixtureList), true, "listIsRanked detects Position values for ordering");
 const orderedRanked = orderedListItems(rankedFixtureList);
 eq(orderedRanked.map((o) => o.item.title), ["A", "B", "C"],
   "ranked list sorts by Position and dedupes duplicate films");
@@ -568,10 +573,10 @@ eq(p2section("reviews").defaultChecked, true, "phase 2 reviews checked by defaul
 eq(p2section("reviews").destination, "Diary reviews", "phase 2 reviews destination");
 const rankedSection = p2plan.sections.find((s) => s.listName === "favorite movies i haven't forgot:)");
 const unrankedSection = p2plan.sections.find((s) => s.listName === "Unranked List");
-eq(rankedSection.enabled, true, "phase 2 ranked list enabled");
-eq(rankedSection.defaultChecked, false, "phase 2 ranked list default unchecked");
-eq(rankedSection.ranked, true, "phase 2 ranked list flagged");
-eq(rankedSection.destination, "New ranked custom list", "phase 2 ranked list destination");
+eq(rankedSection.enabled, true, "phase 2 positioned list enabled");
+eq(rankedSection.defaultChecked, false, "phase 2 positioned list default unchecked");
+eq(rankedSection.ranked, false, "phase 2 positioned list defaults to standard");
+eq(rankedSection.destination, "New custom list", "phase 2 positioned list destination is standard");
 eq(unrankedSection.enabled, true, "phase 2 unranked list enabled");
 eq(unrankedSection.defaultChecked, false, "phase 2 unranked list default unchecked");
 eq(unrankedSection.ranked, false, "phase 2 unranked list not ranked");
@@ -707,8 +712,10 @@ eq(fixturePlan.sections.find((s) => s.id === "reviews").defaultChecked, true,
 const fixtureListSections = fixturePlan.sections.filter((s) => s.kind === "list");
 eq(fixtureListSections.every((s) => s.enabled && !s.defaultChecked), true,
   "fixture lists enabled and unchecked by default");
-eq(fixtureListSections.find((s) => s.listName === "Mini Favorites").ranked, true,
-  "fixture ranked list detected");
+eq(fixtureListSections.find((s) => s.listName === "Mini Favorites").ranked, false,
+  "fixture positioned list still defaults to standard");
+eq(fixtureListSections.find((s) => s.listName === "Mini Favorites").destination,
+  "New custom list", "fixture positioned list destination is standard");
 eq(fixtureListSections.find((s) => s.listName === "Mini Watch Next").ranked, false,
   "fixture standard list detected");
 eq(fixtureListSections.find((s) => s.listName === "Mini Watch Next").destination,
@@ -769,6 +776,104 @@ eq(
   [1, 2, 3],
   "fixture Mini Favorites sort orders",
 );
+}
+
+// ---------- fetch URL for diary-only selections ----------
+{
+  // Diary-only selection: `filmUri` stays empty (stable fallback id), but the
+  // diary entry link is still available to fetch the film's Letterboxd page.
+  const diaryOnly = {
+    watched: [],
+    diary: [
+      {
+        title: "Hiccups",
+        year: 2024,
+        uri: "https://letterboxd.com/joelhaver/film/hiccups-2024/1/",
+        isRewatch: false,
+        tags: [],
+        effectiveDate: "2025-02-01",
+      },
+    ],
+    reviews: [],
+    watchlist: [],
+    ratings: [],
+    lists: [],
+    ignored: [],
+    warnings: [],
+  };
+  const onlyDiaryFilms = collectSelectedFilms(diaryOnly, {
+    watched: false,
+    diary: true,
+    watchlist: false,
+    ratings: false,
+    reviews: false,
+    lists: [],
+  });
+  eq(onlyDiaryFilms.length, 1, "diary-only selection yields one film");
+  eq(onlyDiaryFilms[0].filmUri, undefined, "diary-only film has no filmUri");
+  eq(
+    onlyDiaryFilms[0].letterboxdUrl,
+    "https://letterboxd.com/joelhaver/film/hiccups-2024/1/",
+    "diary-only film keeps its entry link",
+  );
+  eq(
+    filmPageFetchUrl(onlyDiaryFilms[0]),
+    "https://letterboxd.com/joelhaver/film/hiccups-2024/1/",
+    "diary-only film falls back to its stored link for page fetch",
+  );
+
+  // Watched + diary: the film page link is preferred for the fetch.
+  const watchedDiary = collectSelectedFilms(
+    {
+      ...diaryOnly,
+      watched: [
+        {
+          title: "Hiccups",
+          year: 2024,
+          uri: "https://letterboxd.com/film/hiccups-2024/",
+          date: "2025-02-01",
+        },
+      ],
+    },
+    {
+      watched: true,
+      diary: true,
+      watchlist: false,
+      ratings: false,
+      reviews: false,
+      lists: [],
+    },
+  );
+  eq(watchedDiary.length, 1, "watched + diary collapse into one film");
+  eq(
+    filmPageFetchUrl(watchedDiary[0]),
+    "https://letterboxd.com/film/hiccups-2024/",
+    "film page link wins over the diary entry link",
+  );
+
+  eq(filmPageFetchUrl({ filmUri: undefined, letterboxdUrl: "  " }), null, "blank link is not fetchable");
+  eq(filmPageFetchUrl({ filmUri: "javascript:alert(1)" }), null, "non-http link is not fetchable");
+  eq(
+    filmPageFetchUrl({ filmUri: undefined, letterboxdUrl: " https://boxd.it/abc " }),
+    "https://boxd.it/abc",
+    "short link is trimmed and fetchable",
+  );
+}
+
+// ----- short film threshold ----------------------------------------------
+
+{
+  eq(SHORT_FILM_MAX_RUNTIME_MINUTES, 40, "short film cutoff is 40 minutes");
+  eq(isShortFilmRuntime(39), true, "39 minutes is a short film");
+  eq(isShortFilmRuntime(5), true, "5 minutes is a short film");
+  eq(isShortFilmRuntime(40), false, "40 minutes is not a short film");
+  eq(isShortFilmRuntime(41), false, "41 minutes is not a short film");
+  eq(isShortFilmRuntime(0), false, "zero runtime is kept");
+  eq(isShortFilmRuntime(-10), false, "negative runtime is kept");
+  eq(isShortFilmRuntime(null), false, "null runtime is kept");
+  eq(isShortFilmRuntime(undefined), false, "missing runtime is kept");
+  eq(isShortFilmRuntime(Number.NaN), false, "NaN runtime is kept");
+  eq(isShortFilmRuntime(Number.POSITIVE_INFINITY), false, "infinite runtime is kept");
 }
 
 console.log(`Letterboxd import checks passed (${passed}).`);

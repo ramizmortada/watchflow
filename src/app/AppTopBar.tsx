@@ -186,7 +186,7 @@ export function AppTopBar({
           <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3 py-1.5">
             <PenSquare className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted-foreground))]" strokeWidth={1.5} />
             <span className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
-              New Custom Title
+              New Custom Movie
             </span>
           </div>
         ) : (
@@ -319,11 +319,11 @@ export function AppTopBar({
                                   icon: <LayoutList className="h-3.5 w-3.5 shrink-0 text-sky-400" />,
                                 }
                               : tab === "lists"
-                                ? {
-                                    label: "Lists",
-                                    icon: <ListPlus className="h-3.5 w-3.5 shrink-0 text-amber-400" />,
-                                  }
-                                : tab === "stats"
+                                  ? {
+                                      label: "Lists",
+                                      icon: <ListPlus className="h-3.5 w-3.5 shrink-0 text-amber-400" />,
+                                    }
+                                  : tab === "stats"
                                   ? {
                                       label: "Stats",
                                       icon: <ChartPie className="h-3.5 w-3.5 shrink-0 text-violet-400" />,

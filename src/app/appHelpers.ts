@@ -93,7 +93,7 @@ export function loadSavedFilters(): SavedFilters {
         const p = parsed.libraryPresence as string | undefined;
         if (p === "on_disk" || p === "in_library") return "on_disk";
         if (p === "not_on_disk" || p === "not_in_library") return "not_on_disk";
-        if (p === "downloads" || p === "wishlist") return p;
+        if (p === "downloads" || p === "wishlist" || p === "custom") return p;
         return "all";
       })(),
       tierFilter:

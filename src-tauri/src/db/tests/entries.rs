@@ -29,7 +29,7 @@ fn removing_title_keeps_entries_as_snapshots() {
     assert_eq!(live[0].year, Some(2020));
 
     // Remove the title from the library (keep files -> path ignored).
-    db.remove_media_items(&[1], true).unwrap();
+    db.remove_media_items(&[1], true, false).unwrap();
     assert!(db.get_media_detail(1).is_err());
 
     // The entry survives as a detached snapshot.
@@ -71,18 +71,101 @@ fn removing_title_keeps_entries_as_snapshots() {
 }
 
 #[test]
+fn entry_snapshots_follow_title_updates_and_freeze_on_remove() {
+    let (db, path) = test_movie_db("snapshot_follow");
+    db.save_entry(&entry_input(Some("completed"), Some("A"), Some("Log")), &[])
+        .unwrap();
+
+    // A rename (Fix Match / inline edit) shows up in entry views at once and
+    // is carried into the detached snapshot when the title is removed.
+    db.conn
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE media_items
+             SET title = 'Renamed Title', year = 2024, runtime = 95,
+                 poster_local_path = '/posters/r.jpg'
+             WHERE id = 1",
+            [],
+        )
+        .unwrap();
+
+    let live = db.list_all_entries(&empty_entries_query()).unwrap();
+    assert_eq!(live.len(), 1);
+    assert!(live[0].media_exists);
+    assert_eq!(live[0].title, "Renamed Title");
+    assert_eq!(live[0].year, Some(2024));
+    assert_eq!(live[0].poster_local_path.as_deref(), Some("/posters/r.jpg"));
+
+    let diary = db.get_unified_diary(&empty_diary_query()).unwrap();
+    assert_eq!(diary.items[0].title, "Renamed Title");
+    assert_eq!(diary.items[0].year, Some(2024));
+
+    db.remove_media_items(&[1], true, false).unwrap();
+
+    let detached = db.list_all_entries(&empty_entries_query()).unwrap();
+    assert_eq!(detached.len(), 1);
+    assert!(!detached[0].media_exists);
+    assert_eq!(detached[0].title, "Renamed Title");
+    assert_eq!(detached[0].year, Some(2024));
+    assert_eq!(detached[0].poster_local_path.as_deref(), Some("/posters/r.jpg"));
+
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
 fn removing_title_without_ignoring_does_not_add_ignored_path() {
     let (db, path) = test_movie_db("snapshot_no_ignore");
     db.save_entry(&entry_input(Some("completed"), None, Some("Log")), &[])
         .unwrap();
 
-    db.remove_media_items(&[1], false).unwrap();
+    db.remove_media_items(&[1], false, false).unwrap();
 
     assert!(db.list_ignored_paths().unwrap().is_empty());
     let entries = db.list_all_entries(&empty_entries_query()).unwrap();
     assert_eq!(entries.len(), 1);
     assert!(!entries[0].media_exists);
     assert_eq!(entries[0].title, "Test Movie");
+
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn removing_title_can_also_delete_its_entries() {
+    let (db, path) = test_movie_db("remove_delete_entries");
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO media_items (id, media_type, title, year, added_at)
+             VALUES (2, 'movie', 'Other Movie', 2021, '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    }
+    db.save_entry(&entry_input(Some("completed"), Some("A"), Some("First")), &[])
+        .unwrap();
+    db.save_entry(&entry_input(Some("completed"), Some("B"), Some("Second")), &[])
+        .unwrap();
+    let mut other = entry_input(Some("completed"), None, Some("Unrelated"));
+    other.media_item_id = 2;
+    db.save_entry(&other, &[]).unwrap();
+
+    db.remove_media_items(&[1], true, true).unwrap();
+
+    assert!(db.get_media_detail(1).is_err());
+    assert!(db.get_media_detail(2).is_ok());
+    // Only the entries belonging to the removed title are gone.
+    let entries = db.list_all_entries(&empty_entries_query()).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].media_item_id, 2);
+    assert_eq!(entries[0].title, "Other Movie");
+    assert!(entries[0].media_exists);
+    // Keeping files still remembers the removed path.
+    let ignored = db.list_ignored_paths().unwrap();
+    assert_eq!(ignored.len(), 1);
+    assert_eq!(ignored[0].file_path, "C:/movies/movie.mp4");
 
     drop(db);
     remove_db_files(&path);
@@ -211,7 +294,7 @@ fn ignored_paths_manager_lists_titles_and_unignores() {
     assert!(db.list_ignored_paths().unwrap().is_empty());
 
     // Keep Files -> ignored path carries the title name.
-    db.remove_media_items(&[1], true).unwrap();
+    db.remove_media_items(&[1], true, false).unwrap();
     assert!(db.list_media_file_paths(&[1]).unwrap().is_empty());
     let ignored = db.list_ignored_paths().unwrap();
     assert_eq!(ignored.len(), 1);
@@ -890,6 +973,38 @@ fn bulk_entry_and_list_tag_operations() {
     assert_eq!(list_tags(l2.id), vec!["Shared".to_string()]);
     assert_eq!(list_tags(l3.id), vec!["Other".to_string()]);
 
+    // Bulk mode switch: ranked on two lists, standard back on one, unknown
+    // ids and empty input are no-ops.
+    let list_mode = |list_id: i64| -> String {
+        db.list_custom_lists()
+            .unwrap()
+            .into_iter()
+            .find(|l| l.id == list_id)
+            .unwrap()
+            .list_mode
+    };
+    assert_eq!(
+        db.bulk_update_custom_list_mode(&[l1.id, l2.id, 9999], "ranked")
+            .unwrap(),
+        2
+    );
+    assert_eq!(list_mode(l1.id), "ranked");
+    assert_eq!(list_mode(l2.id), "ranked");
+    assert_eq!(list_mode(l3.id), "standard");
+    assert_eq!(
+        db.bulk_update_custom_list_mode(&[l2.id], "standard")
+            .unwrap(),
+        1
+    );
+    assert_eq!(list_mode(l2.id), "standard");
+    // Unknown modes normalize to standard.
+    assert_eq!(
+        db.bulk_update_custom_list_mode(&[l1.id], "bogus").unwrap(),
+        1
+    );
+    assert_eq!(list_mode(l1.id), "standard");
+    assert_eq!(db.bulk_update_custom_list_mode(&[], "ranked").unwrap(), 0);
+
     // Bulk deletes only remove the requested rows.
     assert_eq!(
         db.bulk_delete_entries(&[a_saved.entry_id, c_saved.entry_id, 9999])
@@ -1005,6 +1120,43 @@ fn imported_rating_and_ranked_list_items_apply() {
     assert_eq!(order, vec![(1, 1), (second_id, 2)]);
     assert_eq!(detail.items[0].notes.as_deref(), Some("First note"));
     assert_eq!(detail.items[1].notes.as_deref(), Some("Second note"));
+
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn diary_and_entries_are_not_capped_at_500() {
+    let (db, path) = test_movie_db("entries_no_cap");
+    {
+        let conn = db.conn.lock().unwrap();
+        for i in 0..620 {
+            let year = 2023 + i / 336;
+            let rem = i % 336;
+            let month = rem / 28 + 1;
+            let day = rem % 28 + 1;
+            let logged = format!("{year}-{month:02}-{day:02}");
+            conn.execute(
+                "INSERT INTO entries (media_item_id, status, logged_date, created_at, updated_at)
+                 VALUES (1, 'completed', ?1, '2024-01-01T00:00:00Z', '2024-01-01T00:00:00Z')",
+                params![logged],
+            )
+            .unwrap();
+        }
+    }
+
+    let entries = db.list_all_entries(&empty_entries_query()).unwrap();
+    assert_eq!(entries.len(), 620);
+
+    let diary = db.get_unified_diary(&empty_diary_query()).unwrap();
+    assert_eq!(diary.items.len(), 620);
+    assert_eq!(diary.total_logs, 620);
+    assert_eq!(diary.total_reviews, 0);
+    assert_eq!(diary.available_years, vec![2024, 2023]);
+    assert_eq!(
+        diary.available_months.iter().map(|m| m.count).sum::<usize>(),
+        620
+    );
 
     drop(db);
     remove_db_files(&path);

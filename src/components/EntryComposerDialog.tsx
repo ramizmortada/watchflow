@@ -94,7 +94,8 @@ export function EntryComposerDialog({
 
   const { data: allMedia = [], isLoading: mediaLoading } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
-    queryFn: () => api.listMedia({ sort_by: "added_desc" }),
+    queryFn: () =>
+      api.listMedia({ sort_by: "added_desc", include_untracked: true }),
     enabled: open && !target,
   });
 
@@ -371,7 +372,7 @@ export function EntryComposerDialog({
                   >
                     <Plus className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">
-                      Create custom title "{titleSearch.trim()}"
+                      Create custom movie "{titleSearch.trim()}"
                     </span>
                   </button>
                 )}

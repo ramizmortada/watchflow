@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { Loader2, PenSquare, Search, TriangleAlert } from "lucide-react";
+import { ExternalLink, Loader2, PenSquare, Search, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
+import { buildImportedCustomTitle } from "@/lib/titleMetadata";
+import { showAppToast } from "@/components/ui/toast";
 import type { MetaCandidate, TmdbSearchCandidate } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,7 +26,12 @@ interface FixMatchDialogProps {
   isManual?: boolean;
   /** True when the title is already a local custom title (hides "Convert to custom title"). */
   isCustomTitle?: boolean;
-  onMatched: () => void;
+  /** Letterboxd film page saved on the title; offers converting + fetching it. */
+  letterboxdUrl?: string | null;
+  /** Current "Where to watch" link, kept when details are fetched from Letterboxd. */
+  watchUrl?: string | null;
+  /** Receives the surviving library row id (may differ when merged into an existing title). */
+  onMatched: (finalMediaId: number) => void;
   /** Called after converting to a custom title; the parent should open Edit Details. */
   onConverted?: () => void;
 }
@@ -53,6 +60,8 @@ export function FixMatchDialog({
   initialYear,
   isManual = false,
   isCustomTitle = false,
+  letterboxdUrl = null,
+  watchUrl = null,
   onMatched,
   onConverted,
 }: FixMatchDialogProps) {
@@ -67,18 +76,20 @@ export function FixMatchDialog({
   const [confirmCandidate, setConfirmCandidate] = useState<MetaCandidate | null>(
     null,
   );
-  const [confirmConvert, setConfirmConvert] = useState(false);
+  const [confirmConvert, setConfirmConvert] = useState<
+    "plain" | "letterboxd" | null
+  >(null);
 
   // Pending confirmations never carry across a new search or a closed dialog.
   useEffect(() => {
     setConfirmCandidate(null);
-    setConfirmConvert(false);
+    setConfirmConvert(null);
   }, [open, query, mediaType, year]);
 
   async function handleSearch(e: React.FormEvent) {
     e.preventDefault();
     setConfirmCandidate(null);
-    setConfirmConvert(false);
+    setConfirmConvert(null);
     setLoading(true);
     setError(null);
     const parsedYear = year.trim() ? Number(year.trim()) : null;
@@ -116,13 +127,13 @@ export function FixMatchDialog({
     setError(null);
     setConfirmCandidate(null);
     try {
-      await api.applyMetadataMatch(
+      const finalMediaId = await api.applyMetadataMatch(
         mediaId,
         candidate.imdb_id,
         candidate.tmdb_id,
         candidate.media_type,
       );
-      onMatched();
+      onMatched(typeof finalMediaId === "number" ? finalMediaId : mediaId);
       onOpenChange(false);
     } catch (err) {
       setError(String(err));
@@ -136,7 +147,62 @@ export function FixMatchDialog({
     setError(null);
     try {
       await api.convertMediaToCustomTitle(mediaId);
-      setConfirmConvert(false);
+      setConfirmConvert(null);
+      onConverted?.();
+      onOpenChange(false);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setConverting(false);
+    }
+  }
+
+  /**
+   * Convert the mismatched title to a custom title, then fill its details
+   * from the Letterboxd page saved on it (the "use that link" mismatch path).
+   * The title is already converted if the fetch fails, so the editor still
+   * opens with the link prefilled for a manual retry.
+   */
+  async function handleConvertAndFetch() {
+    if (!letterboxdUrl) return;
+    setConverting(true);
+    setError(null);
+    try {
+      await api.convertMediaToCustomTitle(mediaId);
+      try {
+        const fetched = await api.fetchUrlMetadata(letterboxdUrl);
+        const built = buildImportedCustomTitle(
+          { title: initialTitle, year: initialYear ?? null },
+          fetched,
+          letterboxdUrl,
+        );
+        await api.updateMediaDetails(mediaId, {
+          title: built.title,
+          year: built.year,
+          overview: built.overview,
+          runtime: built.runtime,
+          genres: built.genres,
+          credits: built.credits,
+          watch_url: watchUrl ?? null,
+          letterboxd_url: letterboxdUrl,
+        });
+        if (built.posterUrl) {
+          try {
+            await api.setMediaPosterFromUrl(mediaId, built.posterUrl);
+          } catch {
+            // Details are saved; a failed poster download is not fatal.
+          }
+        }
+      } catch (fetchErr) {
+        showAppToast({
+          message: `Converted to a custom movie, but the Letterboxd link couldn't be read: ${
+            fetchErr instanceof Error ? fetchErr.message : String(fetchErr)
+          }`,
+          variant: "error",
+          durationMs: 8000,
+        });
+      }
+      setConfirmConvert(null);
       onConverted?.();
       onOpenChange(false);
     } catch (err) {
@@ -189,26 +255,44 @@ export function FixMatchDialog({
           </Button>
         </form>
 
-        {!isCustomTitle && !confirmConvert && (
+        {!isCustomTitle && confirmConvert === null && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-[hsl(var(--border))] px-3 py-2 text-[11px] text-[hsl(var(--muted-foreground))]">
             <span>
-              Not the same film at all? Convert it to a custom title and edit it
-              by hand.
+              Not the same film at all? Convert it to a custom movie and edit it
+              by hand{letterboxdUrl ? ", or fill it from its Letterboxd link" : ""}.
             </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 shrink-0 px-2 text-[11px]"
-              disabled={busy}
-              onClick={() => {
-                setConfirmCandidate(null);
-                setConfirmConvert(true);
-              }}
-            >
-              <PenSquare className="h-3 w-3" />
-              Convert to custom title
-            </Button>
+            <span className="flex flex-wrap items-center gap-2">
+              {letterboxdUrl && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 shrink-0 px-2 text-[11px]"
+                  disabled={busy}
+                  onClick={() => {
+                    setConfirmCandidate(null);
+                    setConfirmConvert("letterboxd");
+                  }}
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Convert &amp; fetch Letterboxd
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 shrink-0 px-2 text-[11px]"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmCandidate(null);
+                  setConfirmConvert("plain");
+                }}
+              >
+                <PenSquare className="h-3 w-3" />
+                Convert to custom movie
+              </Button>
+            </span>
           </div>
         )}
 
@@ -218,19 +302,21 @@ export function FixMatchDialog({
           </p>
         )}
 
-        {confirmConvert && (
+        {confirmConvert !== null && (
           <div
             role="alert"
             className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200"
           >
             <p className="flex items-center gap-1.5 font-medium">
               <TriangleAlert className="h-3.5 w-3.5" />
-              Convert "{initialTitle}" to a custom title?
+              {confirmConvert === "letterboxd"
+                ? `Convert "${initialTitle}" and fetch its Letterboxd link?`
+                : `Convert "${initialTitle}" to a custom movie?`}
             </p>
             <p className="mt-1 text-amber-200/90">
-              This removes the TMDB match and opens Edit Details so you can set
-              the title, overview, genres, poster and credits yourself. Your
-              tracking, entries, lists and files stay as they are.
+              {confirmConvert === "letterboxd"
+                ? "This removes the TMDB match, then reads the saved Letterboxd page for the title, overview, genres, credits and poster, and opens Edit Details. Your tracking, entries, lists and files stay as they are."
+                : "This removes the TMDB match and opens Edit Details so you can set the title, overview, genres, poster and credits yourself. Your tracking, entries, lists and files stay as they are."}
             </p>
             <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
               <Button
@@ -238,7 +324,7 @@ export function FixMatchDialog({
                 size="sm"
                 variant="outline"
                 disabled={converting}
-                onClick={() => setConfirmConvert(false)}
+                onClick={() => setConfirmConvert(null)}
               >
                 Cancel
               </Button>
@@ -247,10 +333,16 @@ export function FixMatchDialog({
                 size="sm"
                 variant="secondary"
                 disabled={converting}
-                onClick={() => void handleConvert()}
+                onClick={() =>
+                  void (confirmConvert === "letterboxd"
+                    ? handleConvertAndFetch()
+                    : handleConvert())
+                }
               >
                 {converting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Convert to custom title
+                {confirmConvert === "letterboxd"
+                  ? "Convert & fetch"
+                  : "Convert to custom movie"}
               </Button>
             </div>
           </div>
@@ -343,7 +435,7 @@ export function FixMatchDialog({
                 disabled={busy}
                 onClick={() => {
                   if (isManual) {
-                    setConfirmConvert(false);
+                    setConfirmConvert(null);
                     setConfirmCandidate(c);
                   } else {
                     void handleApply(c);

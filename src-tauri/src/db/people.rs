@@ -286,6 +286,24 @@ fn normalize_watch_url(raw: Option<&str>) -> Result<Option<String>, String> {
     Ok(Some(trimmed))
 }
 
+/// Validates an optional Letterboxd link: blank clears it, anything else must
+/// be a full http(s) URL. Returns the trimmed link.
+pub(crate) fn normalize_letterboxd_url(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(trimmed) = optional_trimmed(raw) else {
+        return Ok(None);
+    };
+    let parsed = reqwest::Url::parse(&trimmed)
+        .map_err(|_| "Letterboxd link must be a full http(s) link, or blank.".to_string())?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        _ => return Err("Letterboxd link must be a full http(s) link, or blank.".to_string()),
+    }
+    if parsed.host_str().map(|h| h.trim().is_empty()).unwrap_or(true) {
+        return Err("Letterboxd link must be a full http(s) link, or blank.".to_string());
+    }
+    Ok(Some(trimmed))
+}
+
 /// True when the row is a local custom title: manual metadata, no provider
 /// identity, and no media files attached.
 pub(crate) fn is_custom_title_conn(conn: &Connection, media_id: i64) -> Result<bool, String> {
@@ -790,6 +808,7 @@ impl Database {
         let genres = crate::db::normalize_genres(input.genres.clone());
         let genres_json = serde_json::to_string(&genres).unwrap_or_else(|_| "[]".to_string());
         let watch_url = normalize_watch_url(input.watch_url.as_deref())?;
+        let letterboxd_url = normalize_letterboxd_url(input.letterboxd_url.as_deref())?;
 
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -802,9 +821,10 @@ impl Database {
                 "INSERT INTO media_items
                     (uid, origin, tmdb_id, external_id, media_type, title, year, overview,
                      genres_json, runtime, metadata_source, auto_match_disabled,
-                     track_status, want_to_watch, watch_status, watch_url, added_at, updated_at)
+                     track_status, want_to_watch, watch_status, watch_url, letterboxd_url,
+                     added_at, updated_at)
                  VALUES ({}, 'local', NULL, NULL, ?1, ?2, ?3, ?4, ?5, ?6,
-                         'manual', 1, 'none', 0, 'untracked', ?7, ?8, ?8)",
+                         'manual', 1, 'none', 0, 'untracked', ?7, ?8, ?9, ?9)",
                 NEW_UID_SQL
             ),
             params![
@@ -815,6 +835,7 @@ impl Database {
                 genres_json,
                 runtime,
                 watch_url,
+                letterboxd_url,
                 now
             ],
         )
@@ -846,6 +867,10 @@ impl Database {
         let genres = crate::db::normalize_genres(input.genres.clone());
         let genres_json = serde_json::to_string(&genres).unwrap_or_else(|_| "[]".to_string());
         let legacy_external_id = optional_trimmed(input.legacy_external_id.as_deref());
+        // An import link is best-effort: a malformed value is dropped instead
+        // of failing the whole film import.
+        let letterboxd_url =
+            normalize_letterboxd_url(input.letterboxd_url.as_deref()).unwrap_or(None);
 
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -857,6 +882,9 @@ impl Database {
         // never touched.
         let mut upgrade_id: Option<i64> = None;
         let mut reuse_id: Option<i64> = None;
+        // True when a bare manual custom title from an earlier Letterboxd
+        // import is being filled in: keep any where-to-watch link the user set.
+        let mut upgrade_bare = false;
 
         if let Some(legacy_ext) = legacy_external_id.as_deref() {
             if legacy_ext.to_ascii_lowercase().starts_with("letterboxd:") {
@@ -885,28 +913,69 @@ impl Database {
             if let Some(existing) = find_exact_duplicate_conn(&tx, &title, &media_type, year)? {
                 // A duplicate created by an older Letterboxd import (no TMDB
                 // id, `letterboxd:` external id, automatic metadata) is
-                // upgraded too; any other existing title (e.g. a custom title
-                // the user already edited) is reused untouched.
-                let row: Option<(Option<i64>, Option<String>, String)> = tx
+                // upgraded too. A bare custom title from a Letterboxd import
+                // (manual, linked to Letterboxd, no overview/genres/runtime/
+                // poster/credits) is filled in as well; any other existing
+                // title (e.g. a custom title the user already edited) is
+                // reused untouched.
+                let row: Option<(Option<i64>, Option<String>, String, String, String, i64, String, String)> = tx
                     .query_row(
-                        "SELECT tmdb_id, external_id, COALESCE(metadata_source, 'auto')
+                        "SELECT tmdb_id, external_id, COALESCE(metadata_source, 'auto'),
+                                COALESCE(overview, ''), COALESCE(genres_json, '[]'),
+                                COALESCE(runtime, 0), COALESCE(poster_local_path, ''),
+                                COALESCE(letterboxd_url, '')
                          FROM media_items WHERE id = ?1",
                         params![existing],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                        |r| {
+                            Ok((
+                                r.get(0)?,
+                                r.get(1)?,
+                                r.get(2)?,
+                                r.get(3)?,
+                                r.get(4)?,
+                                r.get(5)?,
+                                r.get(6)?,
+                                r.get(7)?,
+                            ))
+                        },
                     )
                     .optional()
                     .map_err(|e| e.to_string())?;
-                let legacy_letterboxd = row
-                    .map(|(tmdb_id, ext, source)| {
-                        tmdb_id.is_none()
-                            && source != "manual"
-                            && ext
-                                .as_deref()
-                                .map(|e| e.trim().to_ascii_lowercase().starts_with("letterboxd:"))
-                                .unwrap_or(false)
-                    })
-                    .unwrap_or(false);
-                if legacy_letterboxd {
+                let mut legacy_letterboxd = false;
+                let mut bare_letterboxd_custom = false;
+                if let Some((tmdb_id, ext, source, overview, genres_json, runtime, poster, link)) = row {
+                    legacy_letterboxd = tmdb_id.is_none()
+                        && source != "manual"
+                        && ext
+                            .as_deref()
+                            .map(|e| e.trim().to_ascii_lowercase().starts_with("letterboxd:"))
+                            .unwrap_or(false);
+                    let genres_empty = serde_json::from_str::<Vec<String>>(&genres_json)
+                        .map(|genres| genres.is_empty())
+                        .unwrap_or_else(|_| genres_json.trim() == "[]" || genres_json.trim().is_empty());
+                    let has_credits = if credits_table_exists(&tx) {
+                        tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM credits WHERE media_id = ?1)",
+                            params![existing],
+                            |r| r.get::<_, i64>(0),
+                        )
+                        .map(|v| v != 0)
+                        .map_err(|e| e.to_string())?
+                    } else {
+                        false
+                    };
+                    bare_letterboxd_custom = tmdb_id.is_none()
+                        && source == "manual"
+                        && ext.as_deref().map(|e| e.trim().is_empty()).unwrap_or(true)
+                        && !link.trim().is_empty()
+                        && overview.trim().is_empty()
+                        && genres_empty
+                        && runtime <= 0
+                        && poster.trim().is_empty()
+                        && !has_credits;
+                }
+                if legacy_letterboxd || bare_letterboxd_custom {
+                    upgrade_bare = bare_letterboxd_custom && !legacy_letterboxd;
                     upgrade_id = Some(existing);
                 } else {
                     reuse_id = Some(existing);
@@ -915,6 +984,18 @@ impl Database {
         }
 
         if let Some(id) = reuse_id {
+            // The existing custom title is kept as-is, but never leave an
+            // imported title without its Letterboxd link when it has none yet.
+            if let Some(url) = letterboxd_url.as_deref() {
+                tx.execute(
+                    "UPDATE media_items SET letterboxd_url = ?1
+                     WHERE id = ?2
+                       AND (letterboxd_url IS NULL OR TRIM(letterboxd_url) = '')",
+                    params![url, id],
+                )
+                .map_err(|e| e.to_string())?;
+                tx.commit().map_err(|e| e.to_string())?;
+            }
             return Ok(ImportCustomTitleOutcome {
                 media_id: id,
                 applied: false,
@@ -932,7 +1013,8 @@ impl Database {
                     external_id = NULL,
                     metadata_source = 'manual',
                     auto_match_disabled = 1,
-                    watch_url = NULL,
+                    watch_url = CASE WHEN ?9 = 1 THEN watch_url ELSE NULL END,
+                    letterboxd_url = COALESCE(?8, letterboxd_url),
                     updated_at = ?6
                  WHERE id = ?7",
                 params![
@@ -942,7 +1024,9 @@ impl Database {
                     runtime,
                     genres_json,
                     now,
-                    id
+                    id,
+                    letterboxd_url,
+                    if upgrade_bare { 1 } else { 0 }
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -961,9 +1045,10 @@ impl Database {
                 "INSERT INTO media_items
                     (uid, origin, tmdb_id, external_id, media_type, title, year, overview,
                      genres_json, runtime, metadata_source, auto_match_disabled,
-                     track_status, want_to_watch, watch_status, watch_url, added_at, updated_at)
+                     track_status, want_to_watch, watch_status, watch_url, letterboxd_url,
+                     added_at, updated_at)
                  VALUES ({}, 'local', NULL, NULL, ?1, ?2, ?3, ?4, ?5, ?6,
-                         'manual', 1, 'none', 0, 'untracked', NULL, ?7, ?7)",
+                         'manual', 1, 'none', 0, 'untracked', NULL, ?8, ?7, ?7)",
                 NEW_UID_SQL
             ),
             params![
@@ -973,7 +1058,8 @@ impl Database {
                 overview,
                 genres_json,
                 runtime,
-                now
+                now,
+                letterboxd_url
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -1006,6 +1092,7 @@ impl Database {
         let genres = crate::db::normalize_genres(input.genres.clone());
         let genres_json = serde_json::to_string(&genres).unwrap_or_else(|_| "[]".to_string());
         let watch_url = normalize_watch_url(input.watch_url.as_deref())?;
+        let letterboxd_url = normalize_letterboxd_url(input.letterboxd_url.as_deref())?;
 
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -1033,9 +1120,10 @@ impl Database {
                 runtime = ?5,
                 genres_json = ?6,
                 watch_url = ?7,
+                letterboxd_url = ?8,
                 metadata_source = 'manual',
-                updated_at = ?8
-             WHERE id = ?9",
+                updated_at = ?9
+             WHERE id = ?10",
             params![
                 title,
                 original_title,
@@ -1044,6 +1132,7 @@ impl Database {
                 runtime,
                 genres_json,
                 watch_url,
+                letterboxd_url,
                 now,
                 media_id
             ],

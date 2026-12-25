@@ -577,7 +577,7 @@ export function MediaContextMenu({
 
       {/* Danger Zone: Separated Tracking vs. Local File Actions */}
       {(hasTrackingState && onClearTracking) ||
-      (isLibraryItem && playTarget) ||
+      Boolean(libraryItem) ||
       canDeleteFromDisk ||
       canDeleteCustomTitle ? (
         <>
@@ -596,7 +596,7 @@ export function MediaContextMenu({
                 <span>Clear Tracking</span>
               </button>
             )}
-            {libraryItem && playTarget && (
+            {libraryItem && (
               <button
                 type="button"
                 onClick={() => {
@@ -606,7 +606,7 @@ export function MediaContextMenu({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200 cursor-pointer"
               >
                 <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>Hide from Library (Keep Files)</span>
+                <span>Remove from Library</span>
               </button>
             )}
             {libraryItem && canDeleteFromDisk && onDeleteFromDisk && (
@@ -632,7 +632,7 @@ export function MediaContextMenu({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/15 cursor-pointer"
               >
                 <Trash className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>Delete Custom Title</span>
+                <span>Delete Custom Movie</span>
               </button>
             )}
           </div>

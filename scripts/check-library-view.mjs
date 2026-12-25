@@ -474,6 +474,35 @@ eq(
   );
 }
 
+{
+  // Library is tracked-only: untracked reference rows (list/diary-only) are
+  // hidden unless explicitly requested, and file-backed untracked rows only
+  // show in the Untracked view.
+  const mixed = [
+    item({ id: 1, file_count: 1, track_status: "completed" }),
+    item({ id: 2, file_count: 0, track_status: "none" }),
+    item({ id: 3, file_count: 1, track_status: "none" }),
+    item({ id: 4, file_count: 0, track_status: "none", want_to_watch: true }),
+    item({ id: 5, file_count: 0, track_status: "none", is_favorite: true }),
+    item({ id: 6, file_count: 0, track_status: "none", tier: "liked" }),
+  ];
+  eq(
+    ids(filterLibraryItems(mixed, {}, null)),
+    [1, 4, 5, 6],
+    "default filter keeps tracked rows and hides untracked references",
+  );
+  eq(
+    ids(filterLibraryItems(mixed, { include_untracked: true }, null)),
+    [1, 2, 3, 4, 5, 6],
+    "include_untracked returns every row",
+  );
+  eq(
+    ids(filterLibraryItems(mixed, { library_presence: "untracked" }, null)),
+    [3],
+    "untracked view shows only file-backed untracked rows",
+  );
+}
+
 eq(
   ids(filterLibraryItems(listItems, { track_status: "planned" }, null)),
   [2],
@@ -599,6 +628,106 @@ eq(
     wishlistKeySet,
   });
   eq(all === items, true, "other presence values return the input array");
+}
+
+// ----- "Custom movies" presence filter ------------------------------------
+
+{
+  const items = [
+    item({
+      id: 1,
+      tmdb_id: null,
+      metadata_source: "manual",
+      track_status: "completed",
+      genres: ["Drama"],
+      year: 2020,
+    }),
+    item({
+      id: 2,
+      tmdb_id: 200,
+      metadata_source: "tmdb",
+      track_status: "completed",
+      genres: ["Comedy"],
+      year: 2019,
+    }),
+    item({
+      id: 3,
+      tmdb_id: null,
+      metadata_source: "manual",
+      external_id: "letterboxd-abc",
+      track_status: "completed",
+      genres: ["Comedy"],
+      year: 2018,
+    }),
+    item({
+      id: 4,
+      tmdb_id: null,
+      metadata_source: "manual",
+      external_id: "   ",
+      track_status: "planned",
+      genres: ["Sci-Fi"],
+      year: 2021,
+    }),
+    item({
+      id: 5,
+      tmdb_id: null,
+      metadata_source: "manual",
+      media_type: "tv",
+      track_status: "planned",
+      genres: ["Drama"],
+      year: 2022,
+    }),
+  ];
+  const torrents = [];
+  const wishlistKeySet = createWishlistKeySet([]);
+  eq(
+    applyPresenceFilter(items, {
+      libraryPresence: "custom",
+      qbtTorrents: torrents,
+      wishlistKeySet,
+    }).map((i) => i.id),
+    [1, 4, 5],
+    "custom presence keeps manual rows without tmdb id or external link",
+  );
+  const facet = (over = {}) =>
+    deriveFilterOptions({
+      items,
+      libraryMediaTypeFilter: "all",
+      query: {},
+      mood: "all",
+      genres: [],
+      year: "all",
+      languageFilter: "all",
+      countryFilter: "all",
+      searchScores: null,
+      ...over,
+    });
+  eq(
+    facet({ libraryPresence: "custom", libraryMediaTypeFilter: "movie" }),
+    {
+      genres: [
+        { name: "Drama", count: 1 },
+        { name: "Sci-Fi", count: 1 },
+      ],
+      years: [2021, 2020],
+    },
+    "custom presence narrows facets to custom movies",
+  );
+  eq(
+    hasActiveLibraryFilters({
+      search: "",
+      genres: [],
+      year: "all",
+      libraryPresence: "custom",
+      tierFilter: "all",
+      languageFilter: "all",
+      countryFilter: "all",
+      showInlineStatusFilter: false,
+      moodWatchStatus: "all",
+    }),
+    true,
+    "custom presence activates filters",
+  );
 }
 
 // ----- sorting ------------------------------------------------------------
@@ -746,6 +875,7 @@ eq(
       id: 2,
       media_type: "tv",
       file_count: 0,
+      track_status: "planned",
       year: 2010,
       genres: ["Drama"],
       mood: "heavy",
@@ -756,6 +886,7 @@ eq(
       id: 3,
       media_type: "movie",
       file_count: 0,
+      track_status: "planned",
       year: 1995,
       genres: ["Drama", "Comedy"],
       mood: "curious",
@@ -966,7 +1097,7 @@ eq(
   eq(
     deriveSidebarCounts(countItems, "all"),
     {
-      all: 7,
+      all: 6,
       planned: 2,
       favorites: 2,
       in_progress: 0,
@@ -976,12 +1107,12 @@ eq(
       dropped: 1,
       untracked: 1,
     },
-    "sidebar counts cover every status bucket",
+    "sidebar counts cover every tracked status bucket and count untracked once",
   );
   eq(
     deriveSidebarCounts(countItems, "movie"),
     {
-      all: 6,
+      all: 5,
       planned: 1,
       favorites: 2,
       in_progress: 0,
@@ -992,6 +1123,27 @@ eq(
       untracked: 1,
     },
     "sidebar counts honor the media type filter",
+  );
+  eq(
+    deriveSidebarCounts(
+      [
+        item({ id: 20, track_status: "none", file_count: 0 }),
+        item({ id: 21, track_status: "completed", file_count: 1 }),
+      ],
+      "all",
+    ),
+    {
+      all: 1,
+      planned: 0,
+      favorites: 0,
+      in_progress: 0,
+      completed: 1,
+      revisit: 0,
+      on_hold: 0,
+      dropped: 0,
+      untracked: 0,
+    },
+    "sidebar counts skip untracked reference rows outside the untracked bucket",
   );
   eq(
     derivePriorityCounts(countItems, "all"),

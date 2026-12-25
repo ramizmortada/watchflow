@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Film,
   List as ListIcon,
+  ListOrdered,
   Plus,
   Search,
   Trash2,
@@ -80,6 +81,7 @@ export function ListsView({
   const [bulkTagsOpen, setBulkTagsOpen] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkModeBusy, setBulkModeBusy] = useState(false);
   const allTagOptions = useTagOptions(selectionMode);
 
   useSelectionDismiss({
@@ -173,6 +175,23 @@ export function ListsView({
         ? `Removed tag "${tag}" from ${selectedCountLabel}.`
         : `Added tag "${tag}" to ${selectedCountLabel}.`,
     );
+  };
+
+  const handleBulkSetMode = async (mode: ListMode) => {
+    if (bulkModeBusy || bulkDeleting || selectedIds.size === 0) return;
+    setBulkModeBusy(true);
+    try {
+      const ids = Array.from(selectedIds);
+      const updated = await api.bulkUpdateCustomListMode(ids, mode);
+      await refreshAfterBulk(ids);
+      onNotify?.(
+        mode === "ranked"
+          ? `Marked ${updated} ${updated === 1 ? "list" : "lists"} as ranked.`
+          : `Marked ${updated} ${updated === 1 ? "list" : "lists"} as standard.`,
+      );
+    } finally {
+      setBulkModeBusy(false);
+    }
   };
 
   const handleConfirmBulkDelete = async () => {
@@ -399,7 +418,7 @@ export function ListsView({
           onSelectAll={() => selectAll(visibleIds)}
           onClearSelection={clearSelection}
           onExit={exitSelection}
-          busy={bulkDeleting}
+          busy={bulkDeleting || bulkModeBusy}
         >
           <BulkTagAction
             open={bulkTagsOpen}
@@ -407,9 +426,35 @@ export function ListsView({
             suggestions={allTagOptions}
             selectedTags={selectedTagOptions}
             selectedCount={selectedIds.size}
-            disabled={selectedIds.size === 0 || bulkDeleting}
+            disabled={selectedIds.size === 0 || bulkDeleting || bulkModeBusy}
             onToggleTag={handleToggleBulkTag}
           />
+          <Tooltip content="Mark as ranked" side="top">
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8"
+              aria-label="Mark as ranked"
+              disabled={selectedIds.size === 0 || bulkDeleting || bulkModeBusy}
+              onClick={() => handleBulkSetMode("ranked")}
+            >
+              <ListOrdered className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+          <Tooltip content="Mark as standard" side="top">
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8"
+              aria-label="Mark as standard"
+              disabled={selectedIds.size === 0 || bulkDeleting || bulkModeBusy}
+              onClick={() => handleBulkSetMode("standard")}
+            >
+              <ListIcon className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
           <Tooltip content="Delete lists" side="top">
             <Button
               type="button"
@@ -417,7 +462,7 @@ export function ListsView({
               variant="destructive"
               className="h-8 w-8"
               aria-label="Delete lists"
-              disabled={selectedIds.size === 0 || bulkDeleting}
+              disabled={selectedIds.size === 0 || bulkDeleting || bulkModeBusy}
               onClick={() => setBulkDeleteOpen(true)}
             >
               <Trash2 className="h-3.5 w-3.5" />

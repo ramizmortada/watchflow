@@ -612,6 +612,8 @@ export interface MediaItem {
   metadata_source?: "auto" | "manual";
   /** "Where to watch" link (often the page the details were fetched from). */
   watch_url?: string | null;
+  /** Letterboxd film page link from the import (separate from "Where to watch"). */
+  letterboxd_url?: string | null;
 }
 
 export interface MediaFile {
@@ -703,6 +705,8 @@ export interface CreateCustomTitleInput {
   genres?: string[];
   credits?: CreditInput[];
   watch_url?: string | null;
+  /** Letterboxd film page link (kept separate from "Where to watch"). */
+  letterboxd_url?: string | null;
 }
 
 /** A non-TMDB import saved as a local custom title (watch link stays empty). */
@@ -716,6 +720,8 @@ export interface ImportCustomTitleInput {
   credits?: CreditInput[];
   /** External id used by older imports (e.g. `letterboxd:...`) to upgrade in place. */
   legacy_external_id?: string | null;
+  /** Letterboxd film page link from the export (never used as where-to-watch). */
+  letterboxd_url?: string | null;
 }
 
 export interface ImportCustomTitleOutcome {
@@ -733,6 +739,8 @@ export interface UpdateMediaDetailsInput {
   genres?: string[];
   credits?: CreditInput[];
   watch_url?: string | null;
+  /** Letterboxd film page link (kept separate from "Where to watch"). */
+  letterboxd_url?: string | null;
 }
 
 export interface DuplicateTitleMatch {
@@ -795,6 +803,8 @@ export interface MediaQuery {
   sort_by?: string;
   language?: string;
   country?: string;
+  /** Include untracked reference rows (diary/list-only titles). */
+  include_untracked?: boolean;
 }
 
 export interface ScanResult {

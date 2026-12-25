@@ -6,7 +6,7 @@ mod episodes;
 mod folders;
 pub(crate) mod genres;
 mod lists;
-mod media;
+pub(crate) mod media;
 mod migrations;
 pub(crate) mod people;
 mod playback;

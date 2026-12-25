@@ -203,6 +203,7 @@ fn detail_updates_and_filter_options_are_canonical() {
         genres: strings(&["Sci-Fi", "Talk", "Drama", "Action & Adventure"]),
         credits: vec![],
         watch_url: None,
+        letterboxd_url: None,
     };
     db.update_media_details(id, &long_input).unwrap();
     let detail = db.get_media_detail(id).unwrap();

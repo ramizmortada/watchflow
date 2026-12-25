@@ -31,6 +31,7 @@ import { isKeyCaptureActive } from "@/lib/ui/keyCapture";
 import type { StorageFilter } from "@/components/ui/storage-filter-select";
 import { MediaGridSkeleton, SettingsSkeleton } from "@/components/ui/skeleton";
 import type { SortDirection, SortField } from "@/lib/mediaSort";
+import { isTrackedItem } from "@/lib/mediaStatus";
 const MediaDetailView = lazy(() =>
   import("@/components/MediaDetailView").then((m) => ({ default: m.MediaDetailView })),
 );
@@ -95,7 +96,12 @@ import {
   type CreateCustomTitleRequest,
 } from "@/app/AppDialogs";
 import { FloatingActionBar } from "@/app/FloatingActionBar";
+import {
+  PaginationFooterProvider,
+  usePaginationFooterState,
+} from "@/components/ui/pagination-bar";
 import { NoticeToast } from "@/app/NoticeToast";
+import { ImportProgressToast } from "@/app/ImportProgressToast";
 import { AI_MOOD_NOTICE_MS } from "@/app/noticeChannel";
 import { useNoticeChannel } from "@/app/useNoticeChannel";
 import {
@@ -145,6 +151,7 @@ import {
 
 export function App() {
   const queryClient = useQueryClient();
+  const paginationFooter = usePaginationFooterState();
   const initialFilters = useMemo(() => loadSavedFilters(), []);
   const initialPage = useMemo(() => loadLastPage(initialFilters.tab), [initialFilters.tab]);
 
@@ -377,7 +384,8 @@ export function App() {
   );
   const [languageFilter, setLanguageFilter] = useState<string>(initialFilters.language);
   const [countryFilter, setCountryFilter] = useState<string>(initialFilters.country);
-  const showInlineStatusFilter = mood !== "all" || (tab === "library" && watchStatus === "all");
+  const showInlineStatusFilter =
+    mood !== "all" || (tab === "library" && watchStatus === "all");
   const effectiveWatchStatus = showInlineStatusFilter ? moodWatchStatus : watchStatus;
   // Plain library pages (Movies / Shows / Library in the sidebar) take their
   // media type from the sidebar; every other page uses the header filter.
@@ -388,6 +396,13 @@ export function App() {
     : tab === "library"
       ? mediaTypeFilter
       : "all";
+  // The "Custom movies" filter only applies to movie rows; leaving it active
+  // while browsing Shows would always show an empty library.
+  useEffect(() => {
+    if (libraryPresence === "custom" && libraryMediaTypeFilter === "tv") {
+      setLibraryPresence("all");
+    }
+  }, [libraryPresence, libraryMediaTypeFilter]);
   const [sidebarSections, setSidebarSections] = useState<{
     moodsOpen: boolean;
     libraryOpen: boolean;
@@ -512,8 +527,25 @@ export function App() {
 
   const { data: allItems = [], isLoading } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
-    queryFn: () => api.listMedia({ sort_by: "added_desc" }),
+    // Every row, including untracked list/diary-only reference titles, so
+    // search, detail lookups and the Untracked view still resolve them.
+    queryFn: () =>
+      api.listMedia({ sort_by: "added_desc", include_untracked: true }),
   });
+
+  // The Library only browses tracked titles. Untracked rows stay in allItems
+  // for search, context menus, diary/list lookups and the file-backed
+  // "Untracked" view.
+  const libraryItems = useMemo(
+    () => allItems.filter(isTrackedItem),
+    [allItems],
+  );
+  const isUntrackedView = activeQuery.library_presence === "untracked";
+  // The library view works over the tracked pool; the "Custom movies" presence
+  // filter narrows it client-side (see applyPresenceFilter), so custom movies
+  // sit in the Movies page alongside everything else. The Untracked view is
+  // the one Library page that reads the full list.
+  const pagePool = isUntrackedView ? allItems : libraryItems;
 
   const { data: qbtTorrents = [] } = useQuery({
     queryKey: ["qbt-torrents"],
@@ -533,13 +565,13 @@ export function App() {
   );
 
   const languageSelectOptions = useMemo(
-    () => deriveLanguageSelectOptions(allItems),
-    [allItems],
+    () => deriveLanguageSelectOptions(libraryItems),
+    [libraryItems],
   );
 
   const countrySelectOptions = useMemo(
-    () => deriveCountrySelectOptions(allItems),
-    [allItems],
+    () => deriveCountrySelectOptions(libraryItems),
+    [libraryItems],
   );
 
   const findDownloadForItem = (item: MediaItem) =>
@@ -677,13 +709,13 @@ export function App() {
   // Fuzzy relevance scores for the active search, computed once and shared by
   // the list filter, the facet pool and the relevance sort.
   const searchScoreById = useMemo(
-    () => computeSearchScores(allItems, activeQuery.search),
-    [allItems, activeQuery.search],
+    () => computeSearchScores(pagePool, activeQuery.search),
+    [pagePool, activeQuery.search],
   );
 
   const filteredItems = useMemo(
-    () => filterLibraryItems(allItems, activeQuery, searchScoreById),
-    [allItems, activeQuery, searchScoreById],
+    () => filterLibraryItems(pagePool, activeQuery, searchScoreById),
+    [pagePool, activeQuery, searchScoreById],
   );
 
   const presenceFilteredItems = useMemo(
@@ -727,7 +759,7 @@ export function App() {
   const filterOptions = useMemo(
     () =>
       deriveFilterOptions({
-        items: allItems,
+        items: pagePool,
         libraryMediaTypeFilter,
         query: activeQuery,
         mood,
@@ -736,8 +768,9 @@ export function App() {
         languageFilter,
         countryFilter,
         searchScores: searchScoreById,
+        libraryPresence,
       }),
-    [allItems, libraryMediaTypeFilter, activeQuery, mood, searchScoreById, genres, year, languageFilter, countryFilter],
+    [pagePool, libraryMediaTypeFilter, activeQuery, mood, searchScoreById, genres, year, languageFilter, countryFilter, libraryPresence],
   );
 
   const {
@@ -771,18 +804,20 @@ export function App() {
   });
 
   const { rewatchItems } = useMemo(
-    () => deriveHomeSections(allItems),
-    [allItems],
+    () => deriveHomeSections(libraryItems),
+    [libraryItems],
   );
 
   const { sidebarCounts, priorityCounts, tierCounts, moodCounts } = useMemo(
     () => ({
+      // Full list so the Untracked count still sees file-backed rows; the
+      // derivation itself ignores untracked reference rows for every other count.
       sidebarCounts: deriveSidebarCounts(allItems, libraryMediaTypeFilter),
-      priorityCounts: derivePriorityCounts(allItems, libraryMediaTypeFilter),
-      tierCounts: deriveTierCounts(allItems, libraryMediaTypeFilter),
-      moodCounts: deriveMoodCounts(allItems, libraryMediaTypeFilter),
+      priorityCounts: derivePriorityCounts(libraryItems, libraryMediaTypeFilter),
+      tierCounts: deriveTierCounts(libraryItems, libraryMediaTypeFilter),
+      moodCounts: deriveMoodCounts(libraryItems, libraryMediaTypeFilter),
     }),
-    [allItems, libraryMediaTypeFilter],
+    [allItems, libraryItems, libraryMediaTypeFilter],
   );
 
   const hasActiveFilters = hasActiveLibraryFilters({
@@ -927,6 +962,7 @@ export function App() {
     refreshAllLists,
     handleRematchItems,
     handleRemoveFromLibrary,
+    openRemoveFromLibraryConfirm,
     openDiskDeleteConfirm,
     handleDeleteFromDisk,
     openCustomTitleDeleteConfirm,
@@ -1097,6 +1133,24 @@ export function App() {
       directorTarget: null,
       selectedListId: tab === "lists" ? selectedListId : null,
     });
+    requestAnimationFrame(() => {
+      if (mainRef.current) mainRef.current.scrollTop = 0;
+    });
+  }
+
+  /**
+   * Fix Match can fold the open title into an existing library row. Swap the
+   * current history entry to the surviving id so Back still returns to the
+   * library rather than the removed title.
+   */
+  function replaceDetail(id: number) {
+    setTargetLogId(null);
+    setSelectedId(id);
+    setNavHistory((prev) =>
+      prev.map((entry, idx) =>
+        idx === navIndex ? { ...entry, selectedId: id } : entry,
+      ),
+    );
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = 0;
     });
@@ -1358,6 +1412,7 @@ export function App() {
   const appWindow = getCurrentWindow();
 
   return (
+    <PaginationFooterProvider value={paginationFooter.contextValue}>
     <div className="flex h-screen flex-col overflow-hidden bg-[hsl(var(--background))] text-[hsl(var(--foreground))]">
       {/* Custom Frameless Window Titlebar */}
       <AppTitleBar
@@ -1384,7 +1439,7 @@ export function App() {
       <div className="flex flex-1 overflow-hidden">
         {/* Sidebar */}
       <AppSidebar
-        allItems={allItems}
+        allItems={libraryItems}
         unreadNotifications={unreadNotifications}
         tab={tab}
         selectedId={selectedId}
@@ -1507,6 +1562,7 @@ export function App() {
               editRequest={editDetailRequest}
               onEditRequestConsumed={() => setEditDetailRequest(null)}
               onBack={goBack}
+              onOpenMedia={(id) => replaceDetail(id)}
               onFilterByDirector={openDirectorPage}
               onFilterByGenre={openGenreFilter}
               onOpenSettings={() => {
@@ -1652,7 +1708,7 @@ export function App() {
             />
           ) : tab === "directors" ? (
             <DirectorsView
-              items={allItems}
+              items={libraryItems}
               mediaType="all"
               onOpenDirector={openDirectorPage}
             />
@@ -1665,7 +1721,7 @@ export function App() {
           tab === "home" ? (
       <HomePage
         isLoading={isLoading}
-        allItems={allItems}
+        allItems={libraryItems}
         folders={folders}
         setTab={setTab}
         scanning={scanning}
@@ -1705,6 +1761,8 @@ export function App() {
             tab === "library" ? (
       <LibraryPage
         viewMode={viewMode}
+        searchPlaceholder="Filter library"
+        emptyMessage="No items match your current filters"
         search={search}
         setSearch={setSearch}
         hasActiveFilters={hasActiveFilters}
@@ -1767,13 +1825,22 @@ export function App() {
       />
           ) : null}
         </main>
+
+        {/* Persistent pagination footer: lives outside the scroll area so
+            pages always keep their pager visible, styled like the header. */}
+        {paginationFooter.footerActive && (
+          <footer
+            ref={paginationFooter.footerRef}
+            className="flex h-16 shrink-0 items-center gap-4 border-t border-[hsl(var(--border))] px-6"
+          />
+        )}
       </div>
 
       <Suspense fallback={null}>
         <AiAdvisorSidebar
           open={aiOpen}
           onClose={() => setAiOpen(false)}
-          allItems={allItems}
+          allItems={libraryItems}
           hasApiKey={Boolean(settings?.gemini_api_key?.trim())}
           onSelectMedia={(id) => openDetail(id)}
           onPlayFile={handleQuickPlay}
@@ -1827,7 +1894,7 @@ export function App() {
         settings={settings}
         showNotice={showNotice}
         toggleSelectId={toggleSelectId}
-        handleRemoveFromLibrary={handleRemoveFromLibrary}
+        openRemoveFromLibraryConfirm={openRemoveFromLibraryConfirm}
         openDiskDeleteConfirm={openDiskDeleteConfirm}
         onDeleteCustomTitle={openCustomTitleDeleteConfirm}
         setContextMenu={setContextMenu}
@@ -1891,8 +1958,10 @@ export function App() {
         setAiMoodTrigger={setAiMoodTrigger}
         setAddToListTarget={setAddToListTarget}
         handleBulkClearTracking={handleBulkClearTracking}
-        handleRemoveFromLibrary={handleRemoveFromLibrary}
+        openRemoveFromLibraryConfirm={openRemoveFromLibraryConfirm}
         openDiskDeleteConfirm={openDiskDeleteConfirm}
+        openCustomTitleDeleteConfirm={openCustomTitleDeleteConfirm}
+        raised={paginationFooter.footerActive}
         clearSelection={clearSelection}
       />
 
@@ -1907,6 +1976,8 @@ export function App() {
         onDismiss={clearNotice}
         onCancel={cancelScan}
       />
+      {/* Background Letterboxd import progress (visible on every tab). */}
+      <ImportProgressToast />
       {/* Update Available Dialog */}
       <UpdateAvailableDialog
         availableUpdate={availableUpdate}
@@ -1923,9 +1994,11 @@ export function App() {
         bulkBusy={bulkBusy}
         handleDeleteFromDisk={handleDeleteFromDisk}
         handleDeleteCustomTitle={handleDeleteCustomTitle}
+        handleRemoveFromLibrary={handleRemoveFromLibrary}
       />
       <ToastHost />
     </div>
+    </PaginationFooterProvider>
   );
 }
 

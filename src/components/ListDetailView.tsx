@@ -1835,7 +1835,6 @@ export function ListDetailView({
                 name: list.name,
                 listMode: list.list_mode,
               }}
-              onNotify={onNotify}
             />
           </DialogContent>
         </Dialog>

@@ -539,7 +539,12 @@ fn attach_paused_newest_resumable_bookmark_wins_with_local_file() {
     set_progress_updated(&db, 1, 1, 2, "2026-05-02T00:00:00Z");
     set_progress_updated(&db, 2, 0, 0, "2026-05-01T00:00:00Z");
 
-    let items = db.list_media(&MediaQuery::default()).unwrap();
+    let items = db
+        .list_media(&MediaQuery {
+            include_untracked: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
     let show = items.iter().find(|i| i.id == 1).unwrap();
     let paused = show.paused.as_ref().expect("show paused");
     assert_eq!((paused.season_number, paused.episode_number), (1, 2));

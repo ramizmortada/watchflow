@@ -7,7 +7,9 @@ import {
   fetchedFieldLabel,
   fetchedGenreNames,
   isCustomTitle,
+  letterboxdFilmUrlFrom,
   metadataRuntimeMinutes,
+  parseOptionalLetterboxdUrl,
   parseOptionalRuntime,
   parseOptionalWatchUrl,
   parseOptionalYear,
@@ -98,6 +100,103 @@ eq(
   "custom: auto source is not custom",
 );
 eq(isCustomTitle(null), false, "custom: null is not custom");
+
+// ----- parseOptionalLetterboxdUrl -------------------------------------------
+eq(
+  parseOptionalLetterboxdUrl(""),
+  { value: null, error: null },
+  "letterboxd url: blank ok",
+);
+eq(
+  parseOptionalLetterboxdUrl("   "),
+  { value: null, error: null },
+  "letterboxd url: whitespace ok",
+);
+eq(
+  parseOptionalLetterboxdUrl(" https://letterboxd.com/film/dune/ "),
+  { value: "https://letterboxd.com/film/dune/", error: null },
+  "letterboxd url: full link trimmed",
+);
+eq(
+  parseOptionalLetterboxdUrl("http://letterboxd.com/film/dune/").error,
+  null,
+  "letterboxd url: http allowed",
+);
+ok(
+  parseOptionalLetterboxdUrl("not a url").error !== null,
+  "letterboxd url: plain text rejected",
+);
+ok(
+  parseOptionalLetterboxdUrl("ftp://example.com/x").error !== null,
+  "letterboxd url: ftp rejected",
+);
+ok(
+  parseOptionalLetterboxdUrl("javascript:alert(1)").error !== null,
+  "letterboxd url: javascript rejected",
+);
+ok(
+  parseOptionalLetterboxdUrl("letterboxd.com/film/dune/").error !== null,
+  "letterboxd url: scheme-less rejected",
+);
+eq(
+  parseOptionalLetterboxdUrl("not a url").error,
+  "Letterboxd link must be a full http(s) link, or blank.",
+  "letterboxd url: error message",
+);
+
+// ----- letterboxdFilmUrlFrom ------------------------------------------------
+eq(
+  letterboxdFilmUrlFrom("https://letterboxd.com/film/dune/"),
+  "https://letterboxd.com/film/dune/",
+  "letterboxd film url: film page recognized",
+);
+eq(
+  letterboxdFilmUrlFrom("  https://www.letterboxd.com/film/dune/2021/  "),
+  "https://www.letterboxd.com/film/dune/2021/",
+  "letterboxd film url: www and release path trimmed and recognized",
+);
+eq(
+  letterboxdFilmUrlFrom("https://letterboxd.com/dave/list/best/"),
+  null,
+  "letterboxd film url: list page ignored",
+);
+eq(
+  letterboxdFilmUrlFrom("https://letterboxd.com/dave/"),
+  null,
+  "letterboxd film url: profile page ignored",
+);
+eq(
+  letterboxdFilmUrlFrom("https://example.com/film/dune/"),
+  null,
+  "letterboxd film url: other host ignored",
+);
+eq(
+  letterboxdFilmUrlFrom("https://letterboxd.com.evil.test/film/dune/"),
+  null,
+  "letterboxd film url: lookalike host ignored",
+);
+eq(
+  letterboxdFilmUrlFrom("https://www.youtube.com/watch?v=abc"),
+  null,
+  "letterboxd film url: youtube ignored",
+);
+eq(letterboxdFilmUrlFrom(""), null, "letterboxd film url: blank ignored");
+eq(letterboxdFilmUrlFrom(null), null, "letterboxd film url: null ignored");
+eq(letterboxdFilmUrlFrom(undefined), null, "letterboxd film url: undefined ignored");
+
+// ----- isCustomTitle custom pool predicate ----------------------------------
+const poolFixture = [
+  { id: 1, metadata_source: "manual", tmdb_id: null, external_id: null },
+  { id: 2, metadata_source: "manual", tmdb_id: null, external_id: "  " },
+  { id: 3, metadata_source: "manual", tmdb_id: 5, external_id: null },
+  { id: 4, metadata_source: "manual", tmdb_id: null, external_id: "letterboxd:film/x" },
+  { id: 5, metadata_source: "auto", tmdb_id: null, external_id: null },
+];
+eq(
+  poolFixture.filter((item) => isCustomTitle(item)).map((item) => item.id),
+  [1, 2],
+  "custom pool: only manual untracked-by-TMDB titles",
+);
 
 // ----- parseOptionalWatchUrl ------------------------------------------------
 eq(parseOptionalWatchUrl(""), { value: null, error: null }, "watch url: blank ok");

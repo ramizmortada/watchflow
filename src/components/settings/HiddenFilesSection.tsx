@@ -59,9 +59,9 @@ export function HiddenFilesSection({ onNotify }: HiddenFilesSectionProps) {
             Hidden Files &amp; Titles
           </h2>
           <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            Titles hidden with &ldquo;Hide from Library (Keep Files)&rdquo; stay on
-            disk but are skipped by scans. Show in library to let the next scan
-            pick them up again.
+            Titles removed with &ldquo;Remove from Library&rdquo; stay on disk
+            but are skipped by scans. Show in library to let the next scan pick
+            them up again.
           </p>
         </div>
         {ignoredPaths.length > 0 && (

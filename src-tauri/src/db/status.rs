@@ -40,6 +40,21 @@ pub fn tracker_to_legacy_status(track_status: &str, want_to_watch: bool) -> &'st
     }
 }
 
+/// True when a row carries any user tracking signal (status, want-to-watch,
+/// favorite, or tier). Rows without one only exist to keep diary entries, list
+/// membership, posters and metadata linked; the Library hides them.
+pub fn is_tracked_row(
+    track_status: &str,
+    want_to_watch: bool,
+    is_favorite: bool,
+    tier: Option<&str>,
+) -> bool {
+    track_status != "none"
+        || want_to_watch
+        || is_favorite
+        || tier.map(|t| !t.trim().is_empty()).unwrap_or(false)
+}
+
 pub fn is_derived_untracked(
     file_count: i64,
     track_status: &str,
@@ -47,11 +62,7 @@ pub fn is_derived_untracked(
     is_favorite: bool,
     tier: Option<&str>,
 ) -> bool {
-    file_count > 0
-        && track_status == "none"
-        && !want_to_watch
-        && !is_favorite
-        && tier.map(|t| t.trim().is_empty()).unwrap_or(true)
+    file_count > 0 && !is_tracked_row(track_status, want_to_watch, is_favorite, tier)
 }
 
 /// Which path asked for a status change. Only `User` paths (status menu, bulk,

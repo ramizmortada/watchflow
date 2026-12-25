@@ -11,6 +11,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { useLetterboxdImportRunner } from "@/lib/letterboxdImportRunner";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import {
@@ -160,7 +161,12 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
     useState<ParsedLetterboxdFile | null>(null);
   const [traktParsed, setTraktParsed] = useState<ParsedTraktFile | null>(null);
 
-  const [importing, setImporting] = useState(false);
+  // Non-Letterboxd imports run inside this component. The Letterboxd import
+  // runs in a module-level background runner, so its running state is read
+  // from there: it stays true when Settings is closed and reopened.
+  const [platformImporting, setPlatformImporting] = useState(false);
+  const letterboxdImportRunning = useLetterboxdImportRunner().running;
+  const importing = platformImporting || letterboxdImportRunning;
   const [progress, setProgress] = useState<{
     current: number;
     total: number;
@@ -192,7 +198,10 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
   const handleExport = async (format: "json" | "csv") => {
     setExportingFormat(format);
     try {
-      const items = await api.listMedia({ sort_by: "added_desc" });
+      const items = await api.listMedia({
+        sort_by: "added_desc",
+        include_untracked: true,
+      });
       const filtered =
         exportScope === "all"
           ? items
@@ -392,7 +401,7 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
 
   const handleRunImport = async () => {
     if (importing) return;
-    setImporting(true);
+    setPlatformImporting(true);
     setResult(null);
 
     let imported = 0;
@@ -745,6 +754,7 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
               tier: (item.tier ?? null) as Tier | null,
               completedAt: isCompleted ? item.date ?? null : null,
               skipExisting,
+              letterboxdUrl: item.uri ?? null,
             });
 
             if (mediaItemId > 0) importedMediaIds.push(mediaItemId);
@@ -949,7 +959,7 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
       });
       onNotify?.(`Import failed: ${msg}`);
     } finally {
-      setImporting(false);
+      setPlatformImporting(false);
       setProgress(null);
     }
   };
@@ -1086,10 +1096,7 @@ export function SettingsDataTab({ onNotify }: SettingsDataTabProps) {
         )}
 
         {platform === "letterboxd" ? (
-          <LetterboxdImportPlan
-            onNotify={onNotify}
-            onRunningChange={setImporting}
-          />
+          <LetterboxdImportPlan />
         ) : (
           <>
         {/* File Picker & Options */}

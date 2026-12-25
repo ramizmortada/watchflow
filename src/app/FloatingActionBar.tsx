@@ -27,6 +27,8 @@ import { PlannedPriorityIcon, TierIcon } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { SELECTION_SURFACE_ATTRS } from "@/lib/selectionDismiss";
 import { api } from "@/lib/api";
+import { isCustomTitle } from "@/lib/titleMetadata";
+import { cn } from "@/lib/utils";
 import { TIERS, TIER_CONFIG } from "@/lib/tiers";
 import type {
   AppSettings,
@@ -66,10 +68,18 @@ interface FloatingActionBarProps {
     SetStateAction<{ items: ListMediaInput[]; titleLabel?: string } | null>
   >;
   handleBulkClearTracking: (ids: number[]) => Promise<void>;
-  handleRemoveFromLibrary: (ids: number[]) => Promise<void>;
+  openRemoveFromLibraryConfirm: (
+    targets: { id: number; title: string }[],
+  ) => void;
   openDiskDeleteConfirm: (
     targets: { id: number; title: string }[],
   ) => Promise<void>;
+  /** Opens the "delete custom title(s)" confirm dialog for a bulk selection. */
+  openCustomTitleDeleteConfirm: (
+    targets: { id: number; title: string }[],
+  ) => void;
+  /** Lift the bar above the app's pagination footer when it is visible. */
+  raised?: boolean;
   clearSelection: () => void;
 }
 
@@ -94,19 +104,32 @@ export function FloatingActionBar({
   setAiMoodTrigger,
   setAddToListTarget,
   handleBulkClearTracking,
-  handleRemoveFromLibrary,
+  openRemoveFromLibraryConfirm,
   openDiskDeleteConfirm,
+  openCustomTitleDeleteConfirm,
+  raised = false,
   clearSelection,
 }: FloatingActionBarProps) {
   return (
     <>
       {selectionMode && (() => {
         const selectAllSource = tab === "library" ? filteredItems : allItems;
+        // Only custom movies have a "delete the title itself" action; show it
+        // when every selected row is a custom movie.
+        const selectedCustomTitles = allItems.filter(
+          (item) => selectedIds.has(item.id) && isCustomTitle(item),
+        );
+        const allSelectedAreCustomTitles =
+          selectedIds.size > 0 &&
+          selectedCustomTitles.length === selectedIds.size;
         const allSourceSelected =
           selectAllSource.length > 0 &&
           selectAllSource.every((item) => selectedIds.has(item.id));
-        const hasSelectedFiles = allItems.some(
-          (item) => selectedIds.has(item.id) && item.file_count > 0,
+        const selectedLibraryItems = allItems.filter((item) =>
+          selectedIds.has(item.id),
+        );
+        const hasSelectedFiles = selectedLibraryItems.some(
+          (item) => item.file_count > 0,
         );
         return (
           <div
@@ -115,7 +138,10 @@ export function FloatingActionBar({
             role="region"
             aria-label="Bulk actions"
             onClick={(e) => e.stopPropagation()}
-            className="fixed bottom-5 left-1/2 z-40 flex max-w-[95vw] -translate-x-1/2 flex-nowrap items-center gap-1.5 overflow-visible whitespace-nowrap rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+            className={cn(
+              "fixed left-1/2 z-40 flex max-w-[95vw] -translate-x-1/2 flex-nowrap items-center gap-1.5 overflow-visible whitespace-nowrap rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2.5 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)] transition-[bottom] duration-200",
+              raised ? "bottom-[5.5rem]" : "bottom-5",
+            )}
           >
             <span className="inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-full bg-[hsl(var(--primary))]/15 px-2 font-mono text-xs font-semibold text-[hsl(var(--primary))] tabular-nums">
               {bulkBusy && <Loader2 className="h-3 w-3 animate-spin" />}
@@ -349,15 +375,22 @@ export function FloatingActionBar({
                 <Trash2 className="h-3.5 w-3.5 text-rose-400" />
               </Button>
             </Tooltip>
-            {hasSelectedFiles && (
-              <Tooltip content="Hide from Library (Keep Files)" side="top">
+            {selectedLibraryItems.length > 0 && (
+              <Tooltip content="Remove from Library" side="top">
                 <Button
                   size="icon"
                   variant="destructive"
                   className="h-8 w-8"
-                  aria-label="Hide from Library (Keep Files)"
+                  aria-label="Remove from Library"
                   disabled={bulkBusy || selectedIds.size === 0}
-                  onClick={() => handleRemoveFromLibrary(Array.from(selectedIds))}
+                  onClick={() =>
+                    openRemoveFromLibraryConfirm(
+                      selectedLibraryItems.map((item) => ({
+                        id: item.id,
+                        title: item.title,
+                      })),
+                    )
+                  }
                 >
                   <EyeOff className="h-3.5 w-3.5" />
                 </Button>
@@ -382,6 +415,27 @@ export function FloatingActionBar({
                   }}
                 >
                   <Trash className="h-3.5 w-3.5" />
+                </Button>
+              </Tooltip>
+            )}
+            {allSelectedAreCustomTitles && (
+              <Tooltip content="Delete Custom Movies" side="top">
+                <Button
+                  size="icon"
+                  variant="destructive"
+                  className="h-8 w-8"
+                  aria-label="Delete Custom Movies"
+                  disabled={bulkBusy || selectedIds.size === 0}
+                  onClick={() =>
+                    openCustomTitleDeleteConfirm(
+                      selectedCustomTitles.map((item) => ({
+                        id: item.id,
+                        title: item.title,
+                      })),
+                    )
+                  }
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
                 </Button>
               </Tooltip>
             )}

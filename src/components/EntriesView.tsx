@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
@@ -16,6 +16,7 @@ import { api } from "@/lib/api";
 import { entriesToCsv } from "@/lib/entriesExport";
 import { rankByQuery } from "@/lib/fuzzy";
 import { downloadFile } from "@/lib/letterboxd";
+import { ENTRIES_PAGE_SIZE, paginateItems } from "@/lib/pagination";
 import { entryFuzzyFields } from "@/lib/search";
 import {
   collectTagOptions,
@@ -35,6 +36,7 @@ import { BulkActionBar } from "@/components/ui/bulk-action-bar";
 import { BulkTagAction } from "@/components/ui/bulk-tag-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PaginationBar } from "@/components/ui/pagination-bar";
 import { SelectionToggleButton } from "@/components/ui/selection-toggle";
 import { TagFilter } from "@/components/ui/tag-filter";
 import {
@@ -152,6 +154,30 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
         : tagFilteredEntries,
     [tagFilteredEntries, search, searchActive],
   );
+
+  const [page, setPage] = useState(1);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const skipScrollResetRef = useRef(true);
+
+  useEffect(() => {
+    setPage(1);
+  }, [mediaType, entryType, statusFilter, tierFilter, sortBy, selectedTags, search]);
+
+  const { items: pagedEntries, totalPages, safePage } = useMemo(
+    () => paginateItems(visibleEntries, page, ENTRIES_PAGE_SIZE),
+    [visibleEntries, page],
+  );
+  const pageStartIndex = (safePage - 1) * ENTRIES_PAGE_SIZE;
+
+  // Page and filter changes start at the top of the page like the other list
+  // views; the initial mount keeps App's restored scroll position.
+  useEffect(() => {
+    if (skipScrollResetRef.current) {
+      skipScrollResetRef.current = false;
+      return;
+    }
+    rootRef.current?.closest("main")?.scrollTo({ top: 0 });
+  }, [safePage, mediaType, entryType, statusFilter, tierFilter, sortBy, selectedTags, search]);
 
   const visibleIds = useMemo(
     () => visibleEntries.map((entry) => entry.id),
@@ -282,9 +308,9 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
     : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
+    <div ref={rootRef} className="flex flex-col gap-4">
       {/* Compact Header Toolbar */}
-      <div className="-mx-6 -mt-6 flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] px-6 py-3">
+      <div className="sticky -top-6 z-30 -mx-6 -mt-6 flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 px-6 py-3 backdrop-blur-md">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
           <Input
@@ -354,9 +380,10 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
         </div>
       </div>
 
-      {/* Feed */}
-      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-        {isLoading ? (
+      {/* Feed: one narrow centered column, like a social feed. */}
+      <div className="mx-auto flex w-full max-w-xl flex-col gap-4">
+        <div>
+          {isLoading ? (
           <div className="flex h-48 items-center justify-center gap-2 text-sm text-[hsl(var(--muted-foreground))]">
             <Loader2 className="h-4 w-4 animate-spin" />
             Loading entries...
@@ -384,8 +411,8 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
             </p>
           </div>
         ) : (
-          <div className="columns-1 gap-4 space-y-4 pb-8 md:columns-2 xl:columns-3">
-            {visibleEntries.map((item, idx) => (
+          <div className="space-y-4">
+            {pagedEntries.map((item, idx) => (
               <EntryCard
                 key={item.id}
                 item={item}
@@ -393,7 +420,7 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
                 selectionMode={selectionMode}
                 selected={selectedIds.has(item.id)}
                 onToggleSelect={(shiftKey) =>
-                  toggle(item.id, idx, shiftKey, visibleIds)
+                  toggle(item.id, pageStartIndex + idx, shiftKey, visibleIds)
                 }
                 selectedTags={selectedTags}
                 onTagClick={(tag) =>
@@ -450,6 +477,17 @@ export function EntriesView({ mediaType, onOpenDetail, onNotify }: EntriesViewPr
               />
             ))}
           </div>
+        )}
+        </div>
+
+        {!isLoading && visibleEntries.length > 0 && (
+          <PaginationBar
+            page={safePage}
+            totalPages={totalPages}
+            totalItems={visibleEntries.length}
+            pageSize={ENTRIES_PAGE_SIZE}
+            onPageChange={setPage}
+          />
         )}
       </div>
 

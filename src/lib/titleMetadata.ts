@@ -130,6 +130,52 @@ export function parseOptionalWatchUrl(raw: string): {
   return { value: text, error: null };
 }
 
+/** Validates an optional Letterboxd link (full http(s) URL or blank). */
+export function parseOptionalLetterboxdUrl(raw: string): {
+  value: string | null;
+  error: string | null;
+} {
+  const text = raw.trim();
+  if (!text) return { value: null, error: null };
+  const error = "Letterboxd link must be a full http(s) link, or blank.";
+  let parsed: URL;
+  try {
+    parsed = new URL(text);
+  } catch {
+    return { value: null, error };
+  }
+  if (
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    !parsed.hostname
+  ) {
+    return { value: null, error };
+  }
+  return { value: text, error: null };
+}
+
+/**
+ * Returns the trimmed URL when `raw` is a Letterboxd film page link
+ * (`letterboxd.com/film/...`), otherwise null. Used by the fetch-from-link
+ * flow so fetching a film's Letterboxd page also remembers its link.
+ */
+export function letterboxdFilmUrlFrom(
+  raw: string | null | undefined,
+): string | null {
+  const text = (raw ?? "").trim();
+  if (!text) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(text);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  if (host !== "letterboxd.com") return null;
+  if (!/^\/film\/[^/]+/i.test(parsed.pathname)) return null;
+  return text;
+}
+
 /** Validates an optional year form field ("2024" or blank). */
 export function parseOptionalYear(raw: string): {
   value: number | null;

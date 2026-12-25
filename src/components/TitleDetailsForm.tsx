@@ -18,6 +18,8 @@ import {
 import {
   applyFetchedMetadata,
   fetchedFieldLabel,
+  letterboxdFilmUrlFrom,
+  parseOptionalLetterboxdUrl,
   parseOptionalRuntime,
   parseOptionalWatchUrl,
   parseOptionalYear,
@@ -48,6 +50,8 @@ export interface TitleFormInitialValues {
   runtime?: number | null;
   overview?: string | null;
   watchUrl?: string | null;
+  /** Letterboxd film page link (separate from "Where to watch"). */
+  letterboxdUrl?: string | null;
   genres?: string[];
   credits?: CreditDraft[];
 }
@@ -62,6 +66,7 @@ export interface TitleDetailsFormSubmit {
   genres: string[];
   credits: CreditInput[];
   watchUrl: string | null;
+  letterboxdUrl: string | null;
   poster: PendingPoster | null;
 }
 
@@ -146,6 +151,9 @@ export function TitleDetailsForm({
   const [watchUrlInput, setWatchUrlInput] = useState(
     initialValues?.watchUrl ?? "",
   );
+  const [letterboxdUrlInput, setLetterboxdUrlInput] = useState(
+    initialValues?.letterboxdUrl ?? "",
+  );
 
   const [pendingPoster, setPendingPoster] = useState<PendingPoster | null>(null);
   const [posterUrlInput, setPosterUrlInput] = useState("");
@@ -157,7 +165,8 @@ export function TitleDetailsForm({
   } | null>(null);
   const posterPrefillNonceRef = useRef(0);
 
-  const [fetchUrl, setFetchUrl] = useState("");
+  // Edit mode starts with the saved Letterboxd link so it can be fetched again.
+  const [fetchUrl, setFetchUrl] = useState(initialValues?.letterboxdUrl ?? "");
   const [fetchingMeta, setFetchingMeta] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [fetchedMeta, setFetchedMeta] = useState<FetchedUrlMetadata | null>(
@@ -316,6 +325,10 @@ export function TitleDetailsForm({
       setCredits(result.form.credits);
       setPosterUrlInput(result.form.posterUrlInput);
       setWatchUrlInput(result.form.watchUrlInput);
+      // Fetching a Letterboxd film page also remembers that page as the
+      // title's Letterboxd link (other sources leave it untouched).
+      const fetchedLetterboxd = letterboxdFilmUrlFrom(url);
+      if (fetchedLetterboxd) setLetterboxdUrlInput(fetchedLetterboxd);
       if (result.posterUrl) {
         setPendingPoster({ kind: "url", value: result.posterUrl });
         posterPrefillNonceRef.current += 1;
@@ -360,6 +373,11 @@ export function TitleDetailsForm({
       setError(watchCheck.error);
       return;
     }
+    const letterboxdCheck = parseOptionalLetterboxdUrl(letterboxdUrlInput);
+    if (letterboxdCheck.error) {
+      setError(letterboxdCheck.error);
+      return;
+    }
     const creditsError = validateCreditDrafts(credits);
     if (creditsError) {
       setError(creditsError);
@@ -385,6 +403,7 @@ export function TitleDetailsForm({
         genres: normalizeGenreNames(genres),
         credits: creditInputs,
         watchUrl: watchCheck.value,
+        letterboxdUrl: letterboxdCheck.value,
         poster: pendingPoster,
       };
       await onSubmit(values);
@@ -670,6 +689,28 @@ export function TitleDetailsForm({
           <p className="text-xs leading-relaxed text-[hsl(var(--muted-foreground))]">
             Optional link shown as a Watch button on the title page. Fetching
             from a link replaces it.
+          </p>
+        </div>
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor={fieldId("letterboxd-url")}
+            className="text-xs font-medium text-[hsl(var(--muted-foreground))]"
+          >
+            Letterboxd link
+          </label>
+          <Input
+            id={fieldId("letterboxd-url")}
+            value={letterboxdUrlInput}
+            onChange={(e) => setLetterboxdUrlInput(e.target.value)}
+            placeholder="https://letterboxd.com/film/..."
+            type="url"
+            autoComplete="off"
+          />
+          <p className="text-xs leading-relaxed text-[hsl(var(--muted-foreground))]">
+            Optional link shown as a Letterboxd button on the title page. Kept
+            separate from Where to watch; fetching a Letterboxd film link fills
+            it.
           </p>
         </div>
 

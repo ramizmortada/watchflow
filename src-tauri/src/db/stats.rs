@@ -18,7 +18,12 @@ impl Database {
         timeframe: Option<&str>,
         mode: Option<&str>,
     ) -> Result<LibraryStats, String> {
-        let mut all_media = self.list_media(&MediaQuery::default())?;
+        // Diary mode needs metadata for untracked logged titles; library mode
+        // applies its own tracked filter below.
+        let mut all_media = self.list_media(&MediaQuery {
+            include_untracked: Some(true),
+            ..Default::default()
+        })?;
         let mt_filter = media_type.unwrap_or("all");
         if mt_filter == "movie" || mt_filter == "tv" {
             all_media.retain(|m| m.media_type == mt_filter);

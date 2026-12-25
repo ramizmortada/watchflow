@@ -6,7 +6,7 @@ use super::shared::{
 use crate::db::Database;
 use crate::folder_icon;
 use crate::models::TmdbSearchCandidate;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use serde::Deserialize;
 use std::path::Path;
 
@@ -202,9 +202,14 @@ pub async fn enrich_media_item(
         return Err("No TMDB match found".to_string());
     };
 
-    apply_tmdb_match(db, cache_dir, api_key, item_id, best.tmdb_id, &best.media_type).await
+    apply_tmdb_match(db, cache_dir, api_key, item_id, best.tmdb_id, &best.media_type)
+        .await
+        .map(|_| ())
 }
 
+/// Apply a TMDB match to `item_id` and return the id of the row that ends up
+/// owning the title (the match is folded into an existing owner row when the
+/// library already has it).
 pub async fn apply_tmdb_match(
     db: &Database,
     cache_dir: &Path,
@@ -212,7 +217,7 @@ pub async fn apply_tmdb_match(
     item_id: i64,
     tmdb_id: i64,
     media_type: &str,
-) -> Result<(), String> {
+) -> Result<i64, String> {
     let endpoint = if media_type == "tv" { "tv" } else { "movie" };
     let client = http_client()?;
     let resp = tmdb_get(&client, api_key, &format!("{}/{}", endpoint, tmdb_id))
@@ -360,143 +365,52 @@ pub async fn apply_tmdb_match(
 
     let final_item_id = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
-
-        // If another media_item already owns this (tmdb_id, media_type), merge files and tracker data into it
-        let existing_owner: Option<i64> = conn
-            .query_row(
-                "SELECT id FROM media_items WHERE tmdb_id = ?1 AND media_type = ?2 AND id != ?3",
-                params![detail.id, endpoint, item_id],
-                |r| r.get(0),
-            )
-            .optional()
+        conn.execute_batch("SAVEPOINT wf_apply_tmdb_match")
             .map_err(|e| e.to_string())?;
 
-        if let Some(target_id) = existing_owner {
-            conn.execute(
-                "UPDATE media_files SET media_item_id = ?1 WHERE media_item_id = ?2",
-                params![target_id, item_id],
-            )
-            .map_err(|e| e.to_string())?;
-            conn.execute(
-                "INSERT OR IGNORE INTO watched_episodes
-                    (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
-                 SELECT ?1, season_number, episode_number, episode_title, runtime, watched_at
-                 FROM watched_episodes WHERE media_item_id = ?2",
-                params![target_id, item_id],
-            )
-            .map_err(|e| e.to_string())?;
-            conn.execute(
-                "INSERT OR IGNORE INTO custom_list_items
-                    (list_id, media_item_id, notes, tier, sort_order, added_at)
-                 SELECT list_id, ?1, notes, tier, sort_order, added_at
-                 FROM custom_list_items WHERE media_item_id = ?2",
-                params![target_id, item_id],
-            )
-            .map_err(|e| e.to_string())?;
-            // Diary entries, torrent links, resume points and screenshots are
-            // keyed by the item id directly (no cascade), so they must follow
-            // the merge too or deleting the source row would drop them.
-            conn.execute(
-                "UPDATE entries SET media_item_id = ?1 WHERE media_item_id = ?2",
-                params![target_id, item_id],
-            )
-            .map_err(|e| e.to_string())?;
-            conn.execute(
-                "UPDATE torrent_matches SET media_item_id = ?1 WHERE media_item_id = ?2",
-                params![target_id, item_id],
-            )
-            .map_err(|e| e.to_string())?;
-            conn.execute(
-                "INSERT OR IGNORE INTO playback_progress
-                    (media_item_id, season_number, episode_number, position_ms, duration_ms, watch_seconds, finished_at, updated_at)
-                 SELECT ?1, season_number, episode_number, position_ms, duration_ms, watch_seconds, finished_at, updated_at
-                 FROM playback_progress WHERE media_item_id = ?2",
-                params![target_id, item_id],
-            )
-            .map_err(|e| e.to_string())?;
-            conn.execute(
-                "UPDATE screenshots SET media_item_id = ?1 WHERE media_item_id = ?2",
-                params![target_id, item_id],
-            )
-            .map_err(|e| e.to_string())?;
-            // If target had no tracking state yet, preserve any tracking state from the source item
-            let target_untracked: bool = conn
-                .query_row(
-                    "SELECT track_status = 'none' AND want_to_watch = 0 AND is_favorite = 0 AND tier IS NULL
-                     FROM media_items WHERE id = ?1",
-                    params![target_id],
-                    |r| r.get(0),
-                )
-                .unwrap_or(false);
-            if target_untracked {
-                let _ = conn.execute(
-                    "UPDATE media_items SET
-                        watch_status = (SELECT watch_status FROM media_items WHERE id = ?2),
-                        track_status = (SELECT track_status FROM media_items WHERE id = ?2),
-                        want_to_watch = (SELECT want_to_watch FROM media_items WHERE id = ?2),
-                        planned_priority = (SELECT planned_priority FROM media_items WHERE id = ?2),
-                        is_favorite = (SELECT is_favorite FROM media_items WHERE id = ?2),
-                        tier = (SELECT tier FROM media_items WHERE id = ?2),
-                        completed_at = (SELECT completed_at FROM media_items WHERE id = ?2),
-                        last_watched_at = (SELECT last_watched_at FROM media_items WHERE id = ?2),
-                        updated_at = ?3,
-                        sync_dirty = 1
-                     WHERE id = ?1",
-                    params![target_id, item_id, now],
-                );
-            }
-            conn.execute(
-                "UPDATE media_items SET
-                    external_id = COALESCE(external_id, ?1),
-                    total_seasons = COALESCE(?2, total_seasons),
-                    total_episodes = COALESCE(?3, total_episodes),
-                    original_language = COALESCE(?6, original_language),
-                    origin_country_json = CASE WHEN ?7 != '[]' THEN ?7 ELSE origin_country_json END,
-                    updated_at = ?4
-                 WHERE id = ?5",
-                params![
-                    external_id,
-                    total_seasons,
-                    total_episodes,
-                    now,
-                    target_id,
-                    original_language,
-                    origin_country_json
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-            crate::db::people::delete_media_credits_conn(&conn, item_id)?;
-            conn.execute("DELETE FROM media_items WHERE id = ?1", params![item_id])
-                .map_err(|e| e.to_string())?;
-            target_id
-        } else {
+        let applied = (|| -> Result<i64, String> {
+            // Fold the title into any row that already owns one of the chosen
+            // provider ids (another row with the same TMDB id, or one holding
+            // the IMDb/external id we are about to write).
+            let final_id = crate::db::media::resolve_match_target_conn(
+                &conn,
+                item_id,
+                endpoint,
+                Some(detail.id),
+                imdb_id.as_deref(),
+                Some(&external_id),
+                &now,
+            )?;
             conn.execute(
                 "UPDATE media_items SET
                     tmdb_id = ?1,
-                    external_id = ?17,
-                    media_type = ?2,
-                    title = ?3,
-                    original_title = ?4,
-                    year = ?5,
-                    overview = ?6,
-                    director = ?7,
-                    genres_json = ?8,
-                    keywords_json = ?9,
-                    cast_json = ?10,
-                    rating = ?11,
-                    runtime = ?12,
-                    total_seasons = COALESCE(?18, total_seasons),
-                    total_episodes = COALESCE(?19, total_episodes),
-                    poster_local_path = COALESCE(?13, poster_local_path),
-                    backdrop_local_path = COALESCE(?14, backdrop_local_path),
-                    mood = CASE WHEN mood_locked = 0 AND mood = 'uncategorized' THEN ?15 ELSE mood END,
-                    original_language = COALESCE(?21, original_language),
-                    origin_country_json = CASE WHEN ?22 != '[]' THEN ?22 ELSE origin_country_json END,
+                    imdb_id = ?2,
+                    external_id = ?3,
+                    media_type = ?4,
+                    title = ?5,
+                    original_title = ?6,
+                    year = ?7,
+                    overview = ?8,
+                    director = ?9,
+                    genres_json = ?10,
+                    keywords_json = ?11,
+                    cast_json = ?12,
+                    rating = ?13,
+                    runtime = ?14,
+                    total_seasons = COALESCE(?15, total_seasons),
+                    total_episodes = COALESCE(?16, total_episodes),
+                    poster_local_path = COALESCE(?17, poster_local_path),
+                    backdrop_local_path = COALESCE(?18, backdrop_local_path),
+                    mood = CASE WHEN mood_locked = 0 AND mood = 'uncategorized' THEN ?19 ELSE mood END,
+                    original_language = COALESCE(?20, original_language),
+                    origin_country_json = CASE WHEN ?21 != '[]' THEN ?21 ELSE origin_country_json END,
                     metadata_source = 'auto',
-                    updated_at = ?20
-                 WHERE id = ?16",
+                    updated_at = ?22
+                 WHERE id = ?23",
                 params![
                     detail.id,
+                    imdb_id,
+                    external_id,
                     endpoint,
                     title,
                     original_title,
@@ -508,30 +422,37 @@ pub async fn apply_tmdb_match(
                     cast_json,
                     detail.vote_average,
                     runtime,
+                    total_seasons,
+                    total_episodes,
                     poster_local,
                     backdrop_local,
                     auto_mood,
-                    item_id,
-                    external_id,
-                    total_seasons,
-                    total_episodes,
-                    now,
                     original_language,
-                    origin_country_json
+                    origin_country_json,
+                    now,
+                    final_id
                 ],
             )
             .map_err(|e| e.to_string())?;
-            item_id
+            crate::db::people::replace_media_credits_conn(&conn, final_id, &credit_inputs)?;
+            crate::db::media::sync_entry_snapshots_conn(&conn, final_id)?;
+            Ok(final_id)
+        })();
+
+        match applied {
+            Ok(final_id) => {
+                conn.execute_batch("RELEASE SAVEPOINT wf_apply_tmdb_match")
+                    .map_err(|e| e.to_string())?;
+                final_id
+            }
+            Err(err) => {
+                let _ = conn.execute_batch(
+                    "ROLLBACK TO SAVEPOINT wf_apply_tmdb_match; RELEASE SAVEPOINT wf_apply_tmdb_match",
+                );
+                return Err(err);
+            }
         }
     };
-
-    if final_item_id == item_id {
-        db.replace_media_credits(final_item_id, &credit_inputs)?;
-    }
-
-    if let Some(ref iid) = imdb_id {
-        let _ = db.attach_external_ids(final_item_id, Some(iid), Some(detail.id), Some(&external_id));
-    }
 
     if let Some(ref p_path) = poster_local {
         if let Ok(settings) = db.get_settings() {
@@ -541,7 +462,7 @@ pub async fn apply_tmdb_match(
         }
     }
 
-    Ok(())
+    Ok(final_item_id)
 }
 
 pub async fn fetch_torrent_tmdb_match(

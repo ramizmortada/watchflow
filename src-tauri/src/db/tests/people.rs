@@ -366,7 +366,7 @@ fn delete_person_refuses_credited_and_allows_unused() {
     db.delete_person(unused.id).unwrap();
     assert!(db.get_person(unused.id).is_err());
     // Deleting the title removes its credits so the person can be deleted.
-    db.remove_media_items(&[media_id], false).unwrap();
+    db.remove_media_items(&[media_id], false, false).unwrap();
     assert_eq!(query_i64(&db, "SELECT COUNT(*) FROM credits"), 0);
     db.delete_person(used.id).unwrap();
     drop(db);
@@ -706,6 +706,7 @@ fn create_custom_title_inserts_manual_row_and_credits() {
         ],
         credits: vec![dir, cast],
         watch_url: None,
+        letterboxd_url: None,
     };
     let id = db.create_custom_title(&input).unwrap();
     assert_eq!(id, 1);
@@ -760,6 +761,7 @@ fn create_custom_title_inserts_manual_row_and_credits() {
             genres: vec![],
             credits: vec![],
             watch_url: None,
+            letterboxd_url: None,
         })
         .unwrap();
     assert_eq!(db.get_media_detail(tv).unwrap().item.media_type, "tv");
@@ -780,6 +782,7 @@ fn create_custom_title_dedupes_exact_matches_and_validates() {
         genres: vec![],
         credits: vec![],
         watch_url: None,
+        letterboxd_url: None,
     };
     let first = db.create_custom_title(&base).unwrap();
     let dup = db
@@ -839,6 +842,7 @@ fn create_custom_title_dedupes_exact_matches_and_validates() {
         genres: vec![],
         credits: vec![bad],
         watch_url: None,
+        letterboxd_url: None,
     });
     assert!(res.is_err());
     assert_eq!(query_i64(&db, "SELECT COUNT(*) FROM media_items"), before_items);
@@ -870,6 +874,7 @@ fn import_input(title: &str, year: Option<i32>) -> ImportCustomTitleInput {
             import_credit("Demi Moore", "cast", "Acting", "Actor", 0),
         ],
         legacy_external_id: None,
+        letterboxd_url: None,
     }
 }
 
@@ -1022,6 +1027,7 @@ fn import_custom_title_upgrades_legacy_letterboxd_row_in_place() {
                 import_credit("Demi Moore", "cast", "Acting", "Actor", 0),
             ],
             watch_url: None,
+            letterboxd_url: None,
         },
     )
     .unwrap();
@@ -1094,6 +1100,7 @@ fn import_custom_title_reuses_existing_custom_title_untouched() {
             genres: vec!["Drama".to_string()],
             credits: vec![],
             watch_url: Some("https://example.com/watch".to_string()),
+            letterboxd_url: None,
         })
         .unwrap();
 
@@ -1188,6 +1195,7 @@ fn update_media_details_updates_custom_titles_only() {
             genres: vec!["Comedy".to_string()],
             credits: vec![credit("Old Director", "crew", "Directing", "Director", 0)],
             watch_url: None,
+            letterboxd_url: None,
         })
         .unwrap();
     {
@@ -1214,6 +1222,7 @@ fn update_media_details_updates_custom_titles_only() {
             credit("Edited Actor", "cast", "Acting", "Actor", 0),
         ],
         watch_url: None,
+        letterboxd_url: None,
     };
     db.update_media_details(id, &input).unwrap();
     let detail = db.get_media_detail(id).unwrap();
@@ -1260,6 +1269,7 @@ fn update_media_details_updates_custom_titles_only() {
             genres: vec![],
             credits: vec![],
             watch_url: None,
+            letterboxd_url: None,
         },
     )
     .unwrap();
@@ -1331,6 +1341,7 @@ fn find_duplicate_titles_matches_rule_and_excludes() {
             genres: vec![],
             credits: vec![],
             watch_url: None,
+            letterboxd_url: None,
         })
         .unwrap();
     db.create_custom_title(&CreateCustomTitleInput {
@@ -1342,6 +1353,7 @@ fn find_duplicate_titles_matches_rule_and_excludes() {
         genres: vec![],
         credits: vec![],
         watch_url: None,
+        letterboxd_url: None,
     })
     .unwrap();
 
@@ -1377,6 +1389,7 @@ fn find_duplicate_titles_matches_rule_and_excludes() {
             genres: vec![],
             credits: vec![],
             watch_url: None,
+            letterboxd_url: None,
         })
         .unwrap();
     let no_year_matches = db
@@ -1419,6 +1432,7 @@ fn find_duplicate_titles_matches_rule_and_excludes() {
             genres: vec![],
             credits: vec![],
             watch_url: None,
+            letterboxd_url: None,
         })
         .unwrap();
     assert_eq!(created, auto_id);
@@ -1439,10 +1453,12 @@ fn watch_url_is_validated_stored_and_cleared() {
         genres: vec![],
         credits: vec![],
         watch_url: None,
+        letterboxd_url: None,
     };
     let id = db
         .create_custom_title(&CreateCustomTitleInput {
             watch_url: Some("  https://www.youtube.com/watch?v=abc123  ".to_string()),
+            letterboxd_url: None,
             ..base.clone()
         })
         .unwrap();
@@ -1451,7 +1467,10 @@ fn watch_url_is_validated_stored_and_cleared() {
         Some("https://www.youtube.com/watch?v=abc123")
     );
     let listed = db
-        .list_media(&MediaQuery::default())
+        .list_media(&MediaQuery {
+            include_untracked: Some(true),
+            ..Default::default()
+        })
         .unwrap()
         .into_iter()
         .find(|m| m.id == id)
@@ -1466,6 +1485,7 @@ fn watch_url_is_validated_stored_and_cleared() {
             db.create_custom_title(&CreateCustomTitleInput {
                 title: format!("Bad {}", bad),
                 watch_url: Some(bad.to_string()),
+                letterboxd_url: None,
                 ..base.clone()
             })
             .is_err(),
@@ -1482,6 +1502,7 @@ fn watch_url_is_validated_stored_and_cleared() {
         genres: vec![],
         credits: vec![],
         watch_url: Some("https://example.com/movie".to_string()),
+        letterboxd_url: None,
     };
     db.update_media_details(id, &update_base).unwrap();
     assert_eq!(
@@ -1492,6 +1513,7 @@ fn watch_url_is_validated_stored_and_cleared() {
         id,
         &UpdateMediaDetailsInput {
             watch_url: Some("   ".to_string()),
+            letterboxd_url: None,
             ..update_base.clone()
         },
     )
@@ -1502,10 +1524,394 @@ fn watch_url_is_validated_stored_and_cleared() {
             id,
             &UpdateMediaDetailsInput {
                 watch_url: Some("youtube.com/watch?v=abc".to_string()),
+                letterboxd_url: None,
                 ..update_base
             }
         )
         .is_err());
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn letterboxd_url_is_validated_stored_and_cleared() {
+    let path = temp_db_path("people_letterboxd_url");
+    let db = Database::init(path.clone()).unwrap();
+    let base = CreateCustomTitleInput {
+        title: "Letterboxd Film".to_string(),
+        media_type: "movie".to_string(),
+        year: Some(2024),
+        overview: None,
+        runtime: None,
+        genres: vec![],
+        credits: vec![],
+        watch_url: Some("https://example.com/watch".to_string()),
+        letterboxd_url: None,
+    };
+    let id = db
+        .create_custom_title(&CreateCustomTitleInput {
+            letterboxd_url: Some(
+                "  https://letterboxd.com/film/letterboxd-film/  ".to_string(),
+            ),
+            ..base.clone()
+        })
+        .unwrap();
+    let detail = db.get_media_detail(id).unwrap();
+    assert_eq!(
+        detail.item.letterboxd_url.as_deref(),
+        Some("https://letterboxd.com/film/letterboxd-film/")
+    );
+    // Kept separate from "Where to watch".
+    assert_eq!(
+        detail.item.watch_url.as_deref(),
+        Some("https://example.com/watch")
+    );
+    let listed = db
+        .list_media(&MediaQuery {
+            include_untracked: Some(true),
+            ..Default::default()
+        })
+        .unwrap()
+        .into_iter()
+        .find(|m| m.id == id)
+        .unwrap();
+    assert_eq!(
+        listed.letterboxd_url.as_deref(),
+        Some("https://letterboxd.com/film/letterboxd-film/")
+    );
+
+    for bad in ["not a url", "ftp://example.com/x", "javascript:alert(1)", "https://"] {
+        assert!(
+            db.create_custom_title(&CreateCustomTitleInput {
+                title: format!("Bad {}", bad),
+                letterboxd_url: Some(bad.to_string()),
+                ..base.clone()
+            })
+            .is_err(),
+            "letterboxd_url {bad:?} should be rejected"
+        );
+    }
+
+    let update_base = UpdateMediaDetailsInput {
+        title: "Letterboxd Film".to_string(),
+        original_title: None,
+        year: Some(2024),
+        overview: None,
+        runtime: None,
+        genres: vec![],
+        credits: vec![],
+        watch_url: Some("https://example.com/watch".to_string()),
+        letterboxd_url: Some("https://letterboxd.com/film/other/".to_string()),
+    };
+    db.update_media_details(id, &update_base).unwrap();
+    let updated = db.get_media_detail(id).unwrap();
+    assert_eq!(
+        updated.item.letterboxd_url.as_deref(),
+        Some("https://letterboxd.com/film/other/")
+    );
+    assert_eq!(
+        updated.item.watch_url.as_deref(),
+        Some("https://example.com/watch")
+    );
+    // Blank clears the Letterboxd link only.
+    db.update_media_details(
+        id,
+        &UpdateMediaDetailsInput {
+            letterboxd_url: Some("   ".to_string()),
+            ..update_base.clone()
+        },
+    )
+    .unwrap();
+    let cleared = db.get_media_detail(id).unwrap();
+    assert_eq!(cleared.item.letterboxd_url, None);
+    assert_eq!(
+        cleared.item.watch_url.as_deref(),
+        Some("https://example.com/watch")
+    );
+    assert!(db
+        .update_media_details(
+            id,
+            &UpdateMediaDetailsInput {
+                letterboxd_url: Some("letterboxd.com/film/x/".to_string()),
+                ..update_base
+            }
+        )
+        .is_err());
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn import_custom_title_stores_letterboxd_url_on_create_upgrade_and_reuse() {
+    let path = temp_db_path("people_import_letterboxd_url");
+    let db = Database::init(path.clone()).unwrap();
+
+    // New row: the link is stored trimmed, watch_url stays empty.
+    let mut input = import_input("The Substance", Some(2024));
+    input.letterboxd_url = Some("  https://letterboxd.com/film/the-substance/  ".to_string());
+    let outcome = db.import_custom_title(&input).unwrap();
+    assert!(outcome.applied);
+    let fresh = db.get_media_detail(outcome.media_id).unwrap();
+    assert_eq!(
+        fresh.item.letterboxd_url.as_deref(),
+        Some("https://letterboxd.com/film/the-substance/")
+    );
+    assert_eq!(fresh.item.watch_url, None);
+
+    // Malformed links never fail the import; they are simply dropped.
+    let mut bad_input = import_input("Bad Link Film", Some(2021));
+    bad_input.letterboxd_url = Some("not a url".to_string());
+    let bad_outcome = db.import_custom_title(&bad_input).unwrap();
+    assert!(bad_outcome.applied);
+    assert_eq!(
+        db.get_media_detail(bad_outcome.media_id)
+            .unwrap()
+            .item
+            .letterboxd_url,
+        None
+    );
+
+    // Upgrade of a legacy row writes the link; an absent link keeps any
+    // existing value.
+    let legacy_id = db
+        .ensure_imported_media_item(
+            None,
+            Some("letterboxd:film/legacy-one"),
+            "movie",
+            "Legacy One",
+            Some(2020),
+            None,
+        )
+        .unwrap();
+    let mut legacy_input = import_input("Legacy One", Some(2020));
+    legacy_input.legacy_external_id = Some("letterboxd:film/legacy-one".to_string());
+    legacy_input.letterboxd_url = Some("https://letterboxd.com/film/legacy-one/".to_string());
+    let upgraded = db.import_custom_title(&legacy_input).unwrap();
+    assert!(upgraded.applied);
+    assert_eq!(upgraded.media_id, legacy_id);
+    assert_eq!(
+        db.get_media_detail(legacy_id).unwrap().item.letterboxd_url.as_deref(),
+        Some("https://letterboxd.com/film/legacy-one/")
+    );
+
+    let legacy_two = db
+        .ensure_imported_media_item(
+            None,
+            Some("letterboxd:film/legacy-two"),
+            "movie",
+            "Legacy Two",
+            Some(2019),
+            None,
+        )
+        .unwrap();
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE media_items SET letterboxd_url = 'https://letterboxd.com/film/legacy-two/'
+             WHERE id = ?1",
+            params![legacy_two],
+        )
+        .unwrap();
+    }
+    let mut legacy_two_input = import_input("Legacy Two", Some(2019));
+    legacy_two_input.legacy_external_id = Some("letterboxd:film/legacy-two".to_string());
+    legacy_two_input.letterboxd_url = None;
+    assert!(db.import_custom_title(&legacy_two_input).unwrap().applied);
+    assert_eq!(
+        db.get_media_detail(legacy_two)
+            .unwrap()
+            .item
+            .letterboxd_url
+            .as_deref(),
+        Some("https://letterboxd.com/film/legacy-two/")
+    );
+
+    // Reuse of an existing custom title fills a missing link without changing
+    // it, and never overwrites a saved link.
+    let manual_id = db
+        .create_custom_title(&CreateCustomTitleInput {
+            title: "My Film".to_string(),
+            media_type: "movie".to_string(),
+            year: Some(2022),
+            overview: Some("My notes".to_string()),
+            runtime: None,
+            genres: vec![],
+            credits: vec![],
+            watch_url: None,
+            letterboxd_url: None,
+        })
+        .unwrap();
+    let mut manual_input = import_input("my film", Some(2022));
+    manual_input.legacy_external_id = Some("letterboxd:film/my-film".to_string());
+    manual_input.letterboxd_url = Some("https://letterboxd.com/film/my-film/".to_string());
+    let reused = db.import_custom_title(&manual_input).unwrap();
+    assert!(!reused.applied);
+    assert_eq!(reused.media_id, manual_id);
+    let filled = db.get_media_detail(manual_id).unwrap();
+    assert_eq!(
+        filled.item.letterboxd_url.as_deref(),
+        Some("https://letterboxd.com/film/my-film/")
+    );
+    assert_eq!(filled.item.overview.as_deref(), Some("My notes"));
+
+    let mut second = import_input("my film", Some(2022));
+    second.legacy_external_id = Some("letterboxd:film/my-film".to_string());
+    second.letterboxd_url = Some("https://letterboxd.com/film/different/".to_string());
+    assert!(!db.import_custom_title(&second).unwrap().applied);
+    assert_eq!(
+        db.get_media_detail(manual_id)
+            .unwrap()
+            .item
+            .letterboxd_url
+            .as_deref(),
+        Some("https://letterboxd.com/film/my-film/")
+    );
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn import_custom_title_fills_bare_letterboxd_custom_title_in_place() {
+    let path = temp_db_path("people_fill_bare_letterboxd");
+    let db = Database::init(path.clone()).unwrap();
+
+    // A bare custom title left behind by an earlier diary-only Letterboxd
+    // import: linked to Letterboxd, but without overview, genres, runtime,
+    // poster or credits.
+    let bare_id = db
+        .create_custom_title(&CreateCustomTitleInput {
+            title: "Hiccups".to_string(),
+            media_type: "movie".to_string(),
+            year: Some(2024),
+            overview: None,
+            runtime: None,
+            genres: vec![],
+            credits: vec![],
+            watch_url: Some("https://example.com/watch".to_string()),
+            letterboxd_url: Some("https://boxd.it/hiccups".to_string()),
+        })
+        .unwrap();
+
+    let mut input = import_input("hiccups", Some(2024));
+    input.legacy_external_id = Some("letterboxd:hiccups-2024".to_string());
+    input.letterboxd_url = Some("https://letterboxd.com/film/hiccups-2024/".to_string());
+    let outcome = db.import_custom_title(&input).unwrap();
+    assert!(outcome.applied);
+    assert_eq!(outcome.media_id, bare_id);
+    assert_eq!(query_i64(&db, "SELECT COUNT(*) FROM media_items"), 1);
+    let detail = db.get_media_detail(bare_id).unwrap();
+    assert_eq!(detail.item.overview.as_deref(), Some("Fetched overview"));
+    assert_eq!(detail.item.runtime, Some(142));
+    assert_eq!(detail.item.genres, vec!["Horror", "Science Fiction"]);
+    assert_eq!(detail.item.director.as_deref(), Some("Coralie Fargeat"));
+    assert_eq!(detail.credits.len(), 2);
+    // A new incoming Letterboxd link replaces the saved one; the user's
+    // where-to-watch link survives the fill-in.
+    assert_eq!(
+        detail.item.letterboxd_url.as_deref(),
+        Some("https://letterboxd.com/film/hiccups-2024/")
+    );
+    assert_eq!(
+        detail.item.watch_url.as_deref(),
+        Some("https://example.com/watch")
+    );
+    assert_eq!(detail.item.metadata_source, "manual");
+    assert_eq!(detail.item.external_id, None);
+    assert_eq!(detail.item.tmdb_id, None);
+
+    // A bare custom title that was never linked to Letterboxd is reused, not
+    // filled in (only the missing link is added).
+    let unlinked_id = db
+        .create_custom_title(&CreateCustomTitleInput {
+            title: "Unlinked Idea".to_string(),
+            media_type: "movie".to_string(),
+            year: Some(2021),
+            overview: None,
+            runtime: None,
+            genres: vec![],
+            credits: vec![],
+            watch_url: None,
+            letterboxd_url: None,
+        })
+        .unwrap();
+    let mut unlinked_input = import_input("Unlinked Idea", Some(2021));
+    unlinked_input.letterboxd_url = Some("https://letterboxd.com/film/unlinked-idea/".to_string());
+    let unlinked_outcome = db.import_custom_title(&unlinked_input).unwrap();
+    assert!(!unlinked_outcome.applied);
+    assert_eq!(unlinked_outcome.media_id, unlinked_id);
+    let unlinked = db.get_media_detail(unlinked_id).unwrap();
+    assert_eq!(unlinked.item.overview, None);
+    assert_eq!(unlinked.credits.len(), 0);
+    assert_eq!(
+        unlinked.item.letterboxd_url.as_deref(),
+        Some("https://letterboxd.com/film/unlinked-idea/")
+    );
+
+    // A bare-looking manual title that already has a credit is a real custom
+    // title and is reused untouched too.
+    let credited_id = db
+        .create_custom_title(&CreateCustomTitleInput {
+            title: "Credited Short".to_string(),
+            media_type: "movie".to_string(),
+            year: Some(2023),
+            overview: None,
+            runtime: None,
+            genres: vec![],
+            credits: vec![credit("Some Director", "crew", "Directing", "Director", 0)],
+            watch_url: None,
+            letterboxd_url: Some("https://letterboxd.com/film/credited-short/".to_string()),
+        })
+        .unwrap();
+    let mut credited_input = import_input("Credited Short", Some(2023));
+    credited_input.letterboxd_url = Some("https://letterboxd.com/film/credited-short/".to_string());
+    let credited_outcome = db.import_custom_title(&credited_input).unwrap();
+    assert!(!credited_outcome.applied);
+    assert_eq!(credited_outcome.media_id, credited_id);
+    assert_eq!(db.get_media_detail(credited_id).unwrap().item.overview, None);
+
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn set_letterboxd_url_if_missing_only_fills_blank() {
+    let path = temp_db_path("people_set_letterboxd_url");
+    let db = Database::init(path.clone()).unwrap();
+    let id = insert_media(&db, "Imported Film");
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE media_items SET watch_url = 'https://example.com/watch' WHERE id = ?1",
+            params![id],
+        )
+        .unwrap();
+    }
+
+    // Invalid or blank links are ignored quietly.
+    db.set_letterboxd_url_if_missing(id, "not a url").unwrap();
+    db.set_letterboxd_url_if_missing(id, "  ").unwrap();
+    assert_eq!(db.get_media_detail(id).unwrap().item.letterboxd_url, None);
+
+    db.set_letterboxd_url_if_missing(id, " https://letterboxd.com/film/first/ ")
+        .unwrap();
+    let detail = db.get_media_detail(id).unwrap();
+    assert_eq!(
+        detail.item.letterboxd_url.as_deref(),
+        Some("https://letterboxd.com/film/first/")
+    );
+    // The where-to-watch link is separate and untouched.
+    assert_eq!(
+        detail.item.watch_url.as_deref(),
+        Some("https://example.com/watch")
+    );
+
+    // A second import never overwrites an existing link.
+    db.set_letterboxd_url_if_missing(id, "https://letterboxd.com/film/second/")
+        .unwrap();
+    assert_eq!(
+        db.get_media_detail(id).unwrap().item.letterboxd_url.as_deref(),
+        Some("https://letterboxd.com/film/first/")
+    );
     drop(db);
     remove_db_files(&path);
 }
@@ -1527,6 +1933,7 @@ fn delete_custom_title_removes_only_custom_titles() {
                 credit("Some Actor", "cast", "Acting", "Actor", 0),
             ],
             watch_url: Some("https://example.com/watch".to_string()),
+            letterboxd_url: None,
         })
         .unwrap();
     db.set_media_tier_only(custom, Some("favorite")).unwrap();
@@ -1727,6 +2134,78 @@ fn unlinked_directors_for_media_lists_only_unlinked_creators() {
         remaining.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
         vec!["Series Creator"]
     );
+    drop(db);
+    remove_db_files(&path);
+}
+
+#[test]
+fn list_media_hides_untracked_rows_unless_requested() {
+    let (db, path) = test_movie_db("tracked_only");
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute_batch(
+            "INSERT INTO media_items (media_type, title, added_at)
+             VALUES ('movie', 'List Only', '2026-01-01T00:00:00Z');
+             INSERT INTO media_items (media_type, title, added_at, track_status)
+             VALUES ('movie', 'Planned', '2026-01-01T00:00:00Z', 'planned');
+             INSERT INTO media_items (media_type, title, added_at, is_favorite)
+             VALUES ('movie', 'Favorite', '2026-01-01T00:00:00Z', 1);
+             INSERT INTO media_items (media_type, title, added_at, want_to_watch)
+             VALUES ('movie', 'Want', '2026-01-01T00:00:00Z', 1);
+             INSERT INTO media_items (media_type, title, added_at, tier)
+             VALUES ('movie', 'Tiered', '2026-01-01T00:00:00Z', 'loved');",
+        )
+        .unwrap();
+    }
+    let titles = |query: MediaQuery| -> Vec<String> {
+        let mut names: Vec<String> = db
+            .list_media(&query)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.title)
+            .collect();
+        names.sort();
+        names
+    };
+
+    // Default Library query: only rows with a tracking signal.
+    assert_eq!(
+        titles(MediaQuery::default()),
+        vec!["Favorite", "Planned", "Tiered", "Want"]
+    );
+
+    // Explicit opt-in returns the full set, including the file-backed
+    // untracked row (id 1) and the list/diary-only reference row.
+    let all = titles(MediaQuery {
+        include_untracked: Some(true),
+        ..Default::default()
+    });
+    assert_eq!(all.len(), 6);
+    assert!(all.contains(&"Test Movie".to_string()));
+    assert!(all.contains(&"List Only".to_string()));
+    assert!(all.contains(&"Planned".to_string()));
+
+    // The untracked presence view only surfaces file-backed untracked rows.
+    assert_eq!(
+        titles(MediaQuery {
+            library_presence: Some("untracked".to_string()),
+            ..Default::default()
+        }),
+        vec!["Test Movie"]
+    );
+
+    // A list can still resolve an untracked reference title.
+    let list = db
+        .create_custom_list("Mixed", None, None, "standard", "media")
+        .unwrap();
+    db.add_media_ids_to_list(list.id, &[(2, Some("note".to_string()), None, None)])
+        .unwrap();
+    let detail = db.get_custom_list_detail(list.id).unwrap();
+    assert_eq!(
+        detail.items.iter().map(|i| i.media_item_id).collect::<Vec<_>>(),
+        vec![2]
+    );
+
     drop(db);
     remove_db_files(&path);
 }

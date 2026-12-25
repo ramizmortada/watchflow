@@ -96,6 +96,69 @@ export function customTitleDeleteKeys(mediaId: number): TitleQueryKey[] {
   ];
 }
 
+/**
+ * Awaitable invalidations after removing a title from the library. Files stay
+ * on disk; diary entries survive as detached snapshots unless the caller also
+ * deleted them, so every entry and credit-backed view refreshes either way.
+ */
+export function removeFromLibraryKeys(mediaId: number): TitleQueryKey[] {
+  return [
+    MEDIA_LIST_KEY,
+    FILTER_OPTIONS_KEY,
+    mediaDetailKey(mediaId),
+    ["ignored-paths"],
+    ["person"],
+    ["local-people-search"],
+    ["director-avatars"],
+    ["media-entries", mediaId],
+    DIARY_KEY,
+    ENTRIES_KEY,
+    UNIFIED_DIARY_KEY,
+    ALL_ENTRIES_KEY,
+    ["custom-lists"],
+    ["custom-list-detail"],
+    ["lists-for-media"],
+    WANT_TO_DOWNLOAD_KEY,
+    TITLE_AVAILABILITY_KEY,
+    DISCOVER_MEDIA_KEY,
+  ];
+}
+
+/**
+ * Awaitable invalidations after a Fix Match. The chosen match can fold the
+ * title into another library row (when the same provider id already exists),
+ * so both the old and the surviving id get their detail/watched/entry keys
+ * refreshed, and every credit- and link-backed view refreshes too so the
+ * change shows up in entries, diary, people and related lists.
+ */
+export function fixMatchAppliedKeys(
+  mediaId: number,
+  finalMediaId?: number | null,
+): TitleQueryKey[] {
+  const ids = [mediaId];
+  if (finalMediaId != null && finalMediaId !== mediaId) ids.push(finalMediaId);
+  const keys: TitleQueryKey[] = [MEDIA_LIST_KEY, FILTER_OPTIONS_KEY];
+  for (const id of ids) {
+    keys.push(mediaDetailKey(id), watchedEpisodesKey(id), ["media-entries", id]);
+  }
+  keys.push(
+    ["person"],
+    ["local-people-search"],
+    ["director-avatars"],
+    DIARY_KEY,
+    ENTRIES_KEY,
+    UNIFIED_DIARY_KEY,
+    ALL_ENTRIES_KEY,
+    ["custom-lists"],
+    ["custom-list-detail"],
+    ["lists-for-media"],
+    WANT_TO_DOWNLOAD_KEY,
+    TITLE_AVAILABILITY_KEY,
+    DISCOVER_MEDIA_KEY,
+  );
+  return keys;
+}
+
 /** Invalidation after tracking a Discover title (new library id). */
 export function discoverTrackKeys(newId: number): TitleQueryKey[] {
   return [MEDIA_LIST_KEY, TITLE_AVAILABILITY_KEY, mediaDetailKey(newId)];
@@ -111,7 +174,8 @@ export function ensureTrackedKeys(): TitleQueryKey[] {
   return [MEDIA_LIST_KEY, TITLE_AVAILABILITY_KEY];
 }
 
-async function invalidateKeys(
+/** Awaitable invalidation of each key in order (shared by callers outside). */
+export async function invalidateKeys(
   queryClient: QueryClient,
   keys: readonly TitleQueryKey[],
 ): Promise<void> {
@@ -123,7 +187,10 @@ async function invalidateKeys(
 // ----- copy, messages and outcome builders --------------------------------
 
 export const TRACKING_CLEARED_MESSAGE = "Tracking cleared";
-export const CUSTOM_TITLE_DELETED_MESSAGE = "Custom title deleted";
+export const REMOVED_FROM_LIBRARY_MESSAGE = "Removed from library";
+export const REMOVED_FROM_LIBRARY_ENTRIES_MESSAGE =
+  "Removed from library and deleted related entries";
+export const CUSTOM_TITLE_DELETED_MESSAGE = "Custom movie deleted";
 export const TORRENT_KEEP_FILES_MESSAGE =
   "Removed from Downloads (files kept)";
 export const TORRENT_DELETE_FILES_MESSAGE =
@@ -151,6 +218,12 @@ export function torrentRemovalMessage(deleteFiles: boolean): string {
   return deleteFiles
     ? TORRENT_DELETE_FILES_MESSAGE
     : TORRENT_KEEP_FILES_MESSAGE;
+}
+
+export function removeFromLibraryMessage(deleteEntries: boolean): string {
+  return deleteEntries
+    ? REMOVED_FROM_LIBRARY_ENTRIES_MESSAGE
+    : REMOVED_FROM_LIBRARY_MESSAGE;
 }
 
 export function notifyToggleMessage(
@@ -279,6 +352,11 @@ export interface TitleLifecycleApi {
   qbtDeleteTorrents(hashes: string[], deleteFiles: boolean): Promise<unknown>;
   deleteMediaFromDisk(mediaIds: number[]): Promise<DiskDeleteResult>;
   deleteCustomTitle(mediaId: number): Promise<unknown>;
+  removeMediaItems(
+    mediaIds: number[],
+    ignoreFiles?: boolean,
+    deleteEntries?: boolean,
+  ): Promise<unknown>;
   addWantToDownload(params: {
     tmdbId: number;
     mediaType: "movie" | "tv";
@@ -343,8 +421,9 @@ export interface HeroTitleLifecycle {
 /** Intents invoked by `DetailDialogs`. */
 export interface DetailDialogsLifecycle {
   refresh(): Promise<void>;
-  clearTrackingFromDialog(
+  removeFromLibrary(
     mediaId: number,
+    deleteEntries: boolean,
     closeDialog: () => void,
   ): Promise<void>;
   removeTorrent(
@@ -453,21 +532,17 @@ export function createTitleLifecycle(
     }
   }
 
-  async function clearTrackingFromDialog(
+  async function removeFromLibrary(
     mediaId: number,
+    deleteEntries: boolean,
     closeDialog: () => void,
   ): Promise<void> {
     try {
-      await api.clearMediaTracking(mediaId);
-      const stillExists = await mediaStillExists(mediaId);
+      await api.removeMediaItems([mediaId], true, deleteEntries);
+      await invalidateKeys(queryClient, removeFromLibraryKeys(mediaId));
       closeDialog();
-      showAppToast(TRACKING_CLEARED_MESSAGE);
-      if (!stillExists) {
-        await invalidateKeys(queryClient, clearTrackingGoneKeys());
-        onBack();
-      } else {
-        await refresh();
-      }
+      showAppToast(removeFromLibraryMessage(deleteEntries));
+      onBack();
     } catch (err) {
       showToast(errorText(err));
     }
@@ -687,7 +762,7 @@ export function createTitleLifecycle(
     ensureTrackedMediaId,
     toggleNotify,
     setTitleStatus,
-    clearTrackingFromDialog,
+    removeFromLibrary,
     setPlannedPriority,
     setTier,
     setMood,

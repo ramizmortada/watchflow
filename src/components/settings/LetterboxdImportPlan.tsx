@@ -17,33 +17,20 @@ import { Select } from "@/components/ui/select";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { LinkTmdbPersonDialog } from "@/components/LinkTmdbPersonDialog";
 import { cn } from "@/lib/utils";
-import {
-  decideFilmMatch,
-  reviewReasonText,
-  tmdbLinkMatchesFilm,
-  type FilmMatchReviewReason,
-} from "@/lib/letterboxdMatch";
+import { reviewReasonText } from "@/lib/letterboxdMatch";
 import {
   parseLetterboxdArchive,
   type ParsedLetterboxdArchive,
-  type ParsedLetterboxdDiaryItem,
   type ParsedLetterboxdList,
-  type ParsedLetterboxdReview,
 } from "@/lib/letterboxdArchive";
 import {
   buildLetterboxdImportPlan,
   collectSelectedFilms,
-  completionDateForFilm,
-  datePrecisionOf,
-  effectiveWatchDate,
   existingListFilmKeySet,
-  filmKey,
   isSingleLetterboxdListArchive,
+  SHORT_FILM_MAX_RUNTIME_MINUTES,
   LETTERBOXD_LIST_DESTINATIONS,
   LETTERBOXD_SINGLE_LIST_DESTINATIONS,
-  letterboxdFallbackId,
-  listIsRanked,
-  nextSortOrder,
   orderedListItems,
   planAppendToList,
   type LetterboxdFilmEntry,
@@ -51,230 +38,26 @@ import {
   type LetterboxdListDestination,
   type LetterboxdSelection,
 } from "@/lib/letterboxdPlan";
-import { buildImportedCustomTitle } from "@/lib/titleMetadata";
-import { createTmdbGate, tmdbIntervalMs } from "@/lib/tmdbRateLimit";
-import type {
-  CustomListSummary,
-  ImportCustomTitleInput,
-  ImportDiaryEntryInput,
-  ListMediaInput,
-  TmdbSearchCandidate,
-  Tier,
-  UnlinkedDirector,
-  UrlMetadata,
-} from "@/types";
-
-const IMPORT_CONCURRENCY = 6;
-
-/**
- * Saves a non-TMDB Letterboxd film as a local custom title. When the export
- * provides the film's Letterboxd link, the page is fetched for details,
- * credits and poster; the link itself is never used as "Where to watch".
- * Older local rows with a `letterboxd:` external id are upgraded in place.
- * `prefetched` supplies page metadata already read for link verification so
- * the page is not fetched twice (`metadata: null` means the fetch failed).
- */
-async function importLocalFilmAsCustomTitle(
-  film: LetterboxdFilmEntry,
-  prefetched?: { metadata: UrlMetadata | null },
-): Promise<FilmBaseInput> {
-  let fetched: UrlMetadata | null = null;
-  if (prefetched) {
-    fetched = prefetched.metadata;
-  } else if (film.filmUri) {
-    try {
-      fetched = await api.fetchUrlMetadata(film.filmUri);
-    } catch {
-      // Fall back to the CSV title/year when the Letterboxd page can't be read.
-    }
-  }
-  const { posterUrl, ...values } = buildImportedCustomTitle(
-    { title: film.title, year: film.year ?? null },
-    fetched,
-    film.filmUri,
-  );
-  const input: ImportCustomTitleInput = {
-    ...values,
-    media_type: "movie",
-    legacy_external_id: letterboxdFallbackId(film),
-  };
-  const saved = await api.importCustomTitle(input);
-  // Only apply the fetched poster when the details were actually written (a
-  // new custom title or an upgraded legacy row), never over an existing one.
-  if (saved.applied && posterUrl) {
-    try {
-      await api.setMediaPosterFromUrl(saved.media_id, posterUrl);
-    } catch {
-      // The custom title is saved; a failed poster download is not fatal.
-    }
-  }
-  return {
-    tmdbId: null,
-    mediaId: saved.media_id,
-    mediaType: "movie",
-    title: input.title,
-    year: input.year ?? null,
-  };
-}
+import {
+  clearLetterboxdImportRun,
+  dismissNeedsReviewItem,
+  errorMessage,
+  invalidateLibraryQueries,
+  listDestinationLabel,
+  setUnlinkedDirectors as setRunnerUnlinkedDirectors,
+  startLetterboxdImport,
+  useLetterboxdImportRunner,
+  type NeedsReviewItem,
+} from "@/lib/letterboxdImportRunner";
+import type { CustomListSummary, UnlinkedDirector } from "@/types";
 
 export interface LetterboxdImportPlanProps {
-  onNotify?: (msg: string) => void;
-  /** Lets the parent disable platform switching while an import is running. */
-  onRunningChange?: (running: boolean) => void;
   /**
    * When set, the UI imports only Letterboxd lists into this existing list:
    * list sections are preselected, non-list sections are hidden, and the
    * destination is fixed to this list.
    */
   targetList?: { id: number; name: string; listMode: "standard" | "ranked" };
-}
-
-interface TitleSectionResult {
-  imported: number;
-  skipped: number;
-  failed: number;
-  local: number;
-}
-
-interface DiarySectionResult {
-  inserted: number;
-  updated: number;
-  skipped: number;
-  failed: number;
-  local: number;
-  titlesCompleted: number;
-}
-
-interface RatingsSectionResult {
-  applied: number;
-  skipped: number;
-  failed: number;
-  local: number;
-}
-
-interface ReviewsSectionResult {
-  inserted: number;
-  updated: number;
-  skipped: number;
-  failed: number;
-  local: number;
-  titlesCompleted: number;
-}
-
-type ActiveListDestination = Exclude<LetterboxdListDestination, "skip">;
-
-interface ListImportResult {
-  name: string;
-  destination: ActiveListDestination;
-  listId: number | null;
-  targetListName?: string;
-  itemsAdded: number;
-  itemsSkipped: number;
-  itemsFailed: number;
-  localItems: number;
-  error?: string;
-}
-
-interface LetterboxdImportResult {
-  filmsTotal: number;
-  tmdbMatched: number;
-  localTitles: string[];
-  /** Custom titles flagged as ambiguous matches ("Needs review"). */
-  needsReviewCount: number;
-  watched: TitleSectionResult;
-  watchlist: TitleSectionResult;
-  diary: DiarySectionResult;
-  ratings: RatingsSectionResult;
-  reviews: ReviewsSectionResult;
-  lists: ListImportResult[];
-  errors: string[];
-}
-
-interface FilmBaseInput {
-  tmdbId: number | null;
-  /** Existing media item to track (imported custom titles). */
-  mediaId: number | null;
-  mediaType: "movie";
-  title: string;
-  year: number | null;
-}
-
-interface FilmMatchInfo {
-  mediaId: number | null;
-  isLocal: boolean;
-  completedInThisRun: boolean;
-  base: FilmBaseInput;
-}
-
-/** A custom title that was saved because its TMDB match was ambiguous. */
-interface NeedsReviewItem {
-  mediaId: number;
-  filmKey: string;
-  title: string;
-  year: number | null;
-  reason: FilmMatchReviewReason;
-  candidates: TmdbSearchCandidate[];
-}
-
-async function runWithConcurrency<T>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T) => Promise<void>,
-) {
-  if (items.length === 0) return;
-  let nextIndex = 0;
-  const workerCount = Math.min(concurrency, items.length);
-  const runners = Array.from({ length: workerCount }, async () => {
-    while (true) {
-      const currentIndex = nextIndex++;
-      if (currentIndex >= items.length) break;
-      await worker(items[currentIndex]);
-    }
-  });
-  await Promise.all(runners);
-}
-
-function emptyTitleStats(): TitleSectionResult {
-  return { imported: 0, skipped: 0, failed: 0, local: 0 };
-}
-
-function emptyDiaryStats(): DiarySectionResult {
-  return {
-    inserted: 0,
-    updated: 0,
-    skipped: 0,
-    failed: 0,
-    local: 0,
-    titlesCompleted: 0,
-  };
-}
-
-function emptyRatingsStats(): RatingsSectionResult {
-  return { applied: 0, skipped: 0, failed: 0, local: 0 };
-}
-
-function emptyReviewsStats(): ReviewsSectionResult {
-  return {
-    inserted: 0,
-    updated: 0,
-    skipped: 0,
-    failed: 0,
-    local: 0,
-    titlesCompleted: 0,
-  };
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-function filmLabel(film: { title: string; year?: number | null }): string {
-  return film.year ? `${film.title} (${film.year})` : film.title;
-}
-
-function listDestinationLabel(destination: ActiveListDestination): string {
-  const option = LETTERBOXD_LIST_DESTINATIONS.find((d) => d.value === destination);
-  return option?.label ?? destination;
 }
 
 /**
@@ -497,13 +280,22 @@ function ExistingTargetControl({
   );
 }
 
-export function LetterboxdImportPlan({
-  onNotify,
-  onRunningChange,
-  targetList,
-}: LetterboxdImportPlanProps) {
+export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) {
   const queryClient = useQueryClient();
   const targeted = Boolean(targetList);
+  // The run itself lives in the module-level runner so it keeps going when
+  // this component unmounts (navigating away from Settings). We only read its
+  // progress/result/review state here.
+  const {
+    running: importing,
+    progress,
+    rateLimitNotice,
+    result,
+    needsReview,
+    unlinkedDirectors,
+    importedMediaIds,
+    error: runError,
+  } = useLetterboxdImportRunner();
 
   const [sourceName, setSourceName] = useState("");
   const [archive, setArchive] = useState<ParsedLetterboxdArchive | null>(null);
@@ -512,11 +304,16 @@ export function LetterboxdImportPlan({
   const [listDestinations, setListDestinations] = useState<
     Record<number, LetterboxdListDestination>
   >({});
+  // New lists import as standard by default; this opts individual lists in
+  // to ranked mode.
+  const [rankedLists, setRankedLists] = useState<Record<number, boolean>>({});
   const [existingTargets, setExistingTargets] = useState<
     Record<number, number | null>
   >({});
   const [skipExisting, setSkipExisting] = useState(true);
   const [diaryMode, setDiaryMode] = useState<"skip" | "fill">("skip");
+  const [unmatchedMode, setUnmatchedMode] = useState<"custom" | "skip">("custom");
+  const [skipShortFilms, setSkipShortFilms] = useState(false);
 
   const { data: customLists = [] } = useQuery({
     queryKey: ["custom-lists"],
@@ -539,30 +336,17 @@ export function LetterboxdImportPlan({
   );
 
   const [loading, setLoading] = useState(false);
-  const [importing, setImporting] = useState(false);
+  // File/read errors for this mount; import-run errors come from the runner.
   const [error, setError] = useState<string | null>(null);
-  const [progress, setProgress] = useState<{
-    current: number;
-    total: number;
-    label: string;
-  } | null>(null);
-  const [rateLimitNotice, setRateLimitNotice] = useState<string | null>(null);
-  const [result, setResult] = useState<LetterboxdImportResult | null>(null);
+  const displayError = error ?? runError;
   // Ambiguous TMDB matches from the last import: saved as custom titles and
   // listed here until the user picks a TMDB match or keeps the custom title.
-  const [needsReview, setNeedsReview] = useState<NeedsReviewItem[]>([]);
   const [reviewMatchItem, setReviewMatchItem] = useState<NeedsReviewItem | null>(
     null,
   );
-  // Local directors/creators from the last import that have no TMDB link yet.
-  const [unlinkedDirectors, setUnlinkedDirectors] = useState<
-    UnlinkedDirector[]
-  >([]);
   const [linkDirector, setLinkDirector] = useState<UnlinkedDirector | null>(
     null,
   );
-  /** Library ids touched by the last import (used to refresh the lists above). */
-  const [importedMediaIds, setImportedMediaIds] = useState<number[]>([]);
 
   const selection: LetterboxdSelection = useMemo(() => {
     const listIndexes: number[] = [];
@@ -640,12 +424,16 @@ export function LetterboxdImportPlan({
   const loadExport = async (path: string) => {
     setLoading(true);
     setError(null);
-    setResult(null);
+    // A new export starts a fresh view: drop the previous run's result/review.
+    clearLetterboxdImportRun();
+    setReviewMatchItem(null);
+    setLinkDirector(null);
     setArchive(null);
     setPlan(null);
     setSourceName("");
     setChecked({});
     setListDestinations({});
+    setRankedLists({});
     setExistingTargets({});
     try {
       const read = await api.readLetterboxdExport(path);
@@ -705,736 +493,67 @@ export function LetterboxdImportPlan({
     setListDestinations((prev) => ({ ...prev, [index]: destination }));
   };
 
-  const handleRunImport = async () => {
+  const setListRanked = (index: number, ranked: boolean) => {
+    if (importing) return;
+    setRankedLists((prev) => ({ ...prev, [index]: ranked }));
+  };
+
+  const handleRunImport = () => {
     if (importing || !archive || !plan) return;
     if (!hasAnythingSelected || selectedFilms.length === 0) return;
-
-    setImporting(true);
-    onRunningChange?.(true);
-    setResult(null);
-    setNeedsReview([]);
     setReviewMatchItem(null);
-    setUnlinkedDirectors([]);
-    setImportedMediaIds([]);
     setError(null);
-    setRateLimitNotice(null);
-
-    const watched = emptyTitleStats();
-    const watchlist = emptyTitleStats();
-    const diary = emptyDiaryStats();
-    const ratings = emptyRatingsStats();
-    const reviews = emptyReviewsStats();
-    const listResults: ListImportResult[] = [];
-    const errors: string[] = [];
-    const localTitles = new Set<string>();
-    let tmdbMatched = 0;
-
-    const films = selectedFilms;
-    const selectedFilmKeys = new Set(films.map((f) => f.key));
-    const diaryByFilm = new Map<string, ParsedLetterboxdDiaryItem[]>();
-    if (selection.diary) {
-      for (const row of archive.diary) {
-        const key = filmKey(row);
-        if (!selectedFilmKeys.has(key)) continue;
-        const bucket = diaryByFilm.get(key) ?? [];
-        bucket.push(row);
-        diaryByFilm.set(key, bucket);
+    // Only lists targeting a new custom list need a mode; everything else
+    // imports as standard unless the user ticked Ranked.
+    const listModes: Record<number, "standard" | "ranked"> = {};
+    for (const index of selection.lists) {
+      const destination = targeted
+        ? "existing"
+        : listDestinations[index] ?? "import";
+      if (destination === "import") {
+        listModes[index] = rankedLists[index] ? "ranked" : "standard";
       }
     }
-    const reviewsByFilm = new Map<string, ParsedLetterboxdReview[]>();
-    if (selection.reviews) {
-      for (const row of archive.reviews) {
-        const key = filmKey(row);
-        if (!selectedFilmKeys.has(key)) continue;
-        const bucket = reviewsByFilm.get(key) ?? [];
-        bucket.push(row);
-        reviewsByFilm.set(key, bucket);
-      }
-    }
-
-    const diaryInputs: ImportDiaryEntryInput[] = [];
-    const reviewInputs: ImportDiaryEntryInput[] = [];
-    const filmResults = new Map<string, FilmMatchInfo>();
-    const reviewByKey = new Map<
-      string,
-      { reason: FilmMatchReviewReason; candidates: TmdbSearchCandidate[] }
-    >();
-    const reviewItems: NeedsReviewItem[] = [];
-
-    const totalUnits =
-      films.length +
-      (selection.diary ? 1 : 0) +
-      (selection.reviews ? 1 : 0) +
-      selection.lists.length;
-    let completedUnits = 0;
-    setProgress({ current: 0, total: Math.max(totalUnits, 1), label: "Matching films..." });
-
-    const bump = (label: string) => {
-      completedUnits += 1;
-      setProgress({
-        current: Math.min(completedUnits, Math.max(totalUnits, 1)),
-        total: Math.max(totalUnits, 1),
-        label,
-      });
-    };
-
-    const failedForFilm = (film: LetterboxdFilmEntry) => {
-      if (film.inWatched) watched.failed += 1;
-      if (film.inDiary) diary.failed += 1;
-      if (film.inWatchlist) watchlist.failed += 1;
-      if (film.inRatings) ratings.failed += 1;
-      if (film.inReviews) reviews.failed += 1;
-    };
-
-    // Per-target snapshot so several Letterboxd lists can append to the same
-    // existing list in one run without reusing sort orders or duplicating rows.
-    const targetSnapshots = new Map<
-      number,
-      { name: string; existingMediaIds: Set<number>; sortOrders: number[] }
-    >();
-    const ensureTargetSnapshot = async (targetId: number) => {
-      const cached = targetSnapshots.get(targetId);
-      if (cached) return cached;
-      const detail = await api.getCustomListDetail(targetId);
-      const snapshot = {
-        name: detail.list.name,
-        existingMediaIds: new Set(detail.items.map((i) => i.media_item_id)),
-        sortOrders: detail.items.map((i) => i.sort_order),
-      };
-      targetSnapshots.set(targetId, snapshot);
-      return snapshot;
-    };
-
-    // All TMDB lookups during the import go through one paced gate so a large
-    // import stays under the proxy's limits (60 requests / 10s, 120 cache
-    // misses / min). When a rate limit still happens, every worker pauses for
-    // the Retry-After delay and the request is retried instead of failing the
-    // film. A personal TMDB API key in Settings bypasses the proxy quota.
-    let hasOwnTmdbKey = false;
-    try {
-      const settings = await api.getSettings();
-      hasOwnTmdbKey = Boolean(
-        settings.use_custom_tmdb_key && settings.tmdb_api_key.trim(),
-      );
-    } catch {
-      // Assume the shared proxy and keep the conservative pacing.
-    }
-    const tmdbGate = createTmdbGate({
-      minIntervalMs: tmdbIntervalMs(hasOwnTmdbKey),
-      onRateLimit: ({ retryAfterSeconds }) => {
-        setRateLimitNotice(
-          hasOwnTmdbKey
-            ? `TMDB asked us to slow down — pausing ${retryAfterSeconds}s, then continuing.`
-            : `TMDB proxy limit reached — pausing ${retryAfterSeconds}s, then continuing. Add your own TMDB API key in Settings to import without this wait.`,
-        );
+    // Starts the module-level runner and returns immediately: the import
+    // keeps running in the background if this screen is closed.
+    void startLetterboxdImport(
+      {
+        archive,
+        selection,
+        films: selectedFilms,
+        skipExisting,
+        diaryMode,
+        unmatchedMode,
+        skipShortFilms,
+        targeted,
+        targetListId: targetList?.id ?? null,
+        listDestinations,
+        listModes,
+        existingTargets,
       },
-    });
-    const runGated = async <T,>(task: () => Promise<T>): Promise<T> => {
-      const value = await tmdbGate.run(task);
-      // Keep the notice while another worker's request has us paused again.
-      if (!tmdbGate.snapshot().rateLimited) setRateLimitNotice(null);
-      return value;
-    };
-    const searchTmdb = (film: LetterboxdFilmEntry) =>
-      runGated(() => api.searchTmdb(film.title, "movie", film.year ?? null));
-    // Importing a TMDB-matched title also fetches its details (one more TMDB
-    // request), so those imports share the gate too. Custom titles never hit
-    // TMDB, so they are not paced.
-    const importTracked = (
-      params: Parameters<typeof api.importTrackerItem>[0],
-    ): Promise<[number, boolean]> =>
-      params.tmdbId != null
-        ? runGated(() => api.importTrackerItem(params))
-        : api.importTrackerItem(params);
-
-    try {
-      await runWithConcurrency(films, IMPORT_CONCURRENCY, async (film) => {
-        try {
-          let candidates: TmdbSearchCandidate[];
-          try {
-            candidates = await searchTmdb(film);
-          } catch (err) {
-            errors.push(`${filmLabel(film)}: TMDB search failed - ${errorMessage(err)}`);
-            failedForFilm(film);
-            return;
-          }
-          // Only a certain match is linked automatically: a unique same-title
-          // TMDB result with the exact same year. Anything else first checks
-          // the TMDB id linked from the Letterboxd page (verified against the
-          // film's title and year) and otherwise stays a custom title.
-          const decision = decideFilmMatch(candidates, {
-            title: film.title,
-            year: film.year ?? null,
-          });
-          const isLocal = decision.kind !== "match";
-          let base: FilmBaseInput;
-          let linkedMatch: { tmdbId: number; title: string; year: number | null } | null =
-            null;
-          let pageMetadata: UrlMetadata | null = null;
-          let pageFetched = false;
-          if (decision.kind !== "match" && film.filmUri) {
-            pageFetched = true;
-            try {
-              pageMetadata = await api.fetchUrlMetadata(film.filmUri);
-            } catch {
-              pageMetadata = null;
-            }
-            const linkedId = pageMetadata?.tmdb_id ?? null;
-            if (linkedId != null) {
-              try {
-                // Verifying the linked id costs one TMDB request; it goes
-                // through the same gate as search and import.
-                const detail = await runGated(() =>
-                  api.getTmdbTitleDetail(linkedId, "movie"),
-                );
-                if (
-                  tmdbLinkMatchesFilm(detail, {
-                    title: film.title,
-                    year: film.year ?? null,
-                  })
-                ) {
-                  linkedMatch = {
-                    tmdbId: linkedId,
-                    title: detail.title,
-                    year: detail.year ?? null,
-                  };
-                }
-              } catch {
-                // The linked TMDB id doesn't resolve (or TMDB is unreachable):
-                // fall back to a custom title rather than guessing a match.
-              }
-            }
-          }
-          if (decision.kind === "match") {
-            const match = decision.match;
-            tmdbMatched += 1;
-            base = {
-              tmdbId: match.tmdb_id,
-              mediaId: null,
-              mediaType: "movie",
-              title: match.title || film.title,
-              year: match.year ?? film.year ?? null,
-            };
-          } else if (linkedMatch) {
-            tmdbMatched += 1;
-            base = {
-              tmdbId: linkedMatch.tmdbId,
-              mediaId: null,
-              mediaType: "movie",
-              title: linkedMatch.title || film.title,
-              year: linkedMatch.year ?? film.year ?? null,
-            };
-          } else {
-            localTitles.add(filmLabel(film));
-            if (film.inWatched) watched.local += 1;
-            if (film.inDiary) diary.local += 1;
-            if (film.inWatchlist) watchlist.local += 1;
-            if (film.inRatings) ratings.local += 1;
-            if (film.inReviews) reviews.local += 1;
-            // Save unmatched films as custom titles before tracking them.
-            base = await importLocalFilmAsCustomTitle(
-              film,
-              pageFetched ? { metadata: pageMetadata } : undefined,
-            );
-            if (decision.kind === "review") {
-              reviewByKey.set(film.key, {
-                reason: decision.reason,
-                candidates: decision.candidates,
-              });
-            }
-          }
-
-          let mediaId: number | null = null;
-          let completedInThisRun = false;
-
-          // Watched, diary, ratings and reviews all imply a completed title.
-          if (film.inWatched || film.inDiary || film.inRatings || film.inReviews) {
-            const completedAt = completionDateForFilm(film) ?? null;
-            const tier: Tier | null = film.inRatings ? film.ratingTier ?? null : null;
-            try {
-              const [id, didUpdate] = await importTracked({
-                ...base,
-                status: "completed",
-                wantToWatch: false,
-                plannedPriority: null,
-                tier,
-                completedAt,
-                skipExisting,
-              });
-              mediaId = id;
-              completedInThisRun = true;
-              if (film.inWatched) {
-                if (didUpdate) watched.imported += 1;
-                else watched.skipped += 1;
-              } else if (film.inDiary && didUpdate) {
-                diary.titlesCompleted += 1;
-              }
-              if (film.inRatings) {
-                if (didUpdate && tier) ratings.applied += 1;
-                else ratings.skipped += 1;
-              }
-              if (film.inReviews && didUpdate && !film.inWatched && !film.inDiary) {
-                reviews.titlesCompleted += 1;
-              }
-            } catch (err) {
-              errors.push(`${filmLabel(film)}: ${errorMessage(err)}`);
-              if (film.inWatched) watched.failed += 1;
-              if (film.inDiary) diary.failed += 1;
-              if (film.inRatings) ratings.failed += 1;
-              if (film.inReviews) reviews.failed += 1;
-            }
-          }
-
-          if (
-            film.inWatchlist &&
-            mediaId === null &&
-            !completedInThisRun
-          ) {
-            // A film completed by watched/diary/ratings/reviews above is never
-            // put back on Want to Watch; otherwise existing completed titles
-            // are guarded in the backend too.
-            try {
-              const [id, didUpdate] = await importTracked({
-                ...base,
-                status: null,
-                wantToWatch: true,
-                plannedPriority: "normal",
-                tier: null,
-                completedAt: null,
-                skipExisting,
-              });
-              mediaId = id;
-              if (didUpdate) watchlist.imported += 1;
-              else watchlist.skipped += 1;
-            } catch (err) {
-              errors.push(`${filmLabel(film)}: ${errorMessage(err)}`);
-              watchlist.failed += 1;
-            }
-          } else if (film.inWatchlist && completedInThisRun) {
-            watchlist.skipped += 1;
-          }
-
-          // List-only films still need a library title so they can be added to
-          // the new list (or tracked by a list destination). This creates the
-          // media item without changing status/want-to-watch/tier.
-          if (mediaId === null && !completedInThisRun && film.inLists) {
-            try {
-              const [id] = await importTracked({
-                ...base,
-                status: null,
-                wantToWatch: null,
-                plannedPriority: null,
-                tier: null,
-                completedAt: null,
-                skipExisting: true,
-              });
-              mediaId = id;
-            } catch (err) {
-              errors.push(`${filmLabel(film)}: ${errorMessage(err)}`);
-            }
-          }
-
-          filmResults.set(film.key, {
-            mediaId,
-            isLocal,
-            completedInThisRun,
-            base,
-          });
-
-          const ambiguous = reviewByKey.get(film.key);
-          if (ambiguous && base.mediaId != null) {
-            reviewItems.push({
-              mediaId: base.mediaId,
-              filmKey: film.key,
-              title: base.title,
-              year: base.year,
-              reason: ambiguous.reason,
-              candidates: ambiguous.candidates,
-            });
-          }
-
-          if (mediaId !== null && film.inDiary) {
-            const rows = diaryByFilm.get(film.key) ?? [];
-            for (const row of rows) {
-              const date = effectiveWatchDate(row) ?? null;
-              diaryInputs.push({
-                media_item_id: mediaId,
-                logged_date: date,
-                date_precision: datePrecisionOf(date),
-                is_rewatch: row.isRewatch,
-                tier: row.tier ?? null,
-                body: null,
-                is_review: false,
-                has_spoilers: false,
-                tags: row.tags,
-              });
-            }
-          }
-
-          if (mediaId !== null && film.inReviews) {
-            const rows = reviewsByFilm.get(film.key) ?? [];
-            for (const row of rows) {
-              const date = effectiveWatchDate(row) ?? null;
-              const body = row.body.trim().length > 0 ? row.body : null;
-              reviewInputs.push({
-                media_item_id: mediaId,
-                logged_date: date,
-                date_precision: datePrecisionOf(date),
-                is_rewatch: row.isRewatch,
-                tier: row.tier ?? null,
-                body,
-                is_review: body !== null,
-                has_spoilers: false,
-                tags: row.tags,
-              });
-            }
-          }
-        } catch (err) {
-          errors.push(`${filmLabel(film)}: ${errorMessage(err)}`);
-          failedForFilm(film);
-        } finally {
-          bump(filmLabel(film));
-        }
-      });
-
-      if (selection.diary) {
-        setProgress({
-          current: Math.min(completedUnits, Math.max(totalUnits, 1)),
-          total: Math.max(totalUnits, 1),
-          label: "Saving diary entries...",
-        });
-        try {
-          if (diaryInputs.length > 0) {
-            const diaryResult = await api.importDiaryEntries(diaryInputs, diaryMode);
-            diary.inserted += diaryResult.inserted;
-            diary.updated += diaryResult.updated;
-            diary.skipped += diaryResult.skipped;
-          }
-        } catch (err) {
-          const msg = errorMessage(err);
-          errors.push(`Diary entries: ${msg}`);
-          diary.failed += diaryInputs.length;
-        }
-        bump("Diary entries");
-      }
-
-      if (selection.reviews) {
-        setProgress({
-          current: Math.min(completedUnits, Math.max(totalUnits, 1)),
-          total: Math.max(totalUnits, 1),
-          label: "Merging reviews...",
-        });
-        try {
-          if (reviewInputs.length > 0) {
-            // Reviews always merge into the matching film + watch date entry
-            // and only fill missing fields.
-            const reviewResult = await api.importDiaryEntries(reviewInputs, "fill");
-            reviews.inserted += reviewResult.inserted;
-            reviews.updated += reviewResult.updated;
-            reviews.skipped += reviewResult.skipped;
-          }
-        } catch (err) {
-          const msg = errorMessage(err);
-          errors.push(`Reviews: ${msg}`);
-          reviews.failed += reviewInputs.length;
-        }
-        bump("Reviews");
-      }
-
-      for (const index of selection.lists) {
-        const list = archive.lists[index];
-        if (!list) continue;
-        const rawDestination = targeted
-          ? "existing"
-          : listDestinations[index] ?? "import";
-        const destination: ActiveListDestination =
-          rawDestination === "skip" ? "import" : rawDestination;
-        setProgress({
-          current: Math.min(completedUnits, Math.max(totalUnits, 1)),
-          total: Math.max(totalUnits, 1),
-          label: `List: ${list.name}`,
-        });
-        const listResult: ListImportResult = {
-          name: list.name,
-          destination,
-          listId: null,
-          itemsAdded: 0,
-          itemsSkipped: 0,
-          itemsFailed: 0,
-          localItems: 0,
-        };
-        const ordered = orderedListItems(list);
-
-        try {
-          if (destination === "import") {
-            const created = await api.createCustomList({
-              name: list.name,
-              description: list.description ?? null,
-              tags: list.tags,
-              listMode: listIsRanked(list) ? "ranked" : "standard",
-              listType: "media",
-            });
-            listResult.listId = created.id;
-
-            const items: ListMediaInput[] = [];
-            for (const { item, sortOrder } of ordered) {
-              const info = filmResults.get(filmKey(item));
-              if (!info || info.mediaId === null) {
-                listResult.itemsFailed += 1;
-                continue;
-              }
-              if (info.isLocal) listResult.localItems += 1;
-              items.push({
-                media_item_id: info.mediaId,
-                notes: item.notes ?? null,
-                sort_order: sortOrder,
-              });
-            }
-            if (items.length > 0) {
-              const inserted = await api.addItemsToList(created.id, items);
-              listResult.itemsAdded = inserted;
-              listResult.itemsSkipped = items.length - inserted;
-            }
-          } else if (destination === "existing") {
-            const targetId = targeted
-              ? targetList?.id ?? null
-              : existingTargets[index] ?? null;
-            if (targetId == null) {
-              throw new Error("Choose a list to add to.");
-            }
-            const snapshot = await ensureTargetSnapshot(targetId);
-            listResult.listId = targetId;
-            listResult.targetListName = snapshot.name;
-
-            const items: ListMediaInput[] = [];
-            for (const { item } of ordered) {
-              const info = filmResults.get(filmKey(item));
-              if (!info || info.mediaId === null) {
-                listResult.itemsFailed += 1;
-                continue;
-              }
-              if (snapshot.existingMediaIds.has(info.mediaId)) {
-                // Already in the target list: skip and leave that row untouched.
-                listResult.itemsSkipped += 1;
-                continue;
-              }
-              const sortOrder = nextSortOrder(snapshot.sortOrders);
-              snapshot.sortOrders.push(sortOrder);
-              snapshot.existingMediaIds.add(info.mediaId);
-              if (info.isLocal) listResult.localItems += 1;
-              items.push({
-                media_item_id: info.mediaId,
-                notes: item.notes ?? null,
-                sort_order: sortOrder,
-              });
-            }
-            if (items.length > 0) {
-              const inserted = await api.addItemsToList(targetId, items);
-              listResult.itemsAdded = inserted;
-              listResult.itemsSkipped += items.length - inserted;
-            }
-          } else {
-            // Want to Watch / Completed destinations track each list film.
-            for (const { item } of ordered) {
-              const info = filmResults.get(filmKey(item));
-              if (!info) {
-                listResult.itemsFailed += 1;
-                continue;
-              }
-              if (info.isLocal) listResult.localItems += 1;
-              if (info.completedInThisRun) {
-                // Already watched/completed in this run: leave it Completed.
-                listResult.itemsSkipped += 1;
-                continue;
-              }
-              try {
-                const [, didUpdate] = await importTracked(
-                  destination === "want_to_watch"
-                    ? {
-                        ...info.base,
-                        status: null,
-                        wantToWatch: true,
-                        plannedPriority: "normal",
-                        tier: null,
-                        completedAt: null,
-                        skipExisting,
-                      }
-                    : {
-                        ...info.base,
-                        status: "completed",
-                        wantToWatch: false,
-                        plannedPriority: null,
-                        tier: null,
-                        completedAt: null,
-                        skipExisting,
-                      },
-                );
-                if (didUpdate) listResult.itemsAdded += 1;
-                else listResult.itemsSkipped += 1;
-              } catch (err) {
-                listResult.itemsFailed += 1;
-                errors.push(
-                  `${filmLabel({ title: item.title, year: item.year })}: ${errorMessage(err)}`,
-                );
-              }
-            }
-          }
-        } catch (err) {
-          listResult.error = errorMessage(err);
-          errors.push(`List "${list.name}": ${listResult.error}`);
-        }
-
-        listResults.push(listResult);
-        bump(`List: ${list.name}`);
-      }
-
-      const localList = Array.from(localTitles);
-      const reviewList = [...reviewItems].sort((a, b) =>
-        a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
-      );
-      // Offer manual linking for directors/creators on the titles this run
-      // touched. Nothing is linked automatically; a failure here is harmless.
-      const importedIds = Array.from(
-        new Set(
-          Array.from(filmResults.values())
-            .map((info) => info.mediaId)
-            .filter((id): id is number => id != null),
-        ),
-      );
-      let directors: UnlinkedDirector[] = [];
-      if (importedIds.length > 0) {
-        try {
-          directors = await api.listUnlinkedDirectors(importedIds);
-        } catch {
-          directors = [];
-        }
-      }
-      setNeedsReview(reviewList);
-      setUnlinkedDirectors(directors);
-      setImportedMediaIds(importedIds);
-      const nextResult: LetterboxdImportResult = {
-        filmsTotal: films.length,
-        tmdbMatched,
-        localTitles: localList,
-        needsReviewCount: reviewList.length,
-        watched,
-        watchlist,
-        diary,
-        ratings,
-        reviews,
-        lists: listResults,
-        errors: errors.slice(0, 15),
-      };
-      setResult(nextResult);
-
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["media-list"] }),
-        queryClient.invalidateQueries({ queryKey: ["media-detail"] }),
-        queryClient.invalidateQueries({ queryKey: ["entries"] }),
-        queryClient.invalidateQueries({ queryKey: ["diary"] }),
-        queryClient.invalidateQueries({ queryKey: ["media-entries"] }),
-        queryClient.invalidateQueries({ queryKey: ["library-stats"] }),
-        queryClient.invalidateQueries({ queryKey: ["diary-activity"] }),
-        queryClient.invalidateQueries({ queryKey: ["filter-options"] }),
-        queryClient.invalidateQueries({ queryKey: ["custom-lists"] }),
-        queryClient.invalidateQueries({ queryKey: ["custom-list-detail"] }),
-        queryClient.invalidateQueries({ queryKey: ["lists-for-media"] }),
-      ]);
-
-      const parts: string[] = [];
-      if (selection.watched) {
-        parts.push(`${watched.imported} watched imported`);
-      }
-      if (selection.diary) {
-        parts.push(`${diary.inserted} diary entries added`);
-      }
-      if (selection.watchlist) {
-        parts.push(`${watchlist.imported} watchlist imported`);
-      }
-      if (selection.ratings) {
-        parts.push(`${ratings.applied} ratings applied`);
-      }
-      if (selection.reviews) {
-        parts.push(`${reviews.inserted + reviews.updated} reviews imported`);
-      }
-      if (selection.lists.length > 0) {
-        const createdLists = listResults.filter(
-          (l) => l.destination === "import" && l.listId !== null,
-        ).length;
-        if (createdLists > 0) {
-          parts.push(`${createdLists} list${createdLists === 1 ? "" : "s"} created`);
-        }
-        const listItems = listResults.reduce((sum, l) => sum + l.itemsAdded, 0);
-        const addedToExisting = listResults.some(
-          (l) => l.destination === "existing",
-        );
-        if (listItems > 0) {
-          parts.push(
-            addedToExisting
-              ? `${listItems} list item${listItems === 1 ? "" : "s"} added to lists`
-              : `${listItems} list items imported`,
-          );
-        }
-      }
-      const localSuffix =
-        localList.length > 0
-          ? ` · ${localList.length} saved as custom titles${
-              reviewList.length > 0
-                ? ` (${reviewList.length} need${reviewList.length === 1 ? "s" : ""} review)`
-                : ""
-            }`
-          : "";
-      onNotify?.(
-        `Letterboxd import finished: ${parts.join(", ") || "nothing imported"}${localSuffix}`,
-      );
-    } catch (err) {
-      const msg = errorMessage(err);
-      setError(`Import error: ${msg}`);
-      errors.push(msg);
-      onNotify?.(`Import failed: ${msg}`);
-    } finally {
-      setImporting(false);
-      onRunningChange?.(false);
-      setProgress(null);
-      setRateLimitNotice(null);
-    }
+      queryClient,
+    );
   };
 
   const refreshAfterLibraryChange = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["media-list"] }),
-      queryClient.invalidateQueries({ queryKey: ["media-detail"] }),
-      queryClient.invalidateQueries({ queryKey: ["entries"] }),
-      queryClient.invalidateQueries({ queryKey: ["diary"] }),
-      queryClient.invalidateQueries({ queryKey: ["unified-diary"] }),
-      queryClient.invalidateQueries({ queryKey: ["all-entries"] }),
-      queryClient.invalidateQueries({ queryKey: ["media-entries"] }),
-      queryClient.invalidateQueries({ queryKey: ["library-stats"] }),
-      queryClient.invalidateQueries({ queryKey: ["filter-options"] }),
-      queryClient.invalidateQueries({ queryKey: ["custom-lists"] }),
-      queryClient.invalidateQueries({ queryKey: ["custom-list-detail"] }),
-      queryClient.invalidateQueries({ queryKey: ["lists-for-media"] }),
-      queryClient.invalidateQueries({ queryKey: ["person"] }),
-      queryClient.invalidateQueries({ queryKey: ["local-people-search"] }),
-      queryClient.invalidateQueries({ queryKey: ["director-avatars"] }),
-    ]);
+    await invalidateLibraryQueries(queryClient);
   };
 
   const refreshUnlinkedDirectors = async () => {
     if (importedMediaIds.length === 0) return;
     try {
-      setUnlinkedDirectors(await api.listUnlinkedDirectors(importedMediaIds));
+      setRunnerUnlinkedDirectors(await api.listUnlinkedDirectors(importedMediaIds));
     } catch {
       // Keep the list we already have; linking still succeeded.
     }
   };
 
   const keepAsCustomTitle = (mediaId: number) => {
-    setNeedsReview((prev) => prev.filter((item) => item.mediaId !== mediaId));
+    dismissNeedsReviewItem(mediaId);
   };
 
   const handleReviewMatched = async (item: NeedsReviewItem) => {
-    setNeedsReview((prev) => prev.filter((row) => row.mediaId !== item.mediaId));
+    dismissNeedsReviewItem(item.mediaId);
     await refreshAfterLibraryChange();
     await refreshUnlinkedDirectors();
   };
@@ -1479,10 +598,10 @@ export function LetterboxdImportPlan({
         )}
       </div>
 
-      {error && (
+      {displayError && (
         <div className="flex items-start gap-2 rounded-md border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400">
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-          <span>{error}</span>
+          <span>{displayError}</span>
         </div>
       )}
 
@@ -1549,6 +668,18 @@ export function LetterboxdImportPlan({
                     </option>
                   ))}
                 </Select>
+                {singleListDestination === "import" && (
+                  <label className="flex items-center gap-2 text-[11px] text-[hsl(var(--muted-foreground))] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(rankedLists[0])}
+                      onChange={(e) => setListRanked(0, e.target.checked)}
+                      disabled={importing || singleListCount === 0}
+                      className="rounded border-[hsl(var(--border))] accent-[hsl(var(--primary))]"
+                    />
+                    Ranked list (otherwise standard)
+                  </label>
+                )}
                 {singleListDestination === "existing" && (
                   <ExistingTargetControl
                     sourceList={singleListSource}
@@ -1617,27 +748,43 @@ export function LetterboxdImportPlan({
                           Add to this list
                         </span>
                       ) : (
-                        <Select
-                          size="sm"
-                          value={destination ?? "import"}
-                          onChange={(e) =>
-                            setListDestination(
-                              listIndex,
-                              e.target.value as LetterboxdListDestination,
-                            )
-                          }
-                          disabled={importing || section.count === 0}
-                          className="w-full sm:w-60"
-                          menuClassName="w-full min-w-full"
-                        >
-                          {LETTERBOXD_LIST_DESTINATIONS.map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {option.value === "import"
-                                ? "Import as new list"
-                                : option.label}
-                            </option>
-                          ))}
-                        </Select>
+                        <>
+                          <Select
+                            size="sm"
+                            value={destination ?? "import"}
+                            onChange={(e) =>
+                              setListDestination(
+                                listIndex,
+                                e.target.value as LetterboxdListDestination,
+                              )
+                            }
+                            disabled={importing || section.count === 0}
+                            className="w-full sm:w-60"
+                            menuClassName="w-full min-w-full"
+                          >
+                            {LETTERBOXD_LIST_DESTINATIONS.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.value === "import"
+                                  ? "Import as new list"
+                                  : option.label}
+                              </option>
+                            ))}
+                          </Select>
+                          {destination === "import" && (
+                            <label className="flex items-center gap-1.5 text-[11px] text-[hsl(var(--muted-foreground))] cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(rankedLists[listIndex])}
+                                onChange={(e) =>
+                                  setListRanked(listIndex, e.target.checked)
+                                }
+                                disabled={importing || section.count === 0}
+                                className="rounded border-[hsl(var(--border))] accent-[hsl(var(--primary))]"
+                              />
+                              Ranked
+                            </label>
+                          )}
+                        </>
                       )
                     ) : (
                       <span className="inline-flex items-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2 py-0.5 text-[11px] text-[hsl(var(--muted-foreground))]">
@@ -1694,7 +841,11 @@ export function LetterboxdImportPlan({
             </details>
           )}
 
-          {(showSkipExisting || targeted || selection.diary || selection.reviews) && (
+          {(showSkipExisting ||
+            targeted ||
+            selection.diary ||
+            selection.reviews ||
+            selectedFilms.length > 0) && (
             <div className="space-y-2.5">
               {showSkipExisting && (
                 <label className="flex items-center gap-2 text-xs text-[hsl(var(--foreground))] cursor-pointer select-none">
@@ -1714,6 +865,53 @@ export function LetterboxdImportPlan({
                   Titles already in the list are skipped; existing items are never
                   changed.
                 </p>
+              )}
+
+              {selectedFilms.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                      Films not found
+                    </span>
+                    <Select
+                      size="sm"
+                      className="w-full sm:w-60"
+                      value={unmatchedMode}
+                      onChange={(e) =>
+                        setUnmatchedMode(e.target.value as "custom" | "skip")
+                      }
+                      disabled={importing}
+                    >
+                      <option value="custom">Save as custom movies</option>
+                      <option value="skip">Skip them</option>
+                    </Select>
+                  </div>
+                  <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                    {unmatchedMode === "skip"
+                      ? "Films not on TMDB or in your library are skipped completely: no custom movie, no tracking, diary or list entry."
+                      : "Films not on TMDB or in your library are saved as custom movies with details from their Letterboxd page."}
+                  </p>
+                </div>
+              )}
+
+              {selectedFilms.length > 0 && (
+                <div className="space-y-1">
+                  <label className="flex items-center gap-2 text-xs text-[hsl(var(--foreground))] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={skipShortFilms}
+                      onChange={(e) => setSkipShortFilms(e.target.checked)}
+                      disabled={importing}
+                      className="rounded border-[hsl(var(--border))] accent-[hsl(var(--primary))]"
+                    />
+                    Skip short films (under {SHORT_FILM_MAX_RUNTIME_MINUTES} min)
+                  </label>
+                  <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                    Shorts are left out completely — no custom movie, tracking,
+                    diary or list entry. Runtimes are read from TMDB or the
+                    film's Letterboxd page; films with an unknown runtime are kept.
+                  </p>
+                </div>
               )}
 
               {selection.diary && (
@@ -1789,9 +987,10 @@ export function LetterboxdImportPlan({
           </div>
           {!importing && !importUsesOwnTmdbKey && selectedFilms.length >= 60 && (
             <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-              Large imports are paced to stay under the shared TMDB rate limit,
-              so matching many films can take a while. Adding your own free TMDB
-              API key in Settings removes the wait.
+              Titles already in your library are matched locally without TMDB.
+              Everything else is paced to stay under the shared TMDB rate limit,
+              so matching many new films can take a while. Adding your own free
+              TMDB API key in Settings removes the wait.
             </p>
           )}
         </div>
@@ -1830,11 +1029,20 @@ export function LetterboxdImportPlan({
             <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
             <span>
               {result.filmsTotal} film{result.filmsTotal === 1 ? "" : "s"} processed ·{" "}
-              {result.tmdbMatched} matched on TMDB ·{" "}
-              {result.localTitles.length} saved as custom title
+              {result.tmdbMatched} matched on TMDB
+              {result.localMatched > 0
+                ? ` · ${result.localMatched} already in library`
+                : ""}{" "}
+              · {result.localTitles.length} saved as custom movie
               {result.localTitles.length === 1 ? "" : "s"}
               {result.needsReviewCount > 0
                 ? ` (${result.needsReviewCount} need${result.needsReviewCount === 1 ? "s" : ""} review)`
+                : ""}
+              {result.unmatchedSkipped > 0
+                ? ` · ${result.unmatchedSkipped} skipped (no match)`
+                : ""}
+              {result.shortSkipped > 0
+                ? ` · ${result.shortSkipped} short film${result.shortSkipped === 1 ? "" : "s"} skipped`
                 : ""}
             </span>
           </div>
@@ -1844,7 +1052,7 @@ export function LetterboxdImportPlan({
               <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-200/90">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                 <span>
-                  Needs review ({needsReview.length}) — kept as custom titles
+                  Needs review ({needsReview.length}) — kept as custom movies
                   until you choose
                 </span>
               </div>
@@ -1879,7 +1087,7 @@ export function LetterboxdImportPlan({
                         className="h-7 px-2 text-[11px]"
                         onClick={() => keepAsCustomTitle(item.mediaId)}
                       >
-                        Keep custom title
+                        Keep custom movie
                       </Button>
                     </div>
                   </li>
@@ -1889,7 +1097,7 @@ export function LetterboxdImportPlan({
           )}
 
           <div className="space-y-1 text-[11px] text-[hsl(var(--muted-foreground))]">
-            {selection.watched && (
+            {result.selection.watched && (
               <div>
                 <span className="text-[hsl(var(--foreground))]">Watched:</span>{" "}
                 {result.watched.imported} imported · {result.watched.skipped} skipped
@@ -1897,7 +1105,7 @@ export function LetterboxdImportPlan({
                 {result.watched.failed > 0 ? ` · ${result.watched.failed} failed` : ""}
               </div>
             )}
-            {selection.diary && (
+            {result.selection.diary && (
               <div>
                 <span className="text-[hsl(var(--foreground))]">Diary:</span>{" "}
                 {result.diary.inserted} added · {result.diary.updated} updated ·{" "}
@@ -1909,7 +1117,7 @@ export function LetterboxdImportPlan({
                 {result.diary.failed > 0 ? ` · ${result.diary.failed} failed` : ""}
               </div>
             )}
-            {selection.watchlist && (
+            {result.selection.watchlist && (
               <div>
                 <span className="text-[hsl(var(--foreground))]">Watchlist:</span>{" "}
                 {result.watchlist.imported} imported · {result.watchlist.skipped} skipped
@@ -1919,7 +1127,7 @@ export function LetterboxdImportPlan({
                   : ""}
               </div>
             )}
-            {selection.ratings && (
+            {result.selection.ratings && (
               <div>
                 <span className="text-[hsl(var(--foreground))]">Ratings:</span>{" "}
                 {result.ratings.applied} tiers applied · {result.ratings.skipped} skipped
@@ -1927,7 +1135,7 @@ export function LetterboxdImportPlan({
                 {result.ratings.failed > 0 ? ` · ${result.ratings.failed} failed` : ""}
               </div>
             )}
-            {selection.reviews && (
+            {result.selection.reviews && (
               <div>
                 <span className="text-[hsl(var(--foreground))]">Reviews:</span>{" "}
                 {result.reviews.inserted} added · {result.reviews.updated} merged ·{" "}
@@ -1960,7 +1168,7 @@ export function LetterboxdImportPlan({
           {unmatchedPreview.length > 0 && (
             <details className="text-[11px] text-[hsl(var(--muted-foreground))]">
               <summary className="cursor-pointer select-none">
-                Saved as custom titles ({result.localTitles.length})
+                Saved as custom movies ({result.localTitles.length})
               </summary>
               <ul className="mt-1.5 space-y-0.5 pl-4 list-disc">
                 {unmatchedPreview.map((title, idx) => (
@@ -1968,6 +1176,38 @@ export function LetterboxdImportPlan({
                 ))}
                 {result.localTitles.length > unmatchedPreview.length && (
                   <li>and {result.localTitles.length - unmatchedPreview.length} more…</li>
+                )}
+              </ul>
+            </details>
+          )}
+
+          {result.skippedTitles.length > 0 && (
+            <details className="text-[11px] text-[hsl(var(--muted-foreground))]">
+              <summary className="cursor-pointer select-none">
+                Skipped — no match ({result.skippedTitles.length})
+              </summary>
+              <ul className="mt-1.5 space-y-0.5 pl-4 list-disc">
+                {result.skippedTitles.slice(0, 12).map((title, idx) => (
+                  <li key={`${title}-${idx}`}>{title}</li>
+                ))}
+                {result.skippedTitles.length > 12 && (
+                  <li>and {result.skippedTitles.length - 12} more…</li>
+                )}
+              </ul>
+            </details>
+          )}
+
+          {result.shortTitles.length > 0 && (
+            <details className="text-[11px] text-[hsl(var(--muted-foreground))]">
+              <summary className="cursor-pointer select-none">
+                Skipped — short films ({result.shortTitles.length})
+              </summary>
+              <ul className="mt-1.5 space-y-0.5 pl-4 list-disc">
+                {result.shortTitles.slice(0, 12).map((title, idx) => (
+                  <li key={`${title}-${idx}`}>{title}</li>
+                ))}
+                {result.shortTitles.length > 12 && (
+                  <li>and {result.shortTitles.length - 12} more…</li>
                 )}
               </ul>
             </details>

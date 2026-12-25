@@ -515,6 +515,9 @@ pub struct MediaItem {
     /// External "where to watch" link (often the page the details were fetched from).
     #[serde(default)]
     pub watch_url: Option<String>,
+    /// Letterboxd film page link from the import (kept apart from `watch_url`).
+    #[serde(default)]
+    pub letterboxd_url: Option<String>,
 }
 
 fn default_metadata_source() -> String {
@@ -644,12 +647,15 @@ pub struct CreateCustomTitleInput {
     pub credits: Vec<CreditInput>,
     #[serde(default)]
     pub watch_url: Option<String>,
+    /// Letterboxd film page link, kept separate from the where-to-watch link.
+    #[serde(default)]
+    pub letterboxd_url: Option<String>,
 }
 
 /// Input for saving a non-TMDB import (e.g. a Letterboxd film) as a local
 /// custom title. `legacy_external_id` identifies rows created by older imports
 /// (e.g. `letterboxd:...`) so they can be upgraded in place. The where-to-watch
-/// link is never set from an import.
+/// link is never set from an import; the Letterboxd link is stored separately.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportCustomTitleInput {
     pub title: String,
@@ -666,6 +672,9 @@ pub struct ImportCustomTitleInput {
     pub credits: Vec<CreditInput>,
     #[serde(default)]
     pub legacy_external_id: Option<String>,
+    /// Letterboxd film page link from the export (never used as where-to-watch).
+    #[serde(default)]
+    pub letterboxd_url: Option<String>,
 }
 
 /// Result of `import_custom_title`: the media item id and whether the imported
@@ -694,6 +703,9 @@ pub struct UpdateMediaDetailsInput {
     pub credits: Vec<CreditInput>,
     #[serde(default)]
     pub watch_url: Option<String>,
+    /// Letterboxd film page link, kept separate from the where-to-watch link.
+    #[serde(default)]
+    pub letterboxd_url: Option<String>,
 }
 
 /// An existing title matching the duplicate check (lower title + type + year).
@@ -777,6 +789,10 @@ pub struct MediaQuery {
     pub sort_by: Option<String>, // "added_desc" | "year_desc" | "rating_desc" | "title_asc" | "last_watched_desc"
     pub language: Option<String>, // ISO 639-1 original language, or "all"
     pub country: Option<String>,  // ISO 3166-1 origin/production country, or "all"
+    /// Include untracked reference rows (diary/list-only titles). The Library
+    /// leaves these out unless a caller explicitly opts in, or asks for the
+    /// "untracked" presence (file-backed rows only).
+    pub include_untracked: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

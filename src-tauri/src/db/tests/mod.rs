@@ -8,6 +8,7 @@ use super::*;
 
 mod entries;
 mod episodes;
+mod fix_match;
 mod genres;
 mod helpers;
 mod people;

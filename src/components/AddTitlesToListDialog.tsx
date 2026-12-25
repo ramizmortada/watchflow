@@ -108,7 +108,8 @@ export function AddTitlesToListDialog({
   // never hits the backend for library matches.
   const { data: libraryAll = [], isLoading: loadingLibrary } = useQuery({
     queryKey: ["media-list", "all-unfiltered"],
-    queryFn: () => api.listMedia({ sort_by: "added_desc" }),
+    queryFn: () =>
+      api.listMedia({ sort_by: "added_desc", include_untracked: true }),
     enabled: open && !isPersonList,
     staleTime: 2 * 60 * 1000,
     refetchOnWindowFocus: false,

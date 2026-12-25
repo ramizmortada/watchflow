@@ -120,17 +120,22 @@ pub async fn apply_detail_to_media_item(
     media_id: i64,
     detail: &MetaTitleDetail,
 ) -> Result<(), String> {
-    apply_detail_to_media_item_inner(db, cache_dir, media_id, detail, false).await
+    apply_detail_to_media_item_inner(db, cache_dir, media_id, detail, false)
+        .await
+        .map(|_| ())
 }
 
 /// Same as `apply_detail_to_media_item` but allowed to overwrite manual metadata
-/// (used by an explicit user-chosen Fix Match).
+/// and existing provider ids (used by an explicit user-chosen Fix Match).
+/// Returns the id of the row that ended up owning the title; the chosen match
+/// may already exist in the library, in which case `media_id` is merged into
+/// that row and its id is returned.
 pub async fn apply_detail_to_media_item_force(
     db: &Database,
     cache_dir: &Path,
     media_id: i64,
     detail: &MetaTitleDetail,
-) -> Result<(), String> {
+) -> Result<i64, String> {
     apply_detail_to_media_item_inner(db, cache_dir, media_id, detail, true).await
 }
 
@@ -140,9 +145,9 @@ async fn apply_detail_to_media_item_inner(
     media_id: i64,
     detail: &MetaTitleDetail,
     force: bool,
-) -> Result<(), String> {
+) -> Result<i64, String> {
     if !force && db.is_manual_metadata(media_id) {
-        return Ok(());
+        return Ok(media_id);
     }
     let client = crate::shared_http_client();
     let posters_dir = cache_dir.join("posters");
@@ -169,76 +174,182 @@ async fn apply_detail_to_media_item_inner(
         None
     };
 
-    let ext_id = detail
-        .imdb_id
-        .as_deref()
-        .or_else(|| None);
-    let _ = db.attach_external_ids(
-        media_id,
-        detail.imdb_id.as_deref(),
-        detail.tmdb_id,
-        ext_id,
-    );
-
     let genres = crate::db::normalize_genres(detail.genres.clone());
     let mood = crate::db::classify_mood(&genres, &[]);
     let genres_json = serde_json::to_string(&genres).unwrap_or_else(|_| "[]".to_string());
     let cast_json = serde_json::to_string(&detail.cast_members).unwrap_or_else(|_| "[]".to_string());
+    let now = chrono::Utc::now().to_rfc3339();
+
+    if !force {
+        let ext_id = detail.imdb_id.as_deref();
+        let _ = db.attach_external_ids(
+            media_id,
+            detail.imdb_id.as_deref(),
+            detail.tmdb_id,
+            ext_id,
+        );
+        let conn = db.conn_lock()?;
+        conn.execute(
+            "UPDATE media_items
+             SET title = COALESCE(NULLIF(?1, ''), title),
+                 original_title = COALESCE(?2, original_title),
+                 year = COALESCE(?3, year),
+                 overview = COALESCE(?4, overview),
+                 director = COALESCE(?5, director),
+                 genres_json = CASE WHEN ?6 != '[]' THEN ?6 ELSE genres_json END,
+                 cast_json = CASE WHEN ?7 != '[]' THEN ?7 ELSE cast_json END,
+                 rating = COALESCE(?8, rating),
+                 runtime = COALESCE(?9, runtime),
+                 poster_local_path = COALESCE(?10, poster_local_path),
+                 backdrop_local_path = COALESCE(?11, backdrop_local_path),
+                 total_seasons = COALESCE(?12, total_seasons),
+                 total_episodes = COALESCE(?13, total_episodes),
+                 mood = CASE WHEN mood_locked = 0 AND mood = 'uncategorized' THEN ?14 ELSE mood END,
+                 metadata_source = 'auto'
+             WHERE id = ?15",
+            rusqlite::params![
+                detail.title,
+                detail.original_title,
+                detail.year,
+                detail.overview,
+                detail.director,
+                genres_json,
+                cast_json,
+                detail.rating,
+                detail.runtime,
+                poster_local_path,
+                backdrop_local_path,
+                detail.total_seasons,
+                detail.total_episodes,
+                mood,
+                media_id
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        let (stored_director, stored_cast_json): (Option<String>, String) = conn
+            .query_row(
+                "SELECT director, COALESCE(cast_json, '[]') FROM media_items WHERE id = ?1",
+                rusqlite::params![media_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or((None, "[]".to_string()));
+        let stored_cast: Vec<String> = serde_json::from_str(&stored_cast_json).unwrap_or_default();
+        crate::db::people::apply_credits_from_names_conn(
+            &conn,
+            media_id,
+            stored_director.as_deref(),
+            &stored_cast,
+        )?;
+        crate::db::media::sync_entry_snapshots_conn(&conn, media_id)?;
+        return Ok(media_id);
+    }
+
+    // Explicit Fix Match: the chosen detail replaces the previous match,
+    // including stale provider ids (NULL when the new detail lacks them) so
+    // Discover, credits and entry views all resolve the title to the new one.
+    let endpoint = if detail.media_type == "tv" { "tv" } else { "movie" };
+    let trimmed_imdb = detail
+        .imdb_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let ext_owned: Option<String> = trimmed_imdb
+        .map(str::to_string)
+        .or_else(|| detail.tmdb_id.map(|id| id.to_string()));
 
     let conn = db.conn_lock()?;
-    conn.execute(
-        "UPDATE media_items
-         SET title = COALESCE(NULLIF(?1, ''), title),
-             original_title = COALESCE(?2, original_title),
-             year = COALESCE(?3, year),
-             overview = COALESCE(?4, overview),
-             director = COALESCE(?5, director),
-             genres_json = CASE WHEN ?6 != '[]' THEN ?6 ELSE genres_json END,
-             cast_json = CASE WHEN ?7 != '[]' THEN ?7 ELSE cast_json END,
-             rating = COALESCE(?8, rating),
-             runtime = COALESCE(?9, runtime),
-             poster_local_path = COALESCE(?10, poster_local_path),
-             backdrop_local_path = COALESCE(?11, backdrop_local_path),
-             total_seasons = COALESCE(?12, total_seasons),
-             total_episodes = COALESCE(?13, total_episodes),
-             mood = CASE WHEN mood_locked = 0 AND mood = 'uncategorized' THEN ?14 ELSE mood END,
-             metadata_source = 'auto'
-         WHERE id = ?15",
-        rusqlite::params![
-            detail.title,
-            detail.original_title,
-            detail.year,
-            detail.overview,
-            detail.director,
-            genres_json,
-            cast_json,
-            detail.rating,
-            detail.runtime,
-            poster_local_path,
-            backdrop_local_path,
-            detail.total_seasons,
-            detail.total_episodes,
-            mood,
-            media_id
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-
-    let (stored_director, stored_cast_json): (Option<String>, String) = conn
-        .query_row(
-            "SELECT director, COALESCE(cast_json, '[]') FROM media_items WHERE id = ?1",
-            rusqlite::params![media_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+    conn.execute_batch("SAVEPOINT wf_force_match")
+        .map_err(|e| e.to_string())?;
+    let applied = (|| -> Result<i64, String> {
+        let final_id = crate::db::media::resolve_match_target_conn(
+            &conn,
+            media_id,
+            endpoint,
+            detail.tmdb_id,
+            trimmed_imdb,
+            ext_owned.as_deref(),
+            &now,
+        )?;
+        conn.execute(
+            "UPDATE media_items
+             SET tmdb_id = ?1,
+                 imdb_id = ?2,
+                 external_id = ?3,
+                 media_type = ?4,
+                 title = COALESCE(NULLIF(?5, ''), title),
+                 original_title = ?6,
+                 year = ?7,
+                 overview = ?8,
+                 director = ?9,
+                 genres_json = CASE WHEN ?10 != '[]' THEN ?10 ELSE genres_json END,
+                 cast_json = CASE WHEN ?11 != '[]' THEN ?11 ELSE cast_json END,
+                 rating = ?12,
+                 runtime = ?13,
+                 poster_local_path = COALESCE(?14, poster_local_path),
+                 backdrop_local_path = COALESCE(?15, backdrop_local_path),
+                 total_seasons = COALESCE(?16, total_seasons),
+                 total_episodes = COALESCE(?17, total_episodes),
+                 mood = CASE WHEN mood_locked = 0 AND mood = 'uncategorized' THEN ?18 ELSE mood END,
+                 metadata_source = 'auto',
+                 updated_at = ?19
+             WHERE id = ?20",
+            rusqlite::params![
+                detail.tmdb_id,
+                trimmed_imdb,
+                ext_owned,
+                endpoint,
+                detail.title,
+                detail.original_title,
+                detail.year,
+                detail.overview,
+                detail.director,
+                genres_json,
+                cast_json,
+                detail.rating,
+                detail.runtime,
+                poster_local_path,
+                backdrop_local_path,
+                detail.total_seasons,
+                detail.total_episodes,
+                mood,
+                now,
+                final_id
+            ],
         )
-        .unwrap_or((None, "[]".to_string()));
-    let stored_cast: Vec<String> = serde_json::from_str(&stored_cast_json).unwrap_or_default();
-    crate::db::people::apply_credits_from_names_conn(
-        &conn,
-        media_id,
-        stored_director.as_deref(),
-        &stored_cast,
-    )?;
-    Ok(())
+        .map_err(|e| e.to_string())?;
+
+        let (stored_director, stored_cast_json): (Option<String>, String) = conn
+            .query_row(
+                "SELECT director, COALESCE(cast_json, '[]') FROM media_items WHERE id = ?1",
+                rusqlite::params![final_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or((None, "[]".to_string()));
+        let stored_cast: Vec<String> = serde_json::from_str(&stored_cast_json).unwrap_or_default();
+        crate::db::people::apply_credits_from_names_conn(
+            &conn,
+            final_id,
+            stored_director.as_deref(),
+            &stored_cast,
+        )?;
+        crate::db::media::sync_entry_snapshots_conn(&conn, final_id)?;
+        Ok(final_id)
+    })();
+
+    match applied {
+        Ok(final_id) => {
+            conn.execute_batch("RELEASE SAVEPOINT wf_force_match")
+                .map_err(|e| e.to_string())?;
+            Ok(final_id)
+        }
+        Err(err) => {
+            let _ = conn.execute_batch(
+                "ROLLBACK TO SAVEPOINT wf_force_match; RELEASE SAVEPOINT wf_force_match",
+            );
+            Err(err)
+        }
+    }
 }
 
 /// Match a torrent or local title using Cinemeta first (zero-key), with optional TMDB BYOK fallback.

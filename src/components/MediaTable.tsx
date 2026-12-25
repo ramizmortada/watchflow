@@ -187,7 +187,10 @@ export function MediaTable({
   ];
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto scroll-gutter-stable rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
+    <div
+      data-page-scroll
+      className="min-h-0 flex-1 overflow-y-auto scroll-gutter-stable rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]"
+    >
       <table className="w-full border-collapse text-left text-sm">
         <thead className="sticky top-0 z-10 bg-[hsl(var(--card))] shadow-[0_1px_0_0_hsl(var(--border))]">
           <tr className="text-xs font-medium text-[hsl(var(--muted-foreground))]">

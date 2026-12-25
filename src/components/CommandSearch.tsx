@@ -973,7 +973,7 @@ export function CommandSearch({
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate font-medium">
-              Create custom title "{trimmedQuery}"
+              Create custom movie "{trimmedQuery}"
             </span>
             <span className="block text-xs text-[hsl(var(--muted-foreground))]">
               Movie · added to your library only

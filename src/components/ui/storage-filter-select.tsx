@@ -1,4 +1,4 @@
-import { BellRing, CloudOff, Download, HardDrive, Layers } from "lucide-react";
+import { BellRing, CloudOff, Download, HardDrive, Layers, PenSquare } from "lucide-react";
 import { Select } from "@/components/ui/select";
 
 /**
@@ -15,7 +15,8 @@ export type StorageFilter =
   | "on_disk"
   | "not_on_disk"
   | "downloads"
-  | "wishlist";
+  | "wishlist"
+  | "custom";
 
 export const STORAGE_FILTER_LABELS: Record<StorageFilter, string> = {
   all: "Any availability",
@@ -23,6 +24,7 @@ export const STORAGE_FILTER_LABELS: Record<StorageFilter, string> = {
   not_on_disk: "Not on disk",
   downloads: "In downloads",
   wishlist: "Notifying",
+  custom: "Custom movies",
 };
 
 interface StorageFilterSelectProps {
@@ -31,6 +33,8 @@ interface StorageFilterSelectProps {
   size?: "sm" | "default" | "lg";
   align?: "left" | "right";
   className?: string;
+  /** Offer the library-only "Custom movies" option (local titles you added/imported). */
+  showCustom?: boolean;
 }
 
 export function StorageFilterSelect({
@@ -39,6 +43,7 @@ export function StorageFilterSelect({
   size = "sm",
   align,
   className = "w-40",
+  showCustom = false,
 }: StorageFilterSelectProps) {
   return (
     <Select
@@ -55,6 +60,7 @@ export function StorageFilterSelect({
         not_on_disk: <CloudOff className="h-3.5 w-3.5 text-zinc-400" />,
         downloads: <Download className="h-3.5 w-3.5 text-sky-400" />,
         wishlist: <BellRing className="h-3.5 w-3.5 text-sky-400" />,
+        custom: <PenSquare className="h-3.5 w-3.5 text-amber-300" />,
       }}
     >
       <option value="all">{STORAGE_FILTER_LABELS.all}</option>
@@ -62,6 +68,9 @@ export function StorageFilterSelect({
       <option value="not_on_disk">{STORAGE_FILTER_LABELS.not_on_disk}</option>
       <option value="downloads">{STORAGE_FILTER_LABELS.downloads}</option>
       <option value="wishlist">{STORAGE_FILTER_LABELS.wishlist}</option>
+      {showCustom && (
+        <option value="custom">{STORAGE_FILTER_LABELS.custom}</option>
+      )}
     </Select>
   );
 }

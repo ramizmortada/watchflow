@@ -1,13 +1,25 @@
 /**
  * Letterboxd import matching rules.
  *
- * A film is only linked to TMDB automatically when the match is certain:
- *  - the Letterboxd page's TMDB link resolves AND title + year agree, or
- *  - TMDB text search has exactly one same-title result AND its year matches.
- * Anything ambiguous (several same-name results, same name only in another
- * year, unknown year) is saved as a custom title and surfaced for review.
- * No guessed match is ever written.
+ * A film is linked to TMDB automatically when the match is safe:
+ *  - TMDB text search has exactly one same-title result in the film's year
+ *    (even if same-name films exist from other years), or
+ *  - TMDB has no same-title result in the film's year, but exactly one result
+ *    within a small release-year tolerance (Letterboxd and TMDB often differ
+ *    by a year or two because of festival premieres vs. general release), or
+ *  - the Letterboxd page's TMDB link resolves AND the title agrees and the
+ *    years are within the same tolerance.
+ * Anything genuinely ambiguous (several same-name results in the film's year
+ * or tolerance window, unknown film year, unknown candidate year) is saved as
+ * a custom title and surfaced for review. No guessed match is ever written.
  */
+
+/**
+ * How many years apart a Letterboxd year and a TMDB release year may be and
+ * still count as the same film. Kept small so unrelated same-name films from
+ * other years never match.
+ */
+export const MATCH_YEAR_TOLERANCE = 2;
 
 export interface LetterboxdMatchFilm {
   title: string;
@@ -66,6 +78,14 @@ function yearDistance(candidateYear: number | null, filmYear: number | null): nu
   return Math.abs(candidateYear - filmYear);
 }
 
+function withinYearTolerance(
+  candidateYear: number | null,
+  filmYear: number | null,
+): boolean {
+  if (candidateYear == null || filmYear == null) return false;
+  return Math.abs(candidateYear - filmYear) <= MATCH_YEAR_TOLERANCE;
+}
+
 function sortSameTitle<C extends LetterboxdMatchCandidate>(
   candidates: readonly C[],
   filmYear: number | null,
@@ -82,7 +102,9 @@ function sortSameTitle<C extends LetterboxdMatchCandidate>(
 
 /**
  * Decide how a Letterboxd film relates to TMDB search results.
- * Only a unique same-title result with the exact same year auto-matches.
+ * A unique same-title result in the film's year auto-matches; when TMDB has
+ * nothing from that year, a unique same-title result within the year
+ * tolerance auto-matches. Everything else is sent to review.
  */
 export function decideFilmMatch<C extends LetterboxdMatchCandidate>(
   candidates: readonly C[],
@@ -95,21 +117,35 @@ export function decideFilmMatch<C extends LetterboxdMatchCandidate>(
   if (film.year == null) {
     return { kind: "review", reason: "ambiguous", candidates: sorted };
   }
-  if (sameTitle.length === 1 && sameTitle[0].year === film.year) {
-    return { kind: "match", match: sameTitle[0] };
+
+  const exact = sameTitle.filter((c) => c.year === film.year);
+  // One result in the film's own year is safe even when TMDB also has
+  // same-name films from other years (remakes, shorts, documentaries...).
+  if (exact.length === 1) {
+    return { kind: "match", match: exact[0] };
   }
-  const hasSameYear = sameTitle.some((c) => c.year === film.year);
-  return {
-    kind: "review",
-    reason: hasSameYear ? "ambiguous" : "other-year",
-    candidates: sorted,
-  };
+  if (exact.length > 1) {
+    return { kind: "review", reason: "ambiguous", candidates: sorted };
+  }
+
+  // Nothing from the film's year: accept a unique same-title result from a
+  // nearby year (festival premiere vs. general release).
+  const nearby = sameTitle.filter((c) => withinYearTolerance(c.year, film.year));
+  if (nearby.length === 1) {
+    return { kind: "match", match: nearby[0] };
+  }
+  if (nearby.length > 1) {
+    return { kind: "review", reason: "ambiguous", candidates: sorted };
+  }
+  return { kind: "review", reason: "other-year", candidates: sorted };
 }
 
 /**
  * True when a fetched TMDB title agrees with the Letterboxd film's title
  * (or original title) and year. Used to verify the TMDB id linked from a
- * Letterboxd page before auto-matching it.
+ * Letterboxd page before auto-matching it. Small year differences are
+ * tolerated because Letterboxd's year can be the festival year while TMDB's
+ * is the general release year.
  */
 export function tmdbLinkMatchesFilm(
   detail: {
@@ -120,8 +156,8 @@ export function tmdbLinkMatchesFilm(
   film: LetterboxdMatchFilm,
 ): boolean {
   if (!candidateHasTitle(detail, film.title)) return false;
-  if (film.year == null) return true;
-  return detail.year === film.year;
+  if (film.year == null || detail.year == null) return true;
+  return Math.abs(detail.year - film.year) <= MATCH_YEAR_TOLERANCE;
 }
 
 /** Short explanation shown on a "Needs review" row. */
@@ -152,6 +188,17 @@ export function reviewReasonText(
   const sameYear = candidates.filter((c) => c.year === film.year).length;
   if (sameYear > 1) {
     return `TMDB has ${sameYear} different titles named "${label}".`;
+  }
+  const nearby = candidates.filter((c) => withinYearTolerance(c.year, film.year));
+  if (nearby.length > 1) {
+    const years = Array.from(
+      new Set(
+        nearby
+          .map((c) => c.year)
+          .filter((y): y is number => y != null),
+      ),
+    ).sort((a, b) => a - b);
+    return `TMDB has ${nearby.length} titles named "${film.title}" within ${MATCH_YEAR_TOLERANCE} years of ${film.year} (${years.join(", ")}).`;
   }
   return `TMDB has ${candidates.length} titles named "${film.title}", none matching only this year.`;
 }

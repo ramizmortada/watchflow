@@ -548,6 +548,24 @@ impl Database {
         Ok(conn.last_insert_rowid())
     }
 
+    /// Remember the Letterboxd film page an imported title came from. Only
+    /// fills a missing link, so a re-import never overwrites one the user has
+    /// edited; a malformed value is ignored instead of failing the import.
+    pub fn set_letterboxd_url_if_missing(&self, media_id: i64, url: &str) -> Result<(), String> {
+        let Some(clean) = super::people::normalize_letterboxd_url(Some(url)).unwrap_or(None) else {
+            return Ok(());
+        };
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE media_items SET letterboxd_url = ?1
+             WHERE id = ?2
+               AND (letterboxd_url IS NULL OR TRIM(letterboxd_url) = '')",
+            params![clean, media_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// Explicit status change (status menu, bulk, command search, discover
     /// tracking). `episodes` is the show's TMDB episode list when the target
     /// status is Completed on TV; it is used to tick the missing episodes and

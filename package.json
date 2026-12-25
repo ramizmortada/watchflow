@@ -38,12 +38,14 @@
     "check:letterboxd": "node --experimental-strip-types scripts/check-letterboxd-import.mjs",
     "check:tmdb-gate": "node --experimental-strip-types scripts/check-tmdb-gate.mjs",
     "check:letterboxd-match": "node --experimental-strip-types scripts/check-letterboxd-match.mjs",
+    "check:letterboxd-local-match": "node --experimental-strip-types scripts/check-letterboxd-local-match.mjs",
     "check:tags": "node --experimental-strip-types scripts/check-tags.mjs",
     "check:bulk": "node --experimental-strip-types scripts/check-bulk-actions.mjs",
     "check:posters": "node --experimental-strip-types scripts/check-posters.mjs",
     "check:people": "node --experimental-strip-types scripts/check-people.mjs",
     "check:title-metadata": "node --experimental-strip-types scripts/check-title-metadata.mjs",
-    "check:genres": "node --experimental-strip-types scripts/check-genres.mjs"
+    "check:genres": "node --experimental-strip-types scripts/check-genres.mjs",
+    "check:pagination": "node --experimental-strip-types scripts/check-pagination.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

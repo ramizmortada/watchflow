@@ -590,6 +590,7 @@ pub fn run() {
             commands::tags::bulk_update_list_tags,
             commands::entries::bulk_delete_entries,
             commands::lists::bulk_delete_custom_lists,
+            commands::lists::bulk_update_custom_list_mode,
             commands::people::create_custom_title,
             commands::people::import_custom_title,
             commands::people::update_media_details,

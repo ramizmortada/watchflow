@@ -172,11 +172,28 @@ impl Database {
         Ok(())
     }
 
-    pub fn remove_media_items(&self, media_ids: &[i64], ignore_files: bool) -> Result<(), String> {
+    /// Removes titles from the library. Files on disk are kept; when
+    /// `ignore_files` is true their paths are remembered so a later scan does
+    /// not re-add them. By default diary entries survive as detached
+    /// snapshots; `delete_entries` makes the removal also delete every entry
+    /// that belongs to these titles.
+    pub fn remove_media_items(
+        &self,
+        media_ids: &[i64],
+        ignore_files: bool,
+        delete_entries: bool,
+    ) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
 
         for &id in media_ids {
+            if delete_entries {
+                conn.execute(
+                    "DELETE FROM entries WHERE media_item_id = ?1",
+                    params![id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
             if ignore_files {
                 let mut stmt = conn
                     .prepare(

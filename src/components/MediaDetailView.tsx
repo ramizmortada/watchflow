@@ -107,6 +107,8 @@ interface MediaDetailViewProps {
   editRequest?: TitleEditRequest | null;
   onEditRequestConsumed?: () => void;
   onBack: () => void;
+  /** Switches the open title page to another library id (Fix Match merge). */
+  onOpenMedia: (mediaId: number) => void;
   onFilterByDirector: (director: string) => void;
   onFilterByGenre: (genre: string) => void;
   /** Opens Settings → Search Providers (yts) from the download options toolbar. */
@@ -122,6 +124,7 @@ export function MediaDetailView({
   editRequest = null,
   onEditRequestConsumed,
   onBack,
+  onOpenMedia,
   onFilterByDirector,
   onFilterByGenre,
   onOpenSettings,
@@ -1671,6 +1674,7 @@ export function MediaDetailView({
         folders={folders}
         item={item}
         lifecycle={titleLifecycle}
+        onOpenMedia={onOpenMedia}
         onStartEditing={() => setEditingDetails(true)}
         matchingTorrents={matchingTorrents}
         setChangePosterOpen={setChangePosterOpen}

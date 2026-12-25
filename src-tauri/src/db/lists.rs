@@ -274,6 +274,33 @@ impl Database {
         Ok(deleted)
     }
 
+    /// Switch several custom lists between standard and ranked in one
+    /// transaction. Returns how many list rows were updated.
+    pub fn bulk_update_custom_list_mode(
+        &self,
+        list_ids: &[i64],
+        list_mode: &str,
+    ) -> Result<usize, String> {
+        if list_ids.is_empty() {
+            return Ok(0);
+        }
+        let mode = Self::normalize_list_mode(list_mode);
+        let now = Utc::now().to_rfc3339();
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut updated = 0usize;
+        for id in list_ids {
+            updated += tx
+                .execute(
+                    "UPDATE custom_lists SET list_mode = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![mode, now, id],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(updated)
+    }
+
     pub fn duplicate_custom_list(
         &self,
         list_id: i64,
@@ -333,7 +360,11 @@ impl Database {
     }
 
     pub fn get_custom_list_detail(&self, list_id: i64) -> Result<CustomListDetail, String> {
-        let all_media = self.list_media(&MediaQuery::default())?;
+        // Lists may hold untracked reference titles, so read every row.
+        let all_media = self.list_media(&MediaQuery {
+            include_untracked: Some(true),
+            ..Default::default()
+        })?;
         let media_map: std::collections::HashMap<i64, MediaItem> =
             all_media.into_iter().map(|m| (m.id, m)).collect();
 

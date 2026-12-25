@@ -43,6 +43,10 @@ import type { ContextMenuRequest } from "./discoverTitleActions";
 
 interface LibraryPageProps {
   viewMode: ViewMode;
+  /** Search box placeholder; defaults to "Filter library". */
+  searchPlaceholder?: string;
+  /** Empty-state line when nothing matches the filters. */
+  emptyMessage?: string;
   search: string;
   setSearch: Dispatch<SetStateAction<string>>;
   hasActiveFilters: boolean;
@@ -109,6 +113,8 @@ interface LibraryPageProps {
 
 export function LibraryPage({
   viewMode,
+  searchPlaceholder = "Filter library",
+  emptyMessage = "No items match your current filters",
   search,
   setSearch,
   hasActiveFilters,
@@ -192,7 +198,7 @@ export function LibraryPage({
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter library"
+            placeholder={searchPlaceholder}
             className={cn("h-8 text-xs", search ? "pl-8 pr-7" : "pl-8")}
           />
           {search && (
@@ -295,6 +301,7 @@ export function LibraryPage({
             <StorageFilterSelect
               value={libraryPresence}
               onChange={setLibraryPresence}
+              showCustom={libraryMediaTypeFilter !== "tv"}
             />
             <TierFilterSelect
               value={tierFilter}
@@ -440,6 +447,7 @@ export function LibraryPage({
                       <StorageFilterSelect
                         value={libraryPresence}
                         onChange={setLibraryPresence}
+                        showCustom={libraryMediaTypeFilter !== "tv"}
                         className="w-full"
                       />
                       <span className="text-xs text-[hsl(var(--muted-foreground))]">
@@ -508,7 +516,7 @@ export function LibraryPage({
         <MediaGridSkeleton count={18} />
       ) : sortedItems.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] py-16 text-center text-sm text-[hsl(var(--muted-foreground))]">
-          <p>No items match your current filters</p>
+          <p>{emptyMessage}</p>
           {hasActiveFilters && (
             <Button
               variant="outline"

@@ -1,4 +1,4 @@
-use super::status::{is_derived_untracked};
+use super::status::{is_derived_untracked, is_tracked_row};
 use super::playback::{attach_paused};
 use super::Database;
 use crate::models::*;
@@ -171,6 +171,244 @@ pub fn prune_untracked_orphans(conn: &Connection) -> Result<usize, String> {
     .map_err(|e| e.to_string())?;
     super::people::prune_orphan_credits_conn(conn)?;
     Ok(deleted)
+}
+
+/// Refresh the detached snapshots stored on every diary/entry row linked to
+/// `media_id` so entry views keep showing the title's current metadata.
+pub(crate) fn sync_entry_snapshots_conn(conn: &Connection, media_id: i64) -> Result<(), String> {
+    conn.execute(
+        "UPDATE entries
+         SET snapshot_title = (SELECT title FROM media_items WHERE id = ?1),
+             snapshot_media_type = (SELECT media_type FROM media_items WHERE id = ?1),
+             snapshot_year = (SELECT year FROM media_items WHERE id = ?1),
+             snapshot_poster_local_path = (SELECT poster_local_path FROM media_items WHERE id = ?1),
+             snapshot_runtime = (SELECT runtime FROM media_items WHERE id = ?1)
+         WHERE media_item_id = ?1
+           AND EXISTS (SELECT 1 FROM media_items WHERE id = ?1)",
+        params![media_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Merge every link that points at `source_id` onto `target_id`, carrying the
+/// source's tracking state when the target has none, then delete the source
+/// row. Shared by the TMDB matcher and the Fix Match force path so both fold
+/// duplicate titles the same way (files, diary entries, lists, links).
+pub(crate) fn merge_media_item_conn(
+    conn: &Connection,
+    source_id: i64,
+    target_id: i64,
+    now: &str,
+) -> Result<(), String> {
+    if source_id == target_id {
+        return Ok(());
+    }
+    let map_err = |e: rusqlite::Error| e.to_string();
+
+    // Files, diary entries, torrent links and screenshots point at the item id
+    // directly; move them before the source row is deleted.
+    conn.execute(
+        "UPDATE media_files SET media_item_id = ?1 WHERE media_item_id = ?2",
+        params![target_id, source_id],
+    )
+    .map_err(map_err)?;
+    conn.execute(
+        "UPDATE entries SET media_item_id = ?1 WHERE media_item_id = ?2",
+        params![target_id, source_id],
+    )
+    .map_err(map_err)?;
+    conn.execute(
+        "UPDATE torrent_matches SET media_item_id = ?1 WHERE media_item_id = ?2",
+        params![target_id, source_id],
+    )
+    .map_err(map_err)?;
+    conn.execute(
+        "UPDATE screenshots SET media_item_id = ?1 WHERE media_item_id = ?2",
+        params![target_id, source_id],
+    )
+    .map_err(map_err)?;
+
+    // Rows with a uniqueness constraint are copied then removed so an item
+    // already on the target list/episode keeps the target's row.
+    conn.execute(
+        "INSERT OR IGNORE INTO watched_episodes
+            (media_item_id, season_number, episode_number, episode_title, runtime, watched_at)
+         SELECT ?1, season_number, episode_number, episode_title, runtime, watched_at
+         FROM watched_episodes WHERE media_item_id = ?2",
+        params![target_id, source_id],
+    )
+    .map_err(map_err)?;
+    conn.execute(
+        "DELETE FROM watched_episodes WHERE media_item_id = ?1",
+        params![source_id],
+    )
+    .map_err(map_err)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO custom_list_items
+            (list_id, media_item_id, notes, tier, sort_order, added_at)
+         SELECT list_id, ?1, notes, tier, sort_order, added_at
+         FROM custom_list_items WHERE media_item_id = ?2",
+        params![target_id, source_id],
+    )
+    .map_err(map_err)?;
+    conn.execute(
+        "DELETE FROM custom_list_items WHERE media_item_id = ?1",
+        params![source_id],
+    )
+    .map_err(map_err)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO playback_progress
+            (media_item_id, season_number, episode_number, position_ms, duration_ms, watch_seconds, finished_at, updated_at)
+         SELECT ?1, season_number, episode_number, position_ms, duration_ms, watch_seconds, finished_at, updated_at
+         FROM playback_progress WHERE media_item_id = ?2",
+        params![target_id, source_id],
+    )
+    .map_err(map_err)?;
+    conn.execute(
+        "DELETE FROM playback_progress WHERE media_item_id = ?1",
+        params![source_id],
+    )
+    .map_err(map_err)?;
+
+    // A local wishlist row keyed to the source title follows it to the target
+    // unless the target already has one.
+    conn.execute(
+        "UPDATE OR IGNORE want_to_download
+         SET external_key = 'media:' || ?1
+         WHERE external_key = 'media:' || ?2",
+        params![target_id, source_id],
+    )
+    .map_err(map_err)?;
+    conn.execute(
+        "DELETE FROM want_to_download WHERE external_key = 'media:' || ?1",
+        params![source_id],
+    )
+    .map_err(map_err)?;
+
+    // Entries moved from the source now read the target's metadata.
+    sync_entry_snapshots_conn(conn, target_id)?;
+
+    // If target had no tracking state yet, preserve any tracking state from
+    // the source item.
+    let target_untracked: bool = conn
+        .query_row(
+            "SELECT track_status = 'none' AND want_to_watch = 0 AND is_favorite = 0 AND tier IS NULL
+             FROM media_items WHERE id = ?1",
+            params![target_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+    if target_untracked {
+        let _ = conn.execute(
+            "UPDATE media_items SET
+                watch_status = (SELECT watch_status FROM media_items WHERE id = ?2),
+                track_status = (SELECT track_status FROM media_items WHERE id = ?2),
+                want_to_watch = (SELECT want_to_watch FROM media_items WHERE id = ?2),
+                planned_priority = (SELECT planned_priority FROM media_items WHERE id = ?2),
+                is_favorite = (SELECT is_favorite FROM media_items WHERE id = ?2),
+                tier = (SELECT tier FROM media_items WHERE id = ?2),
+                completed_at = (SELECT completed_at FROM media_items WHERE id = ?2),
+                last_watched_at = (SELECT last_watched_at FROM media_items WHERE id = ?2),
+                updated_at = ?3,
+                sync_dirty = 1
+             WHERE id = ?1",
+            params![target_id, source_id, now],
+        );
+    }
+
+    crate::db::people::delete_media_credits_conn(conn, source_id)?;
+    conn.execute("DELETE FROM media_items WHERE id = ?1", params![source_id])
+        .map_err(map_err)?;
+    Ok(())
+}
+
+/// Find a row of the same `media_type` that already owns one of the given
+/// provider ids, ignoring `exclude_id`. Prefers TMDB, then IMDb, then the
+/// legacy external id.
+fn find_id_owner_conn(
+    conn: &Connection,
+    media_type: &str,
+    tmdb_id: Option<i64>,
+    imdb_id: Option<&str>,
+    external_id: Option<&str>,
+    exclude_id: i64,
+) -> Result<Option<i64>, String> {
+    if let Some(tid) = tmdb_id {
+        let found = conn
+            .query_row(
+                "SELECT id FROM media_items
+                 WHERE tmdb_id = ?1 AND media_type = ?2 AND id != ?3 LIMIT 1",
+                params![tid, media_type, exclude_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    if let Some(imdb) = imdb_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let found = conn
+            .query_row(
+                "SELECT id FROM media_items
+                 WHERE LOWER(imdb_id) = LOWER(?1) AND media_type = ?2 AND id != ?3 LIMIT 1",
+                params![imdb, media_type, exclude_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    if let Some(ext) = external_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let found = conn
+            .query_row(
+                "SELECT id FROM media_items
+                 WHERE external_id = ?1 AND media_type = ?2 AND id != ?3 LIMIT 1",
+                params![ext, media_type, exclude_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    Ok(None)
+}
+
+/// Resolve which library row should end up owning the chosen match. When a
+/// row already owns one of the provider ids it is kept (its id is referenced
+/// by links outside the DB and avoids churn) and `item_id` is merged into it;
+/// any other row that owns one of the remaining ids is merged in too so the
+/// identifier overwrite cannot trip the unique indexes.
+pub(crate) fn resolve_match_target_conn(
+    conn: &Connection,
+    item_id: i64,
+    media_type: &str,
+    tmdb_id: Option<i64>,
+    imdb_id: Option<&str>,
+    external_id: Option<&str>,
+    now: &str,
+) -> Result<i64, String> {
+    let mut final_id = item_id;
+    if let Some(owner) =
+        find_id_owner_conn(conn, media_type, tmdb_id, imdb_id, external_id, final_id)?
+    {
+        merge_media_item_conn(conn, final_id, owner, now)?;
+        final_id = owner;
+    }
+    loop {
+        let Some(other) =
+            find_id_owner_conn(conn, media_type, tmdb_id, imdb_id, external_id, final_id)?
+        else {
+            break;
+        };
+        merge_media_item_conn(conn, other, final_id, now)?;
+    }
+    Ok(final_id)
 }
 
 impl Database {
@@ -380,7 +618,7 @@ impl Database {
                         tier, total_seasons, total_episodes, last_watched_season, last_watched_episode,
                         completed_at, updated_at, sync_dirty, synced_at,
                         original_language, origin_country_json, imdb_id, metadata_source,
-                        watch_url
+                        watch_url, letterboxd_url
                  FROM media_items",
             )
             .map_err(|e| e.to_string())?;
@@ -397,6 +635,7 @@ impl Database {
                     imdb_id: row.get(36)?,
                     metadata_source: row.get(37)?,
                     watch_url: row.get(38)?,
+                    letterboxd_url: row.get(39)?,
                     media_type: row.get(2)?,
                     title: row.get(3)?,
                     original_title: row.get(4)?,
@@ -523,7 +762,19 @@ impl Database {
 
         // Apply filters in Rust for clean flexibility with JSON arrays (genres, cast)
         let search_lc = query.search.as_ref().map(|s| s.trim().to_lowercase());
+        let include_untracked = query.include_untracked == Some(true)
+            || query.library_presence.as_deref() == Some("untracked");
         items.retain(|item| {
+            if !include_untracked
+                && !is_tracked_row(
+                    &item.track_status,
+                    item.want_to_watch,
+                    item.is_favorite,
+                    item.tier.as_deref(),
+                )
+            {
+                return false;
+            }
             if let Some(mt) = &query.media_type {
                 if !mt.is_empty() && mt != "all" && item.media_type != *mt {
                     return false;
@@ -837,7 +1088,7 @@ impl Database {
                         tier, total_seasons, total_episodes, last_watched_season, last_watched_episode,
                         completed_at, updated_at, sync_dirty, synced_at,
                         original_language, origin_country_json, imdb_id, metadata_source,
-                        watch_url
+                        watch_url, letterboxd_url
                  FROM media_items WHERE id = ?1",
                 params![media_id],
                 |row| {
@@ -851,6 +1102,7 @@ impl Database {
                         imdb_id: row.get(36)?,
                         metadata_source: row.get(37)?,
                         watch_url: row.get(38)?,
+                        letterboxd_url: row.get(39)?,
                         media_type: row.get(2)?,
                         title: row.get(3)?,
                         original_title: row.get(4)?,

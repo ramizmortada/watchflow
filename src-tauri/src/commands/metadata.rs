@@ -56,7 +56,7 @@ pub(crate) async fn apply_metadata_match(
     imdb_id: Option<String>,
     tmdb_id: Option<i64>,
     media_type: String,
-) -> Result<(), String> {
+) -> Result<i64, String> {
     let settings = state.db.get_settings()?;
     if let (Some(tid), true) = (tmdb_id, metadata::service::is_tmdb_byok_active(&settings)) {
         return tmdb::apply_tmdb_match(
