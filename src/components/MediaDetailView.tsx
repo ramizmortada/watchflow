@@ -213,7 +213,6 @@ export function MediaDetailView({
   const {
     streamSession,
     streamStatus,
-    streamError,
     setStreamError,
     launchedHash: streamLaunchedHash,
     beginStream,
@@ -250,20 +249,37 @@ export function MediaDetailView({
           }),
         );
         if (!isStartCurrent(ticket)) {
-          if (session.hash) void api.cancelStream(session.hash).catch(() => {});
+          // A newer click superseded this one. Never cancel by hash here:
+          // a deduped start can return the same direct-download hash, and
+          // cancelling it would pause the freshly-started download.
           return;
         }
         if (!session.hash) {
+          // Untracked remote playback (e.g. encrypted HLS that cannot be saved
+          // natively): playback stops when the player closes.
           await openInPlayer(
-            { kind: "stream", url: session.stream_url, filePath: null },
-            { title: title || opt.title, ...(playback ?? {}) },
+            {
+              kind: "stream",
+              url: session.stream_url,
+              filePath: null,
+              streamHash: null,
+              remoteOnly: true,
+            },
+            {
+              title: title || opt.title,
+              ...(playback ?? {}),
+              remoteOnly: true,
+            },
           );
           showToast({ message: "Stream ready - launched player", variant: "success" });
           return;
         }
         beginStream(session, {
           title: opt.title,
-          key,
+          // A saved stream lives under its own direct download row, so the
+          // session follows the `qbt-<hash>` convention shared by Active
+          // Downloads and the matched Download Options row.
+          key: qbtStreamKey(session.hash),
           playback,
           retry: () => {
             void handleStreamOption(opt, key);
@@ -285,13 +301,10 @@ export function MediaDetailView({
           mediaType,
         }),
       );
-      if (!isStartCurrent(ticket)) {
-        if (session.hash) void api.cancelStream(session.hash).catch(() => {});
-        return;
-      }
+      if (!isStartCurrent(ticket)) return;
       beginStream(session, {
         title: opt.title,
-        key,
+        key: session.hash ? qbtStreamKey(session.hash) : key,
         playback,
         retry: () => {
           void handleStreamOption(opt, key);
@@ -701,6 +714,16 @@ export function MediaDetailView({
     }
   }
 
+  function handleOpenTorrentSubtitles(torrent: TorrentItem) {
+    const filePath = torrent.content_path || torrent.save_path;
+    if (!filePath) return;
+    userPickedTabRef.current = true;
+    setSubtitleTarget({ filePath, label: title || torrent.title || torrent.name });
+    setShowSubtitlesPicker(true);
+    setActiveSectionTab("subtitles");
+    saveRememberedTitleTab(effectiveMediaId, "subtitles");
+  }
+
   async function handleStreamActiveTorrent(torrent = activeTorrent) {
     if (!torrent) return;
     setStreamError(null);
@@ -715,10 +738,7 @@ export function MediaDetailView({
           mediaType,
         ),
       );
-      if (!isStartCurrent(ticket)) {
-        if (session.hash) void api.cancelStream(session.hash).catch(() => {});
-        return;
-      }
+      if (!isStartCurrent(ticket)) return;
       beginStream(session, {
         title: torrent.title || torrent.name,
         key,
@@ -969,10 +989,10 @@ export function MediaDetailView({
       actions: streamActions,
       handleToggleActiveTorrent,
       rows: streamRows,
-      setStreamError,
-      streamError,
       togglingTorrents,
     },
+    onDeleteTorrent: setDeleteTorrentTarget,
+    onOpenSubtitles: handleOpenTorrentSubtitles,
     title,
     tmdbEpisodes,
     tmdbId: availabilityId,

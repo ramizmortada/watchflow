@@ -159,7 +159,7 @@ impl DirectDownloadManager {
         let (file_stem, file_ext) = split_file_name(&file_name);
         let mut out_path = target_dir.join(&file_name);
         let canon = canonical_url(&url);
-        let is_hls = url.to_ascii_lowercase().contains(".m3u8");
+        let is_hls = super::util::looks_like_hls_url(&url);
 
         // 1) Dedupe by canonical URL or same output path against existing non-error entries.
         let existing: Option<Arc<DirectEntry>> = {
@@ -314,6 +314,8 @@ impl DirectDownloadManager {
             etag: Mutex::new(None),
             last_modified: Mutex::new(None),
             hls: Mutex::new(None),
+            hls_priority: Mutex::new(Vec::new()),
+            hls_wake: tokio::sync::Notify::new(),
         });
 
         // Load prior partial state if reusing a `.part`.

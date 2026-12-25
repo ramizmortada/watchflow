@@ -14,7 +14,9 @@ pub(crate) async fn qbt_list_torrents(
     state: State<'_, AppState>,
 ) -> Result<Vec<TorrentItem>, String> {
     let settings = state.db.get_settings()?;
-    let mut items = torrent_engine::list_torrents_enriched(
+    // A failure listing builtin torrents must not hide the direct downloads
+    // that are tracked separately from the torrent engine.
+    let mut items = match torrent_engine::list_torrents_enriched(
         &app,
         &state.qbt_client,
         Some(state.builtin_torrent.clone()),
@@ -23,7 +25,14 @@ pub(crate) async fn qbt_list_torrents(
         &settings,
         &state.qbt_matching,
     )
-    .await?;
+    .await
+    {
+        Ok(items) => items,
+        Err(e) => {
+            eprintln!("[torrents] list_torrents_enriched failed: {}", e);
+            Vec::new()
+        }
+    };
     let (dl_limit, _) = settings.active_speed_limits();
     state.direct_downloads.set_speed_limit_kbps(dl_limit);
     items.extend(state.direct_downloads.list());

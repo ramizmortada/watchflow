@@ -51,8 +51,6 @@ export interface DownloadOptionsStreamOutcomes {
   actions: DownloadOptionsStreamActions;
   handleToggleActiveTorrent: (torrent?: TorrentItem) => void;
   rows: StreamRowContext;
-  setStreamError: Dispatch<SetStateAction<string | null>>;
-  streamError: string | null;
   togglingTorrents: Record<string, "pausing" | "resuming">;
 }
 
@@ -86,6 +84,10 @@ export interface DownloadOptionsSectionParams {
   resetKey: string;
   showToast: (input: ToastContent) => void;
   stream: DownloadOptionsStreamOutcomes;
+  /** Delete an active download from its Download Options row. */
+  onDeleteTorrent: (torrent: TorrentItem) => void;
+  /** Open the subtitles picker for a movie download row. */
+  onOpenSubtitles: (torrent: TorrentItem) => void;
 }
 
 export interface DownloadOptionsSectionResult {
@@ -149,6 +151,8 @@ export function useDownloadOptionsSection(
     seasons,
     showToast,
     stream,
+    onDeleteTorrent,
+    onOpenSubtitles,
     title,
     tmdbEpisodes,
     tmdbId,
@@ -587,14 +591,14 @@ export function useDownloadOptionsSection(
     setSelectedProvider,
     setSelectedQuality,
     setShowDownloadOptions,
-    setStreamError: stream.setStreamError,
     setSubmittedTorrentQuery,
     setTorrentEpisodeFilter,
     setTorrentSeasonFilter,
     shouldFetchTorrents,
     streamActions: stream.actions,
-    streamError: stream.streamError,
     streamRows: stream.rows,
+    onDeleteTorrent,
+    onOpenSubtitles,
     targetSeasonNum,
     title,
     togglingTorrents: stream.togglingTorrents,

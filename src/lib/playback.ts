@@ -17,6 +17,8 @@ export type PlaybackSource =
       filePath?: string | null;
       /** Download hash backing the stream (torrent hash or `direct-…`); enables stream controls. */
       streamHash?: string | null;
+      /** Stream plays from the remote source and is not saved (e.g. encrypted HLS). */
+      remoteOnly?: boolean | null;
     };
 
 /** Library context for a playback (forwarded to the built-in player for tracking). */
@@ -31,6 +33,8 @@ export interface PlaybackMeta {
   /** TMDB context for streams without a library item (subtitle search). */
   tmdbId?: number | null;
   mediaType?: string | null;
+  /** Stream plays from the remote source and is not saved locally. */
+  remoteOnly?: boolean | null;
 }
 
 /** Minimal library context passed by quick-play buttons (card / table / list). */
@@ -107,6 +111,9 @@ function toPlaybackContext(
     source.kind === "stream" ? (source.streamHash ?? null) : null;
   const tmdbId = meta?.tmdbId ?? null;
   const mediaType = meta?.mediaType ?? null;
+  const remoteOnly = Boolean(
+    (source.kind === "stream" && source.remoteOnly) || meta?.remoteOnly,
+  );
   // Streams without a library item still carry a file path / TMDB context so
   // the player can search and download subtitles while streaming; tracking
   // stays gated on `mediaItemId`.
@@ -115,7 +122,8 @@ function toPlaybackContext(
     tmdbId == null &&
     mediaType == null &&
     !filePath &&
-    !streamHash
+    !streamHash &&
+    !remoteOnly
   ) {
     return null;
   }
@@ -130,6 +138,7 @@ function toPlaybackContext(
     streamHash,
     tmdbId,
     mediaType,
+    remoteOnly,
   };
 }
 
@@ -183,7 +192,8 @@ function samePlaybackContext(
     (a.tmdbId ?? null) === (b.tmdbId ?? null) &&
     (a.mediaType ?? null) === (b.mediaType ?? null) &&
     (a.filePath ?? null) === (b.filePath ?? null) &&
-    (a.streamHash ?? null) === (b.streamHash ?? null)
+    (a.streamHash ?? null) === (b.streamHash ?? null) &&
+    Boolean(a.remoteOnly) === Boolean(b.remoteOnly)
   );
 }
 

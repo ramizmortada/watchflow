@@ -933,6 +933,11 @@ pub struct PlaybackMeta {
     /// direct / discover streams): lets SubDL search run while streaming.
     pub tmdb_id: Option<i64>,
     pub media_type: Option<String>,
+    /// Stream plays directly from the remote source and is not saved to the
+    /// library / Downloads (e.g. encrypted HLS that cannot be downloaded
+    /// natively). The player labels it "Remote stream — not saved".
+    #[serde(default)]
+    pub remote_only: bool,
 }
 
 /// One video screenshot taken in the built-in player (D6). `media_item_id`

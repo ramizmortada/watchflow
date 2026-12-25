@@ -41,6 +41,10 @@ pub(super) struct PartState {
     #[serde(default)]
     pub(super) segment_urls: Vec<String>,
     #[serde(default)]
+    pub(super) segment_durations: Vec<f64>,
+    #[serde(default)]
+    pub(super) target_duration: f64,
+    #[serde(default)]
     pub(super) init_url: Option<String>,
     #[serde(default)]
     pub(super) ext: String,
@@ -52,6 +56,10 @@ pub(super) struct PartState {
 
 pub(super) struct HlsPlan {
     pub(super) segments: Vec<String>,
+    /// Per-segment `EXTINF` durations (0.0 when the source omitted them), kept
+    /// so the local playlist served while streaming has a full seekable timeline.
+    pub(super) durations: Vec<f64>,
+    pub(super) target_duration: f64,
     pub(super) init_url: Option<String>,
     pub(super) ext: String,
     pub(super) completed: Vec<bool>,
@@ -91,6 +99,14 @@ pub struct DirectEntry {
     pub(super) etag: Mutex<Option<String>>,
     pub(super) last_modified: Mutex<Option<String>>,
     pub(super) hls: Mutex<Option<HlsPlan>>,
+    /// Segment indices the local stream client needs next, in priority order
+    /// (front = fetch first). The HLS scheduler drains this before the
+    /// sequential frontier so a seek past the download frontier fetches the
+    /// target segment (and its neighbours) next.
+    pub(super) hls_priority: Mutex<Vec<usize>>,
+    /// Wakes the HLS scheduler when the priority list changes and streaming
+    /// handlers when a segment completes.
+    pub(super) hls_wake: tokio::sync::Notify,
 }
 
 impl DirectEntry {
@@ -142,9 +158,17 @@ impl DirectEntry {
         let now = now_unix();
         if self.is_hls {
             let plan = self.hls.lock().ok().and_then(|g| g.as_ref().map(|p| p.clone_hls()));
-            let (segments, init_url, ext, completed, bytes) = match plan {
-                Some(p) => (p.segments, p.init_url, p.ext, p.completed, p.bytes),
-                None => (Vec::new(), None, "ts".to_string(), Vec::new(), 0),
+            let (segments, durations, target_duration, init_url, ext, completed, bytes) = match plan {
+                Some(p) => (
+                    p.segments,
+                    p.durations,
+                    p.target_duration,
+                    p.init_url,
+                    p.ext,
+                    p.completed,
+                    p.bytes,
+                ),
+                None => (Vec::new(), Vec::new(), 0.0, None, "ts".to_string(), Vec::new(), 0),
             };
             PartState {
                 mode: "hls".to_string(),
@@ -157,6 +181,8 @@ impl DirectEntry {
                 etag: None,
                 last_modified: None,
                 segment_urls: segments,
+                segment_durations: durations,
+                target_duration,
                 init_url,
                 ext,
                 bytes,
@@ -178,6 +204,8 @@ impl DirectEntry {
                 etag: self.etag.lock().ok().and_then(|g| g.clone()),
                 last_modified: self.last_modified.lock().ok().and_then(|g| g.clone()),
                 segment_urls: Vec::new(),
+                segment_durations: Vec::new(),
+                target_duration: 0.0,
                 init_url: None,
                 ext: String::new(),
                 bytes: self.shared.downloaded_bytes(),
@@ -254,11 +282,97 @@ impl HlsPlan {
     pub(super) fn clone_hls(&self) -> HlsPlan {
         HlsPlan {
             segments: self.segments.clone(),
+            durations: self.durations.clone(),
+            target_duration: self.target_duration,
             init_url: self.init_url.clone(),
             ext: self.ext.clone(),
             completed: self.completed.clone(),
             bytes: self.bytes,
         }
+    }
+}
+
+impl DirectEntry {
+    pub(super) fn hls_plan_snapshot(&self) -> Option<HlsPlan> {
+        self.hls
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|p| p.clone_hls()))
+    }
+
+    /// Number of segments in the resolved playlist (`None` before it resolves).
+    pub(super) fn hls_segment_count(&self) -> Option<usize> {
+        self.hls
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|p| p.segments.len()))
+    }
+
+    /// `(completed, is_fmp4)` for segment `idx`; `None` when the playlist is
+    /// unresolved or the index is out of range.
+    pub(super) fn hls_segment_info(&self, idx: usize) -> Option<(bool, bool)> {
+        let g = self.hls.lock().ok()?;
+        let p = g.as_ref()?;
+        if idx >= p.segments.len() {
+            return None;
+        }
+        Some((
+            p.completed.get(idx).copied().unwrap_or(false),
+            p.ext == "mp4",
+        ))
+    }
+
+    /// `Some(true/false)` once the playlist is resolved, telling whether it
+    /// carries an `EXT-X-MAP` init segment; `None` before then.
+    pub(super) fn hls_init_url_present(&self) -> Option<bool> {
+        self.hls
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|p| p.init_url.is_some()))
+    }
+
+    /// Marks `idx` and the next `ahead` segments as the next to fetch, then
+    /// wakes the scheduler. No-op for non-HLS entries.
+    pub(super) fn hls_request_segment(&self, idx: usize, ahead: usize) {
+        if !self.is_hls {
+            return;
+        }
+        let Some(count) = self.hls_segment_count() else {
+            return;
+        };
+        if idx >= count {
+            return;
+        }
+        let end = (idx + ahead.max(1)).min(count);
+        if let Ok(mut g) = self.hls_priority.lock() {
+            let mut next: Vec<usize> = (idx..end).collect();
+            for old in g.iter() {
+                if !next.contains(old) {
+                    next.push(*old);
+                }
+            }
+            *g = next;
+        }
+        self.hls_wake.notify_waiters();
+    }
+
+    /// True when enough of the HLS stream is on disk to start playback while
+    /// the rest keeps downloading: the playlist is resolved, the init segment
+    /// (for fMP4 streams) is present and the first media segment is complete.
+    pub(super) fn hls_head_ready(&self) -> bool {
+        let Some(plan) = self.hls_plan_snapshot() else {
+            return false;
+        };
+        if !plan.completed.first().copied().unwrap_or(false) {
+            return false;
+        }
+        if !seg_path(&self.out_path, 0).exists() {
+            return false;
+        }
+        if plan.init_url.is_some() && !super::util::init_seg_path(&self.out_path).exists() {
+            return false;
+        }
+        true
     }
 }
 
@@ -279,6 +393,8 @@ impl DirectEntry {
                 if let Ok(mut g) = self.hls.lock() {
                     *g = Some(HlsPlan {
                         segments: st.segment_urls,
+                        durations: st.segment_durations,
+                        target_duration: st.target_duration,
                         init_url: st.init_url,
                         ext: if st.ext.is_empty() {
                             "ts".to_string()

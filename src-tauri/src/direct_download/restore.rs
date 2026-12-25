@@ -33,7 +33,7 @@ impl DirectDownloadManager {
             }
             let headers: HashMap<String, String> =
                 serde_json::from_str(&rec.headers_json).unwrap_or_default();
-            let is_hls = rec.url.to_ascii_lowercase().contains(".m3u8");
+            let is_hls = super::util::looks_like_hls_url(&rec.url);
             let part_path = part_path_for(&out_path);
             let state_path = state_path_for(&out_path);
             let shared = Arc::new(StreamShared::new(part_path.clone(), out_path.clone()));
@@ -47,8 +47,19 @@ impl DirectDownloadManager {
                 title.clone()
             };
 
+            let hls_disk_progress = disk_state
+                .as_ref()
+                .filter(|st| is_hls && st.mode == "hls" && !st.segment_urls.is_empty())
+                .map(|st| {
+                    let done = (0..st.segment_urls.len())
+                        .filter(|i| seg_path(&out_path, *i).exists())
+                        .count();
+                    done as f64 / st.segment_urls.len() as f64
+                });
             let progress = if exists_done {
                 1.0
+            } else if let Some(p) = hls_disk_progress {
+                p.clamp(0.0, 0.99)
             } else if !is_hls && rec.total_size > 0 {
                 (rec.downloaded as f64 / rec.total_size as f64).clamp(0.0, 1.0)
             } else {
@@ -124,43 +135,51 @@ impl DirectDownloadManager {
                 etag: Mutex::new(rec.etag.clone()),
                 last_modified: Mutex::new(rec.last_modified.clone()),
                 hls: Mutex::new(None),
+                hls_priority: Mutex::new(Vec::new()),
+                hls_wake: tokio::sync::Notify::new(),
             });
 
-            if !exists_done {
+            if exists_done {
+                // A finished HLS download no longer needs its per-segment files
+                // (any left over from a shutdown during the cleanup grace period).
                 if is_hls {
-                    if let Some(st) = disk_state {
-                        if st.mode == "hls" && !st.segment_urls.is_empty() {
-                            let combined = st.init_url.is_some();
-                            let completed: Vec<bool> = (0..st.segment_urls.len())
-                                .map(|i| seg_path(&out_path, i).exists())
-                                .collect();
-                            if let Ok(mut g) = entry.hls.lock() {
-                                *g = Some(HlsPlan {
-                                    segments: st.segment_urls,
-                                    init_url: st.init_url,
-                                    ext: if combined {
-                                        "mp4".to_string()
-                                    } else if st.ext.is_empty() {
-                                        "ts".to_string()
-                                    } else {
-                                        st.ext
-                                    },
-                                    completed,
-                                    bytes: 0,
-                                });
-                            }
+                    let _ = std::fs::remove_dir_all(segments_dir_for(&out_path));
+                }
+            } else if is_hls {
+                if let Some(st) = disk_state {
+                    if st.mode == "hls" && !st.segment_urls.is_empty() {
+                        let combined = st.init_url.is_some();
+                        let completed: Vec<bool> = (0..st.segment_urls.len())
+                            .map(|i| seg_path(&out_path, i).exists())
+                            .collect();
+                        if let Ok(mut g) = entry.hls.lock() {
+                            *g = Some(HlsPlan {
+                                segments: st.segment_urls,
+                                durations: st.segment_durations,
+                                target_duration: st.target_duration,
+                                init_url: st.init_url,
+                                ext: if combined {
+                                    "mp4".to_string()
+                                } else if st.ext.is_empty() {
+                                    "ts".to_string()
+                                } else {
+                                    st.ext
+                                },
+                                completed,
+                                bytes: 0,
+                            });
                         }
                     }
-                } else if let Some(st) = disk_state {
-                    if st.mode == "http" && !st.chunks.is_empty() && st.total_size > 0 {
-                        shared.set_total_size(st.total_size);
-                        shared.set_layout_with_written(&st.chunks, &st.completed, &st.written);
-                    } else {
-                        Self::seed_layout_from_record(&entry, &rec);
-                    }
+                }
+            } else if let Some(st) = disk_state {
+                if st.mode == "http" && !st.chunks.is_empty() && st.total_size > 0 {
+                    shared.set_total_size(st.total_size);
+                    shared.set_layout_with_written(&st.chunks, &st.completed, &st.written);
                 } else {
                     Self::seed_layout_from_record(&entry, &rec);
                 }
+            } else {
+                Self::seed_layout_from_record(&entry, &rec);
             }
 
             {

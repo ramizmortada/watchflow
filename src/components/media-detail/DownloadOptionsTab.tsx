@@ -2,6 +2,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import {
   Check,
   Download,
+  FolderOpen,
   HardDrive,
   Layers,
   Loader2,
@@ -10,10 +11,14 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Subtitles,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { api } from "@/lib/api";
+import { cn, formatBytes } from "@/lib/utils";
+import { isTorrentPaused } from "@/components/downloads/torrentState";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -68,14 +73,16 @@ export interface DownloadOptionsTabProps {
   setSelectedProvider: Dispatch<SetStateAction<string>>;
   setSelectedQuality: Dispatch<SetStateAction<string>>;
   setShowDownloadOptions: Dispatch<SetStateAction<boolean>>;
-  setStreamError: Dispatch<SetStateAction<string | null>>;
   setSubmittedTorrentQuery: Dispatch<SetStateAction<string>>;
   setTorrentEpisodeFilter: Dispatch<SetStateAction<string>>;
   setTorrentSeasonFilter: Dispatch<SetStateAction<string>>;
   shouldFetchTorrents: boolean;
   streamActions: DownloadOptionsStreamActions;
-  streamError: string | null;
   streamRows: StreamRowContext;
+  /** Delete an active download (same dialog as the Active Downloads tab). */
+  onDeleteTorrent: (torrent: TorrentItem) => void;
+  /** Open the subtitles picker for a movie download. */
+  onOpenSubtitles: (torrent: TorrentItem) => void;
   targetSeasonNum: number | null;
   title: string;
   togglingTorrents: Record<string, "pausing" | "resuming">;
@@ -117,14 +124,14 @@ export function DownloadOptionsTab({
   setSelectedProvider,
   setSelectedQuality,
   setShowDownloadOptions,
-  setStreamError,
   setSubmittedTorrentQuery,
   setTorrentEpisodeFilter,
   setTorrentSeasonFilter,
   shouldFetchTorrents,
   streamActions,
-  streamError,
   streamRows,
+  onDeleteTorrent,
+  onOpenSubtitles,
   targetSeasonNum,
   title,
   togglingTorrents,
@@ -343,20 +350,6 @@ export function DownloadOptionsTab({
             </div>
           </div>
 
-          {streamError && (
-            <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-300">
-              <span>{streamError}</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => setStreamError(null)}
-              >
-                Dismiss
-              </Button>
-            </div>
-          )}
-
           <div className="mt-4">
             {loadingTorrents ? (
               <div className="flex items-center justify-center gap-2 py-12 text-sm text-[hsl(var(--muted-foreground))]">
@@ -414,10 +407,11 @@ export function DownloadOptionsTab({
                       ? findDirectDownload(opt, qbtTorrents, mediaType)
                       : undefined;
                   const matchedPaused = matchedTorrent
-                    ? ["pauseddl", "pausedup", "stoppeddl", "stoppedup"].includes(
-                        matchedTorrent.state.toLowerCase(),
-                      )
+                    ? isTorrentPaused(matchedTorrent.state)
                     : false;
+                  const matchedFileTarget = matchedTorrent
+                    ? matchedTorrent.content_path || matchedTorrent.save_path
+                    : "";
                   const rowKey = optionRowKey(opt, idx);
                   const optionStream = streamRowState(streamRows, {
                     key: optionStreamKey(rowKey, matchedTorrent),
@@ -467,13 +461,9 @@ export function DownloadOptionsTab({
                                 : " Complete"}
                             </Badge>
                           )}
-                          {matchedTorrent && (
+                          {matchedTorrent && matchedTorrent.progress >= 1 && (
                             <span className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
-                              {matchedTorrent.progress >= 1
-                                ? "Downloaded"
-                                : matchedPaused
-                                  ? `Paused ${Math.round(matchedTorrent.progress * 100)}%`
-                                  : `Downloading ${Math.round(matchedTorrent.progress * 100)}%`}
+                              Downloaded
                             </span>
                           )}
                         </div>
@@ -487,6 +477,36 @@ export function DownloadOptionsTab({
                             {getOptionDisplayName(opt)}
                           </div>
                         </Tooltip>
+                        {matchedTorrent && matchedTorrent.progress < 1 && (
+                          <div className="max-w-md space-y-1.5 pt-1">
+                            <div className="flex items-center justify-between text-[11px] tabular-nums">
+                              <span className="font-medium text-[hsl(var(--foreground))]">
+                                {Math.round(matchedTorrent.progress * 100)}%
+                              </span>
+                              <span className="text-[hsl(var(--muted-foreground))]">
+                                {!matchedPaused && matchedTorrent.dlspeed > 0
+                                  ? `${formatBytes(matchedTorrent.dlspeed)}/s`
+                                  : matchedPaused
+                                    ? "Paused"
+                                    : "Stalled"}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                              <div
+                                className={cn(
+                                  "h-full rounded-full transition-all duration-300",
+                                  matchedPaused ? "bg-amber-400" : "bg-sky-400",
+                                )}
+                                style={{
+                                  width: `${Math.min(
+                                    100,
+                                    Math.max(0, Math.round(matchedTorrent.progress * 100)),
+                                  )}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-4 text-xs text-[hsl(var(--muted-foreground))]">
@@ -549,39 +569,85 @@ export function DownloadOptionsTab({
                           </Tooltip>
                         )}
                         {matchedTorrent ? (
-                          matchedTorrent.progress < 1 ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="secondary"
-                              disabled={Boolean(togglingTorrents[matchedTorrent.hash])}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleToggleActiveTorrent(matchedTorrent);
-                              }}
-                            >
-                              {togglingTorrents[matchedTorrent.hash] ? (
-                                <>
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />{" "}
-                                  {togglingTorrents[matchedTorrent.hash] === "resuming"
-                                    ? "Resuming..."
-                                    : "Pausing..."}
-                                </>
-                              ) : matchedPaused ? (
-                                <>
-                                  <Download className="h-3.5 w-3.5" /> Resume
-                                </>
-                              ) : (
-                                <>
-                                  <Pause className="h-3.5 w-3.5" /> Pause
-                                </>
-                              )}
-                            </Button>
-                          ) : (
-                            <Button type="button" size="sm" variant="secondary" disabled>
-                              <Check className="h-3.5 w-3.5" /> Downloaded
-                            </Button>
-                          )
+                          <>
+                            {matchedTorrent.progress < 1 ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={Boolean(togglingTorrents[matchedTorrent.hash])}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleActiveTorrent(matchedTorrent);
+                                }}
+                              >
+                                {togglingTorrents[matchedTorrent.hash] ? (
+                                  <>
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />{" "}
+                                    {togglingTorrents[matchedTorrent.hash] === "resuming"
+                                      ? "Resuming..."
+                                      : "Pausing..."}
+                                  </>
+                                ) : matchedPaused ? (
+                                  <>
+                                    <Download className="h-3.5 w-3.5" /> Resume
+                                  </>
+                                ) : (
+                                  <>
+                                    <Pause className="h-3.5 w-3.5" /> Pause
+                                  </>
+                                )}
+                              </Button>
+                            ) : (
+                              <Button type="button" size="sm" variant="secondary" disabled>
+                                <Check className="h-3.5 w-3.5" /> Downloaded
+                              </Button>
+                            )}
+                            {mediaType === "movie" && matchedFileTarget && (
+                              <Tooltip content="Subtitles" side="top">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenSubtitles(matchedTorrent);
+                                  }}
+                                >
+                                  <Subtitles className="h-3.5 w-3.5" />
+                                </Button>
+                              </Tooltip>
+                            )}
+                            {matchedFileTarget && (
+                              <Tooltip content="Show in Explorer" side="top">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void api.openInExplorer(matchedFileTarget);
+                                  }}
+                                >
+                                  <FolderOpen className="h-3.5 w-3.5" />
+                                </Button>
+                              </Tooltip>
+                            )}
+                            <Tooltip content="Delete Download" side="top">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="text-red-400 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteTorrent(matchedTorrent);
+                                }}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </Tooltip>
+                          </>
                         ) : (
                           <Button
                             type="button"

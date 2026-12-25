@@ -107,7 +107,7 @@ const PLANNED_PRIORITY_OPTIONS: {
   color: string;
 }[] = [
   { id: "up_next", label: "Up Next", color: "text-amber-400" },
-  { id: "high", label: "High Priority", color: "text-amber-400" },
+  { id: "high", label: "Soon", color: "text-amber-400" },
   { id: "normal", label: "Someday", color: "text-amber-400" },
 ];
 

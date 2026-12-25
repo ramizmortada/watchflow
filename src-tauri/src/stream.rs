@@ -38,6 +38,7 @@ pub fn register_direct_proxy(url: String, headers: Option<HashMap<String, String
 
 use crate::builtin_torrent::BuiltinTorrentEngine;
 use crate::db::Database;
+use crate::direct_download::{DirectDownloadManager, HlsPlaylist, HlsServeError};
 use crate::torrent_engine;
 
 #[derive(Clone)]
@@ -141,6 +142,7 @@ pub async fn start_server(
     db: Arc<Database>,
     qbt_client: reqwest::Client,
     builtin: Arc<BuiltinTorrentEngine>,
+    direct: Arc<DirectDownloadManager>,
 ) -> Result<StreamServer, String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -158,8 +160,9 @@ pub async fn start_server(
             let db_c = db.clone();
             let client_c = qbt_client.clone();
             let builtin_c = builtin.clone();
+            let direct_c = direct.clone();
             tauri::async_runtime::spawn(async move {
-                let _ = handle_connection(socket, db_c, client_c, builtin_c).await;
+                let _ = handle_connection(socket, db_c, client_c, builtin_c, direct_c).await;
             });
         }
     });
@@ -196,6 +199,7 @@ async fn handle_connection(
     db: Arc<Database>,
     client: reqwest::Client,
     builtin: Arc<BuiltinTorrentEngine>,
+    direct: Arc<DirectDownloadManager>,
 ) -> Result<(), String> {
     let mut buf = vec![0u8; 8192];
     let n = stream.read(&mut buf).await.map_err(|e| e.to_string())?;
@@ -223,6 +227,10 @@ async fn handle_connection(
     if let Some(raw_token) = path.strip_prefix("/proxy/").map(|s| s.trim()) {
         let token = raw_token.split('.').next().unwrap_or(raw_token).to_string();
         return handle_direct_proxy(stream, client, method, &token, range_hdr).await;
+    }
+
+    if let Some(rest) = path.strip_prefix("/hls/") {
+        return handle_direct_hls(stream, direct, method, rest, range_hdr).await;
     }
 
     let Some(hash) = path.strip_prefix("/stream/").map(|s| s.trim().to_lowercase()) else {
@@ -659,6 +667,180 @@ async fn handle_direct_proxy(
     }
 
     Ok(())
+}
+
+async fn write_plain_status(stream: &mut TcpStream, status: &str) {
+    let msg = format!(
+        "HTTP/1.1 {}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        status
+    );
+    let _ = stream.write_all(msg.as_bytes()).await;
+}
+
+async fn write_hls_error(stream: &mut TcpStream, err: HlsServeError) {
+    let status = match err {
+        HlsServeError::NotFound => "404 Not Found",
+        HlsServeError::Failed => "502 Bad Gateway",
+        HlsServeError::Timeout => "503 Service Unavailable",
+    };
+    write_plain_status(stream, status).await;
+}
+
+async fn serve_local_hls_file(
+    stream: &mut TcpStream,
+    method: &str,
+    path: &Path,
+    content_type: &str,
+    range_hdr: Option<String>,
+) -> Result<(), String> {
+    let mut file = match tokio::fs::File::open(path).await {
+        Ok(f) => f,
+        Err(_) => {
+            write_plain_status(stream, "404 Not Found").await;
+            return Ok(());
+        }
+    };
+    let file_size = match file.metadata().await {
+        Ok(m) => m.len(),
+        Err(_) => {
+            write_plain_status(stream, "404 Not Found").await;
+            return Ok(());
+        }
+    };
+    if file_size == 0 {
+        write_plain_status(stream, "404 Not Found").await;
+        return Ok(());
+    }
+
+    let (status_line, start, end) = match range_hdr {
+        Some(ref r) => match parse_range_header(r, file_size) {
+            Some((s, e)) => ("HTTP/1.1 206 Partial Content", s, e),
+            None => {
+                let msg = format!(
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    file_size
+                );
+                let _ = stream.write_all(msg.as_bytes()).await;
+                return Ok(());
+            }
+        },
+        None => ("HTTP/1.1 200 OK", 0, file_size - 1),
+    };
+    let content_len = end - start + 1;
+    let headers = if status_line.contains("206") {
+        format!(
+            "{}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+            status_line, content_type, start, end, file_size, content_len
+        )
+    } else {
+        format!(
+            "{}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+            status_line, content_type, content_len
+        )
+    };
+    if stream.write_all(headers.as_bytes()).await.is_err() {
+        return Ok(());
+    }
+    if method.eq_ignore_ascii_case("HEAD") {
+        return Ok(());
+    }
+    if start > 0 {
+        if file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+            return Ok(());
+        }
+    }
+    let mut pos = start;
+    let mut buf = vec![0u8; 256 * 1024];
+    while pos <= end {
+        let to_read = ((end - pos + 1) as usize).min(buf.len());
+        let read_n = match file.read(&mut buf[..to_read]).await {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => break,
+        };
+        if stream.write_all(&buf[..read_n]).await.is_err() {
+            break;
+        }
+        pos += read_n as u64;
+    }
+    Ok(())
+}
+
+async fn handle_direct_hls(
+    mut stream: TcpStream,
+    direct: Arc<DirectDownloadManager>,
+    method: &str,
+    rest: &str,
+    range_hdr: Option<String>,
+) -> Result<(), String> {
+    let Some((hash_raw, file)) = rest.split_once('/') else {
+        write_plain_status(&mut stream, "404 Not Found").await;
+        return Ok(());
+    };
+    let hash = hash_raw.trim().to_ascii_lowercase();
+    if !DirectDownloadManager::is_direct_hash(&hash) {
+        write_plain_status(&mut stream, "404 Not Found").await;
+        return Ok(());
+    }
+
+    if file == "index.m3u8" || file == "playlist.m3u8" {
+        return match direct.hls_playlist(&hash).await {
+            Ok(HlsPlaylist::Playlist(body)) => {
+                let bytes = body.as_bytes();
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                );
+                if stream.write_all(header.as_bytes()).await.is_ok()
+                    && !method.eq_ignore_ascii_case("HEAD")
+                {
+                    let _ = stream.write_all(bytes).await;
+                }
+                Ok(())
+            }
+            Ok(HlsPlaylist::Redirect(target)) => {
+                let header = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    target
+                );
+                let _ = stream.write_all(header.as_bytes()).await;
+                Ok(())
+            }
+            Err(err) => {
+                write_hls_error(&mut stream, err).await;
+                Ok(())
+            }
+        };
+    }
+
+    if file == "init" {
+        return match direct.hls_init_segment(&hash).await {
+            Ok(path) => {
+                serve_local_hls_file(&mut stream, method, &path, "video/mp4", range_hdr).await
+            }
+            Err(err) => {
+                write_hls_error(&mut stream, err).await;
+                Ok(())
+            }
+        };
+    }
+
+    let Some(idx_raw) = file.strip_prefix("seg-") else {
+        write_plain_status(&mut stream, "404 Not Found").await;
+        return Ok(());
+    };
+    let idx_str = idx_raw.split('.').next().unwrap_or(idx_raw);
+    let Ok(idx) = idx_str.parse::<usize>() else {
+        write_plain_status(&mut stream, "404 Not Found").await;
+        return Ok(());
+    };
+    match direct.hls_segment(&hash, idx).await {
+        Ok(seg) => serve_local_hls_file(&mut stream, method, &seg.path, seg.content_type, range_hdr).await,
+        Err(err) => {
+            write_hls_error(&mut stream, err).await;
+            Ok(())
+        }
+    }
 }
 
 async fn handle_direct_file_stream(
