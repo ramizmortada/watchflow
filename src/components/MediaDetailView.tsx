@@ -22,6 +22,7 @@ import {
 } from "@/lib/useStreamSession";
 import type { StorageAvailability } from "@/components/ui/storage-state-badge";
 import type {
+  CustomListSummary,
   DiscoverDetailTarget,
   MediaFile,
   PlaybackProgress,
@@ -31,6 +32,7 @@ import type {
   UnifiedTorrentOption,
 } from "@/types";
 import { MediaLogsSection } from "@/components/MediaLogsSection";
+import { ListSummaryCard } from "@/components/ListSummaryCard";
 import { MediaDetailSkeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
@@ -113,6 +115,8 @@ interface MediaDetailViewProps {
   onFilterByGenre: (genre: string) => void;
   /** Opens Settings → Search Providers (yts) from the download options toolbar. */
   onOpenSettings: () => void;
+  /** Opens a custom list from the Lists tab. */
+  onOpenList: (listId: number) => void;
 }
 
 export function MediaDetailView({
@@ -128,6 +132,7 @@ export function MediaDetailView({
   onFilterByDirector,
   onFilterByGenre,
   onOpenSettings,
+  onOpenList,
 }: MediaDetailViewProps) {
   const queryClient = useQueryClient();
   const { data: qbtTorrents = [] } = useQuery({
@@ -951,6 +956,18 @@ export function MediaDetailView({
     () => titleLists.filter((l) => l.included_count > 0),
     [titleLists],
   );
+  // Full list summaries (posters, tags, description) for the Lists tab cards;
+  // the membership rows above only carry names and counts.
+  const { data: allListSummaries = [] } = useQuery({
+    queryKey: ["custom-lists"],
+    queryFn: () => api.listCustomLists(),
+  });
+  const includedListCards = useMemo(() => {
+    const byId = new Map(allListSummaries.map((l) => [l.id, l]));
+    return includedLists
+      .map((l) => byId.get(l.list_id))
+      .filter((l): l is CustomListSummary => Boolean(l));
+  }, [includedLists, allListSummaries]);
 
   const downloadOptionsResetKey = `${effectiveMediaId ?? ""}|${discoverTarget?.tmdbId ?? ""}|${discoverTarget?.mediaType ?? ""}|${targetLogId ?? ""}`;
   const streamRows = createStreamRowContext({
@@ -1498,8 +1515,9 @@ export function MediaDetailView({
         onOpenChange={setTrailerOpen}
       />
 
-      {/* Section Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
+      {/* Section Tabs — the surrounding `space-y-6` gives the active tab the
+          same gap below the tabs as sits between the tabs and the hero. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <SegmentedTabs
           ariaLabel="Title sections"
           value={resolvedSectionTab}
@@ -1629,7 +1647,6 @@ export function MediaDetailView({
           effectiveMediaId={effectiveMediaId}
           filteredInProgressTorrents={filteredInProgressTorrents}
           handleToggleActiveTorrent={handleToggleActiveTorrent}
-          inProgressTorrents={inProgressTorrents}
           mediaType={mediaType}
           runtime={runtime}
           setActiveSearchQuery={setActiveSearchQuery}
@@ -1748,20 +1765,6 @@ export function MediaDetailView({
 
       {resolvedSectionTab === "lists" && item && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-medium text-[hsl(var(--foreground))]">
-              Lists ({includedLists.length})
-            </h2>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setAddToListOpen(true)}
-            >
-              <ListPlus className="h-3.5 w-3.5 text-sky-400" />
-              Manage Lists
-            </Button>
-          </div>
           {includedLists.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--card))]/30 py-12 text-center">
               <p className="text-sm font-medium text-[hsl(var(--foreground))]">
@@ -1782,22 +1785,9 @@ export function MediaDetailView({
               </Button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {includedLists.map((l) => (
-                <div
-                  key={l.list_id}
-                  className="flex items-center justify-between rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/60 px-4 py-3"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
-                      {l.name}
-                    </p>
-                    <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                      {l.list_mode === "ranked" ? "Ranked · " : ""}
-                      {l.item_count} {l.item_count === 1 ? "title" : "titles"}
-                    </p>
-                  </div>
-                </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {includedListCards.map((l) => (
+                <ListSummaryCard key={l.id} list={l} onOpen={onOpenList} />
               ))}
             </div>
           )}

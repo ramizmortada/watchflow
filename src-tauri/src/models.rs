@@ -1626,6 +1626,32 @@ pub struct StatCountItem {
     pub count: i64,
 }
 
+/// A ranked genre/director row plus the top-rated title behind it, used for
+/// highlight cards (cover, year, rating). `top_*` fields are `None` when no
+/// title in the current scope qualifies.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatTopItem {
+    pub label: String,
+    pub count: i64,
+    pub top_media_id: Option<i64>,
+    pub top_title: Option<String>,
+    pub top_year: Option<i32>,
+    pub top_tier: Option<String>,
+    pub top_poster_local_path: Option<String>,
+    pub top_backdrop_local_path: Option<String>,
+}
+
+/// A title rendered as a mini poster card (Top titles on the Stats page).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatTitleItem {
+    pub media_id: i64,
+    pub title: String,
+    pub year: Option<i32>,
+    pub tier: Option<String>,
+    pub poster_local_path: Option<String>,
+    pub backdrop_local_path: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StatsActivityBucket {
     pub period: String,
@@ -1658,9 +1684,10 @@ pub struct LibraryStats {
     pub tier_mixed: i64,
     pub tier_disliked: i64,
     pub tier_unrated: i64,
-    pub top_genres: Vec<StatCountItem>,
-    pub top_directors: Vec<StatCountItem>,
-    pub decades: Vec<StatCountItem>,
+    pub top_genres: Vec<StatTopItem>,
+    pub top_directors: Vec<StatTopItem>,
+    pub decades: Vec<StatTopItem>,
+    pub top_titles: Vec<StatTitleItem>,
     pub activity: Vec<StatsActivityBucket>,
     pub available_years: Vec<i32>,
 }

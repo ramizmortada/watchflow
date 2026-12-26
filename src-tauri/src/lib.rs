@@ -472,6 +472,7 @@ pub fn run() {
             commands::entries::import_watched_episodes,
             commands::entries::save_text_file,
             commands::import::read_letterboxd_export,
+            commands::import::fetch_letterboxd_list,
             commands::import::import_diary_entries,
             commands::playback::get_watched_episodes,
             commands::playback::get_playback_state,

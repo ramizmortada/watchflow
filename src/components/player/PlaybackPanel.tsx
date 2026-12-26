@@ -39,6 +39,9 @@ interface PlaybackPanelProps {
   screenshotFolderPath: string | null;
   /** True while a screenshot is being written. */
   screenshotBusy: boolean;
+  /** Whether the next capture burns in the active subtitles. */
+  screenshotWithSubtitles: boolean;
+  onScreenshotWithSubtitlesChange: (withSubtitles: boolean) => void;
   onTakeScreenshot: () => void;
   onChooseScreenshotDir: () => void;
   onResetScreenshotDir: () => void;
@@ -76,6 +79,8 @@ export default function PlaybackPanel({
   screenshotFolderName,
   screenshotFolderPath,
   screenshotBusy,
+  screenshotWithSubtitles,
+  onScreenshotWithSubtitlesChange,
   onTakeScreenshot,
   onChooseScreenshotDir,
   onResetScreenshotDir,
@@ -241,6 +246,37 @@ export default function PlaybackPanel({
 
       <div className="mt-5">
         <SectionLabel>Screenshot</SectionLabel>
+        <div
+          role="group"
+          aria-label="Subtitles in screenshot"
+          className="mb-2 grid grid-cols-2 gap-1.5"
+        >
+          {(
+            [
+              { value: true, label: "With subtitles" },
+              { value: false, label: "Without subtitles" },
+            ] as const
+          ).map(({ value, label }) => {
+            const active = screenshotWithSubtitles === value;
+            return (
+              <button
+                key={label}
+                type="button"
+                onClick={() => onScreenshotWithSubtitlesChange(value)}
+                disabled={disabled || screenshotBusy}
+                aria-pressed={active}
+                className={cn(
+                  "inline-flex h-8 min-w-0 cursor-pointer items-center justify-center truncate rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none disabled:cursor-default disabled:opacity-40",
+                  active
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                    : "border-white/5 bg-white/[0.03] text-zinc-200 hover:border-white/10 hover:bg-white/[0.06] hover:text-white",
+                )}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
           <button
             type="button"
             onClick={onTakeScreenshot}

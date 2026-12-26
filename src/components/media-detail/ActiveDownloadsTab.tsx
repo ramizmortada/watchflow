@@ -36,7 +36,6 @@ export interface ActiveDownloadsTabProps {
   effectiveMediaId: number | null;
   filteredInProgressTorrents: TorrentItem[];
   handleToggleActiveTorrent: (torrent?: TorrentItem) => void;
-  inProgressTorrents: TorrentItem[];
   mediaType: "movie" | "tv";
   runtime: number | null;
   setActiveSearchQuery: Dispatch<SetStateAction<string>>;
@@ -61,7 +60,6 @@ export function ActiveDownloadsTab({
   effectiveMediaId,
   filteredInProgressTorrents,
   handleToggleActiveTorrent,
-  inProgressTorrents,
   mediaType,
   runtime,
   setActiveSearchQuery,
@@ -79,15 +77,9 @@ export function ActiveDownloadsTab({
 }: ActiveDownloadsTabProps) {
   return (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-medium text-[hsl(var(--foreground))]">
-                Active Downloads ({inProgressTorrents.length})
-              </h2>
-              <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Manage active transfers or stream directly while downloading.
-              </p>
-            </div>
+          {/* The tab already says "Active Downloads"; this row holds only the
+              status/season filters and the search field. */}
+          <div className="flex flex-wrap items-center justify-end gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <Select
                 size="sm"

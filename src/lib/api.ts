@@ -244,6 +244,8 @@ export const api = {
     invoke<void>("save_text_file", { path, content }),
   readLetterboxdExport: (path: string) =>
     invoke<LetterboxdExportFiles>("read_letterboxd_export", { path }),
+  fetchLetterboxdList: (url: string) =>
+    invoke<string[]>("fetch_letterboxd_list", { url }),
   importDiaryEntries: (
     inputs: ImportDiaryEntryInput[],
     mode: "skip" | "fill",

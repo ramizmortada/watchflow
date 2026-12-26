@@ -75,6 +75,18 @@ export function screenshotFolderName(title: string | null | undefined): string {
   return `${clean} Screenshots`;
 }
 
+/** localStorage key remembering whether screenshots include subtitles. */
+export const SCREENSHOT_SUBTITLES_STORAGE_KEY = "watchflow_screenshot_subtitles";
+
+/**
+ * Reads the remembered "include subtitles in screenshots" choice. Anything
+ * other than the literal "false" (missing key, old value, storage blocked)
+ * keeps subtitles on, which is how screenshots were always taken before.
+ */
+export function screenshotSubtitlesFromPref(raw: string | null | undefined): boolean {
+  return raw !== "false";
+}
+
 export interface TrackSignature {
   lang: string;
   title: string;

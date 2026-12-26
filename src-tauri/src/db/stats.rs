@@ -75,7 +75,12 @@ impl Database {
                             COALESCE(mi.runtime, e.snapshot_runtime),
                             CASE WHEN e.logged_date IS NOT NULL AND TRIM(e.logged_date) != ''
                                  THEN e.logged_date ELSE e.created_at END,
-                            e.is_rewatch, e.is_review
+                            e.is_rewatch,
+                            CASE WHEN e.body IS NOT NULL
+                                      AND TRIM(e.body) != ''
+                                      AND (e.is_review != 0
+                                           OR (e.tier IS NOT NULL AND TRIM(e.tier) != ''))
+                                 THEN 1 ELSE 0 END
                      FROM entries e
                      LEFT JOIN media_items mi ON mi.id = e.media_item_id",
                 )
@@ -162,6 +167,14 @@ impl Database {
             std::collections::HashMap::new();
         let mut decade_counts: std::collections::BTreeMap<i32, i64> =
             std::collections::BTreeMap::new();
+        // Highest-rated title behind each genre and director, for the
+        // highlight cards on the Stats page.
+        let mut genre_best: std::collections::HashMap<String, &MediaItem> =
+            std::collections::HashMap::new();
+        let mut director_best: std::collections::HashMap<String, &MediaItem> =
+            std::collections::HashMap::new();
+        let mut decade_best: std::collections::BTreeMap<i32, &MediaItem> =
+            std::collections::BTreeMap::new();
 
         for m in &tracked {
             if m.media_type == "tv" {
@@ -223,6 +236,10 @@ impl Database {
                 let clean = g.trim();
                 if !clean.is_empty() {
                     *genre_counts.entry(clean.to_string()).or_insert(0) += 1;
+                    let entry = genre_best.entry(clean.to_string()).or_insert(*m);
+                    if top_title_score(m) > top_title_score(entry) {
+                        *entry = *m;
+                    }
                 }
             }
             if let Some(dir) = &m.director {
@@ -230,6 +247,10 @@ impl Database {
                     let clean = d.trim();
                     if !clean.is_empty() {
                         *director_counts.entry(clean.to_string()).or_insert(0) += 1;
+                        let entry = director_best.entry(clean.to_string()).or_insert(*m);
+                        if top_title_score(m) > top_title_score(entry) {
+                            *entry = *m;
+                        }
                     }
                 }
             }
@@ -237,6 +258,10 @@ impl Database {
                 if y >= 1900 {
                     let dec = (y / 10) * 10;
                     *decade_counts.entry(dec).or_insert(0) += 1;
+                    let entry = decade_best.entry(dec).or_insert(*m);
+                    if top_title_score(m) > top_title_score(entry) {
+                        *entry = *m;
+                    }
                 }
             }
         }
@@ -247,7 +272,7 @@ impl Database {
         let mut activity_map: std::collections::BTreeMap<String, i64> =
             std::collections::BTreeMap::new();
 
-        for (_, mtype, runtime, effective_date, is_rewatch, is_review) in &entry_rows {
+        for (_, mtype, runtime, effective_date, is_rewatch, has_review_text) in &entry_rows {
             if (mt_filter == "movie" || mt_filter == "tv") && mtype != mt_filter {
                 continue;
             }
@@ -256,7 +281,9 @@ impl Database {
             }
 
             entries_count += 1;
-            if *is_review {
+            // Reviews are entries with written text that are flagged as reviews
+            // or carry a tier — the same rule derive_entry_kind uses.
+            if *has_review_text {
                 reviews_count += 1;
             }
             if *is_rewatch {
@@ -277,25 +304,56 @@ impl Database {
             }
         }
 
-        let mut top_genres: Vec<StatCountItem> = genre_counts
+        let mut top_genres: Vec<StatTopItem> = genre_counts
             .into_iter()
-            .map(|(label, count)| StatCountItem { label, count })
+            .map(|(label, count)| {
+                let best = genre_best.get(&label).copied();
+                stat_top_item(label, count, best)
+            })
             .collect();
         top_genres.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.label.cmp(&b.label)));
         top_genres.truncate(10);
 
-        let mut top_directors: Vec<StatCountItem> = director_counts
+        let mut top_directors: Vec<StatTopItem> = director_counts
             .into_iter()
-            .map(|(label, count)| StatCountItem { label, count })
+            .map(|(label, count)| {
+                let best = director_best.get(&label).copied();
+                stat_top_item(label, count, best)
+            })
             .collect();
         top_directors.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.label.cmp(&b.label)));
         top_directors.truncate(10);
 
-        let decades: Vec<StatCountItem> = decade_counts
+        // Most titles first; ties go to the newer decade so the order matches
+        // how the card picks its highlight.
+        let mut decades: Vec<StatTopItem> = decade_counts
             .into_iter()
-            .map(|(dec, count)| StatCountItem {
-                label: format!("{}s", dec),
-                count,
+            .map(|(dec, count)| {
+                let best = decade_best.get(&dec).copied();
+                stat_top_item(format!("{}s", dec), count, best)
+            })
+            .collect();
+        decades.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| b.label.cmp(&a.label)));
+
+        // Highest-tier titles first (favorite > loved > liked > mixed >
+        // disliked > unrated, then newer, then lower id), capped for the mini
+        // poster shelf that sits on the right of the top title's backdrop.
+        let mut ranked_titles: Vec<&MediaItem> = tracked.clone();
+        ranked_titles.sort_by(|a, b| {
+            top_title_score(b)
+                .cmp(&top_title_score(a))
+                .then_with(|| a.title.cmp(&b.title))
+        });
+        let top_titles: Vec<StatTitleItem> = ranked_titles
+            .into_iter()
+            .take(10)
+            .map(|m| StatTitleItem {
+                media_id: m.id,
+                title: m.title.clone(),
+                year: m.year,
+                tier: m.tier.clone(),
+                poster_local_path: m.poster_local_path.clone(),
+                backdrop_local_path: m.backdrop_local_path.clone(),
             })
             .collect();
 
@@ -339,8 +397,94 @@ impl Database {
             top_genres,
             top_directors,
             decades,
+            top_titles,
             activity,
             available_years,
         })
+    }
+}
+
+/// Higher tier = stronger personal rating; unrated ranks lowest.
+fn tier_rank(tier: Option<&str>) -> i8 {
+    match tier {
+        Some("favorite") => 5,
+        Some("loved") => 4,
+        Some("liked") => 3,
+        Some("mixed") => 2,
+        Some("disliked") => 1,
+        _ => 0,
+    }
+}
+
+/// Ordering key for the top-rated title in a genre or by a director: the
+/// user's own tier first (favorite highest, unrated lowest), then the newer
+/// release, then the lower id for a stable pick. TMDB ratings are ignored.
+fn highlight_key(id: i64, tier: Option<&str>, year: Option<i32>) -> (i8, i32, i64) {
+    (tier_rank(tier), year.unwrap_or(0), -id)
+}
+
+fn top_title_score(m: &MediaItem) -> (i8, i32, i64) {
+    highlight_key(m.id, m.tier.as_deref(), m.year)
+}
+
+fn stat_top_item(label: String, count: i64, best: Option<&MediaItem>) -> StatTopItem {
+    StatTopItem {
+        label,
+        count,
+        top_media_id: best.map(|m| m.id),
+        top_title: best.map(|m| m.title.clone()),
+        top_year: best.and_then(|m| m.year),
+        top_tier: best.and_then(|m| m.tier.clone()),
+        top_poster_local_path: best.and_then(|m| m.poster_local_path.clone()),
+        top_backdrop_local_path: best.and_then(|m| m.backdrop_local_path.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tier_rank_orders_favorite_highest_and_unrated_lowest() {
+        assert!(tier_rank(Some("favorite")) > tier_rank(Some("loved")));
+        assert!(tier_rank(Some("loved")) > tier_rank(Some("liked")));
+        assert!(tier_rank(Some("liked")) > tier_rank(Some("mixed")));
+        assert!(tier_rank(Some("mixed")) > tier_rank(Some("disliked")));
+        assert!(tier_rank(Some("disliked")) > tier_rank(None));
+        assert!(tier_rank(Some("disliked")) > tier_rank(Some("unknown")));
+    }
+
+    #[test]
+    fn highlight_key_prefers_user_tier_then_newer_then_lower_id() {
+        // The user's higher tier wins, even over a newer release.
+        assert!(
+            highlight_key(1, Some("favorite"), Some(1990))
+                > highlight_key(2, Some("loved"), Some(2024))
+        );
+        // Any tier beats an unrated title.
+        assert!(
+            highlight_key(1, Some("disliked"), Some(1990))
+                > highlight_key(2, None, Some(2024))
+        );
+        // Equal tier: the newer release wins.
+        assert!(
+            highlight_key(1, Some("loved"), Some(2024))
+                > highlight_key(2, Some("loved"), Some(2000))
+        );
+        // Equal tier and year: the lower id wins so the pick is stable.
+        assert!(
+            highlight_key(1, Some("loved"), Some(2024))
+                > highlight_key(2, Some("loved"), Some(2024))
+        );
+    }
+
+    #[test]
+    fn stat_top_item_copies_title_fields_and_handles_missing() {
+        let none = stat_top_item("Horror".to_string(), 3, None);
+        assert_eq!(none.label, "Horror");
+        assert_eq!(none.count, 3);
+        assert!(none.top_media_id.is_none());
+        assert!(none.top_title.is_none());
+        assert!(none.top_poster_local_path.is_none());
     }
 }

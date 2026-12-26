@@ -2,17 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Edit3,
-  RotateCcw,
   Share2,
   Trash2,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { getStatusLabel } from "@/lib/mediaStatus";
-import type { Entry, Tier, TrackStatus } from "@/types";
+import type { DiaryEntryItem, Entry, Tier, TrackStatus } from "@/types";
 import { Button } from "@/components/ui/button";
-import { TagList } from "@/components/ui/tag-chip";
-import { TierBadge } from "@/components/ui/tier-badge";
 import { Tooltip } from "@/components/ui/tooltip";
+import { EntryCard } from "@/components/EntryCard";
 import { EntryComposerDialog } from "@/components/EntryComposerDialog";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { ShareImageDialog } from "@/components/ShareImageDialog";
@@ -101,82 +98,87 @@ export function MediaLogsSection({
   }
 
   return (
-    <div className="space-y-2.5">
+    // Same narrow centered column as the Entries page feed, so the cards keep
+    // the same width here as they have there.
+    <div className="mx-auto w-full max-w-xl space-y-4">
       {entries.map((entry) => {
-        const hasBody = Boolean(entry.body && entry.body.trim().length > 0);
+        // The title page's Entries tab reuses the Entries page card, filling
+        // in the title fields the membership query does not carry.
+        const cardItem: DiaryEntryItem = {
+          id: entry.id,
+          media_item_id: entry.media_item_id,
+          media_exists: true,
+          media_type: mediaType,
+          title,
+          year,
+          poster_local_path: posterLocalPath,
+          status: entry.status,
+          logged_date: entry.logged_date,
+          date_precision: entry.date_precision,
+          is_rewatch: entry.is_rewatch,
+          tier: entry.tier,
+          body: entry.body,
+          is_review: entry.is_review,
+          has_spoilers: entry.has_spoilers,
+          tags: entry.tags ?? [],
+          entry_kind: entry.entry_kind,
+          created_at: entry.created_at,
+          updated_at: entry.updated_at,
+        };
         return (
-          <div
-            key={entry.id}
-            id={`log-entry-${entry.id}`}
-            className="group flex items-start justify-between gap-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-4 transition-colors hover:border-white/20"
-          >
-            <div className="min-w-0 flex-1 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                  {entry.logged_date ?? "No date"}
-                </span>
-                {entry.status && (
-                  <span className="rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
-                    {getStatusLabel(entry.status, mediaType)}
-                  </span>
-                )}
-                {entry.tier && <TierBadge tier={entry.tier} compact />}
-                {entry.is_rewatch && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-400">
-                    <RotateCcw className="h-2.5 w-2.5" />
-                    Rewatch
-                  </span>
-                )}
-              </div>
-
-              {hasBody && (
-                <p className="whitespace-pre-wrap text-xs leading-relaxed text-zinc-300">
-                  {entry.body}
-                </p>
-              )}
-
-              <TagList tags={entry.tags} />
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-              <Tooltip content="Share Image" side="top">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7"
-                  aria-label={`Share image for ${title}`}
-                  onClick={() => setShareTarget(entry)}
-                >
-                  <Share2 className="h-3.5 w-3.5" />
-                </Button>
-              </Tooltip>
-              <Tooltip content="Edit Entry" side="top">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7"
-                  onClick={() => {
-                    setEditing(entry);
-                    setComposerOpen(true);
-                  }}
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                </Button>
-              </Tooltip>
-              <Tooltip content="Delete Entry" side="top">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7 text-rose-400 hover:bg-rose-500/15 hover:text-rose-300"
-                  onClick={() => setDeleteTarget(entry)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </Tooltip>
-            </div>
+          <div key={entry.id} id={`log-entry-${entry.id}`}>
+            <EntryCard
+              item={cardItem}
+              // Already on the title page: clicking the card brings this
+              // entry back into view instead of navigating away.
+              onOpen={(_, entryId) => {
+                if (entryId == null) return;
+                document
+                  .getElementById(`log-entry-${entryId}`)
+                  ?.scrollIntoView({ behavior: "smooth", block: "center" });
+              }}
+              actions={
+                <>
+                  <Tooltip content="Share Image" side="top">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7"
+                      aria-label={`Share image for ${title}`}
+                      onClick={() => setShareTarget(entry)}
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </Tooltip>
+                  <Tooltip content="Edit Entry" side="top">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7"
+                      onClick={() => {
+                        setEditing(entry);
+                        setComposerOpen(true);
+                      }}
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                    </Button>
+                  </Tooltip>
+                  <Tooltip content="Delete Entry" side="top">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7 text-rose-400 hover:bg-rose-500/15 hover:text-rose-300"
+                      onClick={() => setDeleteTarget(entry)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </Tooltip>
+                </>
+              }
+            />
           </div>
         );
       })}

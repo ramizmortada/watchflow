@@ -31,7 +31,9 @@ import {
   findTrackIdBySignature,
   formatSpeed,
   normalizeSpeed,
+  SCREENSHOT_SUBTITLES_STORAGE_KEY,
   screenshotFolderName,
+  screenshotSubtitlesFromPref,
 } from "@/lib/player/prefs";
 import { PlaybackTracker } from "@/lib/player/progress";
 import {
@@ -177,6 +179,23 @@ export default function PlayerWindow() {
   // is currently being written.
   const [screenshotDir, setScreenshotDir] = useState("");
   const [screenshotBusy, setScreenshotBusy] = useState(false);
+  // Whether a capture burns in the active subtitles (default on, as before).
+  // Remembered in localStorage so the choice survives reopening the player.
+  const [screenshotSubtitles, setScreenshotSubtitles] = useState(() => {
+    try {
+      return screenshotSubtitlesFromPref(localStorage.getItem(SCREENSHOT_SUBTITLES_STORAGE_KEY));
+    } catch {
+      return true;
+    }
+  });
+  const handleScreenshotSubtitlesChange = useCallback((next: boolean) => {
+    setScreenshotSubtitles(next);
+    try {
+      localStorage.setItem(SCREENSHOT_SUBTITLES_STORAGE_KEY, String(next));
+    } catch {
+      // Storage unavailable: the toggle still applies for this session.
+    }
+  }, []);
   // D8: a "seek to this timestamp" request from the title page's Screenshots
   // tab. It runs once the matching file is loaded (or, after a reload, once
   // the previous load has cleared so it is not applied to the outgoing file).
@@ -1738,8 +1757,8 @@ export default function PlayerWindow() {
     if (screenshotBusy) return;
     setScreenshotBusy(true);
     try {
-      await playerApi.takeScreenshot();
-      showOsd("Screenshot saved");
+      await playerApi.takeScreenshot(screenshotSubtitles);
+      showOsd(screenshotSubtitles ? "Screenshot saved" : "Screenshot saved without subtitles");
       // The title page's Screenshots tab listens for this via the main window.
       void emit("player://library-changed").catch(() => {});
     } catch (err) {
@@ -1748,7 +1767,7 @@ export default function PlayerWindow() {
     } finally {
       setScreenshotBusy(false);
     }
-  }, [screenshotBusy, showNotice, showOsd]);
+  }, [screenshotBusy, screenshotSubtitles, showNotice, showOsd]);
 
   /** Lets the user pick a screenshot folder; blank is never returned by the dialog. */
   const handleChooseScreenshotDir = useCallback(async () => {
@@ -2334,6 +2353,8 @@ export default function PlayerWindow() {
           screenshotFolderName={screenshotFolder}
           screenshotFolderPath={screenshotFolderPath}
           screenshotBusy={screenshotBusy}
+          screenshotWithSubtitles={screenshotSubtitles}
+          onScreenshotWithSubtitlesChange={handleScreenshotSubtitlesChange}
           onTakeScreenshot={() => void handleTakeScreenshot()}
           onChooseScreenshotDir={() => void handleChooseScreenshotDir()}
           onResetScreenshotDir={() => void handleResetScreenshotDir()}

@@ -1,7 +1,7 @@
 {
   "name": "watchflow",
   "private": true,
-  "version": "0.2.26",
+  "version": "0.2.27",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,6 +16,7 @@
     "check:filters": "node --experimental-strip-types scripts/check-downloads-filters.mjs",
     "check:downloads": "node --experimental-strip-types scripts/check-downloads-selector.mjs",
     "check:listprefs": "node --experimental-strip-types scripts/check-list-prefs.mjs",
+    "check:list-sort": "node --experimental-strip-types scripts/check-list-sort.mjs",
     "check:columns": "node --experimental-strip-types scripts/check-table-columns.mjs",
     "check:settings": "node --experimental-strip-types scripts/check-settings-draft.mjs",
     "check:download-options": "node --experimental-strip-types scripts/check-download-options.mjs",
@@ -35,6 +36,7 @@
     "check:overlay-cards": "node --experimental-strip-types scripts/check-overlay-cards.mjs",
     "check:progress": "node --disable-warning=ExperimentalWarning --experimental-transform-types scripts/check-progress.mjs",
     "check:director-stats": "node --experimental-strip-types scripts/check-director-stats.mjs",
+    "check:letterboxd-list-url": "node --experimental-strip-types scripts/check-letterboxd-list-url.mjs",
     "check:letterboxd": "node --experimental-strip-types scripts/check-letterboxd-import.mjs",
     "check:tmdb-gate": "node --experimental-strip-types scripts/check-tmdb-gate.mjs",
     "check:letterboxd-match": "node --experimental-strip-types scripts/check-letterboxd-match.mjs",
