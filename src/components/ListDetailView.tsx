@@ -87,11 +87,28 @@ import type {
   TorrentItem,
 } from "@/types";
 import { matchesStatusFilter } from "@/lib/mediaStatus";
+import { computeListCompletion } from "@/lib/listStats";
+import { PaginationBar } from "@/components/ui/pagination-bar";
 import { cn, formatProfession } from "@/lib/utils";
 import { TIER_BUCKET_KEYS, centerPosterOnCursor } from "./list-detail/helpers";
 import type { ListSortBy } from "./list-detail/listPrefs";
 import { useListPrefs } from "./list-detail/useListPrefs";
 import { SortableMediaWrapper } from "./list-detail/ListCards";
+
+/** Items shown per page in the list's flat grid / notes view. */
+const LIST_PAGE_SIZE = 36;
+
+const COMPLETION_SEGMENTS: Array<{
+  key: "completed" | "inProgress" | "planned" | "onHold" | "dropped";
+  label: string;
+  bar: string;
+}> = [
+  { key: "completed", label: "Completed", bar: "bg-emerald-500" },
+  { key: "inProgress", label: "In progress", bar: "bg-sky-400" },
+  { key: "planned", label: "Planned", bar: "bg-amber-400" },
+  { key: "onHold", label: "On hold", bar: "bg-violet-500" },
+  { key: "dropped", label: "Dropped", bar: "bg-rose-500" },
+];
 
 function DroppableTierBucket({
   id,
@@ -118,12 +135,14 @@ function ArtistListCard({
   person,
   selectionMode,
   selected,
+  rankNumber,
   onToggleSelect,
   onOpen,
 }: {
   person: CustomListPersonView;
   selectionMode: boolean;
   selected: boolean;
+  rankNumber?: number;
   onToggleSelect: (shiftKey: boolean) => void;
   onOpen: () => void;
 }) {
@@ -165,6 +184,11 @@ function ArtistListCard({
         ) : (
           <div className="flex h-full w-full items-center justify-center text-[hsl(var(--muted-foreground))]/30">
             <Users className="h-8 w-8" />
+          </div>
+        )}
+        {rankNumber !== undefined && (
+          <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-20 rounded-md bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-300 shadow">
+            #{rankNumber}
           </div>
         )}
         {selectionMode && (
@@ -427,6 +451,48 @@ export function ListDetailView({
     })).map((r) => r.item);
   }, [people, search, departmentFilter, sortBy, sortOrder]);
 
+  // Tier view is controlled by Group By: Tier ("curator_tier").
+  const isTieredView = groupBy === "curator_tier";
+
+  // Pagination only applies to the flat grid / notes view; grouped views
+  // (tiers, type, status, decade, department) show every section at once.
+  const isGroupedView = isPersonList
+    ? !isTieredView && groupBy === "department"
+    : isTieredView || groupBy !== "none";
+  const isPaginated = !isGroupedView;
+
+  const [page, setPage] = useState(1);
+  useEffect(() => {
+    setPage(1);
+  }, [
+    listId,
+    search,
+    mediaType,
+    statusFilter,
+    selectedGenres,
+    departmentFilter,
+    sortBy,
+    sortOrder,
+    groupBy,
+    viewMode,
+  ]);
+
+  const pageItemCount = isPersonList
+    ? filteredPeople.length
+    : filteredItems.length;
+  const totalPages = Math.max(1, Math.ceil(pageItemCount / LIST_PAGE_SIZE));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const pageStart = isPaginated ? (safePage - 1) * LIST_PAGE_SIZE : 0;
+  const pageEnd = isPaginated ? pageStart + LIST_PAGE_SIZE : pageItemCount;
+  const pagedItems = useMemo(
+    () => filteredItems.slice(pageStart, pageEnd),
+    [filteredItems, pageStart, pageEnd],
+  );
+  const pagedPeople = useMemo(
+    () => filteredPeople.slice(pageStart, pageEnd),
+    [filteredPeople, pageStart, pageEnd],
+  );
+
   const invalidateList = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["custom-list-detail", listId] }),
@@ -588,12 +654,13 @@ export function ListDetailView({
     }
   };
 
+  // "Select all" only covers what is currently visible (the current page).
   const activeSelectionOrder = useMemo(
     () =>
       isPersonList
-        ? filteredPeople.map((p) => p.id)
-        : filteredItems.map((i) => i.media_item_id),
-    [isPersonList, filteredPeople, filteredItems],
+        ? pagedPeople.map((p) => p.id)
+        : pagedItems.map((i) => i.media_item_id),
+    [isPersonList, pagedPeople, pagedItems],
   );
 
   // Selection only refers to what is currently visible.
@@ -664,8 +731,6 @@ export function ListDetailView({
     onNotify?.("Saved item note.");
   };
 
-  // Tier view is controlled by Group By: Tier ("curator_tier")
-  const isTieredView = groupBy === "curator_tier";
   const canDragReorder =
     !hasActiveFilters &&
     !selectionMode &&
@@ -888,6 +953,14 @@ export function ListDetailView({
     return null;
   }, [isPersonList, items, topArtistFilmDetail, topArtistFilm]);
 
+  // Completion progress for the header card, over every item in the list.
+  // Declared before the loading return so hooks run in the same order on
+  // every render.
+  const completionStats = useMemo(
+    () => computeListCompletion(items.map((i) => i.media.track_status)),
+    [items],
+  );
+
   if (isLoading || !list) {
     return (
       <div className="space-y-4">
@@ -925,7 +998,6 @@ export function ListDetailView({
         key={item.media_item_id}
         id={`item-${item.media_item_id}`}
         disabled={!canDragReorder}
-        rankNumber={showRank ? idx + 1 : undefined}
         justDraggedRef={justDraggedRef}
         onRemove={
           selectionMode
@@ -938,6 +1010,7 @@ export function ListDetailView({
           downloadMatch={findDownloadForItem?.(item.media)}
           selectionMode={selectionMode}
           selected={selectedIds.has(item.media_item_id)}
+          rankNumber={showRank ? idx + 1 : undefined}
           onToggleSelect={(shiftKey) =>
             handleToggleSelect(item.media_item_id, idx, Boolean(shiftKey))
           }
@@ -957,7 +1030,6 @@ export function ListDetailView({
       key={person.id}
       id={`item-${person.id}`}
       disabled={!canDragReorder}
-      rankNumber={showRank ? idx + 1 : undefined}
       justDraggedRef={justDraggedRef}
       onRemove={
         selectionMode
@@ -969,6 +1041,7 @@ export function ListDetailView({
         person={person}
         selectionMode={selectionMode}
         selected={selectedIds.has(person.id)}
+        rankNumber={showRank ? idx + 1 : undefined}
         onToggleSelect={(shiftKey) => handleToggleSelect(person.id, idx, shiftKey)}
         onOpen={() => onOpenPerson?.(person.name)}
       />
@@ -1132,20 +1205,71 @@ export function ListDetailView({
   return (
     <div className="space-y-6 pb-16">
       {/* Atmospheric Backdrop Header */}
-      <div className="relative -mx-6 -mt-6 flex min-h-[300px] sm:min-h-[340px] items-end overflow-hidden px-6 pt-36 pb-8">
+      <div className="relative -mx-6 -mt-6 flex min-h-[300px] flex-col overflow-hidden px-6 pt-6 pb-8 sm:min-h-[340px]">
         {backdropSrc && (
           <>
-            <div
-              className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-35 blur-[2px] scale-105"
-              style={{ backgroundImage: `url(${backdropSrc})` }}
+            <img
+              src={backdropSrc}
+              alt=""
+              aria-hidden
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-75"
             />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[hsl(var(--background))]/10 via-[hsl(var(--background))]/60 to-[hsl(var(--background))]" />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[hsl(var(--background))]/0 via-[hsl(var(--background))]/30 to-[hsl(var(--background))]" />
           </>
         )}
 
-        <div className="relative z-10 flex w-full flex-wrap items-end justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2.5">
+        {/* Completion stats pinned to the top-right of the header. */}
+        {!isPersonList && completionStats.total > 0 && (
+          <div className="relative z-10 mb-6 flex justify-end">
+              <div className="w-full max-w-xs space-y-1.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/70 px-3.5 py-2.5 backdrop-blur-sm">
+                <div className="flex items-baseline justify-between gap-3">
+                  <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                    <strong className="font-semibold text-[hsl(var(--foreground))]">
+                      {completionStats.completed}
+                    </strong>{" "}
+                    of{" "}
+                    <strong className="font-semibold text-[hsl(var(--foreground))]">
+                      {completionStats.total}
+                    </strong>{" "}
+                    {completionStats.total === 1 ? "title" : "titles"}{" "}
+                    completed
+                  </p>
+                  <span className="shrink-0 text-sm font-semibold leading-none tabular-nums text-[hsl(var(--primary))]">
+                    {completionStats.percent}%
+                  </span>
+                </div>
+                <div
+                  className="flex h-2 w-full overflow-hidden rounded-full bg-[hsl(var(--foreground))]/10"
+                  role="img"
+                  aria-label={`${completionStats.completed} of ${completionStats.total} titles completed`}
+                >
+                  {COMPLETION_SEGMENTS.map(({ key, label, bar }) => {
+                    const count = completionStats[key];
+                    if (count === 0) return null;
+                    return (
+                      <div
+                        key={key}
+                        className={cn(
+                          "h-full transition-all duration-500",
+                          bar,
+                        )}
+                        style={{
+                          width: `${(count / completionStats.total) * 100}%`,
+                        }}
+                        title={`${count} ${label}`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+          </div>
+        )}
+
+        <div className="relative z-10 mt-auto w-full space-y-3">
+          {/* Title row: actions stay aligned with the title; the description
+              and tags below never push them out of line. */}
+          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+            <div className="flex min-h-8 flex-wrap items-center gap-2.5">
               <h1 className="text-2xl font-semibold tracking-tight text-[hsl(var(--foreground))]">
                 {list.name}
               </h1>
@@ -1161,75 +1285,75 @@ export function ListDetailView({
                   Ranked
                 </span>
               )}
-              <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                {totalCount}{" "}
-                {isPersonList
-                  ? totalCount === 1
-                    ? "artist"
-                    : "artists"
-                  : totalCount === 1
-                    ? "title"
-                    : "titles"}
-              </span>
+              {isPersonList && (
+                <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                  {totalCount} {totalCount === 1 ? "artist" : "artists"}
+                </span>
+              )}
             </div>
-            {list.description && (
-              <p className="max-w-2xl text-sm text-[hsl(var(--muted-foreground))]">
-                {list.description}
-              </p>
-            )}
-            <TagList
-              tags={list.tags}
-              onTagClick={onOpenTag}
-              titleFor={(tag) => `Show lists tagged "${tag}"`}
-            />
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              onClick={() => {
-                setAddDefaultTier(null);
-                setAddTitlesOpen(true);
-              }}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {isPersonList ? "Add Artists" : "Add Titles"}
-            </Button>
-            {!isPersonList && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                onClick={() => {
+                  setAddDefaultTier(null);
+                  setAddTitlesOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {isPersonList ? "Add Artists" : "Add Titles"}
+              </Button>
+              {!isPersonList && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setImportOpen(true)}
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Import from Letterboxd
+                </Button>
+              )}
+              <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
+                <Edit3 className="h-3.5 w-3.5" />
+                Edit
+              </Button>
+              <Button size="sm" variant="outline" onClick={handleDuplicate}>
+                <Copy className="h-3.5 w-3.5" />
+                Duplicate
+              </Button>
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => setImportOpen(true)}
+                onClick={() => setExportOpen(true)}
               >
-                <Upload className="h-3.5 w-3.5" />
-                Import from Letterboxd
+                <Download className="h-3.5 w-3.5" />
+                Export
               </Button>
-            )}
-            <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
-              <Edit3 className="h-3.5 w-3.5" />
-              Edit
-            </Button>
-            <Button size="sm" variant="outline" onClick={handleDuplicate}>
-              <Copy className="h-3.5 w-3.5" />
-              Duplicate
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setExportOpen(true)}
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setDeleteOpen(true)}
-              className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setDeleteOpen(true)}
+                className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </div>
           </div>
+
+          {(list.description || list.tags.length > 0) && (
+            <div className="min-w-0 space-y-1.5">
+              {list.description && (
+                <p className="max-w-2xl text-sm text-[hsl(var(--muted-foreground))]">
+                  {list.description}
+                </p>
+              )}
+              <TagList
+                tags={list.tags}
+                onTagClick={onOpenTag}
+                titleFor={(tag) => `Show lists tagged "${tag}"`}
+              />
+            </div>
+          )}
         </div>
       </div>
 
@@ -1599,29 +1723,29 @@ export function ListDetailView({
             <SortableContext
               items={
                 isPersonList
-                  ? filteredPeople.map((p) => `item-${p.id}`)
-                  : filteredItems.map((i) => `item-${i.media_item_id}`)
+                  ? pagedPeople.map((p) => `item-${p.id}`)
+                  : pagedItems.map((i) => `item-${i.media_item_id}`)
               }
               strategy={rectSortingStrategy}
             >
               {viewMode === "notes" ? (
                 <div className="space-y-2.5">
                   {isPersonList
-                    ? filteredPeople.map((p, idx) =>
-                        renderNoteRow(p, idx, list.list_mode === "ranked"),
+                    ? pagedPeople.map((p, idx) =>
+                        renderNoteRow(p, pageStart + idx, list.list_mode === "ranked"),
                       )
-                    : filteredItems.map((item, idx) =>
-                        renderNoteRow(item, idx, list.list_mode === "ranked"),
+                    : pagedItems.map((item, idx) =>
+                        renderNoteRow(item, pageStart + idx, list.list_mode === "ranked"),
                       )}
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
                   {isPersonList
-                    ? filteredPeople.map((p, idx) =>
-                        renderPersonCard(p, idx, list.list_mode === "ranked"),
+                    ? pagedPeople.map((p, idx) =>
+                        renderPersonCard(p, pageStart + idx, list.list_mode === "ranked"),
                       )
-                    : filteredItems.map((item, idx) =>
-                        renderMediaCard(item, idx, list.list_mode === "ranked"),
+                    : pagedItems.map((item, idx) =>
+                        renderMediaCard(item, pageStart + idx, list.list_mode === "ranked"),
                       )}
                 </div>
               )}
@@ -1652,6 +1776,17 @@ export function ListDetailView({
             ) : null}
           </DragOverlay>
         </DndContext>
+      )}
+
+      {isPaginated && pageItemCount > 0 && (
+        <PaginationBar
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={pageItemCount}
+          pageSize={LIST_PAGE_SIZE}
+          onPageChange={setPage}
+          className="mt-4"
+        />
       )}
 
       {/* Floating Bulk Action Bar */}

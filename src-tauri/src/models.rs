@@ -1620,12 +1620,6 @@ pub struct ListPersonInput {
     pub sort_order: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StatCountItem {
-    pub label: String,
-    pub count: i64,
-}
-
 /// A ranked genre/director row plus the top-rated title behind it, used for
 /// highlight cards (cover, year, rating). `top_*` fields are `None` when no
 /// title in the current scope qualifies.

@@ -1,7 +1,7 @@
 {
   "name": "watchflow",
   "private": true,
-  "version": "0.2.27",
+  "version": "0.2.28",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -17,6 +17,7 @@
     "check:downloads": "node --experimental-strip-types scripts/check-downloads-selector.mjs",
     "check:listprefs": "node --experimental-strip-types scripts/check-list-prefs.mjs",
     "check:list-sort": "node --experimental-strip-types scripts/check-list-sort.mjs",
+    "check:list-completion": "node --experimental-strip-types scripts/check-list-completion.mjs",
     "check:columns": "node --experimental-strip-types scripts/check-table-columns.mjs",
     "check:settings": "node --experimental-strip-types scripts/check-settings-draft.mjs",
     "check:download-options": "node --experimental-strip-types scripts/check-download-options.mjs",

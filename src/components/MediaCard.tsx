@@ -170,6 +170,8 @@ export interface MediaCardProps {
   dimWatched?: boolean;
   selectionMode?: boolean;
   selected?: boolean;
+  /** Ranked-list order number, shown above the runtime chip on the poster. */
+  rankNumber?: number;
   onToggleSelect?: (shiftKey?: boolean) => void;
   onSelect: () => void;
   /** Shows an "Open in Library" footer button on on-disk titles (Discover, director, YTS pages). */
@@ -198,6 +200,7 @@ export function MediaCard({
   dimWatched = false,
   selectionMode = false,
   selected = false,
+  rankNumber,
   onToggleSelect,
   onSelect,
   onOpenLibrary,
@@ -368,6 +371,15 @@ export function MediaCard({
                 <Play className="h-5 w-5 fill-current ml-0.5" />
               </button>
             </Tooltip>
+          </div>
+        )}
+
+        {/* Ranked-list order number: sits above the runtime chip so it stays
+            clear of the type/status icons (top-left) and the remove button /
+            episode count (top-right). */}
+        {rankNumber !== undefined && (
+          <div className="pointer-events-none absolute bottom-9 left-2.5 z-20 rounded-md bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-300 shadow">
+            #{rankNumber}
           </div>
         )}
 

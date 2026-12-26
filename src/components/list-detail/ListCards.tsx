@@ -8,14 +8,12 @@ import { cn } from "@/lib/utils";
 export function SortableMediaWrapper({
   id,
   disabled,
-  rankNumber,
   justDraggedRef,
   onRemove,
   children,
 }: {
   id: string;
   disabled: boolean;
-  rankNumber?: number;
   justDraggedRef?: React.MutableRefObject<boolean>;
   onRemove?: () => void;
   children: React.ReactNode;
@@ -53,11 +51,6 @@ export function SortableMediaWrapper({
         isDragging && "!transition-none opacity-25",
       )}
     >
-      {rankNumber !== undefined && (
-        <div className="pointer-events-none absolute left-2 top-2 z-20 rounded-md bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-300 shadow">
-          #{rankNumber}
-        </div>
-      )}
       {onRemove && (
         <button
           type="button"
