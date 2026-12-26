@@ -287,7 +287,17 @@ export function ScreenshotsSection({
           className="space-y-3"
           onContextMenu={(event) => event.preventDefault()}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Sort filter on the left, with the select toggle right beside it. */}
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedTabs
+              ariaLabel="Sort screenshots"
+              value={screenshotSort}
+              onChange={changeScreenshotSort}
+              items={[
+                { id: "taken" as const, label: "Latest taken", Icon: CalendarClock },
+                { id: "position" as const, label: "Video time", Icon: Clock },
+              ]}
+            />
             <Tooltip
               content={selectingScreenshots ? "Done selecting" : "Select screenshots"}
               side="top"
@@ -311,15 +321,6 @@ export function ScreenshotsSection({
                 <CheckSquare className="h-4 w-4" />
               </Button>
             </Tooltip>
-            <SegmentedTabs
-              ariaLabel="Sort screenshots"
-              value={screenshotSort}
-              onChange={changeScreenshotSort}
-              items={[
-                { id: "taken" as const, label: "Latest taken", Icon: CalendarClock },
-                { id: "position" as const, label: "Video time", Icon: Clock },
-              ]}
-            />
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {sortedScreenshots.map((shot) => {

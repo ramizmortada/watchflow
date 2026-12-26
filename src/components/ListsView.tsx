@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
   Film,
+  Link2,
   List as ListIcon,
   ListOrdered,
   Plus,
@@ -16,17 +17,32 @@ import { CreateListDialog } from "@/components/CreateListDialog";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { ListSummaryCard } from "@/components/ListSummaryCard";
 import { ManageTagsDialog } from "@/components/ManageTagsDialog";
+import { LetterboxdImportPlan } from "@/components/settings/LetterboxdImportPlan";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { clearLetterboxdImportRun } from "@/lib/letterboxdImportRunner";
 import { BulkActionBar } from "@/components/ui/bulk-action-bar";
 import { BulkTagAction } from "@/components/ui/bulk-tag-action";
 import {
   ListFilterSelect,
   type ListsFilter,
 } from "@/components/ui/list-filter-select";
+import { ListSortSelect } from "@/components/ui/list-sort-select";
 import { SelectionToggleButton } from "@/components/ui/selection-toggle";
 import { TagFilter } from "@/components/ui/tag-filter";
 import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { rankByQuery } from "@/lib/fuzzy";
+import {
+  DEFAULT_LIST_SORT,
+  sortLists,
+  type ListSortOrder,
+} from "@/lib/listSort";
 import {
   collectTagOptions,
   matchesTagFilter,
@@ -56,9 +72,11 @@ export function ListsView({
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<ListsFilter>("all");
+  const [sortOrder, setSortOrder] = useState<ListSortOrder>(DEFAULT_LIST_SORT);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [createType, setCreateType] = useState<ListType>("media");
   const [creating, setCreating] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<CustomListSummary | null>(null);
@@ -120,12 +138,16 @@ export function ListsView({
       if (!matchesTagFilter(l.tags, selectedTags)) return false;
       return true;
     });
-    if (!search.trim()) return base;
-    return rankByQuery(base, search, (l) => ({
-      title: l.name,
-      notes: [...(l.description ? [l.description] : []), ...(l.tags ?? [])],
-    })).map((r) => r.item);
-  }, [lists, search, filter, selectedTags]);
+    const searched = !search.trim()
+      ? base
+      : rankByQuery(base, search, (l) => ({
+          title: l.name,
+          notes: [...(l.description ? [l.description] : []), ...(l.tags ?? [])],
+        })).map((r) => r.item);
+    // Search relevance only decides which lists match; the chosen sort order
+    // decides how the matching cards are arranged.
+    return sortLists(searched, sortOrder);
+  }, [lists, search, filter, selectedTags, sortOrder]);
 
   const visibleIds = useMemo(() => filtered.map((l) => l.id), [filtered]);
 
@@ -270,6 +292,8 @@ export function ListsView({
           onManage={() => setManageTagsOpen(true)}
         />
 
+        <ListSortSelect value={sortOrder} onChange={setSortOrder} />
+
         <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
           <SelectionToggleButton
             selectionMode={selectionMode}
@@ -277,6 +301,19 @@ export function ListsView({
             label="Select lists"
             disabled={!selectionMode && filtered.length === 0}
           />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              // Drop any stale finished run so the dialog opens to the URL form.
+              clearLetterboxdImportRun();
+              setImportOpen(true);
+            }}
+            className="gap-2"
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            Import from Letterboxd
+          </Button>
           <div className="relative" ref={menuRef}>
             <Button size="sm" onClick={() => setMenuOpen((o) => !o)}>
               <Plus className="h-3.5 w-3.5" />
@@ -477,6 +514,26 @@ export function ListsView({
         }}
         onDeleteFiles={handleConfirmBulkDelete}
       />
+
+      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+        <DialogContent
+          className="max-h-[85vh] max-w-2xl overflow-y-auto p-6"
+          onClose={() => setImportOpen(false)}
+        >
+          <DialogHeader className="mb-5 flex items-start gap-3 space-y-0 pr-8">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-300">
+              <Link2 className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <DialogTitle className="pr-0">Import from Letterboxd</DialogTitle>
+              <DialogDescription>
+                Paste a public list link. Its films are added as a new list.
+              </DialogDescription>
+            </div>
+          </DialogHeader>
+          <LetterboxdImportPlan urlOnly />
+        </DialogContent>
+      </Dialog>
 
       <CreateListDialog
         open={createOpen}

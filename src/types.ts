@@ -329,6 +329,26 @@ export interface StatCountItem {
   count: number;
 }
 
+/** Ranked genre/director row plus the top-rated title behind it. */
+export interface StatTopItem extends StatCountItem {
+  top_media_id: number | null;
+  top_title: string | null;
+  top_year: number | null;
+  top_tier: Tier | null;
+  top_poster_local_path: string | null;
+  top_backdrop_local_path: string | null;
+}
+
+/** A title rendered as a mini poster card (Top titles on Stats). */
+export interface StatTitleItem {
+  media_id: number;
+  title: string;
+  year: number | null;
+  tier: Tier | null;
+  poster_local_path: string | null;
+  backdrop_local_path: string | null;
+}
+
 export interface StatsActivityBucket {
   period: string;
   count: number;
@@ -359,9 +379,10 @@ export interface LibraryStats {
   tier_mixed: number;
   tier_disliked: number;
   tier_unrated: number;
-  top_genres: StatCountItem[];
-  top_directors: StatCountItem[];
-  decades: StatCountItem[];
+  top_genres: StatTopItem[];
+  top_directors: StatTopItem[];
+  decades: StatTopItem[];
+  top_titles: StatTitleItem[];
   activity: StatsActivityBucket[];
   available_years: number[];
 }

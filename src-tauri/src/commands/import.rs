@@ -1,4 +1,5 @@
 use crate::models;
+use crate::shared_http_client;
 use crate::AppState;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -8,6 +9,12 @@ use tauri::State;
 
 /// Cap for a single CSV inside the export; Letterboxd CSVs are well below this.
 const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Public Letterboxd list pages are ~150 KB each; cap the HTML we accept and
+/// the number of pages we follow so a huge list cannot run away.
+const LB_MAX_PAGE_BYTES: usize = 5 * 1024 * 1024;
+const LB_MAX_PAGES: usize = 40;
+const LB_BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 
 const KNOWN_TOP_FILES: &[&str] = &[
     "watched.csv",
@@ -301,6 +308,140 @@ pub(crate) fn read_letterboxd_export(path: String) -> Result<models::LetterboxdE
     read_letterboxd_export_from_path(Path::new(&path))
 }
 
+/// Validates a pasted Letterboxd list link and returns the canonical list URL
+/// (`https://letterboxd.com/<user>/list/<slug>/`). Sub-pages such as
+/// `/page/2/`, `/detail/` or `/by/name/` collapse to the list itself.
+fn canonical_letterboxd_list_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Paste a Letterboxd list link first.".to_string());
+    }
+    if trimmed.chars().any(char::is_whitespace) {
+        return Err("That doesn't look like a valid link.".to_string());
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{}", trimmed.trim_start_matches('/'))
+    };
+    let mut url = reqwest::Url::parse(&with_scheme)
+        .map_err(|_| "That doesn't look like a valid link.".to_string())?;
+    if url.scheme() != "https" && url.scheme() != "http" {
+        return Err("Only http and https links are supported.".to_string());
+    }
+    let host = url
+        .host_str()
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if host != "letterboxd.com" && host != "www.letterboxd.com" {
+        return Err(
+            "Paste a link from letterboxd.com, like https://letterboxd.com/username/list/list-name/."
+                .to_string(),
+        );
+    }
+    let segments: Vec<String> = url
+        .path()
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
+    let (user, slug) = match segments.as_slice() {
+        [user, list, slug, ..] if list.eq_ignore_ascii_case("list") => (user, slug),
+        _ => {
+            return Err(
+                "That link isn't a Letterboxd list. It should look like https://letterboxd.com/username/list/list-name/."
+                    .to_string(),
+            )
+        }
+    };
+    let safe = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~' | '%'))
+    };
+    if !safe(user) || !safe(slug) {
+        return Err("That Letterboxd list link has unexpected characters.".to_string());
+    }
+    // Build from the percent-encoded path segments so non-ASCII links survive.
+    url.set_path(&format!("/{}/list/{}/", user, slug));
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url.to_string())
+}
+
+/// Highest `/page/N/` number linked from a list page (the pagination strip).
+fn highest_letterboxd_page(html: &str, list_path: &str) -> usize {
+    let pattern = format!(
+        r#"href="(?:https?://(?:www[.])?letterboxd[.]com)?{}page/([0-9]+)/?"#,
+        regex::escape(list_path)
+    );
+    let re = regex::Regex::new(&pattern).expect("valid letterboxd pagination regex");
+    re.captures_iter(html)
+        .filter_map(|c| c.get(1).and_then(|m| m.as_str().parse::<usize>().ok()))
+        .max()
+        .unwrap_or(1)
+}
+
+async fn fetch_letterboxd_page(url: &str, not_found_ok: bool) -> Result<Option<String>, String> {
+    let resp = shared_http_client()
+        .get(url)
+        .header(reqwest::header::USER_AGENT, LB_BROWSER_UA)
+        .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml")
+        .send()
+        .await
+        .map_err(|e| format!("Couldn't reach Letterboxd: {}", e))?;
+    let status = resp.status();
+    if status == reqwest::StatusCode::NOT_FOUND && not_found_ok {
+        return Ok(None);
+    }
+    if status == reqwest::StatusCode::FORBIDDEN {
+        return Err("Letterboxd refused the request for this list. It may be private.".to_string());
+    }
+    if !status.is_success() {
+        return Err(format!(
+            "Letterboxd returned an error ({}) for this list.",
+            status.as_u16()
+        ));
+    }
+    let mut body: Vec<u8> = Vec::new();
+    let mut resp = resp;
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Couldn't read the Letterboxd page: {}", e))? {
+        if body.len() + chunk.len() > LB_MAX_PAGE_BYTES {
+            return Err("That Letterboxd page is too large to import.".to_string());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Some(String::from_utf8_lossy(&body).into_owned()))
+}
+
+/// Fetches the HTML of a public Letterboxd list, following its `/page/N/`
+/// pagination. Each returned string is one list page in order.
+#[tauri::command]
+pub(crate) async fn fetch_letterboxd_list(url: String) -> Result<Vec<String>, String> {
+    let base = canonical_letterboxd_list_url(&url)?;
+    let parsed = reqwest::Url::parse(&base).map_err(|e| e.to_string())?;
+    let list_path = parsed.path().to_string();
+
+    let first = fetch_letterboxd_page(&base, false).await?.ok_or_else(|| {
+        "That Letterboxd list could not be found. Check the link and that the list is public."
+            .to_string()
+    })?;
+    let total_pages = highest_letterboxd_page(&first, &list_path)
+        .clamp(1, LB_MAX_PAGES);
+    let mut pages = vec![first];
+    for page in 2..=total_pages {
+        let page_url = format!("{}page/{}/", base, page);
+        match fetch_letterboxd_page(&page_url, true).await? {
+            Some(html) => pages.push(html),
+            None => break,
+        }
+    }
+    Ok(pages)
+}
+
 #[tauri::command]
 pub(crate) fn import_diary_entries(
     state: State<AppState>,
@@ -396,5 +537,54 @@ mod tests {
         assert!(single.files.contains_key("watched.csv"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn canonicalises_letterboxd_list_links() {
+        assert_eq!(
+            canonical_letterboxd_list_url(
+                "https://letterboxd.com/ramizmortada/list/films-i-designed-tribute-posters-for/"
+            )
+            .unwrap(),
+            "https://letterboxd.com/ramizmortada/list/films-i-designed-tribute-posters-for/"
+        );
+        // Missing scheme, www host, sub-pages and trailing junk collapse to the list URL.
+        assert_eq!(
+            canonical_letterboxd_list_url(
+                "letterboxd.com/friend/list/best-of-2024/page/2/?sort=added#top"
+            )
+            .unwrap(),
+            "https://letterboxd.com/friend/list/best-of-2024/"
+        );
+        assert_eq!(
+            canonical_letterboxd_list_url("https://www.letterboxd.com/friend/list/best-of-2024/detail/")
+                .unwrap(),
+            "https://www.letterboxd.com/friend/list/best-of-2024/"
+        );
+
+        for bad in [
+            "",
+            "not a url",
+            "https://example.com/friend/list/best-of-2024/",
+            "https://letterboxd.com/friend/",
+            "https://letterboxd.com/friend/list/",
+            "https://letterboxd.com/film/perfect-days-2023/",
+            "ftp://letterboxd.com/friend/list/x/",
+            "https://letterboxd.com/friend/list/bad slug/",
+        ] {
+            assert!(canonical_letterboxd_list_url(bad).is_err(), "should reject: {bad}");
+        }
+    }
+
+    #[test]
+    fn finds_highest_pagination_page_for_the_list_only() {
+        let html = r#"
+            <a href="/friend/list/best-of-2024/page/2/">2</a>
+            <a href="/friend/list/best-of-2024/page/5/">5</a>
+            <a href="/friend/list/other-list/page/9/">other list</a>
+            <a href="/friend/list/best-of-2024/page/3/">3</a>
+        "#;
+        assert_eq!(highest_letterboxd_page(html, "/friend/list/best-of-2024/"), 5);
+        assert_eq!(highest_letterboxd_page("<html>no pagination</html>", "/friend/list/best-of-2024/"), 1);
     }
 }

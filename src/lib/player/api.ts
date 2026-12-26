@@ -250,8 +250,13 @@ export const playerApi = {
   /** Saves the screenshot folder; empty string resets to the video's folder. */
   screenshotDirSet: (dir: string) =>
     invoke<string>("player_screenshot_dir_set", { dir }),
-  /** Captures the current frame of the loaded video (saved in the screenshot folder). */
-  takeScreenshot: () => invoke<Screenshot>("player_take_screenshot"),
+  /**
+   * Captures the current frame of the loaded video (saved in the screenshot
+   * folder). `includeSubtitles` burns the active subtitles into the PNG when
+   * true; false saves the picture alone.
+   */
+  takeScreenshot: (includeSubtitles: boolean) =>
+    invoke<Screenshot>("player_take_screenshot", { includeSubtitles }),
   /** Switches the same player window into / out of the small mini-player mode (D4). */
   setMini: (mini: boolean) => invoke<void>("player_set_mini", { mini }),
   /** True once the player window's video host and mpv are attached. */

@@ -161,12 +161,12 @@ export function EpisodesTab({
             );
           })()}
 
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-base font-medium">
-                {mediaType === "tv" ? "Episodes" : "Local Video Files"}
-              </h2>
-              {mediaType === "tv" && (() => {
+          {/* The tab already names this section (Local Files / Episodes), so the
+              toolbar carries only the season progress, picker and watched
+              controls. Movies have none of these, so no row is rendered. */}
+          {mediaType === "tv" && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              {(() => {
                 const prog = seasonProgressMap.get(currentSeason);
                 if (!prog || prog.total === 0) return null;
                 const complete = prog.downloaded >= prog.total;
@@ -187,55 +187,55 @@ export function EpisodesTab({
                   </Badge>
                 );
               })()}
-            </div>
 
-            {mediaType === "tv" && seasons.length > 0 && (
-              <SegmentedTabs
-                ariaLabel="Seasons"
-                className="flex-wrap min-h-9 h-auto py-1"
-                value={String(currentSeason)}
-                onChange={(val) => setActiveSeason(Number(val))}
-                items={seasons.map((s) => {
-                  const prog = seasonProgressMap.get(s);
-                  const complete = prog && prog.total > 0 && prog.downloaded >= prog.total;
-                  const partial = prog && prog.downloaded > 0 && !complete;
-                  return {
-                    id: String(s),
-                    label: `S${String(s).padStart(2, "0")}`,
-                    Icon: complete
-                      ? CheckCircle2
-                      : partial
-                        ? CircleDashed
-                        : undefined,
-                    count: prog && prog.downloaded > 0 ? prog.downloaded : undefined,
-                  };
-                })}
-              />
-            )}
-            {mediaType === "tv" && tmdbEpisodes.length > 0 && (() => {
-              const seasonWatchedCount = tmdbEpisodes.filter((ep) =>
-                watchedEpSet.has(`${currentSeason}:${ep.episode_number}`),
-              ).length;
-              const allSeasonWatched = seasonWatchedCount >= tmdbEpisodes.length;
-              return (
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
-                    {seasonWatchedCount}/{tmdbEpisodes.length} watched
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 gap-1.5 text-xs"
-                    onClick={() => handleMarkSeasonWatched(!allSeasonWatched)}
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    {allSeasonWatched ? "Unmark Season" : "Mark Season Watched"}
-                  </Button>
-                </div>
-              );
-            })()}
-          </div>
+              {seasons.length > 0 && (
+                <SegmentedTabs
+                  ariaLabel="Seasons"
+                  className="flex-wrap min-h-9 h-auto py-1"
+                  value={String(currentSeason)}
+                  onChange={(val) => setActiveSeason(Number(val))}
+                  items={seasons.map((s) => {
+                    const prog = seasonProgressMap.get(s);
+                    const complete = prog && prog.total > 0 && prog.downloaded >= prog.total;
+                    const partial = prog && prog.downloaded > 0 && !complete;
+                    return {
+                      id: String(s),
+                      label: `S${String(s).padStart(2, "0")}`,
+                      Icon: complete
+                        ? CheckCircle2
+                        : partial
+                          ? CircleDashed
+                          : undefined,
+                      count: prog && prog.downloaded > 0 ? prog.downloaded : undefined,
+                    };
+                  })}
+                />
+              )}
+              {tmdbEpisodes.length > 0 && (() => {
+                const seasonWatchedCount = tmdbEpisodes.filter((ep) =>
+                  watchedEpSet.has(`${currentSeason}:${ep.episode_number}`),
+                ).length;
+                const allSeasonWatched = seasonWatchedCount >= tmdbEpisodes.length;
+                return (
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xs text-[hsl(var(--muted-foreground))] tabular-nums">
+                      {seasonWatchedCount}/{tmdbEpisodes.length} watched
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 gap-1.5 text-xs"
+                      onClick={() => handleMarkSeasonWatched(!allSeasonWatched)}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {allSeasonWatched ? "Unmark Season" : "Mark Season Watched"}
+                    </Button>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
 
           {mediaType === "tv" && loadingEpisodes && tmdbEpisodes.length === 0 && extraLocalFiles.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-10 text-sm text-[hsl(var(--muted-foreground))]">

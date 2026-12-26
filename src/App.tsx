@@ -1586,6 +1586,7 @@ export function App() {
                 setSettingsSection("yts");
                 switchTab("settings");
               }}
+              onOpenList={openList}
             />
           ) : directorTarget !== null ? (
             <PersonView
@@ -1662,11 +1663,6 @@ export function App() {
           ) : tab === "stats" ? (
             <StatsView
               mediaType={mediaTypeFilter}
-              onOpenStatus={(status) => {
-                setSelectedId(null);
-                setWatchStatus(status);
-                setTab("library");
-              }}
               onOpenTier={(t) => {
                 setSelectedId(null);
                 setTierFilter(t);
@@ -1675,6 +1671,7 @@ export function App() {
               }}
               onOpenGenre={(g) => openGenreFilter(g)}
               onOpenDirector={(d) => openDirectorPage(d)}
+              onOpenTitle={openDetail}
             />
           ) : tab === "wishlist" ? (
             <WantToDownloadView

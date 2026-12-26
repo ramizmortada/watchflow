@@ -243,17 +243,32 @@ pub(crate) fn delete_screenshots(
     Ok(DeleteScreenshotsResult { deleted, failed })
 }
 
+/// mpv `screenshot-to-file` flag for a capture: `subtitles` burns the active
+/// subtitle track into the PNG (as mpv renders it), `video` saves the picture
+/// alone. Absent subtitles simply produce a clean frame either way.
+fn screenshot_flag(include_subtitles: bool) -> &'static str {
+    if include_subtitles {
+        "subtitles"
+    } else {
+        "video"
+    }
+}
+
 /// Captures the current frame of the loaded video to a PNG (D6). Files go into
 /// a `<Title> Screenshots` subfolder of the saved screenshot folder (D8), or of
 /// the video's own folder by default; a stream with no local video file needs
-/// a saved folder. The file is recorded against the loaded playable's title
-/// (when tracked) with its source path and playback context, and allowed
-/// through the asset protocol for the title page's Screenshots tab.
+/// a saved folder. `include_subtitles` picks whether the active subtitles are
+/// burned in (default true, matching the old behaviour). The file is recorded
+/// against the loaded playable's title (when tracked) with its source path and
+/// playback context, and allowed through the asset protocol for the title
+/// page's Screenshots tab.
 #[tauri::command]
 pub(crate) async fn player_take_screenshot(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
+    include_subtitles: Option<bool>,
 ) -> Result<models::ScreenshotRecord, String> {
+    let include_subtitles = include_subtitles.unwrap_or(true);
     let snapshot = player::current_snapshot();
     if !snapshot.loaded {
         return Err("Open a video before taking a screenshot.".to_string());
@@ -315,7 +330,7 @@ pub(crate) async fn player_take_screenshot(
     player::send_session_command(serde_json::json!([
         "screenshot-to-file",
         target_string.as_str(),
-        "subtitles"
+        screenshot_flag(include_subtitles)
     ]))
     .map_err(|e| format!("Could not take the screenshot: {}", e))?;
 
@@ -409,6 +424,12 @@ mod screenshot_path_tests {
         );
         assert_eq!(screenshot_folder_name(""), "Screenshots");
         assert_eq!(screenshot_folder_name("   "), "Screenshots");
+    }
+
+    #[test]
+    fn screenshot_flag_picks_subtitles_or_video() {
+        assert_eq!(screenshot_flag(true), "subtitles");
+        assert_eq!(screenshot_flag(false), "video");
     }
 
     #[test]

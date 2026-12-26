@@ -7,12 +7,15 @@ import {
   CheckCircle2,
   ChevronsUpDown,
   Download,
+  Film,
+  Link2,
   Loader2,
   Search,
   Upload,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { FixMatchDialog } from "@/components/FixMatchDialog";
 import { LinkTmdbPersonDialog } from "@/components/LinkTmdbPersonDialog";
@@ -23,6 +26,10 @@ import {
   type ParsedLetterboxdArchive,
   type ParsedLetterboxdList,
 } from "@/lib/letterboxdArchive";
+import {
+  letterboxdListArchiveFromPages,
+  normalizeLetterboxdListUrl,
+} from "@/lib/letterboxdListPage";
 import {
   buildLetterboxdImportPlan,
   collectSelectedFilms,
@@ -58,6 +65,11 @@ export interface LetterboxdImportPlanProps {
    * destination is fixed to this list.
    */
   targetList?: { id: number; name: string; listMode: "standard" | "ranked" };
+  /**
+   * Show only the public-list-by-URL import (no export file picker). Used by
+   * the Lists page header dialog; Settings keeps the file picker only.
+   */
+  urlOnly?: boolean;
 }
 
 /**
@@ -280,7 +292,7 @@ function ExistingTargetControl({
   );
 }
 
-export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) {
+export function LetterboxdImportPlan({ targetList, urlOnly = false }: LetterboxdImportPlanProps) {
   const queryClient = useQueryClient();
   const targeted = Boolean(targetList);
   // The run itself lives in the module-level runner so it keeps going when
@@ -336,6 +348,8 @@ export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) 
   );
 
   const [loading, setLoading] = useState(false);
+  const [listUrl, setListUrl] = useState("");
+  const [urlLoading, setUrlLoading] = useState(false);
   // File/read errors for this mount; import-run errors come from the runner.
   const [error, setError] = useState<string | null>(null);
   const displayError = error ?? runError;
@@ -421,10 +435,9 @@ export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) 
     selection.reviews ||
     selection.lists.length > 0;
 
-  const loadExport = async (path: string) => {
-    setLoading(true);
-    setError(null);
-    // A new export starts a fresh view: drop the previous run's result/review.
+  // A new source (file or URL) starts a fresh view: drop the previous run's
+  // result/review and every per-list choice.
+  const resetImportView = () => {
     clearLetterboxdImportRun();
     setReviewMatchItem(null);
     setLinkDirector(null);
@@ -435,24 +448,40 @@ export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) 
     setListDestinations({});
     setRankedLists({});
     setExistingTargets({});
+  };
+
+  const applyArchive = (
+    nextArchive: ParsedLetterboxdArchive,
+    label: string,
+    warnings: string[] = [],
+  ) => {
+    if (warnings.length > 0) nextArchive.warnings.push(...warnings);
+    const nextPlan = buildLetterboxdImportPlan(nextArchive);
+    const singleListArchive = isSingleLetterboxdListArchive(nextArchive);
+    const initialChecked: Record<string, boolean> = {};
+    for (const section of nextPlan.sections) {
+      initialChecked[section.id] =
+        targeted || singleListArchive
+          ? section.kind === "list" && section.count > 0
+          : section.enabled && section.defaultChecked;
+    }
+    setSourceName(label);
+    setArchive(nextArchive);
+    setPlan(nextPlan);
+    setChecked(initialChecked);
+  };
+
+  const loadExport = async (path: string) => {
+    setLoading(true);
+    setError(null);
+    resetImportView();
     try {
       const read = await api.readLetterboxdExport(path);
       const nextArchive = parseLetterboxdArchive(read.files, read.ignored);
-      const nextPlan = buildLetterboxdImportPlan(nextArchive);
-      const singleListCsv = isSingleLetterboxdListArchive(nextArchive);
-      const initialChecked: Record<string, boolean> = {};
-      for (const section of nextPlan.sections) {
-        initialChecked[section.id] =
-          targeted || singleListCsv
-            ? section.kind === "list" && section.count > 0
-            : section.enabled && section.defaultChecked;
-      }
-      setSourceName(
+      applyArchive(
+        nextArchive,
         read.source_name || path.split(/[\\/]/).pop() || "Letterboxd export",
       );
-      setArchive(nextArchive);
-      setPlan(nextPlan);
-      setChecked(initialChecked);
       if (Object.keys(read.files).length === 0) {
         setError("No Letterboxd CSV files were found in this export.");
       }
@@ -460,6 +489,34 @@ export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) 
       setError(`Could not read export: ${errorMessage(err)}`);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Public list by URL: the Rust command fetches the list pages, the parser
+  // turns their HTML into the same single-list archive a list CSV produces.
+  const handleImportListUrl = async () => {
+    if (importing || loading || urlLoading) return;
+    setError(null);
+    const canonical = normalizeLetterboxdListUrl(listUrl);
+    if (!canonical) {
+      setError("Paste a public Letterboxd list link.");
+      return;
+    }
+    setUrlLoading(true);
+    resetImportView();
+    try {
+      const pages = await api.fetchLetterboxdList(canonical);
+      const nextArchive = letterboxdListArchiveFromPages(pages, canonical);
+      const list = nextArchive.lists[0];
+      if (!list || list.items.length === 0) {
+        setError("No films found. The list may be private or empty.");
+        return;
+      }
+      applyArchive(nextArchive, list.name || canonical);
+    } catch (err) {
+      setError(`Could not import that Letterboxd list: ${errorMessage(err)}`);
+    } finally {
+      setUrlLoading(false);
     }
   };
 
@@ -576,27 +633,76 @@ export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) 
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => void handleChooseFile()}
-          disabled={importing || loading}
-          className="gap-2"
+      {urlOnly ? (
+        /* Public list link: the Rust command fetches the list pages and the
+           parser turns them into the same single-list archive as a CSV. */
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleImportListUrl();
+          }}
         >
-          {loading ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Upload className="h-3.5 w-3.5" />
+          <label
+            htmlFor="letterboxd-list-url"
+            className="block text-xs font-medium text-[hsl(var(--foreground))]"
+          >
+            List link
+          </label>
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
+              <Link2 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
+              <Input
+                id="letterboxd-list-url"
+                value={listUrl}
+                onChange={(e) => setListUrl(e.target.value)}
+                placeholder="https://letterboxd.com/username/list/list-name/"
+                disabled={importing || loading || urlLoading}
+                className="w-full pl-9"
+                autoFocus
+              />
+            </div>
+            <Button
+              type="submit"
+              size="default"
+              disabled={importing || loading || urlLoading || !listUrl.trim()}
+              className="shrink-0 gap-2"
+            >
+              {urlLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Link2 className="h-3.5 w-3.5" />
+              )}
+              {urlLoading ? "Loading..." : "Load"}
+            </Button>
+          </div>
+          <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+            Public lists only.
+          </p>
+        </form>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void handleChooseFile()}
+            disabled={importing || loading || urlLoading}
+            className="gap-2"
+          >
+            {loading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Upload className="h-3.5 w-3.5" />
+            )}
+            {sourceName ? "Change File" : "Choose Letterboxd File"}
+          </Button>
+          {sourceName && (
+            <span className="truncate font-mono text-xs text-[hsl(var(--muted-foreground))] max-w-xs">
+              {sourceName}
+            </span>
           )}
-          {sourceName ? "Change File" : "Choose Letterboxd File"}
-        </Button>
-        {sourceName && (
-          <span className="truncate font-mono text-xs text-[hsl(var(--muted-foreground))] max-w-xs">
-            {sourceName}
-          </span>
-        )}
-      </div>
+        </div>
+      )}
 
       {displayError && (
         <div className="flex items-start gap-2 rounded-md border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400">
@@ -606,7 +712,12 @@ export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) 
       )}
 
       {plan && archive && (
-        <div className="space-y-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-4">
+        <div
+          className={cn(
+            "space-y-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]/60 p-4",
+            urlOnly && "space-y-5 p-5",
+          )}
+        >
           {!(singleListCsv && !targeted) && (
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <div className="text-sm font-medium text-[hsl(var(--foreground))]">
@@ -639,6 +750,92 @@ export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) 
           )}
 
           {singleListCsv && !targeted && singleListSource ? (
+            urlOnly ? (
+              /* Dialog layout: list preview on top, save options underneath. */
+              <div className="space-y-5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
+                    <Film className="h-4 w-4 text-emerald-400" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <div className="text-sm font-medium leading-snug text-[hsl(var(--foreground))]">
+                        {singleListSource.name}
+                      </div>
+                      <span className="inline-flex shrink-0 items-center rounded-full border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-2 py-0.5 text-[11px] tabular-nums text-[hsl(var(--muted-foreground))]">
+                        {singleListCount} film{singleListCount === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                    {singleListSource.url && (
+                      <a
+                        href={singleListSource.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex max-w-full items-center gap-1 text-[11px] text-[hsl(var(--muted-foreground))] transition-colors hover:text-[hsl(var(--foreground))]"
+                      >
+                        <Link2 className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{singleListSource.url}</span>
+                      </a>
+                    )}
+                    {singleListSource.description && (
+                      <p className="line-clamp-4 whitespace-pre-line pt-1.5 text-xs leading-relaxed text-[hsl(var(--muted-foreground))]">
+                        {singleListSource.description}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-3 border-t border-[hsl(var(--border))] pt-4">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-[hsl(var(--foreground))]">
+                      Save to
+                    </label>
+                    <Select
+                      size="default"
+                      className="w-full"
+                      menuClassName="w-full min-w-full"
+                      value={singleListDestination}
+                      onChange={(e) =>
+                        setListDestination(
+                          0,
+                          e.target.value as LetterboxdListDestination,
+                        )
+                      }
+                      disabled={importing || singleListCount === 0}
+                    >
+                      {LETTERBOXD_SINGLE_LIST_DESTINATIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  {singleListDestination === "import" && (
+                    <label className="flex items-center gap-2 text-xs text-[hsl(var(--foreground))] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(rankedLists[0])}
+                        onChange={(e) => setListRanked(0, e.target.checked)}
+                        disabled={importing || singleListCount === 0}
+                        className="rounded border-[hsl(var(--border))] accent-[hsl(var(--primary))]"
+                      />
+                      Ranked list
+                    </label>
+                  )}
+                  {singleListDestination === "existing" && (
+                    <ExistingTargetControl
+                      sourceList={singleListSource}
+                      targetId={singleListTargetId}
+                      targetOptions={mediaListOptions}
+                      onTargetChange={(id) =>
+                        setExistingTargets((prev) => ({ ...prev, 0: id }))
+                      }
+                      importing={importing}
+                    />
+                  )}
+                </div>
+              </div>
+            ) : (
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="truncate text-sm font-medium text-[hsl(var(--foreground))]">
@@ -693,6 +890,7 @@ export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) 
                 )}
               </div>
             </div>
+            )
           ) : (
           <div className="divide-y divide-[hsl(var(--border))]/50">
             {plan.sections
@@ -846,7 +1044,18 @@ export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) 
             selection.diary ||
             selection.reviews ||
             selectedFilms.length > 0) && (
-            <div className="space-y-2.5">
+            <div
+              className={
+                urlOnly
+                  ? "space-y-3 border-t border-[hsl(var(--border))] pt-4"
+                  : "space-y-2.5"
+              }
+            >
+              {urlOnly && (
+                <div className="text-xs font-medium text-[hsl(var(--foreground))]">
+                  Options
+                </div>
+              )}
               {showSkipExisting && (
                 <label className="flex items-center gap-2 text-xs text-[hsl(var(--foreground))] cursor-pointer select-none">
                   <input
@@ -886,11 +1095,13 @@ export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) 
                       <option value="skip">Skip them</option>
                     </Select>
                   </div>
-                  <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                    {unmatchedMode === "skip"
-                      ? "Films not on TMDB or in your library are skipped completely: no custom movie, no tracking, diary or list entry."
-                      : "Films not on TMDB or in your library are saved as custom movies with details from their Letterboxd page."}
-                  </p>
+                  {!urlOnly && (
+                    <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                      {unmatchedMode === "skip"
+                        ? "Films not on TMDB or in your library are skipped completely: no custom movie, no tracking, diary or list entry."
+                        : "Films not on TMDB or in your library are saved as custom movies with details from their Letterboxd page."}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -906,11 +1117,13 @@ export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) 
                     />
                     Skip short films (under {SHORT_FILM_MAX_RUNTIME_MINUTES} min)
                   </label>
-                  <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-                    Shorts are left out completely — no custom movie, tracking,
-                    diary or list entry. Runtimes are read from TMDB or the
-                    film's Letterboxd page; films with an unknown runtime are kept.
-                  </p>
+                  {!urlOnly && (
+                    <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                      Shorts are left out completely — no custom movie, tracking,
+                      diary or list entry. Runtimes are read from TMDB or the
+                      film's Letterboxd page; films with an unknown runtime are kept.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -943,10 +1156,15 @@ export function LetterboxdImportPlan({ targetList }: LetterboxdImportPlanProps) 
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            className={cn(
+              "flex flex-wrap items-center gap-2",
+              urlOnly && "border-t border-[hsl(var(--border))] pt-4",
+            )}
+          >
             <Button
               variant="default"
-              size="sm"
+              size={urlOnly ? "default" : "sm"}
               onClick={() => void handleRunImport()}
               disabled={
                 importing ||

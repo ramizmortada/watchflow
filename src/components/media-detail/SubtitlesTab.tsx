@@ -70,15 +70,9 @@ export function SubtitlesTab({
           ref={subtitleSectionRef}
           className="space-y-4"
         >
+          {/* The tab already says "Subtitles"; only the language tabs and the
+              SubDL search action sit here. */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-medium text-[hsl(var(--foreground))]">
-                Subtitles{subtitleTarget ? ` · ${subtitleTarget.label}` : ""}
-              </h2>
-              <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Powered by SubDL. Languages are configured in Settings.
-              </p>
-            </div>
             <div className="flex flex-wrap items-center gap-2">
               <SegmentedTabs
                 ariaLabel="Subtitle Languages"
